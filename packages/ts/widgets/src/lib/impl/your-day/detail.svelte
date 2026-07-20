@@ -7,13 +7,25 @@
 	// and arrive as the `DayView` view-model on ctx; this owns only the rendering. The
 	// one-off wake control (was an app component) is inlined here and calls the view's
 	// setWake/clearWake capabilities.
+	//
+	// The DAY is the hero: the timeline owns the first viewport. The donut + lens
+	// legend + needs bars collapse into a tappable summary strip on phones and a
+	// permanent right rail on wide screens; the three actions share one slim toolbar.
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import NeedsBars from '@pendi/ui/needs-bars';
 	import DayTimeline from '@pendi/ui/day-timeline';
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import { Input } from '@pendi/ui/input';
-	import { ChevronLeft, ChevronRight, Clock, Sparkles, Plus, Sunrise } from '@lucide/svelte';
+	import {
+		ChevronDown,
+		ChevronLeft,
+		ChevronRight,
+		Clock,
+		Sparkles,
+		Plus,
+		Sunrise
+	} from '@lucide/svelte';
 	import type { WidgetDetailProps } from '../../types.js';
 
 	let { ctx, onClose }: WidgetDetailProps = $props();
@@ -32,6 +44,11 @@
 			focusedUid = fr.uid;
 		}
 	});
+
+	// The phone summary strip: collapsed by default so the timeline keeps the
+	// first viewport; one tap unfolds the donut/lenses/needs. The wide right
+	// rail renders the same content permanently, so the strip hides on lg.
+	let summaryOpen = $state(false);
 
 	const hoursish = (min: number): string => {
 		const h = Math.round(min / 30) / 2;
@@ -68,6 +85,35 @@
 	}
 </script>
 
+{#snippet daySummary(v: NonNullable<typeof view>)}
+	{#if v.model}
+		<CycleDonut
+			segments={v.model.segments}
+			ideal={v.model.ideal}
+			lenses={v.model.lenses}
+			centerTitle={v.relLabel}
+			centerSub=""
+			ariaLabel="How this day's 24 hours are shaped against your targets (the dashed inner ring)"
+			class="mx-auto size-32"
+		/>
+		{@const dayLenses = v.model.lenses.filter((l) => l.minutes > 0)}
+		{#if dayLenses.length}
+			<ul class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5">
+				{#each dayLenses as l (l.label)}
+					<li class="flex items-center gap-1 text-[11px] text-muted-foreground">
+						<span class="size-1.5 shrink-0 rounded-full" style="background: {l.color}"></span>
+						<span>{l.name ?? l.label}</span>
+						<span class="tabular-nums">{hoursish(l.minutes)}</span>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<div class="rounded-xl border p-3">
+			<NeedsBars rows={v.model.needRows} />
+		</div>
+	{/if}
+{/snippet}
+
 {#if ctx.planLoading && !ctx.plan}
 	<!-- A day switch in flight: never render another day's blocks as this one. -->
 	<div class="flex min-h-[40vh] flex-col items-center justify-center gap-3">
@@ -76,139 +122,150 @@
 	</div>
 {:else if view}
 	{@const v = view}
-	<div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
-		<div class="flex shrink-0 flex-col items-stretch gap-3">
-			<Button variant="ghost" size="sm" class="justify-start gap-1.5" onclick={onClose}>
-				<ChevronLeft class="size-4" /> Overview
-			</Button>
-			{#if v.model}
-				<CycleDonut
-					segments={v.model.segments}
-					ideal={v.model.ideal}
-					lenses={v.model.lenses}
-					centerTitle={v.relLabel}
-					centerSub=""
-					ariaLabel="How this day's 24 hours are shaped against your targets (the dashed inner ring)"
-					class="mx-auto size-32"
-				/>
-				{@const dayLenses = v.model.lenses.filter((l) => l.minutes > 0)}
-				{#if dayLenses.length}
-					<ul class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5">
-						{#each dayLenses as l (l.label)}
-							<li class="flex items-center gap-1 text-[11px] text-muted-foreground">
-								<span class="size-1.5 shrink-0 rounded-full" style="background: {l.color}"></span>
-								<span>{l.name ?? l.label}</span>
-								<span class="tabular-nums">{hoursish(l.minutes)}</span>
-							</li>
-						{/each}
-					</ul>
+	{@const dayLenses = v.model?.lenses.filter((l) => l.minutes > 0) ?? []}
+	{@const topLens = dayLenses.reduce(
+		(a, l) => (a && a.minutes >= l.minutes ? a : l),
+		null as (typeof dayLenses)[number] | null
+	)}
+	<div class="lg:flex lg:items-start lg:gap-6">
+		<div class="min-w-0 flex-1">
+			<div class="mb-2 flex items-center justify-between gap-2">
+				<Button variant="ghost" size="sm" class="-ml-2 gap-1.5" onclick={onClose}>
+					<ChevronLeft class="size-4" /> Overview
+				</Button>
+				{#if v.model}
+					<!-- The day's shape, one glance + one tap away (phones; the rail owns it wide). -->
+					<button
+						type="button"
+						class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground lg:hidden"
+						aria-label="Day summary"
+						aria-expanded={summaryOpen}
+						onclick={() => (summaryOpen = !summaryOpen)}
+					>
+						{#if topLens}
+							<span class="size-1.5 shrink-0 rounded-full" style="background: {topLens.color}"
+							></span>
+							{hoursish(topLens.minutes)}
+							{topLens.name ?? topLens.label}
+						{:else}
+							Day shape
+						{/if}
+						<ChevronDown class="size-3.5 transition-transform {summaryOpen ? 'rotate-180' : ''}" />
+					</button>
 				{/if}
-			{/if}
-			<div class="flex w-full flex-col gap-2">
-				<Button
-					size="sm"
-					variant="outline"
-					class="justify-start gap-1.5"
-					onclick={() => v.offerFreeTime()}
-				>
-					<Clock class="size-4" /> Offer free time
-				</Button>
-				<!-- AI is the optional fast path; "Add event" is the manual door. -->
-				<Button size="sm" variant="outline" class="justify-start gap-1.5" href={v.planDraftHref}>
-					<Sparkles class="size-4" /> Ask Pendi to plan
-				</Button>
-				<Button
-					size="sm"
-					variant="outline"
-					class="justify-start gap-1.5"
-					onclick={() => v.addEvent()}
-				>
-					<Plus class="size-4" /> Add event
-				</Button>
 			</div>
-		</div>
-		<div class="min-w-0 flex-1 space-y-3">
-			{#if v.model}
-				<div class="rounded-xl border p-3">
-					<NeedsBars rows={v.model.needRows} />
+
+			{#if summaryOpen}
+				<div class="mb-3 space-y-3 rounded-xl border p-3 lg:hidden">
+					{@render daySummary(v)}
 				</div>
 			{/if}
+
+			<!-- One slim toolbar: acting on the day never outranks seeing it. -->
+			<div class="mb-2 flex items-center gap-1.5">
+				<Button size="sm" class="gap-1.5" onclick={() => v.addEvent()}>
+					<Plus class="size-4" /> Add event
+				</Button>
+				<Button size="sm" variant="ghost" class="gap-1.5" onclick={() => v.offerFreeTime()}>
+					<Clock class="size-4" /><span class="hidden sm:inline">Free time</span>
+					<span class="sr-only sm:hidden">Offer free time</span>
+				</Button>
+				<!-- AI is the optional fast path; "Add event" is the manual door. -->
+				<Button size="sm" variant="ghost" class="gap-1.5" href={v.planDraftHref}>
+					<Sparkles class="size-4" /><span class="hidden sm:inline">Ask Pendi</span>
+					<span class="sr-only sm:hidden">Ask Pendi to plan</span>
+				</Button>
+				<div class="ml-auto">
+					<Popover.Root bind:open={wakeOpen}>
+						<Popover.Trigger
+							class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground {v.wakeOverride
+								? 'border-primary/40 text-foreground'
+								: ''}"
+							title="Set a one-off wake for this day"
+						>
+							<Sunrise class="size-3.5" />
+							{v.wakeOverride ? `Woke ${v.wakeOverride}` : 'Set wake'}
+						</Popover.Trigger>
+						<Popover.Content class="w-64 space-y-2.5">
+							<p class="text-xs text-muted-foreground">
+								A one-off wake for this day. Pendi re-anchors the day's energy and bedtime from it.
+							</p>
+							<div class="flex items-center gap-2">
+								<Input type="time" class="h-9" bind:value={wakeValue} />
+								<Button size="sm" disabled={wakeBusy || !wakeValue} onclick={setWake}>Set</Button>
+							</div>
+							{#if v.wakeOverride}
+								<Button
+									variant="ghost"
+									size="sm"
+									class="w-full"
+									disabled={wakeBusy}
+									onclick={clearWake}
+								>
+									Clear, use my usual{v.standingWake ? ` (${v.standingWake})` : ''}
+								</Button>
+							{/if}
+						</Popover.Content>
+					</Popover.Root>
+				</div>
+			</div>
+
 			{#if v.upNext}
 				{@const next = v.upNext}
+				<!-- One slim line, with the math done: "in 40 min", not just a clock. -->
 				<button
 					type="button"
-					class="flex w-full items-center gap-2 rounded-xl border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
+					class="mb-2 flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
 					onclick={() => (focusedUid = next.uid)}
 				>
-					<span class="min-w-0 flex-1">
-						<span
-							class="block text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
-							>Up next</span
-						>
-						<span class="block truncate text-sm font-medium">{next.title}</span>
-						<span class="block text-xs text-muted-foreground">{next.startLabel}</span>
+					<span
+						class="shrink-0 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+					>
+						Up next{#if next.inLabel}&nbsp;· {next.inLabel}{/if}
 					</span>
+					<span class="min-w-0 flex-1 truncate text-sm font-medium">{next.title}</span>
+					<span class="shrink-0 text-xs text-muted-foreground tabular-nums">{next.startLabel}</span>
 					<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
 				</button>
 			{/if}
+
+			<!-- Only the timeline carries the morph name (matching the tile) so the morph has a
+			     single source/target element; the summary/controls around it fade in. -->
+			<div style="view-transition-name: day-canvas">
+				<DayTimeline
+					blocks={v.blocks}
+					energyCurve={v.energyCurve}
+					date={v.date}
+					wake={v.wake}
+					sleep={v.sleep}
+					sunrise={v.sunrise}
+					sunset={v.sunset}
+					weatherEvents={v.weatherEvents}
+					melatonin={v.melatonin}
+					groggy={v.groggy}
+					recBedtime={v.recBedtime}
+					recWake={v.recWake}
+					recWakeHint={v.recWakeHint}
+					hour12={v.hour12}
+					placeLabels={v.placeLabels}
+					now
+					onEdit={v.editBlock}
+					onMove={v.moveBlock}
+					onResize={v.resizeBlock}
+					onAdd={v.addEvent}
+					onRemove={v.removeBlock}
+					focusedUid={focusedUid ?? undefined}
+				/>
+			</div>
 		</div>
-	</div>
 
-	<div class="mb-2 flex justify-end">
-		<Popover.Root bind:open={wakeOpen}>
-			<Popover.Trigger
-				class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground {v.wakeOverride
-					? 'border-primary/40 text-foreground'
-					: ''}"
-				title="Set a one-off wake for this day"
-			>
-				<Sunrise class="size-3.5" />
-				{v.wakeOverride ? `Woke ${v.wakeOverride}` : 'Set wake'}
-			</Popover.Trigger>
-			<Popover.Content class="w-64 space-y-2.5">
-				<p class="text-xs text-muted-foreground">
-					A one-off wake for this day. Pendi re-anchors the day's energy and bedtime from it.
-				</p>
-				<div class="flex items-center gap-2">
-					<Input type="time" class="h-9" bind:value={wakeValue} />
-					<Button size="sm" disabled={wakeBusy || !wakeValue} onclick={setWake}>Set</Button>
-				</div>
-				{#if v.wakeOverride}
-					<Button variant="ghost" size="sm" class="w-full" disabled={wakeBusy} onclick={clearWake}>
-						Clear, use my usual{v.standingWake ? ` (${v.standingWake})` : ''}
-					</Button>
-				{/if}
-			</Popover.Content>
-		</Popover.Root>
-	</div>
-
-	<!-- Only the timeline carries the morph name (matching the tile) so the morph has a
-	     single source/target element; the donut/controls above fade in around it. -->
-	<div style="view-transition-name: day-canvas">
-		<DayTimeline
-			blocks={v.blocks}
-			energyCurve={v.energyCurve}
-			date={v.date}
-			wake={v.wake}
-			sleep={v.sleep}
-			sunrise={v.sunrise}
-			sunset={v.sunset}
-			weatherEvents={v.weatherEvents}
-			melatonin={v.melatonin}
-			groggy={v.groggy}
-			recBedtime={v.recBedtime}
-			recWake={v.recWake}
-			recWakeHint={v.recWakeHint}
-			hour12={v.hour12}
-			placeLabels={v.placeLabels}
-			now
-			onEdit={v.editBlock}
-			onMove={v.moveBlock}
-			onResize={v.resizeBlock}
-			onAdd={v.addEvent}
-			onRemove={v.removeBlock}
-			focusedUid={focusedUid ?? undefined}
-		/>
+		<!-- Wide screens: the timeline is the left hero column; the day's summary
+		     lives in a permanent right rail instead of the strip. -->
+		{#if v.model}
+			<aside class="sticky top-4 hidden w-60 shrink-0 space-y-3 lg:block">
+				{@render daySummary(v)}
+			</aside>
+		{/if}
 	</div>
 {:else}
 	<div class="flex min-h-[40vh] items-center justify-center">

@@ -17,6 +17,10 @@
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
 	import Stepper from '@pendi/ui/stepper';
+	import Slider from '@pendi/ui/slider';
+	import DateField from '@pendi/ui/date-field';
+	import SegmentedControl from '@pendi/ui/segmented-control';
+	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import { api } from '$lib/api.js';
 
 	// Create/edit a pursuit. Endowed progress is a first-class field — "Where
@@ -47,10 +51,7 @@
 		{ v: 'obligation', l: 'An obligation', d: 'owed, under your ceiling' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative play, not effort' }
 	];
-	function toggleNature(tag: NatureTag) {
-		const cur = $formData.nature ?? [];
-		$formData.nature = cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag];
-	}
+	const natureOrder = (t: string) => NATURES.findIndex((n) => n.v === t);
 
 	const KINDS: { v: PursuitKind; l: string }[] = [
 		{ v: 'finish-game', l: 'Finish a game' },
@@ -194,21 +195,29 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>What kind of time is it?</Form.Label>
-					<div class="flex flex-wrap gap-1.5" {...props}>
-						{#each NATURES as n (n.v)}
-							{@const on = ($formData.nature ?? []).includes(n.v)}
-							<button
-								type="button"
-								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-									? 'border-primary/50 bg-primary/10 font-medium'
-									: 'text-muted-foreground hover:bg-muted'}"
-								aria-pressed={on}
-								title={n.d}
-								onclick={() => toggleNature(n.v)}
-							>
-								{n.l}
-							</button>
-						{/each}
+					<div {...props}>
+						<ToggleGroup
+							type="multiple"
+							value={[...($formData.nature ?? [])]}
+							onValueChange={(v) =>
+								($formData.nature = [...(v as NatureTag[])].sort(
+									(a, b) => natureOrder(a) - natureOrder(b)
+								))}
+							class="flex-wrap"
+							aria-label="What kind of time is it"
+						>
+							{#each NATURES as n (n.v)}
+								<ToggleGroupItem
+									value={n.v}
+									size="sm"
+									variant="outline"
+									title={n.d}
+									class="rounded-full px-3 text-xs flex-none"
+								>
+									{n.l}
+								</ToggleGroupItem>
+							{/each}
+						</ToggleGroup>
 					</div>
 				{/snippet}
 			</Form.Control>
@@ -233,20 +242,17 @@
 					<Form.Label>
 						How is it for you? <span class="text-muted-foreground">(optional)</span>
 					</Form.Label>
-					<div class="flex flex-wrap gap-1.5" {...props}>
-						{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
-							{@const on = $formData.appeal === a.v}
-							<button
-								type="button"
-								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-									? 'border-primary/50 bg-primary/10 font-medium'
-									: 'text-muted-foreground hover:bg-muted'}"
-								aria-pressed={on}
-								onclick={() => ($formData.appeal = on ? undefined : (a.v as TaskAppeal))}
-							>
-								{a.l}
-							</button>
-						{/each}
+					<div {...props}>
+						<SegmentedControl
+							value={$formData.appeal ?? ''}
+							onValueChange={(v) => ($formData.appeal = (v || undefined) as TaskAppeal | undefined)}
+							items={[
+								{ value: 'dread', label: 'Not my thing' },
+								{ value: 'love', label: 'Love it' }
+							]}
+							size="sm"
+							aria-label="How is it for you"
+						/>
 					</div>
 				{/snippet}
 			</Form.Control>
@@ -308,12 +314,24 @@
 			</Form.Field>
 		</div>
 
-		{#if pct != null && pct > 0}
+		{#if $formData.kind !== 'eternal' && $formData.progress.total}
+			<!-- The endowed-progress lever (docs/GOALS.md): the bar IS the control.
+			     Dragging it edits `current`; the steppers above stay the typed door. -->
 			<div class="space-y-1">
-				<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
-					<div class="bg-primary" style="width:{pct}%"></div>
-				</div>
-				<p class="text-xs text-muted-foreground">Already {pct}% there.</p>
+				<Slider
+					min={0}
+					max={$formData.progress.total}
+					step={1}
+					showValue
+					formatValue={(v) =>
+						`${v} ${$formData.progress.unit} · ${Math.min(100, Math.round((v / ($formData.progress.total || 1)) * 100))}%`}
+					value={$formData.progress.current}
+					onValueChange={(v) => ($formData.progress.current = v)}
+					aria-label="Where are you already"
+				/>
+				{#if pct != null && pct > 0}
+					<p class="text-xs text-muted-foreground">Already {pct}% in. A nice head start.</p>
+				{/if}
 			</div>
 		{/if}
 
@@ -329,7 +347,17 @@
 						<Form.Label
 							>Target date <span class="text-muted-foreground">(optional)</span></Form.Label
 						>
-						<Input {...props} type="date" bind:value={$formData.targetDate} />
+						<DateField
+							id={props.id}
+							name={props.name}
+							bind:value={$formData.targetDate}
+							placeholder="Someday is fine too"
+							quickSets={[
+								{ label: 'In a month', offsetDays: 30 },
+								{ label: 'In 3 months', offsetDays: 90 }
+							]}
+							aria-label="Target date"
+						/>
 					{/snippet}
 				</Form.Control>
 			</Form.Field>

@@ -15,6 +15,8 @@ export { default as MediaLibraryPicker } from './media-library-picker.svelte';
 // The "This day" digest body + its pure filter, shared with the app's journal page.
 export { default as DayContext } from './impl/day-digest/day-context.svelte';
 export { default as TrackerMini } from './impl/heatmap/tracker-mini.svelte';
+// The expanded row trend (Trackers manager): TrackerMini's bigger sibling.
+export { default as TrackerTrend } from './impl/heatmap/tracker-trend.svelte';
 // The tracker create/edit modal + reusable-group manager, reused by the Life › You
 // tracker-management listing (`manage` mode drops the widget-placement chrome).
 export { default as TrackerConfig } from './impl/heatmap/config.svelte';

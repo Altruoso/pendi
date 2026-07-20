@@ -41,7 +41,7 @@
 	import { health } from '$lib/health.svelte.js';
 	import { arrival } from '$lib/arrival.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
-	import { formatClock } from '$lib/time-format.js';
+	import { formatClock, formatDuration } from '$lib/time-format.js';
 	import ArrivalCheckin from '$lib/components/arrival-checkin.svelte';
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
@@ -121,6 +121,15 @@
 				.filter((b) => blockMin(b.start) > nowMin)
 				.sort((a, b) => blockMin(a.start) - blockMin(b.start))[0] ?? null
 		);
+	});
+	// "in 40 min" / "in 2h" — the arithmetic the user would otherwise do at every
+	// glance. Rides nowMin, so the minute tick keeps it honest; null under a
+	// minute out (the absolute clock alone beats "in 0 min").
+	const upNextIn = $derived.by(() => {
+		if (!upNextBlock) return null;
+		const d = blockMin(upNextBlock.start) - nowMin;
+		if (d < 1) return null;
+		return d < 60 ? `in ${d} min` : `in ${formatDuration(d)}`;
 	});
 
 	// Widgets own their detail PAGE; the app routes to it via a `?w=<type>` query
@@ -386,7 +395,8 @@
 							? {
 									uid: upNextBlock.uid,
 									title: upNextBlock.title,
-									startLabel: clockOf(upNextBlock.start)
+									startLabel: clockOf(upNextBlock.start),
+									inLabel: upNextIn
 								}
 							: null,
 					planDraftHref,
@@ -1249,6 +1259,8 @@
 				defaultStartMin={editorStart}
 				prefill={addPrefill}
 				places={profile?.places ?? []}
+				sleep={profile?.sleep}
+				onRemove={commitRemove}
 				onsaved={buildDay}
 				onEdited={async (block, fields) => {
 					// A project block's edited MINUTES flow back to the step's

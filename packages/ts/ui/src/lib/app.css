@@ -1,6 +1,6 @@
 /* Pendi UI base styles. Consumers import this via `@pendi/ui/styles`.
    See DESIGN.md for the token architecture: two axes on <html>
-     data-theme  → neutral/surface tokens  (dawn | dusk | light | dark)
+     data-theme  → neutral/surface tokens  (dawn | dusk | light | dark | contrast)
      data-accent → --primary / --primary-foreground / --ring
    :root holds the Dawn + Clementine defaults so first paint is correct pre-JS. */
 @import 'tailwindcss';

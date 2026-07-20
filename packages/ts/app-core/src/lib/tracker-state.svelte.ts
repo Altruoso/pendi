@@ -304,6 +304,10 @@ class TrackerStateStore {
 		const t = this.#cache.get(id);
 		if (!t) return;
 		this.#cache.set(id, { ...t, data });
+		// Keep the list snapshot in step with the cache: list rows feed the
+		// Trackers manager's minis/trends, so an optimistic day log must show
+		// there too, not only on widgets reading `resolve()`.
+		this.#syncList(id, { data });
 		this.#dirty.add(id);
 		clearTimeout(this.#timers.get(id));
 		this.#timers.set(

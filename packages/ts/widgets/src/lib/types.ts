@@ -416,8 +416,11 @@ export interface DayView {
 	hour12: boolean;
 	/** KnownPlace id → label for the timeline's quiet place chips. */
 	placeLabels?: Record<string, string>;
-	/** The next upcoming block, pre-formatted for the "Up next" card. */
-	upNext: { uid: string; title: string; startLabel: string } | null;
+	/** The next upcoming block, pre-formatted for the "Up next" card. `inLabel`
+	 *  is the decision-relevant distance ("in 40 min" / "in 2h") — recomputed on
+	 *  the app's minute tick; null when the block is under a minute away (the
+	 *  absolute clock alone reads better than "in 0 min"). */
+	upNext: { uid: string; title: string; startLabel: string; inLabel: string | null } | null;
 	/** The "Ask Pendi to plan" chat route (the AI is the optional fast path). */
 	planDraftHref: string;
 	/** One-off wake state for this day + the user's usual wake. */

@@ -7,7 +7,6 @@
 	import { minPerUnitOf } from '@pendi/engine';
 	import {
 		CalendarClock,
-		Clock,
 		Flag,
 		FolderKanban,
 		Guitar,
@@ -23,11 +22,13 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import DetailHero from '@pendi/ui/detail-hero';
+	import { KIND_ICON, GOAL_ICON } from '@pendi/ui/activity-style';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
-	import { formatClock } from '$lib/time-format.js';
+	import { formatClockRange } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 
 	// A project-placed block's uid is `project-<projectId>-<stepId>`.
@@ -119,7 +120,7 @@
 		onOutcome?: (block: PlanBlock, outcome: 'success' | 'fail' | null) => void;
 	} = $props();
 
-	const hm = (iso: string) => formatClock(iso.slice(11, 16));
+	const isoMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
 	// Detected workouts are device facts — viewable, never editable.
 	const isFact = $derived(block?.uid.startsWith('workout-') ?? false);
 
@@ -197,8 +198,7 @@
 	}
 	const durationMin = $derived.by(() => {
 		if (!block) return 0;
-		const toMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
-		const d = toMin(block.end) - toMin(block.start);
+		const d = isoMin(block.end) - isoMin(block.start);
 		return d > 0 ? d : d + 1440;
 	});
 	const durationLabel = $derived(
@@ -207,14 +207,21 @@
 			: `${durationMin}m`
 	);
 
+	// ── The hero band (the block is the primary object; it owns the top) ──────
+	// "9:00 → 10:30 AM · 1h 30m" — the arithmetic done for the user.
+	const rangeLabel = $derived(
+		block ? `${formatClockRange(isoMin(block.start), isoMin(block.end))} · ${durationLabel}` : ''
+	);
+	const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+	// The same glyph the timeline tile renders — the detail must not demote it.
+	const HeroIcon = $derived(
+		block ? (block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]) : null
+	);
+
 	// ── Native sheet rows (iOS) — mirror the web body below ──────────────────
 	const metaDetail = $derived.by(() => {
 		if (!block) return '';
-		const parts = [
-			`${hm(block.start)}–${hm(block.end)} · ${durationLabel}`,
-			block.kind,
-			`${block.energy} energy`
-		];
+		const parts = [rangeLabel, block.kind, `${block.energy} energy`];
 		if (block.outcome === 'success') parts.push('✓ done');
 		else if (block.outcome === 'fail') parts.push('skipped');
 		return parts.join(' · ');
@@ -315,35 +322,30 @@
 	class="gap-4 px-5 sm:max-w-md"
 >
 	{#if block}
-		<div class="space-y-1.5">
-			<div class="flex items-center gap-2">
-				<span
-					class="size-2.5 shrink-0 rounded-full"
-					style="background: var(--kind-{block.kind})"
-					aria-hidden="true"
-				></span>
-				<h2 class="min-w-0 text-left text-lg font-semibold tracking-tight">{block.title}</h2>
-			</div>
-			<div
-				class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm"
-			>
-				<span class="flex items-center gap-1">
-					<Clock class="size-3.5" />
-					{hm(block.start)}–{hm(block.end)} · {durationLabel}
-				</span>
-				<span class="capitalize">{block.kind}</span>
-				<span class="capitalize">{block.energy} energy</span>
-				{#if block.outcome === 'success'}
-					<span class="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+		<DetailHero
+			accent="var(--kind-{block.kind})"
+			title={block.title}
+			meta={[rangeLabel, `${cap(block.kind)} · ${cap(block.energy)} energy`]}
+		>
+			{#snippet icon()}
+				{#if HeroIcon}<HeroIcon class="size-5" />{/if}
+			{/snippet}
+			{#snippet badge()}
+				{#if block!.outcome === 'success'}
+					<span
+						class="flex items-center gap-1 rounded-full bg-emerald-600/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+					>
 						<CircleCheck class="size-3.5" /> done
 					</span>
-				{:else if block.outcome === 'fail'}
-					<span class="text-muted-foreground flex items-center gap-1">
+				{:else if block!.outcome === 'fail'}
+					<span
+						class="bg-muted text-muted-foreground flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+					>
 						<CircleX class="size-3.5" /> skipped
 					</span>
 				{/if}
-			</div>
-		</div>
+			{/snippet}
+		</DetailHero>
 
 		{#if block.recommendation}
 			<p class="text-sm leading-relaxed">{block.recommendation}</p>

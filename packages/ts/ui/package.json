@@ -14,7 +14,9 @@
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
-		"add": "shadcn-svelte add"
+		"add": "shadcn-svelte add",
+		"storybook": "storybook dev -p 6006",
+		"build-storybook": "storybook build"
 	},
 	"files": [
 		"dist",
@@ -31,6 +33,11 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"svelte": "./dist/index.js"
+		},
+		"./weekday-picker": {
+			"types": "./dist/components/weekday-picker.svelte.d.ts",
+			"svelte": "./dist/components/weekday-picker.svelte",
+			"default": "./dist/components/weekday-picker.svelte"
 		},
 		"./*": {
 			"types": "./dist/components/ui/*/index.d.ts",
@@ -51,6 +58,11 @@
 			"types": "./dist/components/clock-range-dial.svelte.d.ts",
 			"svelte": "./dist/components/clock-range-dial.svelte",
 			"default": "./dist/components/clock-range-dial.svelte"
+		},
+		"./confirm-dialog": {
+			"types": "./dist/components/confirm-dialog.svelte.d.ts",
+			"svelte": "./dist/components/confirm-dialog.svelte",
+			"default": "./dist/components/confirm-dialog.svelte"
 		},
 		"./cycle-band-chart": {
 			"types": "./dist/components/cycle-band-chart.svelte.d.ts",
@@ -82,6 +94,11 @@
 			"svelte": "./dist/components/day-timeline.svelte",
 			"default": "./dist/components/day-timeline.svelte"
 		},
+		"./duration-field": {
+			"types": "./dist/components/duration-field.svelte.d.ts",
+			"svelte": "./dist/components/duration-field.svelte",
+			"default": "./dist/components/duration-field.svelte"
+		},
 		"./emoji-picker": {
 			"types": "./dist/components/emoji-picker.svelte.d.ts",
 			"svelte": "./dist/components/emoji-picker.svelte",
@@ -91,6 +108,16 @@
 			"types": "./dist/components/energy-curve.svelte.d.ts",
 			"svelte": "./dist/components/energy-curve.svelte",
 			"default": "./dist/components/energy-curve.svelte"
+		},
+		"./detail-hero": {
+			"types": "./dist/components/detail-hero.svelte.d.ts",
+			"svelte": "./dist/components/detail-hero.svelte",
+			"default": "./dist/components/detail-hero.svelte"
+		},
+		"./activity-style": {
+			"types": "./dist/internal/activity-style.d.ts",
+			"svelte": "./dist/internal/activity-style.js",
+			"default": "./dist/internal/activity-style.js"
 		},
 		"./info-hint": {
 			"types": "./dist/components/info-hint.svelte.d.ts",
@@ -136,6 +163,11 @@
 			"svelte": "./dist/components/segmented-control.svelte",
 			"default": "./dist/components/segmented-control.svelte"
 		},
+		"./sleep-schedule-ring": {
+			"types": "./dist/components/sleep-schedule-ring.svelte.d.ts",
+			"svelte": "./dist/components/sleep-schedule-ring.svelte",
+			"default": "./dist/components/sleep-schedule-ring.svelte"
+		},
 		"./sleep-stages-chart": {
 			"types": "./dist/components/sleep-stages-chart.svelte.d.ts",
 			"svelte": "./dist/components/sleep-stages-chart.svelte",
@@ -179,6 +211,16 @@
 			"svelte": "./dist/components/time-field.svelte",
 			"default": "./dist/components/time-field.svelte"
 		},
+		"./time-range-field": {
+			"types": "./dist/components/time-range-field.svelte.d.ts",
+			"svelte": "./dist/components/time-range-field.svelte",
+			"default": "./dist/components/time-range-field.svelte"
+		},
+		"./time-range-readout": {
+			"types": "./dist/components/time-range-readout.svelte.d.ts",
+			"svelte": "./dist/components/time-range-readout.svelte",
+			"default": "./dist/components/time-range-readout.svelte"
+		},
 		"./trial-timeline": {
 			"types": "./dist/components/trial-timeline.svelte.d.ts",
 			"svelte": "./dist/components/trial-timeline.svelte",
@@ -202,8 +244,8 @@
 		"clsx": "^2.1.1",
 		"d3-array": "catalog:",
 		"d3-scale": "catalog:",
-		"layercake": "catalog:",
 		"formsnap": "^2.0.1",
+		"layercake": "catalog:",
 		"mode-watcher": "^1.1.0",
 		"svelte-sonner": "^1.1.0",
 		"sveltekit-superforms": "catalog:",
@@ -215,12 +257,21 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
-		"@types/d3-array": "catalog:",
-		"@types/d3-scale": "catalog:",
+		"@fontsource-variable/fraunces": "^5.2.9",
+		"@fontsource-variable/inter": "^5.2.8",
+		"@fontsource/atkinson-hyperlegible": "^5.2.8",
+		"@fontsource/opendyslexic": "^5.2.5",
+		"@storybook/addon-a11y": "^10.5.2",
+		"@storybook/addon-docs": "^10.5.2",
+		"@storybook/addon-svelte-csf": "^5.1.2",
+		"@storybook/sveltekit": "^10.5.2",
 		"@sveltejs/adapter-auto": "^7.0.1",
 		"@sveltejs/kit": "^2.57.0",
 		"@sveltejs/package": "^2.5.7",
 		"@sveltejs/vite-plugin-svelte": "^7.0.0",
+		"@tailwindcss/vite": "^4.3.0",
+		"@types/d3-array": "catalog:",
+		"@types/d3-scale": "catalog:",
 		"@types/node": "^24",
 		"eslint": "^10.4.0",
 		"eslint-config-prettier": "^10.1.8",
@@ -230,6 +281,7 @@
 		"prettier-plugin-svelte": "^3.5.1",
 		"publint": "^0.3.18",
 		"shadcn-svelte": "^1.1.1",
+		"storybook": "^10.5.2",
 		"svelte": "^5.55.2",
 		"svelte-check": "^4.4.6",
 		"tailwindcss": "^4.2.2",

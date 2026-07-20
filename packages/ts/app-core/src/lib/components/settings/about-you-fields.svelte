@@ -7,12 +7,13 @@
 	// or 'extras' (social battery + bio) — onboarding folds the extras into its
 	// collapsed disclosure; Life settings omit it and keep everything inline.
 	import type { SuperForm } from 'sveltekit-superforms';
-	import type { OnboardingProfile } from '@pendi/types';
+	import { computeAge, MIN_AGE, type OnboardingProfile } from '@pendi/types';
+	import { sleepNeedMin } from '@pendi/engine';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import { Textarea } from '@pendi/ui/textarea';
-	import TimeField from '@pendi/ui/time-field';
-	import ClockRangeDial from '@pendi/ui/clock-range-dial';
+	import TimeRangeField from '@pendi/ui/time-range-field';
+	import SleepScheduleRing from '@pendi/ui/sleep-schedule-ring';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { ChevronDown } from '@lucide/svelte';
 	import { prefs } from '$lib/prefs.svelte.js';
@@ -28,10 +29,28 @@
 
 	const hour12 = $derived(prefs.current.clock === '12h');
 
-	// The dial is the ONE rhythm control (its caption shows the exact times); the
+	// The ring is the ONE rhythm control (its caption shows the exact times); the
 	// typed fields wait behind a small disclosure for anyone who prefers keys —
 	// two always-on controls for the same two values read as a form asking twice.
 	let typedOpen = $state(false);
+
+	// The nightly target the ring compares against: the user's own quota when set,
+	// else the age-derived need. Age comes from dob when present (always current),
+	// else the stored age; before either exists (onboarding asks rhythm before
+	// birth date) there is no target and the ring simply reports the night.
+	const sleepTargetMin = $derived.by(() => {
+		const quota = $formData.quotas?.sleepMin;
+		if (quota) return quota;
+		let age = $formData.age ?? 0;
+		if ($formData.dob) {
+			try {
+				age = computeAge($formData.dob);
+			} catch {
+				/* mid-edit dob; fall back to the stored age */
+			}
+		}
+		return age >= MIN_AGE ? sleepNeedMin(age) : undefined;
+	});
 	// A wake/sleep validation error must never hide inside the closed disclosure
 	// (its FieldErrors live there) — surface the typed fields when one appears.
 	$effect(() => {
@@ -48,15 +67,16 @@
 <div class="grid gap-5 sm:grid-cols-2">
 	{#if only !== 'extras'}
 		<div class="grid gap-3 sm:col-span-2">
-			<ClockRangeDial
-				start={$formData.sleep ?? ''}
-				end={$formData.wake ?? ''}
-				startLabel="Sleep"
-				endLabel="Wake"
+			<!-- Dragging writes the SAME superform fields the typed TimeFields bind,
+			     so validation and the debounced autosave see one source of truth. -->
+			<SleepScheduleRing
+				sleep={$formData.sleep ?? ''}
+				wake={$formData.wake ?? ''}
+				targetMin={sleepTargetMin}
 				{hour12}
 				onChange={(v) => {
-					$formData.sleep = v.start;
-					$formData.wake = v.end;
+					$formData.sleep = v.sleep;
+					$formData.wake = v.wake;
 				}}
 				class="mx-auto"
 			/>
@@ -68,24 +88,33 @@
 					<ChevronDown class="size-3.5 transition-transform {typedOpen ? 'rotate-180' : ''}" />
 				</Collapsible.Trigger>
 				<Collapsible.Content>
-					<div class="grid gap-4 pt-3 sm:grid-cols-2">
-						<Form.Field {form} name="wake">
-							<Form.Control>
-								{#snippet children({ props })}
-									<Form.Label>Usually wake at</Form.Label>
-									<TimeField {...props} {hour12} bind:value={$formData.wake} />
-								{/snippet}
-							</Form.Control>
+					<!-- The same coupled range surface the commitment editor uses: the two
+					     times with the night's length reading back live between them. The
+					     inputs carry the aria names; this label row is visual only. The
+					     overnight hint is off — a night ending the next day is the normal
+					     case here, and the ring's caption already narrates the night. -->
+					<div class="space-y-1 pt-3">
+						<div
+							class="flex items-center justify-between text-xs font-medium text-muted-foreground"
+							aria-hidden="true"
+						>
+							<span>Usually asleep by</span>
+							<span>Usually up at</span>
+						</div>
+						<TimeRangeField
+							start={$formData.sleep ?? ''}
+							end={$formData.wake ?? ''}
+							onStartChange={(v) => ($formData.sleep = v)}
+							onEndChange={(v) => ($formData.wake = v)}
+							startLabel="Usually asleep by"
+							endLabel="Usually up at"
+							hints={false}
+							{hour12}
+						/>
+						<Form.Field {form} name="sleep">
 							<Form.FieldErrors />
 						</Form.Field>
-
-						<Form.Field {form} name="sleep">
-							<Form.Control>
-								{#snippet children({ props })}
-									<Form.Label>Usually sleep at</Form.Label>
-									<TimeField {...props} {hour12} bind:value={$formData.sleep} />
-								{/snippet}
-							</Form.Control>
+						<Form.Field {form} name="wake">
 							<Form.FieldErrors />
 						</Form.Field>
 					</div>

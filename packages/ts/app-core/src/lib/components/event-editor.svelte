@@ -16,9 +16,15 @@
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
 	import TimeField from '@pendi/ui/time-field';
+	import DurationField from '@pendi/ui/duration-field';
+	import SegmentedControl from '@pendi/ui/segmented-control';
+	import TimeRangeReadout, { formatClockRange } from '@pendi/ui/time-range-readout';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Label } from '@pendi/ui/label';
 	import { Button } from '@pendi/ui/button';
 	import { toast } from 'svelte-sonner';
+	import { isHour12 } from '$lib/time-format.js';
+	import Time from '$lib/components/time.svelte';
 	import {
 		addOneTime,
 		addRecurring,
@@ -39,8 +45,10 @@
 		defaultStartMin = 540,
 		prefill = null,
 		places = [],
+		sleep = null,
 		onsaved,
-		onEdited
+		onEdited,
+		onRemove
 	}: {
 		open?: boolean;
 		date: string;
@@ -50,10 +58,15 @@
 		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
 		/** The profile's known places (arrival check-ins). Empty hides the field. */
 		places?: KnownPlace[];
+		/** The user's usual sleep time ("HH:mm") — powers the gentle past-wind-down note. */
+		sleep?: string | null;
 		onsaved: () => void;
 		/** After a this-day edit of an existing block, before the refresh —
 		 *  the page mirrors project-block minutes back onto the step's pin. */
 		onEdited?: (block: PlanBlock, fields: EventFields) => Promise<void> | void;
+		/** Route a this-day remove through the page's Undo-toast path (the same
+		 *  one the timeline × uses) so it's reversible from here too. */
+		onRemove?: (block: PlanBlock) => Promise<void> | void;
 	} = $props();
 
 	const EventForm = z.object({
@@ -121,6 +134,40 @@
 	let scope = $state<'day' | 'all'>('day'); // edit mode (recurring)
 	let days = $state<Weekday[]>(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']);
 	let busy = $state(false);
+
+	// Do-the-math (issue #157): the form performs the start+duration arithmetic
+	// and surfaces it live — between the inputs and on the CTA — instead of
+	// leaving "when does this end?" to mental reconstruction.
+	const DURATION_PICKS = [
+		{ value: '15', label: '15m' },
+		{ value: '30', label: '30m' },
+		{ value: '45', label: '45m' },
+		{ value: '60', label: '1h' },
+		{ value: '90', label: '90m' }
+	];
+	const toMin = (hm?: string | null): number | null => {
+		const m = /^(\d{1,2}):(\d{2})/.exec(hm ?? '');
+		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+	};
+	const hour12 = $derived(isHour12());
+	const span = $derived.by(() => {
+		const startMin = toMin($formData.start);
+		const durationMin = Number($formData.durationMin);
+		return startMin != null && Number.isInteger(durationMin) && durationMin >= 5
+			? { startMin, durationMin }
+			: null;
+	});
+	const rangeLabel = $derived(
+		span ? formatClockRange(span.startMin, span.durationMin, hour12) : null
+	);
+	const pastSleep = $derived.by(() => {
+		if (!span) return false;
+		const s = toMin(sleep);
+		if (s == null) return false;
+		// A before-noon bedtime means past midnight.
+		const sleepAbs = s < 720 ? s + 1440 : s;
+		return span.startMin + span.durationMin > sleepAbs;
+	});
 
 	const form = superForm(defaults(zod4(EventForm)), {
 		SPA: true,
@@ -195,15 +242,40 @@
 		days = days.includes(d) ? days.filter((x) => x !== d) : [...days, d];
 	}
 
-	async function remove(all: boolean) {
+	let confirmAllOpen = $state(false);
+
+	// This-day removes ride the page's Undo-toast path when it's provided, so
+	// deleting from the editor is exactly as reversible as the timeline ×.
+	async function removeThis() {
 		if (!block) return;
+		if (onRemove) {
+			open = false;
+			await onRemove(block);
+			return;
+		}
 		busy = true;
 		try {
-			if (all) await removeAll(date, block);
-			else await removeThisDay(date, block);
+			await removeThisDay(date, block);
 			open = false;
 			onsaved();
 			toast.success('Event removed');
+		} catch {
+			toast.error("Couldn't remove that event.");
+		} finally {
+			busy = false;
+		}
+	}
+
+	// The all-days wipe is the one irreversible remove here — it goes through
+	// the loss-framed confirm, never a single silent tap.
+	async function removeEverywhere() {
+		if (!block) return;
+		busy = true;
+		try {
+			await removeAll(date, block);
+			open = false;
+			onsaved();
+			toast.success(`Removed "${block.title}" from all days`);
 		} catch {
 			toast.error("Couldn't remove that event.");
 		} finally {
@@ -238,7 +310,7 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>Start</Form.Label>
-						<TimeField {...props} bind:value={$formData.start} />
+						<TimeField {...props} bind:value={$formData.start} {hour12} />
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
@@ -246,20 +318,45 @@
 			<Form.Field {form} name="durationMin">
 				<Form.Control>
 					{#snippet children({ props })}
-						<Form.Label>Minutes</Form.Label>
-						<Input
-							{...props}
-							type="number"
-							min="5"
-							max="1440"
-							step="5"
-							bind:value={$formData.durationMin}
+						<Form.Label>Duration</Form.Label>
+						<DurationField
+							id={props.id}
+							name={props.name}
+							min={5}
+							max={1440}
+							step={5}
+							aria-label="Duration in minutes"
+							bind:value={
+								() => Number($formData.durationMin), (v) => ($formData.durationMin = v ?? 5)
+							}
 						/>
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
 			</Form.Field>
 		</div>
+
+		<SegmentedControl
+			size="sm"
+			aria-label="Duration quick picks"
+			items={DURATION_PICKS}
+			bind:value={
+				() => String($formData.durationMin),
+				(v) => {
+					if (v) $formData.durationMin = Number(v);
+				}
+			}
+		/>
+
+		{#if span}
+			<TimeRangeReadout startMin={span.startMin} durationMin={span.durationMin} {hour12} />
+			{#if pastSleep}
+				<p class="text-xs text-muted-foreground">
+					This one runs past your usual wind-down (<Time value={sleep ?? ''} />) — fine if tonight's
+					different.
+				</p>
+			{/if}
+		{/if}
 
 		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
@@ -430,7 +527,11 @@
 		{/if}
 
 		<Form.Button disabled={$submitting || busy} class="w-full">
-			{block ? 'Save changes' : 'Add event'}
+			{#if rangeLabel}
+				{block ? 'Save' : 'Add event'} · {rangeLabel}
+			{:else}
+				{block ? 'Save changes' : 'Add event'}
+			{/if}
 		</Form.Button>
 	</form>
 
@@ -442,7 +543,7 @@
 				size="sm"
 				class="text-destructive"
 				disabled={busy}
-				onclick={() => remove(false)}
+				onclick={() => void removeThis()}
 			>
 				{block.recurring ? 'Remove this day' : 'Delete'}
 			</Button>
@@ -453,7 +554,7 @@
 					size="sm"
 					class="text-destructive"
 					disabled={busy}
-					onclick={() => remove(true)}
+					onclick={() => (confirmAllOpen = true)}
 				>
 					Remove from all days
 				</Button>
@@ -461,3 +562,15 @@
 		</div>
 	{/if}
 </ResponsiveModal>
+
+{#if block}
+	<ConfirmDialog
+		bind:open={confirmAllOpen}
+		destructive
+		title={`Remove “${block.title}” from every upcoming day?`}
+		description="This clears every upcoming instance. If it's just this one, “Remove this day” keeps the rest."
+		confirmLabel="Remove from all days"
+		cancelLabel="Keep it"
+		onConfirm={() => void removeEverywhere()}
+	/>
+{/if}
