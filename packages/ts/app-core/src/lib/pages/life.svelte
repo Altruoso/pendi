@@ -21,7 +21,7 @@
 	import PursuitsSection from '$lib/components/goals/pursuits-section.svelte';
 	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
-	import MediaContinueRail from '$lib/components/goals/media-continue-rail.svelte';
+	import ContinueRail from '$lib/components/goals/continue-rail.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
 	import TrackersSection from '$lib/components/goals/trackers-section.svelte';
 	import WorldSection from '$lib/components/goals/world-section.svelte';
@@ -346,10 +346,11 @@
 			<Tabs.Content value="you" class="pt-4">
 				{#if profile}
 					<div class="space-y-2">
-						<!-- The next episode of everything mid-way through, one tap from
-						     watched — pinned above the accordion so it never hides in the
-						     collapsed Playlist. Renders nothing when there's no backlog. -->
-						<MediaContinueRail />
+						<!-- The open threads of a whole life, one small card each: a rhythm
+						     with room today, a pursuit mid-way, the next episode. Pinned
+						     above the accordion so the day's easiest wins never hide in a
+						     collapsed section; renders nothing when there's nothing open. -->
+						<ContinueRail />
 
 						<p class="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
 							Your world
