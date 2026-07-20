@@ -5037,13 +5037,34 @@ export type UnregisterDeviceRequest = z.infer<typeof UnregisterDeviceRequest>;
 
 /** What a user can be notified about (per-category opt-out, default on). */
 export const NotificationCategory = z.enum([
+  // Direct messages. Circle messages are a SEPARATE key: a busy circle is the
+  // noisiest thing the app can send, and silencing it must never cost the user
+  // their DMs.
   "messages",
+  "circleMessages",
   "friendRequests",
   "circleInvites",
   "stories",
-  // New-release roll-ups for media the user explicitly tracks. Unlike the four
-  // above (another PERSON acting toward the user), this is a content
-  // broadcast — so it is opt-IN, invited in context from the Playlist.
+  // Shared projects: an invite, a handoff answered, a step finished by someone
+  // else. Previously laundered through `messages`, which meant turning off DMs
+  // silently killed project handoffs.
+  "projects",
+  // Plans made with other people: a meetup proposed or answered, a circle
+  // hangout, an RSVP landing with the organizer.
+  "planTogether",
+  // The user's own reminders, delivered at the instant they chose. Their words,
+  // their time: the least surprising notification the app can send.
+  "reminders",
+  // A block on today's plan is about to start. Opt-IN as a category, and opt-in
+  // AGAIN per block, so nothing nags by default (see `notifyAtStart` on an
+  // event override).
+  "planBlocks",
+  // One morning note when the day is shaped. Opt-IN: a daily self-invited
+  // summary is welcome, a daily uninvited one is a summons.
+  "dayBrief",
+  // New-release roll-ups for media the user explicitly tracks. Unlike a person
+  // reaching out, this is a content broadcast — so it is opt-IN, invited in
+  // context from the Playlist.
   "mediaReleases",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
   // a subscription charge reminder is legally required, so it is never
@@ -5052,17 +5073,51 @@ export const NotificationCategory = z.enum([
 ]);
 export type NotificationCategory = z.infer<typeof NotificationCategory>;
 
+/**
+ * Per-category opt-outs. A key missing from the stored blob falls back to the
+ * default below, so every default is a decision about people who never opened
+ * this screen: ON only where another PERSON is acting toward the user (or the
+ * user set the cue themselves), OFF for anything the product initiates.
+ *
+ * `circleMessages` is the one key that must not be read naively: it was split
+ * out of `messages` after launch, so a stored blob with `messages: false` and
+ * no `circleMessages` means the user silenced BOTH. Read prefs through
+ * {@link resolveNotificationPrefs}, never `NotificationPrefs.parse` directly.
+ */
 export const NotificationPrefs = z.object({
   messages: z.boolean().default(true),
+  circleMessages: z.boolean().default(true),
   friendRequests: z.boolean().default(true),
   circleInvites: z.boolean().default(true),
   stories: z.boolean().default(true),
-  /** Opt-IN (default false): a content broadcast, not another person reaching
-   *  out, so existing users are never retroactively enrolled by a schema
-   *  default. The Playlist invites it in context; Settings can flip it anytime. */
+  projects: z.boolean().default(true),
+  planTogether: z.boolean().default(true),
+  /** The user authored the reminder and picked its instant: that IS consent. */
+  reminders: z.boolean().default(true),
+  /** Opt-IN, and opt-in again per block. */
+  planBlocks: z.boolean().default(false),
+  /** Opt-IN: a daily note must be invited. */
+  dayBrief: z.boolean().default(false),
+  /** Opt-IN: a content broadcast, not a person reaching out, so existing users
+   *  are never retroactively enrolled by a schema default. */
   mediaReleases: z.boolean().default(false),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
+
+/**
+ * Parse stored prefs, honouring the `messages` → `circleMessages` split: a blob
+ * written before the split carries one answer for both, and an explicit `false`
+ * there must keep circle messages silent rather than resurrect them at the
+ * schema default.
+ */
+export function resolveNotificationPrefs(raw: unknown): NotificationPrefs {
+  const parsed = NotificationPrefs.parse(raw ?? {});
+  const blob = (raw ?? {}) as Record<string, unknown>;
+  if (blob.circleMessages === undefined && blob.messages === false) {
+    return { ...parsed, circleMessages: false };
+  }
+  return parsed;
+}
 
 /** The web-subscribe flow needs the server's VAPID public key (null = web push
  *  disabled on this server). */
@@ -5654,6 +5709,11 @@ export const PushNotificationData = z.object({
     "friendAccepted",
     "circleInvite",
     "story",
+    "project",
+    "planTogether",
+    "reminder",
+    "planBlock",
+    "dayBrief",
     "mediaRelease",
     "billing",
   ]),
@@ -5661,6 +5721,12 @@ export const PushNotificationData = z.object({
   circleId: z.string().optional(),
   actorId: z.string().optional(),
   storyId: z.string().optional(),
+  projectId: z.string().optional(),
+  /** Meetup, hangout, or the plan block a notice is about, so a tap lands on
+   *  the thing itself rather than the tab it lives in. */
+  entityId: z.string().optional(),
+  /** Local date (YYYY-MM-DD) a day-scoped notice belongs to. */
+  date: z.string().optional(),
   collapseKey: z.string().optional(),
 });
 export type PushNotificationData = z.infer<typeof PushNotificationData>;

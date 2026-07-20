@@ -6,6 +6,7 @@ import {
 } from '@pendi/data';
 import {
   NotificationPrefs,
+  resolveNotificationPrefs,
   type InAppNotification,
   type NotificationCategory,
   type RegisterDeviceRequest,
@@ -83,7 +84,10 @@ export class NotificationsService {
 
   async getPrefs(userId: string): Promise<NotificationPrefs> {
     const raw = await this.notifications.getPrefs(userId);
-    return NotificationPrefs.parse(raw ?? {}); // unset → all-on defaults
+    // Not a bare parse: `circleMessages` was split out of `messages` after
+    // launch, so a pre-split blob's explicit `messages: false` has to keep
+    // circle messages silent instead of resurrecting them at the default.
+    return resolveNotificationPrefs(raw);
   }
 
   async setPrefs(
