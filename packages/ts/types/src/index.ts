@@ -1462,6 +1462,13 @@ export const TrackedMedia = z.object({
   externalId: z.string(),
   title: z.string(),
   imageUrl: z.string().optional(),
+  /** A user-uploaded custom cover, overriding `imageUrl` at display without
+   *  destroying it (clearing the override reverts to the provider's art).
+   *  Hosted rows store a private object-store key the wire layer presigns
+   *  INTO `imageUrl` at read; on-device rows store an inline `data:` image
+   *  the local adapter serves the same way. Set only via the dedicated cover
+   *  endpoints, never through track/update requests. */
+  imageKey: z.string().optional(),
   url: z.string().optional(),
   /** Provider metadata captured at track time (episode counts, runtime…). */
   meta: MediaMeta.optional(),
@@ -1477,6 +1484,10 @@ export type TrackedMedia = z.infer<typeof TrackedMedia>;
 export const UpdateTrackedRequest = z.object({
   watchedEpisodes: z.array(z.number().int().min(1)).optional(),
   completed: z.boolean().optional(),
+  /** Adopt provider art onto a row that has none (the manual "Fetch cover"
+   *  door; the automatic heal rides the detail probe). https-only at the
+   *  write choke; never touches a custom cover (`imageKey`). */
+  imageUrl: z.string().optional(),
   /** The client's LOCAL day for the "episodes watched/day" ambient capture (the
    *  counter buckets locally). Supplied by the client layer; see {@link localDayISO}. */
   captureDay: z.iso.date().optional(),
@@ -1616,6 +1627,12 @@ export const Pursuit = z.object({
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
   mediaId: z.string().optional(),
   imageUrl: z.string().optional(),
+  /** A user-uploaded custom cover, overriding `imageUrl` at display without
+   *  destroying it (removing the cover reverts to any provider art). Hosted
+   *  rows store a private object-store key presigned into `imageUrl` at
+   *  read; on-device rows store an inline `data:` image. Set only via the
+   *  dedicated cover endpoints — create/update requests never carry it. */
+  imageKey: z.string().optional(),
   progress: PursuitProgress,
   targetDate: z.iso.date().optional(),
   /** Set when this pursuit is an exam: its sitting windows + cadence drive
@@ -4776,6 +4793,12 @@ export const AVATAR_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
  *  (emoji/color remain the zero-upload fallback). */
 export const CIRCLE_ICON_MIME = AVATAR_MIME;
 export const CIRCLE_ICON_MAX_BYTES = AVATAR_MAX_BYTES;
+
+/** Cover art (pursuits + tracked media): the same small web image types as
+ *  avatars, with a little more room for full-resolution poster scans. The
+ *  custom cover overrides provider art at display and is fully reversible. */
+export const COVER_ART_MIME = AVATAR_MIME;
+export const COVER_ART_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /** Ask the API for a presigned upload. `size` is the exact byte length; `sha256`
  *  (lowercase hex) is optional — when present it's bound into the signature and

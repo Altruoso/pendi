@@ -57,6 +57,28 @@ export class PursuitRepository extends BaseRepository {
       .flatMap((p) => (p.success ? [p.data] : []));
   }
 
+  /** Point a pursuit at a custom cover (or clear it — MERGE can't unset, so
+   *  the clear is an explicit SET NONE). The key's meaning belongs to the
+   *  caller: an object-store key on hosted servers, an inline data: image
+   *  on-device. */
+  async setImageKey(
+    userId: string,
+    id: string,
+    key: string | null,
+  ): Promise<void> {
+    if (key == null) {
+      await this.db.query(
+        `UPDATE pursuit SET imageKey = NONE WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+        { tid: id, uid: userId },
+      );
+      return;
+    }
+    await this.db.query(
+      `UPDATE pursuit MERGE { imageKey: $key } WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, key },
+    );
+  }
+
   /** Unset `completedAt` (a correction re-opened a done pursuit) — MERGE
    *  can't remove a field, so this is an explicit UNSET-style update. */
   async clearCompletion(userId: string, id: string): Promise<void> {

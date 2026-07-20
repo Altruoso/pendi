@@ -103,6 +103,17 @@ export interface HealTrackedOptions {
   /** Injectable clock for the status TTL + settle stamps (tests). */
   nowIso?: string;
   /**
+   * Called when a probe that already happened for counts/status ALSO carries
+   * cover art a row is missing (`imageUrl == null`): search results sometimes
+   * omit the poster that only detail carries, and an art-less row renders as
+   * a bare tile on every shelf. Strictly a piggyback — the heal never probes
+   * FOR art, so rows with settled counts keep their quiet reads (the manual
+   * "Fetch cover" door covers them). https URLs only; a custom cover
+   * (`imageKey`) is display-precedent and untouched either way. The caller
+   * persists the url (best-effort, like `persist`).
+   */
+  persistImage?: (row: TrackedMedia, imageUrl: string) => Promise<unknown>;
+  /**
    * Called when the heal itself resolves a row's completion: a KNOWN open
    * run settled under full watched coverage, so the shared watched rule
    * stamped `completedAt` on the row this callback receives. A caught-up
@@ -130,7 +141,7 @@ export async function healTrackedCounts(
     kind: TrackedMedia["kind"],
   ) => Promise<Pick<
     MediaDetail,
-    "episodes" | "runtimeMin" | "releaseStatus"
+    "episodes" | "runtimeMin" | "releaseStatus" | "imageUrl"
   > | null>,
   persist: (
     row: TrackedMedia,
@@ -169,11 +180,28 @@ export async function healTrackedCounts(
         continue;
       }
       const merged = mediaMetaFromDetail(row, answer);
+      // Piggyback: the probe already paid for itself — if it carries art the
+      // row is missing, adopt it (https-only, the same choke the track write
+      // enforces). Never fires a probe of its own; see `persistImage`.
+      const imageAdd =
+        options.persistImage &&
+        row.imageUrl == null &&
+        answer.imageUrl?.startsWith("https://")
+          ? answer.imageUrl
+          : undefined;
+      if (imageAdd) {
+        await options.persistImage?.(row, imageAdd).catch(() => undefined);
+        out[i] = { ...out[i], imageUrl: imageAdd };
+      }
       // Record the probe even when it changed nothing, so open-run re-checks
       // are TTL-throttled instead of firing on every read.
       if (!merged && !stamp) continue;
       const meta = { ...(merged ?? row.meta), ...(stamp ?? {}) };
-      let healed: TrackedMedia = { ...row, meta };
+      let healed: TrackedMedia = {
+        ...row,
+        ...(imageAdd ? { imageUrl: imageAdd } : {}),
+        meta,
+      };
       // The run settled while the user was already fully caught up: resolve
       // the completion right here via the shared watched rule — no further
       // watch patch is coming to trigger it. ONLY a genuine open-to-settled
