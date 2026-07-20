@@ -4,7 +4,7 @@ import type { DbHandle } from "../db-handle";
 import { ActivityCounterRepository } from "./activity-counter.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
-const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, url, meta, watchedEpisodes, completedAt, addedAt`;
+const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, imageKey, url, meta, watchedEpisodes, completedAt, addedAt`;
 
 /** Media the user tracks for releases. Normal surreal record ids. */
 export class TrackedMediaRepository extends BaseRepository {
@@ -128,6 +128,51 @@ export class TrackedMediaRepository extends BaseRepository {
         WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
       { tid: id, uid: userId, meta },
     );
+  }
+
+  /** Adopt provider art onto a row that has none (the cover heal + the manual
+   *  "Fetch cover" door). Same https-only choke as `track` — a javascript:/
+   *  data: URI can never reach a sink through here. */
+  async setImage(userId: string, id: string, imageUrl: string): Promise<void> {
+    if (!imageUrl.startsWith("https://")) return;
+    await this.db.query(
+      `UPDATE tracked_media MERGE { imageUrl: $url }
+        WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, url: imageUrl },
+    );
+  }
+
+  /** Point a row at a custom cover (or clear it — MERGE can't unset, so the
+   *  clear is an explicit SET NONE). The key's meaning belongs to the caller:
+   *  an object-store key on hosted servers, an inline data: image on-device. */
+  async setImageKey(
+    userId: string,
+    id: string,
+    key: string | null,
+  ): Promise<void> {
+    if (key == null) {
+      await this.db.query(
+        `UPDATE tracked_media SET imageKey = NONE
+          WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+        { tid: id, uid: userId },
+      );
+      return;
+    }
+    await this.db.query(
+      `UPDATE tracked_media MERGE { imageKey: $key }
+        WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, key },
+    );
+  }
+
+  /** One row by id (owner-scoped). */
+  async byId(userId: string, id: string): Promise<TrackedMedia | null> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT ${FIELDS} FROM tracked_media
+        WHERE meta::id(id) = $tid AND ${USER_WHERE} LIMIT 1;`,
+      { tid: id, uid: userId },
+    );
+    return this.parse(rows)[0] ?? null;
   }
 
   async untrack(userId: string, id: string): Promise<void> {

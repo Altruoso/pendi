@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
+		COVER_ART_MAX_BYTES,
+		COVER_ART_MIME,
 		CreatePursuitRequest,
 		type Goal,
 		type NatureTag,
@@ -13,6 +16,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -21,6 +25,9 @@
 	import DateField from '@pendi/ui/date-field';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
+	import { Button } from '@pendi/ui/button';
+	import { Label } from '@pendi/ui/label';
+	import { Image as ImageIcon, LoaderCircle, Trash2, Upload } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 
 	// Create/edit a pursuit. Endowed progress is a first-class field — "Where
@@ -71,6 +78,11 @@
 	];
 
 	const kindSeed = (): PursuitKind => pursuit?.kind ?? prefill?.kind ?? 'finish-game';
+	// NOTE: `imageUrl` is deliberately NOT seeded or sent. On edit the wire
+	// value is derived (a presigned custom cover while one is set, a dead url
+	// right after removing one), and round-tripping it would poison the stored
+	// provider art. The cover preview reads it separately (coverUrl below);
+	// covers change only through the dedicated cover endpoints.
 	const seed = (): CreatePursuitRequest => ({
 		title: pursuit?.title ?? prefill?.title ?? '',
 		kind: kindSeed(),
@@ -78,11 +90,74 @@
 		progress: pursuit?.progress ??
 			prefill?.progress ?? { unit: 'hours', current: 0, minPerUnit: 60 },
 		mediaId: pursuit?.mediaId ?? prefill?.mediaId,
-		imageUrl: pursuit?.imageUrl ?? prefill?.imageUrl,
 		targetDate: pursuit?.targetDate ?? prefill?.targetDate,
 		linkedGoalLabel: pursuit?.linkedGoalLabel ?? prefill?.linkedGoalLabel,
 		appeal: pursuit?.appeal
 	});
+
+	// ── Cover image (custom art over any provider art) ─────────────────────
+	// A picked file is staged and uploaded AFTER the save (create needs an id
+	// first), so Cancel discards it; removing an existing custom cover acts
+	// immediately, like the circle photo. The wire `imageUrl` shows whatever
+	// wins today: the custom cover when one is set, else provider art.
+	let coverInput = $state<HTMLInputElement | null>(null);
+	let coverUrl = $state<string | null>(null);
+	let hasCustomCover = $state(false);
+	let pendingCover = $state<File | null>(null);
+	let pendingPreview = $state<string | null>(null);
+	let coverBusy = $state(false);
+
+	const revokePending = () => {
+		if (pendingPreview) URL.revokeObjectURL(pendingPreview);
+		pendingPreview = null;
+	};
+	onDestroy(revokePending);
+
+	function onCoverPicked(e: Event) {
+		const file = (e.target as HTMLInputElement).files?.[0];
+		if (coverInput) coverInput.value = '';
+		if (!file) return;
+		const mime = file.type.split(';')[0].trim().toLowerCase();
+		if (!(COVER_ART_MIME as readonly string[]).includes(mime)) {
+			toast.error('A cover needs to be a PNG, JPG, WebP or GIF image.');
+			return;
+		}
+		if (file.size > COVER_ART_MAX_BYTES) {
+			toast.error('That image is over 5 MB. A smaller one will do nicely.');
+			return;
+		}
+		revokePending();
+		pendingCover = file;
+		pendingPreview = URL.createObjectURL(file);
+	}
+
+	function clearPendingCover() {
+		pendingCover = null;
+		revokePending();
+	}
+
+	// Removing deletes the uploaded object for good, so it asks first — and it
+	// acts right away (unlike the staged upload), which the confirm discloses.
+	let confirmRemoveOpen = $state(false);
+
+	async function removeCustomCover() {
+		if (!pursuit || coverBusy) return;
+		coverBusy = true;
+		try {
+			const updated = await api.removePursuitCover(pursuit.id);
+			coverUrl = updated.imageUrl ?? null;
+			hasCustomCover = false;
+			// Belt-and-braces: the form never seeds or sends imageUrl, but make
+			// sure no stale value can linger either.
+			$formData.imageUrl = undefined;
+			onSaved(updated);
+			toast.success('Back to the original art.');
+		} catch {
+			toast.error("Couldn't remove that cover.");
+		} finally {
+			coverBusy = false;
+		}
+	}
 
 	const form = superForm(defaults(seed(), zod4(CreatePursuitRequest)), {
 		SPA: true,
@@ -92,19 +167,30 @@
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			// An eternal practice carries no finish line or target date — strip
-			// anything left over from a kind switch mid-edit.
-			const data =
-				f.data.kind === 'eternal'
+			// anything left over from a kind switch mid-edit. imageUrl is
+			// stripped belt-and-braces with the seed above: this editor never
+			// writes provider art (covers go through the cover endpoints).
+			const data = {
+				...(f.data.kind === 'eternal'
 					? {
 							...f.data,
 							progress: { ...f.data.progress, total: undefined },
 							targetDate: undefined
 						}
-					: f.data;
+					: f.data),
+				imageUrl: undefined
+			};
 			try {
-				const saved = pursuit
+				let saved = pursuit
 					? await api.updatePursuit(pursuit.id, data)
 					: await api.createPursuit(data);
+				if (pendingCover) {
+					try {
+						saved = await api.uploadPursuitCover(saved.id, pendingCover);
+					} catch {
+						toast.error("Saved, but the cover didn't stick. Try it again from Edit.");
+					}
+				}
 				open = false;
 				onSaved(saved);
 				toast.success(pursuit ? 'Saved.' : `"${saved.title}" is a pursuit now.`);
@@ -117,8 +203,16 @@
 
 	// Re-seed whenever the dialog opens for a different pursuit/prefill.
 	$effect(() => {
-		if (open) reset({ data: seed() });
+		if (open) {
+			reset({ data: seed() });
+			pendingCover = null;
+			revokePending();
+			coverUrl = pursuit?.imageUrl ?? prefill?.imageUrl ?? null;
+			hasCustomCover = Boolean(pursuit?.imageKey);
+		}
 	});
+
+	const coverShown = $derived(pendingPreview ?? coverUrl);
 
 	const pct = $derived(
 		$formData.progress.total
@@ -151,6 +245,80 @@
 			</Form.Control>
 			<Form.FieldErrors />
 		</Form.Field>
+
+		<!-- Cover image: a custom upload sits OVER any provider art (removing it
+		     brings the original back). Uploaded on save; Cancel discards. -->
+		<div class="space-y-2">
+			<Label for="pursuit-cover">Cover <span class="text-muted-foreground">(optional)</span></Label>
+			<div class="flex items-center gap-3">
+				{#if coverShown}
+					<img src={coverShown} alt="" class="h-20 w-14 shrink-0 rounded-lg border object-cover" />
+				{:else}
+					<span
+						class="flex h-20 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed text-muted-foreground"
+					>
+						<ImageIcon class="size-5" />
+					</span>
+				{/if}
+				<div class="min-w-0 space-y-1.5">
+					<input
+						bind:this={coverInput}
+						id="pursuit-cover"
+						type="file"
+						accept="image/png,image/jpeg,image/webp,image/gif"
+						class="hidden"
+						onchange={onCoverPicked}
+					/>
+					<div class="flex flex-wrap gap-2">
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={coverBusy || $submitting}
+							onclick={() => coverInput?.click()}
+						>
+							{#if coverBusy}
+								<LoaderCircle class="size-4 animate-spin" />
+							{:else}
+								<Upload class="size-4" />
+							{/if}
+							{coverShown ? 'Change' : 'Add a cover'}
+						</Button>
+						{#if pendingCover}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								disabled={coverBusy || $submitting}
+								onclick={clearPendingCover}
+							>
+								Undo pick
+							</Button>
+						{:else if hasCustomCover && pursuit}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="text-destructive"
+								disabled={coverBusy || $submitting}
+								onclick={() => (confirmRemoveOpen = true)}
+							>
+								<Trash2 class="size-4" /> Remove
+							</Button>
+						{/if}
+					</div>
+					<p class="text-xs text-muted-foreground">
+						{#if pendingCover}
+							Lands with the save.
+						{:else if hasCustomCover}
+							Your own cover. Removing it acts right away, save or not.
+						{:else}
+							PNG, JPG, WebP or GIF, up to 5 MB.
+						{/if}
+					</p>
+				</div>
+			</div>
+		</div>
 
 		<div class="grid grid-cols-2 gap-3">
 			<Form.Field {form} name="kind">
@@ -401,3 +569,13 @@
 		</div>
 	</form>
 </ResponsiveModal>
+
+<ConfirmDialog
+	bind:open={confirmRemoveOpen}
+	title="Remove this cover?"
+	description="This deletes the uploaded image right away, save or not. Whatever art it was covering comes back."
+	confirmLabel="Remove cover"
+	cancelLabel="Keep it"
+	destructive
+	onConfirm={removeCustomCover}
+/>

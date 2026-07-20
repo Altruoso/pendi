@@ -40,7 +40,7 @@ import type { TrackerDerivePorts } from '@pendi/engine';
 import { serverOnly, type PendiApi } from '@pendi/app-core';
 import type { Surreal } from 'surrealdb';
 import { byok } from '../byok.svelte';
-import { LOCAL_USER, makeLocalCore } from './local-core';
+import { LOCAL_USER, inlineCoverData, makeLocalCore, withLocalCover } from './local-core';
 import { makeLocalChat } from './local-chat';
 import { makeLocalMedia } from './local-media';
 import { makeLocalExams } from './local-exams';
@@ -803,7 +803,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return updated;
 		},
 		deleteTrackerGroup: (id: string) => repos.trackerGroups.remove(LOCAL_USER, id),
-		getPursuits: async () => engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER)),
+		getPursuits: async () =>
+			engine.sortPursuits((await repos.pursuits.listByUser(LOCAL_USER)).map(withLocalCover)),
 		reorderPursuits: async ({ ids }: ReorderPursuitsRequest) => {
 			const owned = new Set((await repos.pursuits.listByUser(LOCAL_USER)).map((p) => p.id));
 			await Promise.all(
@@ -811,11 +812,27 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 					.filter((id) => owned.has(id))
 					.map((id, i) => repos.pursuits.patch(LOCAL_USER, id, { sortOrder: i }))
 			);
-			return engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER));
+			return engine.sortPursuits((await repos.pursuits.listByUser(LOCAL_USER)).map(withLocalCover));
 		},
 		createPursuit: (input: CreatePursuitRequest) => core.createPursuit(input),
 		updatePursuit: (id: string, patch: UpdatePursuitRequest) => core.updatePursuit(id, patch),
 		deletePursuit: (id: string) => repos.pursuits.remove(LOCAL_USER, id),
+		// Custom covers (on-device: inline data url, no S3) — override provider
+		// art without destroying it; remove reverts. Mirrors the hosted routes.
+		uploadPursuitCover: async (id: string, file: Blob) => {
+			const existing = await repos.pursuits.get(LOCAL_USER, id);
+			if (!existing) throw new Error('No such pursuit');
+			await repos.pursuits.setImageKey(LOCAL_USER, id, await inlineCoverData(file));
+			const fresh = await repos.pursuits.get(LOCAL_USER, id);
+			if (!fresh) throw new Error('No such pursuit');
+			return withLocalCover(fresh);
+		},
+		removePursuitCover: async (id: string) => {
+			await repos.pursuits.setImageKey(LOCAL_USER, id, null);
+			const fresh = await repos.pursuits.get(LOCAL_USER, id);
+			if (!fresh) throw new Error('No such pursuit');
+			return fresh;
+		},
 		logPursuitProgress: (id: string, input: LogPursuitProgressRequest) =>
 			core.logPursuitProgress(id, input),
 		// The keyword heuristic runs on-device — same engine code the server

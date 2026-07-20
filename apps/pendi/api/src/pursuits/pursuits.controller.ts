@@ -12,13 +12,16 @@ import {
 import {
   ClassifyGameRequest,
   CreatePursuitRequest,
+  FinalizeUploadRequest,
   FinishPushRequest,
   LogPursuitProgressRequest,
+  PresignUploadRequest,
   PromotePursuitRequest,
   ReorderPursuitsRequest,
   UpdatePursuitRequest,
   type ClassifyGameResponse,
   type FinishPushResponse,
+  type PresignedUpload,
   type Pursuit,
   type PursuitSuggestionsResponse,
 } from '@pendi/types';
@@ -92,6 +95,39 @@ export class PursuitsController {
     const parsed = LogPursuitProgressRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.pursuits.logProgress(userId, id, parsed.data);
+  }
+
+  // ── Custom cover art: presign → direct PUT → finalize; DELETE reverts to
+  //    any provider art. Mirrors the circle-photo lifecycle. ───────────────
+
+  @Post(':id/cover/presign')
+  async presignCover(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<PresignedUpload> {
+    const parsed = PresignUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.pursuits.presignCover(userId, id, parsed.data);
+  }
+
+  @Post(':id/cover/finalize')
+  async finalizeCover(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Pursuit> {
+    const parsed = FinalizeUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.pursuits.finalizeCover(userId, id, parsed.data.key);
+  }
+
+  @Delete(':id/cover')
+  async removeCover(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<Pursuit> {
+    return this.pursuits.removeCover(userId, id);
   }
 
   @Post('from-media')

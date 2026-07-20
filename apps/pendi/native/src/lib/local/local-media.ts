@@ -22,7 +22,7 @@ import {
 	searchMedia,
 	type MediaProviders
 } from '@pendi/media-providers';
-import { LOCAL_USER, type LocalCore } from './local-core';
+import { LOCAL_USER, inlineCoverData, withLocalCover, type LocalCore } from './local-core';
 
 type Engine = typeof import('@pendi/engine');
 
@@ -98,6 +98,9 @@ export function makeLocalMedia(
 			(provider, externalId, kind) => mediaDetail(providers(), provider, externalId, kind),
 			(row, meta) => repos.trackedMedia.setMeta(LOCAL_USER, row.id, meta),
 			{
+				// Art rides the probe that already happened (search results sometimes
+				// omit the poster only detail carries) — same piggyback as hosted.
+				persistImage: (row, imageUrl) => repos.trackedMedia.setImage(LOCAL_USER, row.id, imageUrl),
 				// The run settled while the user was already caught up: persist the
 				// completion the heal resolved and keep any linked pursuit in step —
 				// no further watch patch is coming to trigger the shared rule.
@@ -211,7 +214,7 @@ export function makeLocalMedia(
 			const tracked = await repos.trackedMedia.track(LOCAL_USER, input);
 			const [healed] = await healEpisodeCounts([tracked]);
 			await syncReleasesFor([healed]);
-			return healed;
+			return withLocalCover(healed);
 		},
 
 		untrackMedia: async (id: string): Promise<void> => {
@@ -225,6 +228,13 @@ export function makeLocalMedia(
 		updateTrackedMedia: async (id: string, input: UpdateTrackedRequest): Promise<TrackedMedia> => {
 			const row = (await repos.trackedMedia.listByUser(LOCAL_USER)).find((t) => t.id === id);
 			if (!row) throw new Error('Not tracking that');
+			// The manual "Fetch cover" door: adopt provider art onto a row that
+			// has NONE (the repo enforces https-only), before the re-read below
+			// returns it. Enforced here like hosted: a row with art keeps it — a
+			// round-tripped wire imageUrl must never replace stored art.
+			if (input.imageUrl && row.imageKey == null && row.imageUrl == null) {
+				await repos.trackedMedia.setImage(LOCAL_USER, id, input.imageUrl);
+			}
 			const updated = await repos.trackedMedia.updateProgress(
 				LOCAL_USER,
 				id,
@@ -235,12 +245,32 @@ export function makeLocalMedia(
 			await mirrorToPursuit(updated, {
 				explicitReopen: input.completed === false && !!row.completedAt && !updated.completedAt
 			});
-			return updated;
+			return withLocalCover(updated);
 		},
 
 		/** Tracked list; heal any show still missing its episode count. */
 		getTrackedMedia: async (): Promise<TrackedMedia[]> => {
-			return healEpisodeCounts(await repos.trackedMedia.listByUser(LOCAL_USER));
+			return (await healEpisodeCounts(await repos.trackedMedia.listByUser(LOCAL_USER))).map(
+				withLocalCover
+			);
+		},
+
+		// ── Custom cover art (on-device: inline data url, no S3) — override the
+		//    provider's art without destroying it; delete reverts. ─────────────
+		uploadMediaCover: async (id: string, file: Blob): Promise<TrackedMedia> => {
+			const row = await repos.trackedMedia.byId(LOCAL_USER, id);
+			if (!row) throw new Error('Not tracking that');
+			await repos.trackedMedia.setImageKey(LOCAL_USER, id, await inlineCoverData(file));
+			const fresh = await repos.trackedMedia.byId(LOCAL_USER, id);
+			if (!fresh) throw new Error('Not tracking that');
+			return withLocalCover(fresh);
+		},
+		/** "Use source art" — drop the custom cover; provider art shows again. */
+		removeMediaCover: async (id: string): Promise<TrackedMedia> => {
+			await repos.trackedMedia.setImageKey(LOCAL_USER, id, null);
+			const fresh = await repos.trackedMedia.byId(LOCAL_USER, id);
+			if (!fresh) throw new Error('Not tracking that');
+			return fresh;
 		},
 
 		/** Upcoming releases for tracked media (default: next 14 days). */

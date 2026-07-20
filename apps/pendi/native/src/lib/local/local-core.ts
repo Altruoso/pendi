@@ -16,10 +16,41 @@ import type {
 	ScheduleVersion,
 	UpdatePursuitRequest
 } from '@pendi/types';
+import { COVER_ART_MAX_BYTES, COVER_ART_MIME } from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
 
 /** The one user of an embedded database. */
 export const LOCAL_USER = 'local';
+
+/**
+ * On-device custom covers (pursuits + tracked media): no S3, so `imageKey`
+ * holds the image itself as an inline `data:` url — the same inline-base64
+ * pattern the local avatar and Showcase library use. This resolves the
+ * override at read: the data url is served AS `imageUrl` (every rendering
+ * surface keeps working unchanged) while the stored provider url stays
+ * untouched underneath, so clearing the key reverts to provider art —
+ * byte-for-byte the hosted wire rule, minus the presigning.
+ */
+export const withLocalCover = <T extends { imageKey?: string; imageUrl?: string }>(row: T): T =>
+	row.imageKey?.startsWith('data:image/') ? { ...row, imageUrl: row.imageKey } : row;
+
+/** Validate a picked cover and inline it as a `data:` url (the local
+ *  `imageKey`). Same type/size limits the hosted presign enforces. */
+export async function inlineCoverData(file: Blob): Promise<string> {
+	const mime = file.type.split(';')[0].trim().toLowerCase();
+	if (!(COVER_ART_MIME as readonly string[]).includes(mime)) {
+		throw new Error('A cover must be a PNG, JPEG, WebP or GIF image');
+	}
+	if (file.size > COVER_ART_MAX_BYTES) {
+		throw new Error('Image must be 5 MB or smaller');
+	}
+	return new Promise<string>((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onerror = () => reject(reader.error ?? new Error('Could not read that image'));
+		reader.onload = () => resolve(String(reader.result));
+		reader.readAsDataURL(file);
+	});
+}
 
 type Engine = typeof import('@pendi/engine');
 
@@ -242,9 +273,9 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		if (!updated) throw new Error('No such pursuit');
 		if (pursuit.completedAt && !next.completedAt) {
 			await repos.pursuits.clearCompletion(LOCAL_USER, id);
-			return { ...updated, completedAt: undefined };
+			return withLocalCover({ ...updated, completedAt: undefined });
 		}
-		return updated;
+		return withLocalCover(updated);
 	}
 
 	/**
@@ -255,16 +286,21 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	async function updatePursuit(id: string, patch: UpdatePursuitRequest): Promise<Pursuit> {
 		const existing = await repos.pursuits.get(LOCAL_USER, id);
 		if (!existing) throw new Error('No such pursuit');
+		const data: Partial<Omit<Pursuit, 'id'>> = { ...patch };
+		// While a custom cover overrides the display, the served `imageUrl` is
+		// derived (the inline data url) — an edit round-tripping the form must
+		// not overwrite the stored provider art with it. Same guard as hosted.
+		if (existing.imageKey != null) delete data.imageUrl;
 		const updated = await repos.pursuits.patch(LOCAL_USER, id, {
-			...patch,
+			...data,
 			...(patch.status === 'done' && existing.status !== 'done' ? { completedAt: nowIso() } : {})
 		});
 		if (!updated) throw new Error('No such pursuit');
 		if (patch.status && patch.status !== 'done' && existing.completedAt) {
 			await repos.pursuits.clearCompletion(LOCAL_USER, id);
-			return { ...updated, completedAt: undefined };
+			return withLocalCover({ ...updated, completedAt: undefined });
 		}
-		return updated;
+		return withLocalCover(updated);
 	}
 
 	async function planFinishPush(

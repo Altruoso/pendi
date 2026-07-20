@@ -355,6 +355,101 @@ describe("healTrackedCounts", () => {
     expect(needsMediaCountHeal(healed, NOW)).toBe(false);
   });
 
+  it("adopts cover art riding a probe that already happened (piggyback)", async () => {
+    const artless = media({ id: "a", kind: "tv" }); // count heal probes anyway
+    const detail = vi.fn(async () => ({
+      episodes: 8,
+      imageUrl: "https://img.example/poster.jpg",
+    }));
+    const persist = vi.fn(async () => undefined);
+    const persistImage = vi.fn(async () => undefined);
+
+    const [healed] = await healTrackedCounts([artless], detail, persist, {
+      nowIso: NOW,
+      persistImage,
+    });
+
+    expect(persistImage).toHaveBeenCalledWith(
+      artless,
+      "https://img.example/poster.jpg",
+    );
+    expect(healed.imageUrl).toBe("https://img.example/poster.jpg");
+    expect(healed.meta?.episodes).toBe(8);
+  });
+
+  it("never probes FOR art, keeps existing art, and rejects non-https urls", async () => {
+    const persistImage = vi.fn(async () => undefined);
+    // Counts settled → no probe fires at all, art stays missing.
+    const settled = media({
+      id: "s",
+      meta: { episodes: 12, releaseStatus: "finished" },
+    });
+    const detail = vi.fn(async () => ({
+      imageUrl: "https://img.example/x.jpg",
+    }));
+    const out = await healTrackedCounts(
+      [settled],
+      detail,
+      async () => undefined,
+      {
+        nowIso: NOW,
+        persistImage,
+      },
+    );
+    expect(detail).not.toHaveBeenCalled();
+    expect(out[0]).toBe(settled);
+
+    // A probing row that already has art keeps its own.
+    const hasArt = media({ id: "h", imageUrl: "https://img.example/mine.jpg" });
+    const detail2 = vi.fn(async () => ({
+      episodes: 3,
+      imageUrl: "https://img.example/other.jpg",
+    }));
+    const [kept] = await healTrackedCounts(
+      [hasArt],
+      detail2,
+      async () => undefined,
+      { nowIso: NOW, persistImage },
+    );
+    expect(kept.imageUrl).toBe("https://img.example/mine.jpg");
+
+    // A non-https answer is never adopted (same choke as the track write).
+    const artless = media({ id: "a2", externalId: "x9" });
+    const detail3 = vi.fn(async () => ({
+      episodes: 3,
+      imageUrl: "http://img.example/plain.jpg",
+    }));
+    const [refused] = await healTrackedCounts(
+      [artless],
+      detail3,
+      async () => undefined,
+      { nowIso: NOW, persistImage },
+    );
+    expect(persistImage).not.toHaveBeenCalled();
+    expect(refused.imageUrl).toBeUndefined();
+  });
+
+  it("carries adopted art even when the probe brings no new counts", async () => {
+    // A movie missing runtime probes; the provider answers only art — the
+    // nothing-new early exit must still hand the poster back.
+    const movie = media({ id: "mv", kind: "movie" });
+    const detail = vi.fn(async () => ({
+      imageUrl: "https://img.example/poster.jpg",
+    }));
+    const persistImage = vi.fn(async () => undefined);
+
+    const [healed] = await healTrackedCounts(
+      [movie],
+      detail,
+      async () => undefined,
+      { nowIso: NOW, persistImage },
+    );
+
+    expect(persistImage).toHaveBeenCalledTimes(1);
+    expect(healed.imageUrl).toBe("https://img.example/poster.jpg");
+    expect(healed.meta).toBeUndefined();
+  });
+
   it("caps concurrent detail lookups at the pool size", async () => {
     const rows = Array.from({ length: 12 }, (_, i) =>
       media({ id: `r${i}`, externalId: `x${i}` }),
