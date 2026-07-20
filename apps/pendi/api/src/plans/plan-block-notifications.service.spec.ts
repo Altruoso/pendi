@@ -8,10 +8,16 @@ import type {
   OnboardingProfile,
   PlanBlock,
 } from '@pendi/types';
-import { instantOfLocal, resolveZone } from '../notifications/local-time';
+import {
+  instantOfLocal,
+  localClock,
+  resolveZone,
+} from '../notifications/local-time';
 import {
   PlanBlockNotificationsService,
+  backoffFor,
   desiredNotices,
+  groupByBackoff,
   formatBlockTime,
   leadMinOf,
   minutesOfPlanTime,
@@ -132,6 +138,50 @@ describe('instantOfLocal', () => {
   it('holds rather than guesses with no zone', () => {
     expect(instantOfLocal(null, DATE, 600)).toBeNull();
   });
+
+  /**
+   * A wall clock inside a spring-forward gap does not exist. Naive iteration
+   * oscillates there and was measured returning an instant EARLIER than asked
+   * (01:45 for a requested 02:15 in Lord Howe, 02:45 in Chatham). For a nudge
+   * that is the one unacceptable failure: arriving before the time you were
+   * told is how you wake someone at 01:45. Late by the gap is fine; early is
+   * not.
+   */
+  describe('DST gaps', () => {
+    const asked = (date: string, min: number) =>
+      Date.parse(`${date}T00:00:00Z`) + min * 60_000;
+    const readsAs = (id: string, at: number) => {
+      const c = localClock({ kind: 'iana', id }, at);
+      return Date.parse(`${c.date}T00:00:00Z`) + c.minutes * 60_000;
+    };
+
+    it.each([
+      ['America/New_York', '2026-03-08', 2 * 60 + 30],
+      ['Australia/Lord_Howe', '2026-10-04', 2 * 60 + 15],
+      ['Pacific/Chatham', '2026-09-27', 2 * 60 + 45],
+    ])('never returns an instant earlier than asked in %s', (id, date, min) => {
+      const at = instantOfLocal({ kind: 'iana', id }, date, min);
+      expect(at).not.toBeNull();
+      const drift = readsAs(id, at as number) - asked(date, min);
+      expect(drift).toBeGreaterThanOrEqual(0); // never early
+      expect(drift).toBeLessThanOrEqual(60 * 60_000); // at most a gap late
+    });
+
+    it.each([
+      ['Asia/Kathmandu', 45],
+      ['Asia/Kolkata', 30],
+      ['Australia/Eucla', 45],
+    ])('resolves %s exactly (sub-hour offset)', (id) => {
+      const at = instantOfLocal({ kind: 'iana', id }, DATE, 14 * 60);
+      expect(readsAs(id, at as number)).toBe(asked(DATE, 14 * 60));
+    });
+
+    it('resolves an ambiguous fall-back hour exactly', () => {
+      const id = 'America/New_York';
+      const at = instantOfLocal({ kind: 'iana', id }, '2026-11-01', 90);
+      expect(readsAs(id, at as number)).toBe(asked('2026-11-01', 90));
+    });
+  });
 });
 
 describe('leadMinOf', () => {
@@ -164,7 +214,6 @@ describe('desiredNotices', () => {
     // The whole point of the design: a plan full of blocks is silent by default.
     const out = desiredNotices(
       plan([block(), block({ uid: 'b2' })]),
-      p,
       z,
       'u1',
       DATE,
@@ -176,7 +225,6 @@ describe('desiredNotices', () => {
   it('queues a flagged block at start minus its lead', () => {
     const out = desiredNotices(
       plan([block({ notifyAtStart: true })]),
-      p,
       z,
       'u1',
       DATE,
@@ -199,7 +247,6 @@ describe('desiredNotices', () => {
   it('honours a custom lead', () => {
     const out = desiredNotices(
       plan([block({ notifyAtStart: true, notifyLeadMin: 30 })]),
-      p,
       z,
       'u1',
       DATE,
@@ -209,7 +256,7 @@ describe('desiredNotices', () => {
     expect(out[0].leadMin).toBe(30);
   });
 
-  it('resolves the moment against the USER’s zone, not the server’s', () => {
+  it('resolves the moment against the USER\u2019s zone, not the server\u2019s', () => {
     const tokyo = profile({
       location: { label: 'x', timezone: 'Asia/Tokyo' },
     } as Partial<OnboardingProfile>);
@@ -217,13 +264,12 @@ describe('desiredNotices', () => {
     const now = Date.parse(`${DATE}T03:00:00Z`);
     const out = desiredNotices(
       plan([block({ notifyAtStart: true })]),
-      tokyo,
       zoneOf(tokyo),
       'u1',
       DATE,
       now,
     );
-    // 13:50 in Tokyo is 04:50 UTC — NOT 13:50 UTC.
+    // 13:50 in Tokyo is 04:50 UTC \u2014 NOT 13:50 UTC.
     expect(out[0].notifyAt).toBe(`${DATE}T04:50:00.000Z`);
     expect(out[0].startLocal).toBe('14:00');
   });
@@ -232,7 +278,6 @@ describe('desiredNotices', () => {
     // There is nothing to be early for.
     const out = desiredNotices(
       plan([block({ notifyAtStart: true, start: `${DATE}T09:00:00Z` })]),
-      p,
       z,
       'u1',
       DATE,
@@ -246,7 +291,6 @@ describe('desiredNotices', () => {
     const now = Date.parse(`${DATE}T13:55:00Z`);
     const out = desiredNotices(
       plan([block({ notifyAtStart: true })]),
-      p,
       z,
       'u1',
       DATE,
@@ -255,27 +299,15 @@ describe('desiredNotices', () => {
     expect(out[0].notifyAt).toBe(`${DATE}T13:55:00.000Z`);
   });
 
-  it('holds a nudge that would land inside the user’s sleep', () => {
-    // 05:00 start, 10-minute lead → 04:50, well before a 07:00 wake.
+  it('nudges a flagged pre-dawn block, because the flag IS the consent', () => {
+    // Reaching this queue takes three deliberate acts: the category on, this
+    // block\u2019s own switch on, and a lead chosen. Silencing a flagged 05:00
+    // departure would overrule a decision made three separate times \u2014 and the
+    // old band filter did it with no toast, no log, and nothing in the editor
+    // or the details sheet. The warning now lives at the point of consent; the
+    // queue itself obeys.
     const out = desiredNotices(
       plan([block({ notifyAtStart: true, start: `${DATE}T05:00:00Z` })]),
-      p,
-      z,
-      'u1',
-      DATE,
-      Date.parse(`${DATE}T02:00:00Z`),
-    );
-    expect(out).toHaveLength(0);
-  });
-
-  it('respects a wake override, so a deliberate early start still nudges', () => {
-    // The user moved their morning for this date (the 5am airport run). Their
-    // usual 07:00 wake must not silence a block they deliberately planned.
-    const out = desiredNotices(
-      plan([block({ notifyAtStart: true, start: `${DATE}T05:00:00Z` })], {
-        wakeOverride: '04:30',
-      }),
-      p,
       z,
       'u1',
       DATE,
@@ -283,13 +315,28 @@ describe('desiredNotices', () => {
     );
     expect(out).toHaveLength(1);
     expect(out[0].startLocal).toBe('05:00');
+    expect(out[0].notifyAt).toBe(`${DATE}T04:50:00.000Z`);
+  });
+
+  it('nudges the FIRST block of the day, which the band filter could not', () => {
+    // notifyAt is by construction EARLIER than startAt, so a 07:00 block under
+    // a 07:00 wake computed a 06:50 nudge that fell outside the band and could
+    // never fire \u2014 precisely the block someone would want flagged.
+    const out = desiredNotices(
+      plan([block({ notifyAtStart: true, start: `${DATE}T07:00:00Z` })]),
+      z,
+      'u1',
+      DATE,
+      Date.parse(`${DATE}T04:00:00Z`),
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0].notifyAt).toBe(`${DATE}T06:50:00.000Z`);
   });
 
   it('holds entirely without a resolvable zone', () => {
     // A wall clock cannot become an instant, and guessing means a 3am push.
     const out = desiredNotices(
       plan([block({ notifyAtStart: true })]),
-      profile({ location: undefined } as Partial<OnboardingProfile>),
       null,
       'u1',
       DATE,
@@ -304,7 +351,6 @@ describe('desiredNotices', () => {
         block({ notifyAtStart: true }),
         block({ notifyAtStart: true, start: `${DATE}T16:00:00Z` }),
       ]),
-      p,
       z,
       'u1',
       DATE,
@@ -426,6 +472,14 @@ function makeQueue(seed: PlanBlockNoticeRow[] = [], runs: string[] = []) {
             .filter((k) => materialized.has(k)),
         ),
     ),
+    materializedDatesFrom: jest.fn(async (user: string, from: string) =>
+      [...materialized]
+        .flatMap((k) => {
+          const [u, d] = k.split('|');
+          return u === user && d >= from ? [d] : [];
+        })
+        .sort(),
+    ),
     prune: jest.fn(async () => 0),
   };
 }
@@ -438,7 +492,9 @@ interface HarnessOpts {
   profileFor?: (userId: string) => OnboardingProfile | null;
   optedIn?: boolean;
   delivered?: number;
-  tickWon?: boolean;
+  tick?: 'acquired' | 'held' | 'unavailable';
+  /** getPrefs (the DELIVERY-path read) throws — a transient DB blip. */
+  prefsThrow?: boolean;
   deviceZones?: Map<string, string>;
 }
 
@@ -468,7 +524,14 @@ function harness(opts: HarnessOpts = {}) {
     ),
   };
   const notifications = {
-    getPrefs: jest.fn(async () => ({ planBlocks: opts.optedIn ?? true })),
+    getPrefs: jest.fn(async () => {
+      if (opts.prefsThrow) throw new Error('surreal down');
+      return { planBlocks: opts.optedIn ?? true };
+    }),
+    getPrefsForUsers: jest.fn(
+      async (ids: string[]) =>
+        new Map(ids.map((id) => [id, { planBlocks: opts.optedIn ?? true }])),
+    ),
     notifyUser: jest.fn(
       async (
         userId: string,
@@ -487,11 +550,13 @@ function harness(opts: HarnessOpts = {}) {
   // A cache that behaves like the real one under an outage: reads miss, writes
   // no-op. Nothing load-bearing may depend on it.
   const cache = {
-    setNx: jest.fn(async () => opts.tickWon ?? true),
+    tryAcquireLock: jest.fn(async () => opts.tick ?? 'acquired'),
+    setNx: jest.fn(async () => true),
     get: jest.fn(async () => null),
     set: jest.fn(async () => undefined),
     del: jest.fn(async () => undefined),
   };
+  const planChanges = { register: jest.fn() };
   const svc = new PlanBlockNotificationsService(
     notices as never,
     plans as never,
@@ -499,8 +564,9 @@ function harness(opts: HarnessOpts = {}) {
     deviceTokens as never,
     notifications as never,
     cache as never,
+    planChanges as never,
   );
-  return { svc, notices, notifies, plans, cache, deviceTokens };
+  return { svc, notices, notifies, plans, cache, deviceTokens, notifications };
 }
 
 const pending = (q: ReturnType<typeof makeQueue>) =>
@@ -608,7 +674,7 @@ describe('reconciliation when the plan changes', () => {
         ]),
       },
     });
-    await svc.reconcileAfterPlanChange('u1', DATE);
+    await svc.dayChanged('u1', DATE);
     expect(pending(notices)).toHaveLength(1);
     expect(pending(notices)[0]).toMatchObject({
       uid: 'b1',
@@ -623,7 +689,7 @@ describe('reconciliation when the plan changes', () => {
       runs: [`u1|${DATE}`],
       plans: { [DATE]: plan([block({ notifyAtStart: false })]) },
     });
-    await svc.reconcileAfterPlanChange('u1', DATE);
+    await svc.dayChanged('u1', DATE);
     expect(notices.rows.size).toBe(0);
   });
 
@@ -633,7 +699,7 @@ describe('reconciliation when the plan changes', () => {
       runs: [`u1|${DATE}`],
       plans: { [DATE]: plan([]) },
     });
-    await svc.reconcileAfterPlanChange('u1', DATE);
+    await svc.dayChanged('u1', DATE);
     expect(notices.rows.size).toBe(0);
   });
 
@@ -643,7 +709,7 @@ describe('reconciliation when the plan changes', () => {
       runs: [`u1|${DATE}`],
       plans: { [DATE]: plan([block({ notifyAtStart: true, title: 'Piano' })]) },
     });
-    await svc.reconcileAfterPlanChange('u1', DATE);
+    await svc.dayChanged('u1', DATE);
     expect(pending(notices)[0].title).toBe('Piano');
   });
 
@@ -658,7 +724,7 @@ describe('reconciliation when the plan changes', () => {
         ]),
       },
     });
-    await svc.reconcileAfterPlanChange('u1', DATE);
+    await svc.dayChanged('u1', DATE);
     expect(pending(notices)).toHaveLength(0);
     expect(sent(notices)).toHaveLength(1);
   });
@@ -669,7 +735,7 @@ describe('reconciliation when the plan changes', () => {
     const { svc, plans } = harness({
       plans: { [DATE]: plan([block({ notifyAtStart: true })]) },
     });
-    await svc.reconcileAfterPlanChange('u1', DATE);
+    await svc.dayChanged('u1', DATE);
     expect(plans.generateForDate).not.toHaveBeenCalled();
   });
 });
@@ -795,11 +861,78 @@ describe('sweep: delivery', () => {
     const { svc, notifies, notices } = harness({
       seed: [row()],
       runs: [`u1|${DATE}`],
-      tickWon: false,
+      tick: 'held',
     });
     await svc.sweep(Date.parse(`${DATE}T13:52:00Z`));
     expect(notifies).toHaveLength(0);
     expect(pending(notices)).toHaveLength(1);
+  });
+
+  it('PARKS rather than deletes when the prefs read fails', async () => {
+    // The blocker this replaced: `catch(() => null)` collapsed "the category
+    // is off" and "the database blipped" into the same IRREVERSIBLE delete. A
+    // two-second hiccup at 13:50 destroyed the 14:00 nudge with no retry and
+    // no log, while every other failure in this file is a retry.
+    const { svc, notices, notifies } = harness({
+      seed: [row()],
+      runs: [`u1|${DATE}`],
+      prefsThrow: true,
+    });
+    await svc.sweep(Date.parse(`${DATE}T13:52:00Z`));
+    expect(notifies).toHaveLength(0);
+    // Still owed, not destroyed.
+    expect(pending(notices)).toHaveLength(1);
+    expect(notices.rows.size).toBe(1);
+  });
+
+  it('recovers the parked nudge once the prefs read comes back', async () => {
+    const { svc, notices, notifies, notifications } = harness({
+      seed: [row()],
+      runs: [`u1|${DATE}`],
+      prefsThrow: true,
+    });
+    await svc.sweep(Date.parse(`${DATE}T13:51:00Z`));
+    expect(notifies).toHaveLength(0);
+    // The blip passes.
+    notifications.getPrefs.mockImplementation(async () => ({
+      planBlocks: true,
+    }));
+    await svc.sweep(Date.parse(`${DATE}T13:57:00Z`));
+    expect(notifies).toHaveLength(1);
+    expect(sent(notices)).toHaveLength(1);
+  });
+
+  it('sweeps ANYWAY when the tick lock is unavailable', async () => {
+    // Fail OPEN on infra errors: `setNx` cannot tell "another replica has it"
+    // from "Valkey is down", so the old form meant that during a cache outage
+    // NO replica swept and every row silently aged past its block. A cache
+    // outage must not be able to switch the feature off.
+    const { svc, notices, notifies } = harness({
+      seed: [row()],
+      runs: [`u1|${DATE}`],
+      tick: 'unavailable',
+    });
+    await svc.sweep(Date.parse(`${DATE}T13:52:00Z`));
+    expect(notifies).toHaveLength(1);
+    expect(sent(notices)).toHaveLength(1);
+  });
+
+  it('backs each row off by its OWN attempts, never the batch maximum', async () => {
+    // User A's long-dead token (attempts 4 → a 60-minute park) must not be
+    // applied to user B's first failure, whose block starts in ten minutes:
+    // B's row would sit parked past its own start, be deleted, and be logged
+    // as "expired before delivery" — a line that means the sweep did not run.
+    const { svc, notices } = harness({
+      seed: [row({ user: 'A', attempts: 4 }), row({ user: 'B', attempts: 0 })],
+      runs: [`A|${DATE}`, `B|${DATE}`],
+      delivered: 0,
+    });
+    await svc.sweep(Date.parse(`${DATE}T13:52:00Z`));
+    const byUser = new Map(pending(notices).map((r) => [r.user, r]));
+    // A: attempts 4 → 5m * 2^4 = 80m, capped at 60m.
+    expect(byUser.get('A')?.nextAttemptAt).toBe(`${DATE}T14:52:00.000Z`);
+    // B: attempts 0 → 5m, so its 14:00 block is still reachable.
+    expect(byUser.get('B')?.nextAttemptAt).toBe(`${DATE}T13:57:00.000Z`);
   });
 
   it('releases the tick lock even when the sweep throws', async () => {
@@ -809,6 +942,74 @@ describe('sweep: delivery', () => {
       svc.sweep(Date.parse(`${DATE}T13:52:00Z`)),
     ).resolves.toBeUndefined();
     expect(cache.del).toHaveBeenCalled();
+  });
+});
+
+describe('groupByBackoff', () => {
+  it('gives each row its own delay, and buckets only genuine ties', () => {
+    const rows = [
+      row({ uid: 'a', attempts: 0 }),
+      row({ uid: 'b', attempts: 0 }),
+      row({ uid: 'c', attempts: 3 }),
+    ];
+    const groups = groupByBackoff(NOW, rows);
+    expect(groups).toHaveLength(2);
+    const byNext = new Map(groups.map(([next, rs]) => [next, rs.length]));
+    expect(byNext.get(new Date(NOW + 5 * 60_000).toISOString())).toBe(2);
+    expect(byNext.get(new Date(NOW + 40 * 60_000).toISOString())).toBe(1);
+  });
+
+  it('caps the backoff so a dead row cannot park for a day', () => {
+    expect(backoffFor(NOW, row({ attempts: 99 }))).toBe(
+      new Date(NOW + 60 * 60_000).toISOString(),
+    );
+  });
+});
+
+describe('reconciliation is hooked at the SERVICE, not the controller', () => {
+  it('registers itself as a plan-change listener on init', () => {
+    // Hooking the controller silently missed every non-HTTP mutation: the chat
+    // tools, hangouts, and the social paths all call PlansService directly. A
+    // user telling Pendi "cancel the dentist" kept the nudge and was woken for
+    // a cancelled appointment the next morning.
+    const notices = makeQueue();
+    const registered: unknown[] = [];
+    const planChanges = { register: (h: unknown) => registered.push(h) };
+    const svc = new PlanBlockNotificationsService(
+      notices as never,
+      { generateForDate: jest.fn() } as never,
+      { get: jest.fn() } as never,
+      { timezonesForUsers: jest.fn() } as never,
+      { getPrefs: jest.fn() } as never,
+      { tryAcquireLock: jest.fn() } as never,
+      planChanges as never,
+    );
+    svc.onModuleInit();
+    expect(registered).toEqual([svc]);
+  });
+
+  it('scheduleChanged re-reconciles every materialized upcoming day', async () => {
+    // The standing schedule is where a recurring block's notifyAtStart lives,
+    // and a schedule recreate wipes upcoming per-day edits outright.
+    const { svc, notices } = harness({
+      seed: [row({ date: DATE }), row({ date: '2026-07-21', uid: 'b1' })],
+      runs: [`u1|${DATE}`, `u1|2026-07-21`],
+      plans: {
+        [`u1|${DATE}`]: plan([]),
+        [`u1|2026-07-21`]: plan([]),
+      },
+    });
+    await svc.scheduleChanged('u1');
+    // Both days rebuilt from a schedule that no longer flags anything.
+    expect(notices.rows.size).toBe(0);
+  });
+
+  it('scheduleChanged leaves days that were never materialized alone', async () => {
+    const { svc, plans } = harness({
+      plans: { [DATE]: plan([block({ notifyAtStart: true })]) },
+    });
+    await svc.scheduleChanged('u1');
+    expect(plans.generateForDate).not.toHaveBeenCalled();
   });
 });
 

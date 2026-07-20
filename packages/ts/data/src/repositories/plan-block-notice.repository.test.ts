@@ -292,6 +292,22 @@ describe("PlanBlockNoticeRepository: materializedPairs", () => {
   });
 });
 
+describe("PlanBlockNoticeRepository: materializedDatesFrom", () => {
+  it("returns upcoming materialized days, so a schedule change can reconcile them all", () => {
+    // A recurring block's notifyAtStart lives on the MASTER schedule, so a
+    // schedule edit invalidates every already-built day at once.
+    const { r, calls } = repo([
+      [{ date: "2026-07-20" }, { date: "2026-07-21" }],
+    ]);
+    return r.materializedDatesFrom("u1", "2026-07-20").then((out) => {
+      expect(calls[0].sql).toContain("date >= $from");
+      expect(calls[0].sql).toContain("ORDER BY date ASC");
+      expect(calls[0].params.from).toBe("2026-07-20");
+      expect(out).toEqual(["2026-07-20", "2026-07-21"]);
+    });
+  });
+});
+
 describe("PlanBlockNoticeRepository: prune", () => {
   it("expires pending nudges against their own start, not a fixed age", async () => {
     // A nudge whose block has begun is worthless — it can never be "about to

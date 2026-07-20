@@ -193,8 +193,21 @@ export function localMinutesSinceEpoch(c: LocalClock): number {
  *
  * A fixed offset is arithmetic. An IANA zone has no closed form (the offset
  * depends on the instant we are solving for), so we iterate: guess, read the
- * guess back in their zone, and correct by the error. Two passes converge
- * everywhere, including across a DST boundary; the third is belt and braces.
+ * guess back in their zone, and correct by the error.
+ *
+ * For a wall-clock time that EXISTS this converges in two passes. For one that
+ * does not — the hour a spring-forward skips — there is no answer, and naive
+ * iteration oscillates: measured, a third pass returned 01:45 for a requested
+ * 02:15 in Australia/Lord_Howe and for 02:45 in Pacific/Chatham, i.e. an
+ * instant EARLIER than asked. For this feature that is the one unacceptable
+ * failure: a nudge is a promise to arrive before something, and arriving
+ * before the time you were told is how you wake someone at 01:45.
+ *
+ * So the result is verified rather than trusted. If the final guess does not
+ * read back as the requested wall clock, we are in a gap, and we deliberately
+ * return the FIRST instant at or after it — late by up to the gap width, never
+ * early. Half-hour and 45-minute zones (Kathmandu, Chatham, Eucla, Kolkata) and
+ * fall-back ambiguity all resolve normally and never reach that branch.
  *
  * Returns null when the zone is unusable — the caller must then hold rather
  * than guess, exactly as {@link isSendableNow} does.
@@ -210,16 +223,39 @@ export function instantOfLocal(
   if (!zone) return null;
   if (zone.kind === 'offset') return wanted - zone.minutes * 60_000;
 
+  const readBack = (at: number): number | null => {
+    const c = localClock(zone, at);
+    if (!c.known) return null;
+    return Date.parse(`${c.date}T00:00:00Z`) + c.minutes * 60_000;
+  };
+
   let guess = wanted;
   for (let i = 0; i < 3; i += 1) {
-    const c = localClock(zone, guess);
-    if (!c.known) return null;
-    const got = Date.parse(`${c.date}T00:00:00Z`) + c.minutes * 60_000;
+    const got = readBack(guess);
+    if (got == null) return null;
     const drift = wanted - got;
     if (drift === 0) return guess;
     guess += drift;
   }
-  return guess;
+
+  // Did not settle: the requested wall clock does not exist (a DST gap).
+  // Bisect for the FIRST instant that reads at or after it — the moment the
+  // gap ends. Local time advances with UTC, so "reads >= wanted" is monotonic
+  // across a gap and a bracketed search is exact; a naive forward walk from
+  // `wanted` is not, because `wanted` is an as-if-UTC value rather than an
+  // instant, and its own readback already satisfies the test in most zones.
+  // The bracket is ±26h, wider than any real offset.
+  let lo = wanted - 26 * 3_600_000;
+  let hi = wanted + 26 * 3_600_000;
+  if ((readBack(hi) ?? -Infinity) < wanted) return guess;
+  while (hi - lo > 60_000) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    const reads = readBack(mid);
+    if (reads == null) return guess;
+    if (reads >= wanted) hi = mid;
+    else lo = mid;
+  }
+  return hi;
 }
 
 /**

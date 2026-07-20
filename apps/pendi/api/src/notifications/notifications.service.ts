@@ -90,6 +90,23 @@ export class NotificationsService {
     return resolveNotificationPrefs(raw);
   }
 
+  /**
+   * Resolved prefs for many users in one query. Same resolution as
+   * {@link getPrefs} (including the messages/circleMessages split), and users
+   * with no stored blob come back at the schema defaults rather than missing,
+   * so a caller can treat the map as total.
+   */
+  async getPrefsForUsers(
+    userIds: string[],
+  ): Promise<Map<string, NotificationPrefs>> {
+    const raw = await this.notifications.getPrefsForUsers(userIds);
+    const out = new Map<string, NotificationPrefs>();
+    for (const userId of userIds) {
+      out.set(userId, resolveNotificationPrefs(raw.get(userId) ?? null));
+    }
+    return out;
+  }
+
   async setPrefs(
     userId: string,
     prefs: NotificationPrefs,

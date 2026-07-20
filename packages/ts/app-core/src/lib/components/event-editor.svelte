@@ -26,7 +26,8 @@
 	import { Button } from '@pendi/ui/button';
 	import { ChevronDown } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { isHour12 } from '$lib/time-format.js';
+	import { formatClock, isHour12 } from '$lib/time-format.js';
+	import { api } from '$lib/api.js';
 	import Time from '$lib/components/time.svelte';
 	import {
 		addOneTime,
@@ -48,6 +49,8 @@
 		defaultStartMin = 540,
 		prefill = null,
 		sleep = null,
+		wake = null,
+		dayBlocks = [],
 		onsaved,
 		onEdited,
 		onRemove
@@ -60,6 +63,12 @@
 		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
 		/** The user's usual sleep time ("HH:mm") — powers the gentle past-wind-down note. */
 		sleep?: string | null;
+		/** The user's usual wake ("HH:mm") — powers the honest "that lands before
+		 *  your usual start" note on a nudge. Never a block, only a heads-up. */
+		wake?: string | null;
+		/** Today's other blocks, so the nudge control can say how many already
+		 *  ask for one. Self-regulation the user does, not a ceiling Pendi imposes. */
+		dayBlocks?: PlanBlock[];
 		onsaved: () => void;
 		/** After a this-day edit of an existing block, before the refresh —
 		 *  the page mirrors project-block minutes back onto the step's pin. */
@@ -129,6 +138,19 @@
 	];
 	let notifyAtStart = $state(false);
 	let notifyLeadMin = $state(DEFAULT_NOTIFY_LEAD_MIN);
+	// Is the CATEGORY on? The nudge is per block, but the category gates all of
+	// them, so pointing at settings is only useful for someone who has not
+	// turned it on. Loaded lazily and never blocking: unknown reads as on, so a
+	// failed fetch cannot nag someone who is already set up.
+	let categoryOn = $state<boolean | null>(null);
+	$effect(() => {
+		if (!open || categoryOn !== null) return;
+		void api
+			.getNotificationPrefs()
+			.then((p) => (categoryOn = p.planBlocks))
+			.catch(() => (categoryOn = true));
+	});
+
 	// Select speaks strings; the wire wants minutes. An unparseable value falls
 	// back to the default rather than writing NaN into the plan.
 	function setLead(v: string) {
@@ -183,6 +205,35 @@
 		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 	};
 	const hour12 = $derived(isHour12());
+
+	// How many OTHER blocks today already ask for a nudge. Purely informational:
+	// per-block consent IS the design, so Pendi never caps this. It just makes
+	// the running total visible so the person can self-regulate rather than
+	// having a ceiling imposed on a choice they keep making deliberately.
+	const otherNudges = $derived(
+		dayBlocks.filter((b) => b.notifyAtStart && b.uid !== block?.uid).length
+	);
+
+	/** Is this minute-of-day inside the user's usual night? The complement of
+	 *  the waking band, wrapping midnight for a past-midnight bedtime. */
+	function inUsualNight(min: number): boolean {
+		const w = toMin(wake);
+		const s = toMin(sleep);
+		if (w == null || s == null || w === s) return false;
+		return w < s ? min < w || min >= s : min < w && min >= s;
+	}
+
+	// Where the nudge actually lands. This is the honest replacement for the
+	// server-side waking-band filter that used to DROP such nudges: reaching
+	// that queue takes three deliberate acts, so the consequence belongs here
+	// at the point of consent, as a heads-up that never blocks, rather than in
+	// a queue nobody can see.
+	const nudgeAt = $derived.by(() => {
+		const startMin = toMin($formData.start);
+		if (startMin == null) return null;
+		return (((startMin - notifyLeadMin) % 1440) + 1440) % 1440;
+	});
+	const nudgeInNight = $derived(nudgeAt !== null && inUsualNight(nudgeAt));
 	const span = $derived.by(() => {
 		const startMin = toMin($formData.start);
 		const durationMin = Number($formData.durationMin);
@@ -528,9 +579,28 @@
 								</Select.Content>
 							</Select.Root>
 						</div>
-						<p class="text-xs text-muted-foreground">
-							Turn on Plan blocks in notification settings for this to reach you.
-						</p>
+						{#if nudgeInNight && nudgeAt !== null}
+							<!-- Say it plainly and let them have it. Pendi does not overrule a
+							     choice made this deliberately; it just makes sure it was not an
+							     accident. -->
+							<p class="text-xs text-muted-foreground">
+								That lands at {formatClock(nudgeAt, hour12)}, outside your usual
+								{formatClock(toMin(wake) ?? 0, hour12)} to {formatClock(toMin(sleep) ?? 0, hour12)} day.
+								Pendi will still nudge you.
+							</p>
+						{/if}
+						{#if otherNudges > 0}
+							<p class="text-xs text-muted-foreground">
+								{otherNudges === 1
+									? '1 other block today will nudge you.'
+									: `${otherNudges} other blocks today will nudge you.`}
+							</p>
+						{/if}
+						{#if categoryOn === false}
+							<p class="text-xs text-muted-foreground">
+								Turn on Plan blocks in notification settings for this to reach you.
+							</p>
+						{/if}
 					{/if}
 				</div>
 			</Collapsible.Content>

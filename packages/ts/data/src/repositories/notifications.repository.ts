@@ -136,14 +136,20 @@ export class DeviceTokenRepository extends BaseRepository {
   }
 
   /**
-   * Distinct users with at least one registered device, most recently seen
-   * first. The candidate set for any scheduled sender: a user with no device
-   * cannot be reached at all, so walking every profile would be wasted work.
+   * Distinct users with at least one registered device. The candidate set for
+   * any scheduled sender: a user with no device cannot be reached at all, so
+   * walking every profile would be wasted work.
+   *
+   * The GROUP is load-bearing, not a tidy-up. Limiting device ROWS and
+   * de-duplicating in memory silently drops users off the tail: someone with
+   * four devices consumes four slots, so a single-device user who has not
+   * opened the app lately falls outside the window and simply stops being
+   * materialized, with nothing anywhere saying so. Grouping first makes the
+   * limit mean what the name says — users, not tokens.
    */
   async usersWithDevices(limit = 20_000): Promise<string[]> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT user, lastSeenAt FROM device_token
-        ORDER BY lastSeenAt DESC LIMIT $lim;`,
+      `SELECT user FROM device_token GROUP BY user LIMIT $lim;`,
       { lim: Math.max(1, Math.floor(limit)) },
     );
     const seen = new Set<string>();
@@ -228,6 +234,32 @@ export class NotificationRepository extends BaseRepository {
 
   // ── Per-category preferences (own `notification_prefs:⟨userId⟩` record so the
   //    profile's CONTENT-replace save never clobbers them) ─────────────────────
+
+  /**
+   * Prefs for many users in ONE query. A scheduled sender walking tens of
+   * thousands of candidates every few minutes cannot afford a round trip each;
+   * users with no stored blob are simply absent, and the caller applies the
+   * schema defaults for them exactly as the single-user read does.
+   */
+  async getPrefsForUsers(
+    userIds: string[],
+  ): Promise<Map<string, Record<string, boolean>>> {
+    if (!userIds.length) return new Map();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT meta::id(id) AS id, prefs FROM notification_prefs
+        WHERE meta::id(id) IN $ids;`,
+      { ids: userIds },
+    );
+    const out = new Map<string, Record<string, boolean>>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (!p || typeof p.id !== "string") continue;
+      if (p.prefs && typeof p.prefs === "object") {
+        out.set(p.id, p.prefs as Record<string, boolean>);
+      }
+    }
+    return out;
+  }
 
   async getPrefs(userId: string): Promise<Record<string, boolean> | null> {
     const [rows] = await this.db.query<[{ prefs?: unknown }[]]>(

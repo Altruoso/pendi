@@ -29,7 +29,6 @@ import { OverrideRepository } from './plans.repository';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { PlansService, today, addDays } from './plans.service';
 import { ReflectionService } from './reflection.service';
-import { PlanBlockNotificationsService } from './plan-block-notifications.service';
 
 @Controller('plans')
 @UseGuards(AuthGuard)
@@ -39,16 +38,7 @@ export class PlansController {
     private readonly weather: WeatherService,
     private readonly overrides: OverrideRepository,
     private readonly reflection: ReflectionService,
-    private readonly blockNotices: PlanBlockNotificationsService,
   ) {}
-
-  /** A day just changed, so any queued "about to start" nudge for it has to
-   *  follow. Fire-and-forget: rescheduling a nudge must never fail an edit. */
-  private reconcileNotices(userId: string, date: string): void {
-    void this.blockNotices
-      .reconcileAfterPlanChange(userId, date)
-      .catch(() => undefined);
-  }
 
   /** Resolve + expand a single day (schedule + overrides → energy curve), then refine copy. */
   @Post('generate')
@@ -76,7 +66,6 @@ export class PlansController {
     const parsed = SaveOverrideRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     await this.plans.applyOverride(userId, parsed.data);
-    this.reconcileNotices(userId, parsed.data.date);
     return { ok: true };
   }
 
@@ -91,7 +80,6 @@ export class PlansController {
       throw new BadRequestException('Date must be YYYY-MM-DD');
     }
     await this.plans.removeOverride(userId, date, uid);
-    this.reconcileNotices(userId, date);
     return { ok: true };
   }
 

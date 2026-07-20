@@ -315,6 +315,31 @@ export class PlanBlockNoticeRepository extends BaseRepository {
     return out;
   }
 
+  /**
+   * Every local date this user has already had materialized, from `fromDate`
+   * onward. The standing schedule changing invalidates all of them at once (a
+   * recurring block's `notifyAtStart` lives on the master), and only the days
+   * we have actually built rows for can hold a stale nudge.
+   */
+  async materializedDatesFrom(
+    user: string,
+    fromDate: string,
+    limit = 60,
+  ): Promise<string[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT date FROM plan_notice_run
+        WHERE user = $user AND date >= $from
+        ORDER BY date ASC LIMIT $lim;`,
+      { user, from: fromDate, lim: Math.max(1, Math.floor(limit)) },
+    );
+    const out: string[] = [];
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (p && typeof p.date === "string") out.push(p.date);
+    }
+    return out;
+  }
+
   private async markMaterialized(
     user: string,
     date: string,

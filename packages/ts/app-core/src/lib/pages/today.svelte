@@ -1243,6 +1243,8 @@
 				defaultStartMin={editorStart}
 				prefill={addPrefill}
 				sleep={profile?.sleep}
+				wake={profile?.wake}
+				dayBlocks={plan?.blocks ?? []}
 				onRemove={commitRemove}
 				onsaved={buildDay}
 				onEdited={async (block, fields) => {

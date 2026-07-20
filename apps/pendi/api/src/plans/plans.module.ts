@@ -9,6 +9,7 @@ import { AvailabilityVisibilityService } from './availability-visibility.service
 import { AvailabilityNotifierService } from './availability-notifier.service';
 import { ReflectionService } from './reflection.service';
 import { PlanBlockNotificationsService } from './plan-block-notifications.service';
+import { PlanChangeNotifier } from './plan-change.notifier';
 import {
   HeuristicGenerator,
   PLAN_GENERATOR,
@@ -25,6 +26,7 @@ import { ClaudeGenerator } from './claude.generator';
     AvailabilityVisibilityService,
     AvailabilityNotifierService,
     ReflectionService,
+    PlanChangeNotifier,
     PlanBlockNotificationsService,
     {
       provide: PLAN_GENERATOR,
@@ -41,6 +43,7 @@ import { ClaudeGenerator } from './claude.generator';
     AvailabilityVisibilityService,
     AvailabilityNotifierService,
     PlanBlockNotificationsService,
+    PlanChangeNotifier,
   ],
 })
 export class PlansModule {}
