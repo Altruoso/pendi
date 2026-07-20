@@ -181,6 +181,32 @@ export class NotificationRepository extends BaseRepository {
     await this.db.query(`CREATE notification CONTENT $data;`, { data: row });
   }
 
+  /**
+   * Append unless this user already has a row carrying the same `collapseKey`
+   * within the last day.
+   *
+   * A `collapseKey` is the sender declaring "these are the same notification",
+   * which makes it exactly the right inbox dedupe key. It matters because a
+   * send can be attempted more than once for one logical event: a notice held
+   * by quiet hours reports zero delivered, and senders that retry on that (the
+   * release queue) would otherwise stack an identical row per attempt, so the
+   * user wakes to three copies of one announcement.
+   */
+  async appendOnce(
+    row: Omit<NotificationRow, "id">,
+    collapseKey: string,
+  ): Promise<void> {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT id FROM notification
+         WHERE user = $uid AND data.collapseKey = $ck AND createdAt > $since
+         LIMIT 1;`,
+      { uid: row.user, ck: collapseKey, since },
+    );
+    if (rows?.length) return;
+    await this.append(row);
+  }
+
   async listForUser(userId: string, limit = 50): Promise<NotificationRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM notification

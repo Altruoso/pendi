@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   DeviceTokenRepository,
   NotificationRepository,
@@ -7,6 +7,7 @@ import {
 import {
   NotificationPrefs,
   NotificationQuietHours,
+  type NotificationQuietHoursState,
   isQuietHoursExempt,
   isWithinQuietHours,
   resolveNotificationPrefs,
@@ -44,6 +45,8 @@ export class NotificationsService {
   ) {
     this.senders = { fcm, apns, webpush: web };
   }
+
+  private readonly log = new Logger(NotificationsService.name);
 
   get vapidPublicKey(): string | null {
     return (this.senders.webpush as WebPushSender).publicKey;
@@ -109,9 +112,28 @@ export class NotificationsService {
   async setQuietHours(
     userId: string,
     quietHours: NotificationQuietHours,
-  ): Promise<NotificationQuietHours> {
+  ): Promise<NotificationQuietHoursState> {
     await this.notifications.setQuietHours(userId, quietHours);
-    return quietHours;
+    return { ...quietHours, zone: await this.zoneFor(userId) };
+  }
+
+  /** Quiet hours plus the zone they are judged in, so the settings screen can
+   *  name the clock it is actually using. */
+  async getQuietHoursState(
+    userId: string,
+  ): Promise<NotificationQuietHoursState> {
+    const [quietHours, zone] = await Promise.all([
+      this.getQuietHours(userId),
+      this.zoneFor(userId),
+    ]);
+    return { ...quietHours, zone };
+  }
+
+  private async zoneFor(userId: string): Promise<string | null> {
+    const zones = await this.deviceTokens
+      .timezonesForUsers([userId])
+      .catch(() => new Map<string, string>());
+    return zones.get(userId) ?? null;
   }
 
   inbox(userId: string, limit = 50): Promise<InAppNotification[]> {
@@ -167,26 +189,45 @@ export class NotificationsService {
 
     const allowed: string[] = [];
     let suppressed = 0;
+    let zoneless = 0;
     const now = new Date().toISOString();
+    const collapseKey = payload.data.collapseKey;
     for (const userId of recipients) {
       const prefs = await this.getPrefs(userId).catch(() => null);
       if (prefs && prefs[category] === false) {
         suppressed += 1;
         continue;
       }
+      if (quietable && !zones.has(userId)) zoneless += 1;
       const held = quietable && (await this.isQuietNow(userId, zones));
       if (!held) allowed.push(userId);
       else suppressed += 1;
-      void this.notifications
-        .append({
-          user: userId,
-          type: payload.data.kind,
-          title: payload.title,
-          body: payload.body,
-          data: flattenData(payload.data),
-          createdAt: now,
-        })
-        .catch(() => undefined);
+      const row = {
+        user: userId,
+        type: payload.data.kind,
+        title: payload.title,
+        body: payload.body,
+        data: flattenData(payload.data),
+        createdAt: now,
+      };
+      // A held send reports zero delivered, so retrying senders come back for
+      // the same logical event. `collapseKey` is the sender saying "this is the
+      // same notification", so it doubles as the inbox dedupe key and stops a
+      // held notice stacking one identical row per attempt.
+      void (
+        collapseKey
+          ? this.notifications.appendOnce(row, collapseKey)
+          : this.notifications.append(row)
+      ).catch(() => undefined);
+    }
+    // Fail-open is invisible unless it is counted. Unlike the release sweep,
+    // which holds a zoneless user and retries later, this path is the LAST word
+    // for senders that never retry: failing closed here would permanently drop
+    // a DM rather than delay it. So we send, and log the population instead.
+    if (zoneless) {
+      this.log.warn(
+        `Quiet hours: ${zoneless} of ${recipients.length} recipient(s) had no resolvable timezone; sent regardless.`,
+      );
     }
     if (!allowed.length) return { delivered: 0, suppressed, failed: 0 };
 
@@ -221,9 +262,14 @@ export class NotificationsService {
    * Whether this user is inside their quiet window right now.
    *
    * Fails OPEN at every step — unreadable prefs, an unknown zone, a bad zone id
-   * all mean "send". Swallowing someone's notifications because we couldn't
-   * work out what time it was for them is a much worse failure than a push that
-   * arrives during their evening.
+   * all mean "send".
+   *
+   * The release sweep makes the opposite call for the same question, and the
+   * difference is retry: it HOLDS a zoneless user and comes back later, so
+   * failing closed there costs a delay. Here there is no later. A held DM is
+   * dropped, not deferred, because the sender never asks again. Callers count
+   * the zoneless population per batch so this stays measurable rather than
+   * silently benign.
    */
   private async isQuietNow(
     userId: string,

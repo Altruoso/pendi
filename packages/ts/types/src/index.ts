@@ -5144,6 +5144,23 @@ export const NotificationQuietHours = z.object({
 export type NotificationQuietHours = z.infer<typeof NotificationQuietHours>;
 
 /**
+ * Quiet hours plus the zone they are actually judged in, which is the most
+ * recently seen device's IANA zone rather than anything the user picked here.
+ *
+ * Read-only, and surfaced deliberately: someone whose phone is in Kolkata but
+ * who last opened Pendi on a London laptop is held mid-afternoon and rung at
+ * half three, and the only defensible version of that is one the settings
+ * screen names out loud. `null` when no device has reported a zone yet, which
+ * is also when quiet hours cannot apply at all.
+ */
+export const NotificationQuietHoursState = NotificationQuietHours.extend({
+  zone: z.string().nullable().default(null),
+});
+export type NotificationQuietHoursState = z.infer<
+  typeof NotificationQuietHoursState
+>;
+
+/**
  * Categories quiet hours may never silence.
  *
  * `billing` because a pre-charge notice is legally required, and `reminders`

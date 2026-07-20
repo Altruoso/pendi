@@ -14,6 +14,7 @@ import {
   InAppNotification,
   NotificationPrefs,
   NotificationQuietHours,
+  type NotificationQuietHoursState,
   RegisterDeviceRequest,
   UnregisterDeviceRequest,
   type VapidKeyResponse,
@@ -68,15 +69,15 @@ export class NotificationsController {
   @Get('quiet-hours')
   getQuietHours(
     @CurrentUserId() userId: string,
-  ): Promise<NotificationQuietHours> {
-    return this.notifications.getQuietHours(userId);
+  ): Promise<NotificationQuietHoursState> {
+    return this.notifications.getQuietHoursState(userId);
   }
 
   @Put('quiet-hours')
   async setQuietHours(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
-  ): Promise<NotificationQuietHours> {
+  ): Promise<NotificationQuietHoursState> {
     const parsed = NotificationQuietHours.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.notifications.setQuietHours(userId, parsed.data);
