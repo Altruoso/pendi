@@ -152,6 +152,12 @@ const AUTH_DB = Symbol('AUTH_DB');
                   set: (key, value, ttl) =>
                     cache.set(`auth:${key}`, value, ttl),
                   delete: (key) => cache.del(`auth:${key}`),
+                  // Atomic read-and-remove. Without it Better Auth consumes
+                  // single-use credentials under an in-PROCESS lock, which two
+                  // API replicas would each hold independently — so the same
+                  // verification claim or one-time token could be redeemed
+                  // twice. See CacheService.getAndDelete.
+                  getAndDelete: (key) => cache.getAndDelete(`auth:${key}`),
                 }
               : undefined,
           secret:
@@ -187,6 +193,11 @@ const AUTH_DB = Symbol('AUTH_DB');
           requireEmailVerification:
             config.get<string>('REQUIRE_EMAIL_VERIFICATION') === 'true' ||
             config.get<string>('NODE_ENV') === 'production',
+          // Opt-in only. Production already rate-limits; this is for a public
+          // non-production deployment, and only behind a proxy setting
+          // x-real-ip (otherwise every client shares one bucket and sign-in
+          // starts 429-ing at Better Auth's default 3-per-10s).
+          rateLimitEnabled: config.get<string>('AUTH_RATE_LIMIT') === 'true',
           // Discord OAuth: only enabled when both credentials are set.
           discord: (() => {
             const clientId = config.get<string>('DISCORD_CLIENT_ID');

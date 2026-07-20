@@ -194,6 +194,32 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     for (const k of keys) this.memory.delete(k);
   }
 
+  /**
+   * `GETDEL` — read a key and remove it in ONE atomic step, so exactly one
+   * caller can ever consume it.
+   *
+   * Better Auth's `consumeVerificationValue` prefers this on the secondary
+   * storage and falls back to an IN-PROCESS lock around get-then-delete when
+   * it's missing. That fallback serializes only within a single Node process,
+   * so two API replicas could both consume the same single-use credential (a
+   * verification claim, a one-time token) and both mint a session. Providing it
+   * makes single-use hold across replicas.
+   */
+  async getAndDelete(key: string): Promise<string | null> {
+    if (this.redis) {
+      try {
+        return await this.redis.getdel(key);
+      } catch {
+        return null; // cache is best-effort, never load-bearing
+      }
+    }
+    const hit = this.memory.get(key);
+    this.memory.delete(key);
+    if (!hit) return null;
+    if (hit.exp !== null && hit.exp < Date.now()) return null;
+    return hit.v;
+  }
+
   async getJson<T>(key: string): Promise<T | null> {
     const raw = await this.get(key);
     if (raw == null) return null;

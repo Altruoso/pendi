@@ -6,6 +6,13 @@ import { notifications } from './notifications.svelte.js';
 import { subscription } from './subscription.svelte.js';
 import { clearOnboardingDraft } from './onboarding-draft.js';
 import { clearPendingConsent } from './consent.js';
+import {
+	clearVerificationClaim,
+	rememberVerificationEmail,
+	VerificationRetryLater,
+	type VerificationClaimResult,
+	type VerificationClaimStatus
+} from './verification-claim.js';
 
 export interface SignupInput {
 	name: string;
@@ -184,13 +191,75 @@ class AuthStore {
 	 * no session/token exists yet, so we DON'T mark the user logged in.
 	 */
 	async signup(input: SignupInput): Promise<boolean> {
+		// A previous attempt's claim must never outlive it: the auth client only
+		// SETS a claim when signup issues one, so a stale value left in storage
+		// would otherwise be polled against the wrong signup.
+		clearVerificationClaim();
 		const { data, error } = await getAuthClient().signUp.email(input);
 		if (error || !data) throw new Error(error?.message ?? 'Could not create account');
 		if (getToken()) {
 			this.adopt(data.user);
 			return true;
 		}
+		// No session: the auth client has just stashed a claim from the response
+		// header. Pair it with the address so a reload of the awaiting screen can
+		// name the right inbox.
+		rememberVerificationEmail(input.email);
 		return false;
+	}
+
+	/**
+	 * Ask the API whether the pending signup's address has been verified yet, and
+	 * adopt the session it mints once it has. The claim was handed back by the
+	 * signup response (see verification-claim.ts); it carries no password and is
+	 * worthless until someone actually clicks the emailed link.
+	 *
+	 * Throws on transport failure so the poll loop can back off; a live server
+	 * answering "not yet" is a resolved `pending`, not an error.
+	 */
+	async redeemVerificationClaim(
+		claim: string,
+		signal?: { aborted: boolean }
+	): Promise<VerificationClaimResult> {
+		// apiUrl already includes the `/api` prefix; Better Auth lives at `/auth`.
+		const base = runtime.apiUrl().replace(/\/+$/, '');
+		const res = await runtime.fetchImpl()(`${base}/auth/verification-claim/redeem`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ claim })
+		});
+		// 429 (the shared per-IP ceiling) and 5xx are "ask again shortly", NOT
+		// failures — distinguishing them from a dead network matters because the
+		// poll must never treat a rate limit as a reason to stop waiting.
+		if (res.status === 429 || res.status >= 500) {
+			const header = Number(res.headers.get('retry-after'));
+			throw new VerificationRetryLater(
+				Number.isFinite(header) && header > 0 ? header * 1000 : undefined
+			);
+		}
+		if (!res.ok) throw new Error(`Verification check failed (${res.status})`);
+		const data = (await res.json()) as {
+			status?: VerificationClaimStatus;
+			session?: { token?: string };
+			user?: { id: string; email: string; name: string; emailVerified?: boolean };
+		};
+		if (data.status !== 'verified') {
+			return { status: data.status === 'expired' ? 'expired' : 'pending' };
+		}
+		const sessionToken = data.session?.token;
+		// Verified but unusable (shouldn't happen) — treat as a dead claim rather
+		// than looping on a response we can't act on.
+		if (!sessionToken || !data.user) return { status: 'expired' };
+		// Bail BEFORE touching global state. The request may have been in flight
+		// while the user gave up and signed into a different account: adopting
+		// here would silently overwrite THAT account's bearer, entitlement, and
+		// push registration with this one, and no UI would reflect the swap.
+		if (signal?.aborted) return { status: 'pending' };
+		// The claim is spent server-side now, whatever happens next.
+		clearVerificationClaim();
+		setToken(sessionToken);
+		this.adopt(data.user);
+		return { status: 'verified' };
 	}
 
 	/** Re-send the verification email (e.g. from the onboarding gate). */
@@ -231,6 +300,10 @@ class AuthStore {
 			// resume (or even auto-finish) THIS user's built answers into the next
 			// account's flow on this device, so it must never leak across.
 			clearOnboardingDraft();
+			// Same reasoning for a pending verification claim: it belongs to the
+			// signup that was abandoned here, and must never be polled by whoever
+			// uses this tab next.
+			clearVerificationClaim();
 			// And any un-consumed consent stamp: it is THIS user's agreement, and
 			// left behind it would silently attach to the next account's profile
 			// save without that person ever ticking the boxes.
@@ -256,6 +329,7 @@ class AuthStore {
 		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
 		clearPendingConsent();
+		clearVerificationClaim();
 	}
 
 	/**
@@ -294,6 +368,7 @@ class AuthStore {
 		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
 		clearPendingConsent();
+		clearVerificationClaim();
 	}
 
 	/** Send a password-reset email (link lands on /reset with a token). */
