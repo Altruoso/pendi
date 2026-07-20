@@ -5,6 +5,7 @@ import { surrealAdapter } from '@pendi/surreal-better-auth';
 import { importPKCS8, SignJWT } from 'jose';
 import type { Surreal } from 'surrealdb';
 import type { MailSender } from '../mail/mail.interface';
+import { verificationClaim } from './verification-claim.plugin';
 
 /** Better Auth's secondary-storage contract (session cache; TTL in seconds). */
 export interface AuthSecondaryStorage {
@@ -252,6 +253,12 @@ export function createAuth(deps: AuthDeps) {
     ...(deps.secondaryStorage
       ? { secondaryStorage: deps.secondaryStorage }
       : {}),
+    // Better Auth rate-limits only in production by default. Email verification
+    // is also production-only by default, but REQUIRE_EMAIL_VERIFICATION can
+    // turn it on anywhere — and the verification-claim redeem endpoint is a
+    // polled, credential-bearing route, so wherever verification is required
+    // its rate limit must actually be enforced.
+    ...(deps.requireEmailVerification ? { rateLimit: { enabled: true } } : {}),
     user: {
       // Account deletion: the user confirms with their password, then Better
       // Auth removes the account/sessions. `beforeDelete` first erases all of
@@ -366,6 +373,12 @@ export function createAuth(deps: AuthDeps) {
       // session — so the raw session bearer never travels in a URL. Stored
       // hashed at rest; expires in 3 minutes; consumed on first verify.
       oneTimeToken({ expiresIn: 3, storeToken: 'hashed' }),
+      // Closes the onboarding verification cliff: a signup that establishes no
+      // session hands back a short-lived, single-use claim, and the client polls
+      // it until the emailed link is clicked — then trades it for a real bearer
+      // without the user retyping anything. Inert until the address is actually
+      // verified; see verification-claim.plugin.ts for the security argument.
+      verificationClaim(),
       ...(deps.extraPlugins ?? []),
     ],
   });
