@@ -1,10 +1,12 @@
 import type {
+	CoverOptionsResponse,
 	MediaDetail,
 	MediaKind,
 	MediaRelease,
 	MediaSearchResponse,
 	PromotePursuitRequest,
 	Pursuit,
+	SetCoverRequest,
 	TrackMediaRequest,
 	TrackedMedia,
 	UpdateTrackedRequest
@@ -17,12 +19,13 @@ import {
 	OpenLibraryClient,
 	TmdbClient,
 	TvmazeClient,
+	coverOptions as providerCoverOptions,
 	fetchReleases,
 	mediaDetail,
 	searchMedia,
 	type MediaProviders
 } from '@pendi/media-providers';
-import { LOCAL_USER, inlineCoverData, withLocalCover, type LocalCore } from './local-core';
+import { LOCAL_USER, type LocalCore } from './local-core';
 
 type Engine = typeof import('@pendi/engine');
 
@@ -214,7 +217,7 @@ export function makeLocalMedia(
 			const tracked = await repos.trackedMedia.track(LOCAL_USER, input);
 			const [healed] = await healEpisodeCounts([tracked]);
 			await syncReleasesFor([healed]);
-			return withLocalCover(healed);
+			return core.withCover(healed);
 		},
 
 		untrackMedia: async (id: string): Promise<void> => {
@@ -232,7 +235,7 @@ export function makeLocalMedia(
 			// has NONE (the repo enforces https-only), before the re-read below
 			// returns it. Enforced here like hosted: a row with art keeps it — a
 			// round-tripped wire imageUrl must never replace stored art.
-			if (input.imageUrl && row.imageKey == null && row.imageUrl == null) {
+			if (input.imageUrl && row.coverItemId == null && row.imageUrl == null) {
 				await repos.trackedMedia.setImage(LOCAL_USER, id, input.imageUrl);
 			}
 			const updated = await repos.trackedMedia.updateProgress(
@@ -245,31 +248,79 @@ export function makeLocalMedia(
 			await mirrorToPursuit(updated, {
 				explicitReopen: input.completed === false && !!row.completedAt && !updated.completedAt
 			});
-			return withLocalCover(updated);
+			return core.withCover(updated);
 		},
 
 		/** Tracked list; heal any show still missing its episode count. */
 		getTrackedMedia: async (): Promise<TrackedMedia[]> => {
-			return (await healEpisodeCounts(await repos.trackedMedia.listByUser(LOCAL_USER))).map(
-				withLocalCover
-			);
+			const healed = await healEpisodeCounts(await repos.trackedMedia.listByUser(LOCAL_USER));
+			return Promise.all(healed.map((row) => core.withCover(row)));
 		},
 
-		// ── Custom cover art (on-device: inline data url, no S3) — override the
-		//    provider's art without destroying it; delete reverts. ─────────────
-		uploadMediaCover: async (id: string, file: Blob): Promise<TrackedMedia> => {
+		// ── Covers: alternatives from the source (same shared fan-out the
+		//    hosted API runs) + a library-linked custom one. Clearing unlinks
+		//    only — the image stays in the local library. ────────────────────
+		getMediaCoverOptions: async (id: string): Promise<CoverOptionsResponse> => {
 			const row = await repos.trackedMedia.byId(LOCAL_USER, id);
 			if (!row) throw new Error('Not tracking that');
-			await repos.trackedMedia.setImageKey(LOCAL_USER, id, await inlineCoverData(file));
-			const fresh = await repos.trackedMedia.byId(LOCAL_USER, id);
-			if (!fresh) throw new Error('Not tracking that');
-			return withLocalCover(fresh);
+			return {
+				options: await providerCoverOptions(providers(), row.provider, row.externalId, row.kind)
+			};
 		},
-		/** "Use source art" — drop the custom cover; provider art shows again. */
-		removeMediaCover: async (id: string): Promise<TrackedMedia> => {
-			await repos.trackedMedia.setImageKey(LOCAL_USER, id, null);
+		setMediaCover: async (id: string, input: SetCoverRequest): Promise<TrackedMedia> => {
+			const row = await repos.trackedMedia.byId(LOCAL_USER, id);
+			if (!row) throw new Error('Not tracking that');
+			if (input.source === 'provider') {
+				if (!input.url.startsWith('https://')) throw new Error('Cover urls must be https');
+				await repos.trackedMedia.setImage(LOCAL_USER, id, input.url);
+			} else {
+				if (!(await core.canLinkAsCover(input.itemId))) {
+					throw new Error('That library item is not an image of yours');
+				}
+				await repos.trackedMedia.setCoverItemId(LOCAL_USER, id, input.itemId);
+			}
 			const fresh = await repos.trackedMedia.byId(LOCAL_USER, id);
 			if (!fresh) throw new Error('Not tracking that');
+			return core.withCover(fresh);
+		},
+		clearMediaCover: async (id: string): Promise<TrackedMedia> => {
+			await repos.trackedMedia.setCoverItemId(LOCAL_USER, id, null);
+			const fresh = await repos.trackedMedia.byId(LOCAL_USER, id);
+			if (!fresh) throw new Error('Not tracking that');
+			return fresh;
+		},
+		getPursuitCoverOptions: async (id: string): Promise<CoverOptionsResponse> => {
+			const pursuit = await repos.pursuits.get(LOCAL_USER, id);
+			if (!pursuit) throw new Error('No such pursuit');
+			if (!pursuit.mediaId) return { options: [] };
+			const m = (await repos.trackedMedia.listByUser(LOCAL_USER)).find(
+				(x) => x.id === pursuit.mediaId
+			);
+			if (!m) return { options: [] };
+			return {
+				options: await providerCoverOptions(providers(), m.provider, m.externalId, m.kind)
+			};
+		},
+		setPursuitCover: async (id: string, input: SetCoverRequest): Promise<Pursuit> => {
+			const existing = await repos.pursuits.get(LOCAL_USER, id);
+			if (!existing) throw new Error('No such pursuit');
+			if (input.source === 'provider') {
+				if (!input.url.startsWith('https://')) throw new Error('Cover urls must be https');
+				await repos.pursuits.patch(LOCAL_USER, id, { imageUrl: input.url });
+			} else {
+				if (!(await core.canLinkAsCover(input.itemId))) {
+					throw new Error('That library item is not an image of yours');
+				}
+				await repos.pursuits.setCoverItemId(LOCAL_USER, id, input.itemId);
+			}
+			const fresh = await repos.pursuits.get(LOCAL_USER, id);
+			if (!fresh) throw new Error('No such pursuit');
+			return core.withCover(fresh);
+		},
+		clearPursuitCover: async (id: string): Promise<Pursuit> => {
+			await repos.pursuits.setCoverItemId(LOCAL_USER, id, null);
+			const fresh = await repos.pursuits.get(LOCAL_USER, id);
+			if (!fresh) throw new Error('No such pursuit');
 			return fresh;
 		},
 
