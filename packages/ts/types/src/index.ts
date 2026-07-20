@@ -627,6 +627,13 @@ export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
 // ── Plans, blocks, energy ────────────────────────────────────────────────────
 
+/**
+ * Default head start for a block's "about to start" nudge, in minutes. Long
+ * enough to finish a sentence and walk to the next thing, short enough that it
+ * is still about the block rather than a countdown to it.
+ */
+export const DEFAULT_NOTIFY_LEAD_MIN = 10;
+
 /** A single planned block within a day. */
 export const PlanBlock = z.object({
   id: z.string(),
@@ -662,6 +669,13 @@ export const PlanBlock = z.object({
   /** How this task sits with the person — see {@link TaskAppeal}. Drives the
    *  task-specific attention machinery (docs/ATTENTION_STYLE.md). */
   appeal: TaskAppeal.optional(),
+  /** The per-block nudge opt-in, carried through from whatever seeded this
+   *  block (recurring master or that day's override) so the materialization
+   *  pass can read a resolved day and see which blocks asked to be announced.
+   *  See `RecurringBlock.notifyAtStart`. */
+  notifyAtStart: z.boolean().optional(),
+  /** Minutes of head start for that nudge. Absent = {@link DEFAULT_NOTIFY_LEAD_MIN}. */
+  notifyLeadMin: z.number().int().min(0).max(120).optional(),
   /** Cost to BEGIN this block ∈ [0,1] — task initiation, distinct from the
    *  energy to SUSTAIN it (`energyRequirement`). Engine-derived default from
    *  interest/category; drives activation scaffolds when
@@ -1216,6 +1230,13 @@ export const RecurringBlock = z.object({
   natures: z.array(NatureTag).optional(),
   /** How this task sits with the person — see {@link TaskAppeal}. */
   appeal: TaskAppeal.optional(),
+  /** Ask for a nudge shortly before this block starts. Per-block opt-IN on top
+   *  of the `planBlocks` category, which is itself off by default: a blanket
+   *  "tell me about every block" is a taskmaster, so the user marks the few
+   *  things they actually want a hand remembering. Absent/false = silent. */
+  notifyAtStart: z.boolean().optional(),
+  /** Minutes of head start for that nudge. Absent = {@link DEFAULT_NOTIFY_LEAD_MIN}. */
+  notifyLeadMin: z.number().int().min(0).max(120).optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
 
@@ -1257,6 +1278,13 @@ export const OverridePatch = z
     natures: z.array(NatureTag),
     /** How the task sits with them (`null` clears back to neutral). */
     appeal: TaskAppeal.nullable(),
+    /** Per-block nudge opt-in for THIS day (see `RecurringBlock.notifyAtStart`).
+     *  Setting it on a `modify` marks just today's instance, leaving the
+     *  recurring master silent — "remind me about today's dentist" without
+     *  signing up for every Tuesday. */
+    notifyAtStart: z.boolean(),
+    /** Minutes of head start for that nudge. */
+    notifyLeadMin: z.number().int().min(0).max(120),
   })
   .partial();
 export type OverridePatch = z.infer<typeof OverridePatch>;
