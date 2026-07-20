@@ -42,6 +42,7 @@ type AppCorePathname =
 	| '/social'
 	| '/social/pendi'
 	| '/social/availability'
+	| `/social/f/${string}`
 	| '/reader'
 	| '/todos'
 	| '/projects'

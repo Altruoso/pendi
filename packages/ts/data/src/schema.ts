@@ -72,6 +72,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS calendar_feed SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS calendar_source SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS external_event SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS plan_block_notice SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS plan_notice_run SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS availability_mark SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -80,6 +83,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS release_notice_status ON release_notice FIELDS status, createdAt;
     DEFINE INDEX IF NOT EXISTS release_notice_user_status ON release_notice FIELDS user, status;
     DEFINE INDEX IF NOT EXISTS release_notice_user_sent ON release_notice FIELDS user, sentAt;
+    DEFINE INDEX IF NOT EXISTS plan_block_notice_due ON plan_block_notice FIELDS status, notifyAt;
+    DEFINE INDEX IF NOT EXISTS plan_block_notice_user_date ON plan_block_notice FIELDS user, date;
+    DEFINE INDEX IF NOT EXISTS availability_mark_user_date ON availability_mark FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS todo_user ON todo FIELDS user;
     DEFINE INDEX IF NOT EXISTS rhythm_user ON rhythm FIELDS user;
     DEFINE INDEX IF NOT EXISTS reminder_user ON reminder FIELDS user;

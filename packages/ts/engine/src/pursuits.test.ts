@@ -573,6 +573,34 @@ describe("suggested pursuit session", () => {
     expect(block!.recommendation).toMatch(/Only if it sounds fun/);
   });
 
+  it("never places the session before now on the current day (nowMin floor)", () => {
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      { pursuits: [near], nowMin: 20 * 60 }, // it's 20:00 — later than the usual evening start
+    );
+    const block = plan.blocks.find((b) => b.uid === pursuitSuggestUid(near.id));
+    expect(block).toBeDefined();
+    expect(block!.start.slice(11, 16) >= "20:00").toBe(true);
+  });
+
+  it("a pre-wake nowMin (day not started) applies no floor", () => {
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      { pursuits: [near], nowMin: 5 * 60 }, // 05:00, before the 07:00 wake
+    );
+    const block = plan.blocks.find((b) => b.uid === pursuitSuggestUid(near.id));
+    expect(block).toBeDefined();
+    expect(block!.start.slice(11, 16) >= "15:48").toBe(true);
+  });
+
   it("respects the per-day exclude override (dismissal sticks)", () => {
     const plan = expandSchedule(
       buildBaseSchedule(profile),
@@ -813,6 +841,23 @@ describe("eternal pursuits — no finish line, ever", () => {
     expect(dismissed.blocks.some((b) => b.uid === "practice-piano")).toBe(
       false,
     );
+  });
+
+  it("a review re-placed on the current day never lands before now", () => {
+    const plan = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      [],
+      {
+        pursuits: [piano({ log: [entry(2, "2026-05-01T10:00:00Z")] })],
+        nowMin: 19 * 60 + 40, // 19:40 — the reported repro's clock
+      },
+    );
+    const review = plan.blocks.find((b) => b.uid === "practice-piano");
+    expect(review).toBeDefined();
+    expect(review!.start.slice(11, 16) >= "19:40").toBe(true);
   });
 });
 

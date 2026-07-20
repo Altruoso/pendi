@@ -4,7 +4,7 @@
  * sleep guidance lives here — modules consume this catalog, never their own
  * magic numbers. docs/ENERGY_MODEL.md documents each value with sources.
  */
-import type { ActivityType } from "@pendi/types";
+import type { ActivityType, CommitmentType } from "@pendi/types";
 
 // ── Activity economy (§3) ────────────────────────────────────────────────────
 
@@ -217,6 +217,21 @@ export const PURSUIT_TUNING = {
 export const FINISH_PUSH_PRIORITY = 10;
 
 // ── Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md) ──────
+
+/**
+ * Commitment types that HOST the work they generate — the ones you sit inside
+ * for a stretch, where the report written at the job belongs to the job's
+ * hours. Everything else IS the activity (a lecture, an appointment), so its
+ * work has to sit around it, not inside it.
+ *
+ * A keyed set rather than a hardcoded `type === "work" || …` branch: adding a
+ * CommitmentType should be a decision made HERE, once, visibly, instead of
+ * silently inheriting whichever side of a conditional it happens to fall on.
+ * Drives `defaultPairTiming` (docs/PROJECTS.md); the user's pick always wins.
+ */
+export const HOSTS_ITS_OWN_WORK: ReadonlySet<CommitmentType> = new Set([
+  "work",
+]);
 
 export const PROJECT_TUNING = {
   /** Most-likely effort assumed for a step with no estimate (minutes). */

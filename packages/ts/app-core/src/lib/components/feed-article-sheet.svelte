@@ -1,10 +1,11 @@
 <script lang="ts">
-	// The reader-style article "context dialog" for a feed item — a ResponsiveModal
-	// (centered Dialog on desktop, bottom Sheet on mobile/iOS) showing the article's
-	// own content + an explicit "Open original" action (the ↗ arrow) that opens the
-	// publisher's site. Mirrors the Reader tab's article view so the "This day"
-	// digest (widget tile + journal page) gives the same read-here-first experience
-	// instead of jumping straight to the publisher. Bound `item` drives open/close.
+	// THE article view for a feed item — a ResponsiveModal (centered Dialog on
+	// desktop, bottom Sheet on mobile/iOS) showing the article's own content + an
+	// explicit "Open original" action that opens the publisher's site, so every
+	// surface reads here first instead of jumping straight out. Used by the Reader
+	// tab, the "This day" digest tile, and the journal page alike: this is the one
+	// copy on purpose — the Reader used to keep its own, and it silently drifted
+	// out of sync (it never grew the hero image). Bound `item` drives open/close.
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { ExternalLink } from '@lucide/svelte';
@@ -53,10 +54,12 @@
 	/** Whether the article HTML already embeds the preview image (so the hero would
 	 *  duplicate it — common with WordPress feeds that put og:image first in body). */
 	function contentHasImage(html: string, imageUrl: string): boolean {
-		if (!imageUrl || typeof document === 'undefined') return false;
-		const div = document.createElement('div');
-		div.innerHTML = html;
-		return [...div.querySelectorAll('img')].some((img) => {
+		if (!imageUrl || typeof DOMParser === 'undefined') return false;
+		// DOMParser, not a detached div: parsing into an inert document inspects the
+		// markup without the browser fetching every image in the article just to
+		// answer "is the hero already in here?".
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+		return [...doc.querySelectorAll('img')].some((img) => {
 			if (sameImage(img.getAttribute('src') ?? '', imageUrl)) return true;
 			const srcset = img.getAttribute('srcset') ?? '';
 			return srcset.split(',').some((s) => sameImage(s.trim().split(/\s+/)[0] ?? '', imageUrl));

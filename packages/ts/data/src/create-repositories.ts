@@ -36,6 +36,7 @@ import {
   MessageRepository,
 } from "./repositories/messages.repository";
 import { HealthSnapshotRepository } from "./repositories/health.repository";
+import { AvailabilityMarksRepository } from "./repositories/availability-marks.repository";
 import { PursuitRepository } from "./repositories/pursuits.repository";
 import {
   ProjectMemberRepository,
@@ -123,6 +124,7 @@ export interface PendiRepositories {
   chatMessages: ChatMessageRepository;
   messages: MessageRepository;
   conversationReads: ConversationReadRepository;
+  availabilityMarks: AvailabilityMarksRepository;
   healthSnapshots: HealthSnapshotRepository;
   dayCopies: DayCopyRepository;
   users: UserRepository;
@@ -192,6 +194,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     chatMessages: new ChatMessageRepository(handle),
     messages: new MessageRepository(handle),
     conversationReads: new ConversationReadRepository(handle),
+    availabilityMarks: new AvailabilityMarksRepository(handle),
     healthSnapshots: new HealthSnapshotRepository(handle),
     dayCopies: new DayCopyRepository(handle),
     users: new UserRepository(handle),

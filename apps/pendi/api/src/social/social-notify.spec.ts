@@ -52,6 +52,9 @@ describe('SocialService meetup notices', () => {
       {} as never, // availabilityService
       {} as never, // visibility
       { applyOverride: jest.fn(async () => undefined) } as never,
+      {} as never, // availability marks
+      {} as never, // circle members
+      { availabilityChanged: jest.fn(async () => undefined) } as never,
       undefined, // realtime
       notifications as never,
     );

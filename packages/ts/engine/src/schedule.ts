@@ -774,6 +774,13 @@ export interface ExpandOptions {
    *  allotment for unmet-need detection, so a logged cycle isn't nudged
    *  "under" against the plan (docs/GOALS.md). */
   actuals?: CycleActuals;
+  /** Minutes since local midnight at request time — pass ONLY when `date` is
+   *  the user's current day. Floors the engine-suggested placements (pursuit /
+   *  release / practice / nap) so a re-expansion never plants a suggestion
+   *  before now. Pre-wake (`nowMin < wake`) means the day hasn't started and
+   *  applies no floor. Fixed schedule blocks and user-pinned positions are
+   *  untouched — reality that already happened stays on the timeline. */
+  nowMin?: number;
 }
 
 /** The per-date wake override rides the override system as uid `wake`. */
@@ -1002,6 +1009,13 @@ function computeBalance(
   };
 }
 
+/** Floor a suggestion window's start at "now" when expanding the current day.
+ *  Pre-wake `nowMin` (early morning / past midnight) means the calendar day
+ *  hasn't started, so the whole waking day is genuinely ahead — no floor. */
+function floorAtNow(from: number, wake: number, nowMin?: number): number {
+  return nowMin != null && nowMin >= wake ? Math.max(from, nowMin) : from;
+}
+
 /** Place at most one suggested watch block for today's releases in free evening time. */
 function placeReleaseBlock(
   blocks: PlanBlock[],
@@ -1010,11 +1024,12 @@ function placeReleaseBlock(
   curve: number[],
   effectiveSleepMin: number,
   releases?: MediaRelease[],
+  nowMin?: number,
 ): PlanBlock | null {
   if (!releases?.length) return null;
   const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
-  const from = wake + Math.round(L * 0.55);
+  const from = floorAtNow(wake + Math.round(L * 0.55), wake, nowMin);
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // leave wind-down rim
   const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 45);
   if (!slot) return null;
@@ -1069,6 +1084,7 @@ function placePracticeReviewBlock(
   effectiveSleepMin: number,
   pursuits: readonly Pursuit[] | undefined,
   excluded: ReadonlySet<string>,
+  nowMin?: number,
 ): PlanBlock | null {
   if (!pursuits?.length) return null;
   // The rustiest DUE eternal practice (lowest current recall) leads.
@@ -1095,7 +1111,8 @@ function placePracticeReviewBlock(
 
   const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
-  const from = wake + Math.round(L * 0.55); // evening, after the day's load
+  // Evening, after the day's load — but never before now on the current day.
+  const from = floorAtNow(wake + Math.round(L * 0.55), wake, nowMin);
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 30);
   if (!slot) return null;
@@ -1137,6 +1154,7 @@ function placeNapBlock(
   curve: number[],
   health: HealthSnapshot | undefined,
   excluded: Set<string>,
+  nowMin?: number,
 ): PlanBlock | null {
   if (!healthAppliesOn(health, date) || excluded.has("nap")) return null;
   if ((health.sleepDebt?.index ?? 0) < 0.5) return null;
@@ -1145,7 +1163,7 @@ function placeNapBlock(
   const wake = anchors.wakeMin;
   let sleep = anchors.sleepMin;
   if (sleep <= wake) sleep += 1440;
-  const from = wake + 240;
+  const from = floorAtNow(wake + 240, wake, nowMin);
   const until = Math.min(wake + 480, sleep - 360); // 4–8h after wake, ≥6h before bed
   if (until - from < 20) return null;
 
@@ -1960,6 +1978,7 @@ export function expandSchedule(
     excluded,
     computeBalance(profile, blocks),
     opts.actuals,
+    opts.nowMin,
   );
   if (pursuitBlock) blocks.push(pursuitBlock);
 
@@ -1971,6 +1990,7 @@ export function expandSchedule(
     baseline,
     resolution.effectiveSleepMin,
     opts.releases,
+    opts.nowMin,
   );
   if (releaseBlock && !excluded.has(releaseBlock.uid)) {
     blocks.push(releaseBlock);
@@ -1987,6 +2007,7 @@ export function expandSchedule(
     resolution.effectiveSleepMin,
     opts.pursuits,
     excluded,
+    opts.nowMin,
   );
   if (practiceBlock) blocks.push(practiceBlock);
 
@@ -1998,6 +2019,7 @@ export function expandSchedule(
     baseline,
     opts.health,
     excluded,
+    opts.nowMin,
   );
   if (napBlock) blocks.push(napBlock);
 

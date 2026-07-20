@@ -2,7 +2,8 @@ import { CreateProjectRequest } from "@pendi/types";
 import { todayInTz } from "@pendi/engine";
 import { z } from "zod";
 import { anchorCard, previewCard, row } from "./cards";
-import { needsConfirmation } from "./life-profile";
+import { needsConfirmation, needsFields } from "./life-profile";
+import { pairingLabel, resolvePairing } from "./project-block";
 import { DATE, type LlmTool } from "./types";
 
 /**
@@ -20,7 +21,7 @@ export const createProjectTool: LlmTool = {
   declaration: {
     name: "create_project",
     description:
-      "Create a project: a goal broken into ordered steps with rough effort, optionally a deadline, that Pendi schedules into real days (distinct from a pursuit or a todo). Use when the user describes multi-step work: a thesis, an app, a renovation, an exam portfolio. DECOMPOSITION RULES (evidence-backed, docs/PROJECTS.md): steps are concrete deliverables sized ~15 minutes to ~4 hours of focused effort each (bigger belongs split); estimateMin is the LIKELY effort; when unsure add an honest optimisticMin/pessimisticMin with the pessimistic leg wider (overruns skew up); dependsOnIndex ONLY for real blockers (earlier array positions), not for mere niceness of order; NEVER invent a targetDate the user didn't give. Ask when the goal is too vague to decompose honestly (one clarifying question beats ten invented steps). Everything lands as editable form fields; the user's edit wins.",
+      "Create a project: a goal broken into ordered steps with rough effort, optionally a deadline, that Pendi schedules into real days (distinct from a pursuit or a todo). Use when the user describes multi-step work: a thesis, an app, a renovation, an exam portfolio. PAIRING: when the user says the work BELONGS to a commitment they already have ('this is part of my job', 'it's for my Tuesday class'), pass `commitment` with that commitment's id from the context's profile.commitments. Only on their word: never infer a pairing from a title, and ask which one when several could fit. DECOMPOSITION RULES (evidence-backed, docs/PROJECTS.md): steps are concrete deliverables sized ~15 minutes to ~4 hours of focused effort each (bigger belongs split); estimateMin is the LIKELY effort; when unsure add an honest optimisticMin/pessimisticMin with the pessimistic leg wider (overruns skew up); dependsOnIndex ONLY for real blockers (earlier array positions), not for mere niceness of order; NEVER invent a targetDate the user didn't give. Ask when the goal is too vague to decompose honestly (one clarifying question beats ten invented steps). Everything lands as editable form fields; the user's edit wins.",
     input_schema: {
       type: "object",
       properties: {
@@ -56,6 +57,25 @@ export const createProjectTool: LlmTool = {
             enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
           },
           description: "Only if the user restricts which days; omit = any day.",
+        },
+        commitment: {
+          type: "object",
+          description:
+            "The commitment this project is part of (their job, school, a class). Omit for a personal project.",
+          properties: {
+            id: {
+              type: "string",
+              description:
+                "Id of one of the user's own commitments, from the context's profile.commitments.",
+            },
+            timing: {
+              type: "string",
+              enum: ["during", "around"],
+              description:
+                "Only when the user said WHERE the work happens: 'during' = inside the commitment's own hours (the report written at work), 'around' = its calendar and context but sessions in free time (the lab report for a lecture). Omit and the engine picks the honest default for that commitment's type; the user can change it in the form.",
+            },
+          },
+          required: ["id"],
         },
         steps: {
           type: "array",
@@ -105,12 +125,22 @@ export const createProjectTool: LlmTool = {
     if (req.targetDate && !DATE.test(req.targetDate)) {
       throw new Error("targetDate must be YYYY-MM-DD");
     }
+    // A pairing must name a commitment the user actually has. Resolving it here
+    // means an id that matches nothing becomes a warm question instead of the
+    // door's 400, and the card can name the commitment the way the user does.
+    const pairing = req.commitment
+      ? await resolvePairing(ctx, req.commitment)
+      : undefined;
+    if (req.commitment && !pairing) {
+      return needsFields("project", req.title, ["commitment"], []);
+    }
     if (!req.confirm) {
       const fields = [
         ...row(
           "Steps",
           req.steps.length ? String(req.steps.length) : undefined,
         ),
+        ...row("Part of", pairingLabel(pairing)),
         ...row("Target date", req.targetDate),
       ];
       return needsConfirmation(
@@ -147,6 +177,10 @@ export const createProjectTool: LlmTool = {
           ...row(
             "Steps",
             detail.steps.length ? String(detail.steps.length) : undefined,
+          ),
+          ...row(
+            "Part of",
+            detail.project.commitment ? pairingLabel(pairing) : undefined,
           ),
           ...row("Target date", detail.project.targetDate),
           ...row("Lands around", finish),

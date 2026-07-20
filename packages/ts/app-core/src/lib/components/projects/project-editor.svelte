@@ -8,9 +8,11 @@
 	import {
 		CreateProjectRequest,
 		Weekday,
+		type Commitment,
 		type NatureTag,
 		type Project,
-		type ProjectDetail
+		type ProjectDetail,
+		type ProjectPairTiming
 	} from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -19,11 +21,15 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
+	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { PendiAiError } from '@pendi/client';
+	import { defaultPairTiming, PROJECT_TUNING } from '@pendi/engine';
 	import { api } from '$lib/api.js';
+	import { loadProfile } from '$lib/profile.js';
+	import { COMMITMENT_LABEL } from '$lib/components/settings/labels.js';
 	import { subscription } from '$lib/subscription.svelte.js';
 
 	let {
@@ -72,6 +78,7 @@
 			nature: project?.nature ?? (['obligation'] as NatureTag[]),
 			dailyBudgetMin: project?.dailyBudgetMin,
 			workingDays: project?.workingDays,
+			commitment: project?.commitment,
 			steps: []
 		};
 	}
@@ -91,7 +98,9 @@
 						targetDate: f.data.targetDate ?? null,
 						nature: f.data.nature,
 						dailyBudgetMin: f.data.dailyBudgetMin ?? null,
-						workingDays: f.data.workingDays ?? null
+						workingDays: f.data.workingDays ?? null,
+						// null unpairs: the project goes back to drawing on free time.
+						commitment: f.data.commitment ?? null
 					});
 					onSaved(null, updated);
 				} else {
@@ -141,6 +150,89 @@
 		// All seven (or none) selected means "any day" — store nothing.
 		$formData.workingDays = next.length === 0 || next.length === 7 ? undefined : next;
 	}
+
+	// ── Pairing to a commitment ────────────────────────────────────────────────
+	// A project can belong to the work, school, or class that generates it: the
+	// engine then runs it on that commitment's days, and (when the timing is
+	// `during`) inside its hours. Personal is the default and always available.
+	const PERSONAL = '__personal__';
+
+	let commitments = $state<Commitment[]>([]);
+	let commitmentsReady = $state(false);
+	$effect(() => {
+		if (!open || commitmentsReady) return;
+		void loadProfile()
+			.catch(() => null)
+			.then((p) => {
+				commitments = p?.commitments ?? [];
+				commitmentsReady = true;
+			});
+	});
+
+	/** The live commitment behind the pairing, or null when it's personal — or
+	 *  when the commitment was deleted out from under the project (the engine
+	 *  degrades that to unpaired, so the form says so rather than pretending). */
+	const paired = $derived(commitments.find((c) => c.id === $formData.commitment?.id) ?? null);
+	const pairValue = $derived($formData.commitment?.id ?? PERSONAL);
+	const pairLabel = $derived(
+		!$formData.commitment
+			? 'Personal project'
+			: !commitmentsReady
+				? 'Loading' // never claim a healthy pairing is gone while the profile is in flight
+				: (paired?.label ?? 'No longer around')
+	);
+
+	// The picker only earns its place once there's something to pair TO, but a
+	// project already carrying a pairing keeps it so it can always be undone.
+	const showPairing = $derived(commitments.length > 0 || $formData.commitment != null);
+
+	function setPairing(id: string) {
+		// A fresh pairing carries no timing, which leaves the type-derived default
+		// live; picking one below pins it.
+		$formData.commitment = id === PERSONAL ? undefined : { id };
+	}
+
+	/** Timing the engine would use if the user never picks one. */
+	const timingDefault = $derived<ProjectPairTiming>(
+		paired ? defaultPairTiming(paired.type) : 'around'
+	);
+	const timing = $derived($formData.commitment?.timing ?? timingDefault);
+	const timingIsDefault = $derived($formData.commitment?.timing == null);
+
+	/** Minutes the paired commitment actually spans (an overnight end unwraps:
+	 *  22:00 to 06:00 is 8 hours, not minus 16). */
+	const pairedSpanMin = $derived.by(() => {
+		if (!paired) return null;
+		const at = (hhmm: string) => {
+			const [h, m] = hhmm.split(':').map(Number);
+			return (h % 24) * 60 + (m || 0);
+		};
+		const s = at(paired.start);
+		const e = at(paired.end);
+		return (e <= s ? e + 1440 : e) - s;
+	});
+
+	// `during` work cannot outlast the thing that holds it: the engine caps the
+	// daily budget at the commitment's span. Say so where the budget is chosen,
+	// rather than letting a picked "three hours a day" quietly become one.
+	const budgetClamped = $derived(
+		timing === 'during' && pairedSpanMin != null && ($formData.dailyBudgetMin ?? 0) > pairedSpanMin
+	);
+	const clampedHours = $derived(
+		pairedSpanMin == null ? '' : Math.round((pairedSpanMin / 60) * 10) / 10
+	);
+
+	function setTiming(v: string) {
+		// SegmentedControl allows deselection, handing back ''. A pairing always
+		// has a timing (the type-derived default when unpicked), so an empty pick
+		// keeps the current one rather than clearing to nothing.
+		if (!$formData.commitment || (v !== 'during' && v !== 'around')) return;
+		$formData.commitment = { ...$formData.commitment, timing: v };
+	}
+
+	/** Possessive of a user-authored label, so "Physics" and "Physics 201s"
+	 *  both read right in "During X's hours". */
+	const possessive = (label: string) => `${label}${label.endsWith('s') ? "'" : "'s"}`;
 
 	// "✨ Draft steps": AI PREFILLS the same editable step list (create only);
 	// every drafted row is editable/removable before anything is saved, and the
@@ -227,6 +319,82 @@
 			<Form.FieldErrors />
 		</Form.Field>
 
+		<!-- Whose time it belongs to. Paired work rides its commitment's week, and
+		     `during` work rides its hours too; personal is the default. -->
+		{#if showPairing}
+			<div class="space-y-3">
+				<Form.Field {form} name="commitment.id">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label>
+								Part of <span class="text-muted-foreground font-normal">(optional)</span>
+							</Form.Label>
+							<Select.Root
+								type="single"
+								value={pairValue}
+								onValueChange={setPairing}
+								name={props.name}
+							>
+								<Select.Trigger {...props}>{pairLabel}</Select.Trigger>
+								<Select.Content>
+									<Select.Item value={PERSONAL} label="Personal project" />
+									{#each commitments as c (c.id)}
+										<Select.Item value={c.id} label="{c.label} · {COMMITMENT_LABEL[c.type]}" />
+									{/each}
+								</Select.Content>
+							</Select.Root>
+						{/snippet}
+					</Form.Control>
+					<Form.Description>
+						{#if paired}
+							It runs on the days {paired.label} runs.
+						{:else if $formData.commitment && commitmentsReady}
+							That commitment isn't around anymore, so this one draws on free time. Pick another, or
+							keep it personal.
+						{:else if !$formData.commitment}
+							Yours alone, scheduled wherever your day has room.
+						{/if}
+					</Form.Description>
+					<Form.FieldErrors />
+				</Form.Field>
+
+				{#if paired}
+					<Form.Field {form} name="commitment.timing">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label>When do sessions land?</Form.Label>
+								<div {...props}>
+									<SegmentedControl
+										value={timing}
+										onValueChange={setTiming}
+										items={[
+											{ value: 'during', label: `During ${possessive(paired.label)} hours` },
+											{ value: 'around', label: 'Around it, in free time' }
+										]}
+										size="sm"
+										aria-label="When sessions land"
+									/>
+								</div>
+							{/snippet}
+						</Form.Control>
+						<Form.Description>
+							{#if timing === 'during'}
+								Sessions land inside those hours, on the days it runs.
+							{:else}
+								Sessions land in free time, on the days it runs.
+							{/if}
+							{#if timingIsDefault}
+								The usual fit for this one, and you can change it any time.
+							{:else}
+								Your call, and it sticks.
+							{/if}
+						</Form.Description>
+						<Form.FieldErrors />
+					</Form.Field>
+				{/if}
+			</div>
+		{/if}
+
 		<div class="grid grid-cols-2 gap-3">
 			<Form.Field {form} name="targetDate">
 				<Form.Control>
@@ -260,6 +428,13 @@
 						</Select.Root>
 					{/snippet}
 				</Form.Control>
+				{#if budgetClamped && paired}
+					<Form.Description>
+						{paired.label} runs about {clampedHours}
+						{clampedHours === 1 ? 'hour' : 'hours'}, so sessions fit that. Pick "Around it, in free
+						time" above if you want longer stretches.
+					</Form.Description>
+				{/if}
 				<Form.FieldErrors />
 			</Form.Field>
 		</div>
@@ -285,7 +460,13 @@
 					</div>
 				{/snippet}
 			</Form.Control>
-			<Form.Description>All lit means any day has room.</Form.Description>
+			<Form.Description>
+				{#if paired}
+					All lit means every day {paired.label} runs. Narrowing here narrows within those days.
+				{:else}
+					All lit means any day has room.
+				{/if}
+			</Form.Description>
 			<Form.FieldErrors />
 		</Form.Field>
 

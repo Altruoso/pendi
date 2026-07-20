@@ -6,11 +6,17 @@ import {
   Optional,
 } from '@nestjs/common';
 import type {
+  AvailabilityMark,
   FriendEdge,
   Meetup,
   MutualFreeWindow,
   ProposeMeetupRequest,
+  SaveAvailabilityMarkRequest,
 } from '@pendi/types';
+import {
+  AvailabilityMarksRepository,
+  CircleMembershipRepository,
+} from '@pendi/data';
 import {
   FriendshipRepository,
   MeetupRepository,
@@ -21,6 +27,7 @@ import { UserRepository } from '../auth/user.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { AvailabilityService } from '../plans/availability.service';
 import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
+import { AvailabilityNotifierService } from '../plans/availability-notifier.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -50,6 +57,9 @@ export class SocialService {
     private readonly availabilityService: AvailabilityService,
     private readonly visibility: AvailabilityVisibilityService,
     private readonly plans: PlansService,
+    private readonly marks: AvailabilityMarksRepository,
+    private readonly circleMembers: CircleMembershipRepository,
+    private readonly availabilityNotifier: AvailabilityNotifierService,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
@@ -217,6 +227,53 @@ export class SocialService {
       }
     }
     return windows;
+  }
+
+  // ── Manual availability marks (the hand-drawn graph) ──────────────────────
+  // No computation behind these — a mark exists exactly because someone drew
+  // it. Reading follows the surface: an accepted friendship shows the pair's
+  // marks; a circle shows its members'. Marking is global to the user (one
+  // mark per date), so every surface agrees on when you said you're free.
+
+  async availabilityMarks(
+    userId: string,
+    scope: { friend?: string; circle?: string },
+    from: string,
+    days: number,
+  ): Promise<AvailabilityMark[]> {
+    let userIds: string[];
+    if (scope.circle) {
+      const membership = await this.circleMembers.get(scope.circle, userId);
+      if (!membership) {
+        throw new ForbiddenException('You are not in this circle');
+      }
+      userIds = (await this.circleMembers.listByCircle(scope.circle)).map(
+        (m) => m.user,
+      );
+    } else if (scope.friend) {
+      const row = await this.friendships.between(userId, scope.friend);
+      if (!row || row.status !== 'accepted') {
+        throw new NotFoundException('Not friends');
+      }
+      userIds = [userId, scope.friend];
+    } else {
+      throw new BadRequestException('friend or circle is required');
+    }
+    return this.marks.listByUsers(userIds, from, addDays(from, days - 1));
+  }
+
+  async saveAvailabilityMark(
+    userId: string,
+    req: SaveAvailabilityMarkRequest,
+  ): Promise<void> {
+    await this.marks.upsert(userId, req.date, req.start, req.end);
+    // Same fan-out as computed availability: friends + circle-mates refetch.
+    void this.availabilityNotifier.availabilityChanged(userId);
+  }
+
+  async deleteAvailabilityMark(userId: string, date: string): Promise<void> {
+    await this.marks.remove(userId, date);
+    void this.availabilityNotifier.availabilityChanged(userId);
   }
 
   // ── Meetups ───────────────────────────────────────────────────────────────

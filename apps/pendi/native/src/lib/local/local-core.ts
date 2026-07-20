@@ -48,7 +48,8 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	async function planFor(
 		profile: OnboardingProfile,
 		date: string,
-		health?: HealthSnapshot
+		health?: HealthSnapshot,
+		nowMin?: number
 	): Promise<GeneratedDayPlan> {
 		let version = await currentVersion(date);
 		if (!version) {
@@ -115,7 +116,8 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 			projects,
 			projectSteps,
 			// The ideal timeline anchors at the real today, like the server.
-			projectsRefDate: todayStr()
+			projectsRefDate: todayStr(),
+			nowMin
 		});
 	}
 

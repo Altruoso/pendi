@@ -25,25 +25,21 @@ async function openSwitcher(page: Page, activeName: string): Promise<void> {
 test.describe('shell chrome: sidebar ↔ bottom pill', () => {
 	test('switching mobile↔desktop boards swaps pill↔sidebar live', async ({ page, request }) => {
 		await loginOnboarded(page, request);
-		// A fresh account has only the phone board: bottom pill, no sidebar.
-		await expect(pill(page)).toBeVisible();
-		await expect(sidebar(page)).toHaveCount(0);
-
-		// Create a desktop view from the switcher — the sidebar appears in place.
-		await openSwitcher(page, 'Home');
-		await page.getByRole('button', { name: 'desktop', exact: true }).click();
+		// A fresh account seeds one Home board per device type and activates the
+		// one matching the viewport: at desktop width that's the desktop board,
+		// so the sidebar is the starting chrome.
 		await expect(sidebar(page)).toBeVisible();
 		await expect(pill(page)).toHaveCount(0);
 
-		// Back to the phone board — the pill returns.
-		await openSwitcher(page, 'Desktop');
+		// Switch to the phone board — the pill appears in place.
+		await openSwitcher(page, 'Home');
 		await page.getByRole('button', { name: 'Home mobile' }).click();
 		await expect(pill(page)).toBeVisible();
 		await expect(sidebar(page)).toHaveCount(0);
 
-		// And forward again — the sidebar returns.
+		// And back to the desktop board — the sidebar returns.
 		await openSwitcher(page, 'Home');
-		await page.getByRole('button', { name: 'Desktop desktop' }).click();
+		await page.getByRole('button', { name: 'Home desktop' }).click();
 		await expect(sidebar(page)).toBeVisible();
 		await expect(pill(page)).toHaveCount(0);
 	});
@@ -76,19 +72,17 @@ test.describe('shell chrome: sidebar ↔ bottom pill', () => {
 
 	test('a fresh explicit pick beats a stale pin across breakpoints', async ({ page, request }) => {
 		await loginOnboarded(page, request);
-		// Pin the desktop board at desktop width…
-		await openSwitcher(page, 'Home');
-		await page.getByRole('button', { name: 'desktop', exact: true }).click();
+		// Fresh at desktop width: the seeded desktop Home board is active. Pick
+		// the phone board here — an explicit desktop-width pin on the phone board.
 		await expect(sidebar(page)).toBeVisible();
-		// …then pick the phone board at desktop width (a newer desktop-width pin).
-		await openSwitcher(page, 'Desktop');
+		await openSwitcher(page, 'Home');
 		await page.getByRole('button', { name: 'Home mobile' }).click();
 		await expect(pill(page)).toBeVisible();
 
 		// In the tablet band, explicitly pick the desktop board again (newest pick).
 		await page.setViewportSize({ width: 900, height: 800 });
 		await openSwitcher(page, 'Home');
-		await page.getByRole('button', { name: 'Desktop desktop' }).click();
+		await page.getByRole('button', { name: 'Home desktop' }).click();
 		await expect(sidebar(page)).toBeVisible();
 
 		// Maximizing used to snap back to the stale desktop-width pin (phone board,
