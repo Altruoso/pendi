@@ -49,6 +49,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS device_token SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS notification SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS notification_prefs SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS notification_quiet_hours SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS config SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS deleted_user SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS llm_config SCHEMALESS;
