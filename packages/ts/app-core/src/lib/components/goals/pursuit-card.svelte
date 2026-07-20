@@ -262,7 +262,10 @@
 								label: pursuit.title,
 								category: 'game',
 								tags: ['gaming'],
-								imageUrl: pursuit.imageUrl,
+								// A custom cover's wire url is derived (presigned/inline) and
+								// would rot on the amenity row; only durable provider art
+								// carries over.
+								...(pursuit.imageKey || !pursuit.imageUrl ? {} : { imageUrl: pursuit.imageUrl }),
 								openEnded: true
 							}
 						]

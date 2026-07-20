@@ -1,13 +1,28 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
-	import type { MediaDetail, MediaKind, TrackedMedia } from '@pendi/types';
+	import {
+		COVER_ART_MAX_BYTES,
+		COVER_ART_MIME,
+		type MediaDetail,
+		type MediaKind,
+		type TrackedMedia
+	} from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import Stepper from '@pendi/ui/stepper';
-	import { ChevronLeft, ChevronRight, ExternalLink, Flag } from '@lucide/svelte';
+	import {
+		ChevronLeft,
+		ChevronRight,
+		ExternalLink,
+		Flag,
+		ImageDown,
+		ImagePlus,
+		LoaderCircle,
+		Undo2
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { media } from '$lib/media-store.svelte.js';
 
@@ -79,6 +94,63 @@
 			await media.untrack(gone);
 		} catch {
 			toast.error("Couldn't remove that.");
+		}
+	}
+
+	// ── Cover art: a custom upload sits OVER the provider's art; "Use source
+	//    art" brings it back, and "Fetch cover" adopts provider art onto a row
+	//    that has none (so shelves show it too, not just this dialog). ────────
+	let coverInput = $state<HTMLInputElement | null>(null);
+	let coverBusy = $state(false);
+
+	async function onCoverPicked(e: Event) {
+		const file = (e.target as HTMLInputElement).files?.[0];
+		if (coverInput) coverInput.value = '';
+		if (!file || !t || coverBusy) return;
+		const mime = file.type.split(';')[0].trim().toLowerCase();
+		if (!(COVER_ART_MIME as readonly string[]).includes(mime)) {
+			toast.error('A cover needs to be a PNG, JPG, WebP or GIF image.');
+			return;
+		}
+		if (file.size > COVER_ART_MAX_BYTES) {
+			toast.error('That image is over 5 MB. A smaller one will do nicely.');
+			return;
+		}
+		coverBusy = true;
+		try {
+			media.adopt(await api.uploadMediaCover(t.id, file));
+			toast.success('Cover updated.');
+		} catch {
+			toast.error("Couldn't set that cover.");
+		} finally {
+			coverBusy = false;
+		}
+	}
+
+	async function useSourceArt() {
+		if (!t || coverBusy) return;
+		coverBusy = true;
+		try {
+			media.adopt(await api.removeMediaCover(t.id));
+			toast.success('Back to the source art.');
+		} catch {
+			toast.error("Couldn't switch back.");
+		} finally {
+			coverBusy = false;
+		}
+	}
+
+	async function fetchCover() {
+		const from = rich?.imageUrl;
+		if (!t || coverBusy || !from?.startsWith('https://')) return;
+		coverBusy = true;
+		try {
+			await media.patch(t.id, { imageUrl: from });
+			toast.success('Cover fetched.');
+		} catch {
+			toast.error("Couldn't fetch the cover.");
+		} finally {
+			coverBusy = false;
 		}
 	}
 
@@ -194,13 +266,11 @@
 				</Dialog.Description>
 			</Dialog.Header>
 
+			<!-- The user's own cover wins; provider detail art fills in otherwise. -->
+			{@const cover = t.imageKey ? t.imageUrl : (rich?.imageUrl ?? t.imageUrl)}
 			<div class="flex gap-4">
-				{#if rich?.imageUrl ?? t.imageUrl}
-					<img
-						src={rich?.imageUrl ?? t.imageUrl}
-						alt=""
-						class="h-36 w-24 shrink-0 rounded-lg object-cover"
-					/>
+				{#if cover}
+					<img src={cover} alt="" class="h-36 w-24 shrink-0 rounded-lg object-cover" />
 				{/if}
 				<div class="min-w-0 flex-1 space-y-2">
 					{#if rich?.genres?.length}
@@ -224,6 +294,57 @@
 						<p class="text-sm text-muted-foreground">No description available.</p>
 					{/if}
 				</div>
+			</div>
+
+			<!-- Cover controls, kept to one quiet row: upload a custom cover any
+			     time; revert shows only while one is set; fetch only when the row
+			     itself has no art to give the shelves. -->
+			<div class="flex flex-wrap items-center gap-2">
+				<input
+					bind:this={coverInput}
+					type="file"
+					accept="image/png,image/jpeg,image/webp,image/gif"
+					class="hidden"
+					onchange={onCoverPicked}
+				/>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					class="gap-1.5 text-muted-foreground"
+					disabled={coverBusy}
+					onclick={() => coverInput?.click()}
+				>
+					{#if coverBusy}
+						<LoaderCircle class="size-3.5 animate-spin" />
+					{:else}
+						<ImagePlus class="size-3.5" />
+					{/if}
+					{cover ? 'Change cover' : 'Add a cover'}
+				</Button>
+				{#if t.imageKey}
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="gap-1.5 text-muted-foreground"
+						disabled={coverBusy}
+						onclick={useSourceArt}
+					>
+						<Undo2 class="size-3.5" /> Use source art
+					</Button>
+				{:else if !t.imageUrl && rich?.imageUrl?.startsWith('https://')}
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						class="gap-1.5 text-muted-foreground"
+						disabled={coverBusy}
+						onclick={fetchCover}
+					>
+						<ImageDown class="size-3.5" /> Fetch cover
+					</Button>
+				{/if}
 			</div>
 
 			{#if eps}
