@@ -971,9 +971,15 @@ export class PendiClient {
   }
 
   /** Re-fetch a pollable source now. */
-  async syncCalendarSource(id: string): Promise<CalendarSyncResult> {
+  async syncCalendarSource(
+    id: string,
+    timeZone?: string,
+  ): Promise<CalendarSyncResult> {
     return CalendarSyncResult.parse(
-      await this.post(`/calendar-sources/${encodeURIComponent(id)}/sync`, {}),
+      await this.post(
+        `/calendar-sources/${encodeURIComponent(id)}/sync`,
+        timeZone ? { timeZone } : {},
+      ),
     );
   }
 

@@ -138,8 +138,19 @@ export class CalendarSourcesController {
   async sync(
     @CurrentUserId() userId: string,
     @Param('id') id: string,
+    @Body() body: unknown,
   ): Promise<CalendarSyncResult> {
-    const result = await this.sources.sync(userId, id);
+    // Optional: the caller's IANA zone, so a manual refresh self-heals a source
+    // saved before we captured one. A garbage value is ignored, not fatal.
+    const tz =
+      typeof body === 'object' && body !== null
+        ? (body as { timeZone?: unknown }).timeZone
+        : undefined;
+    const result = await this.sources.sync(
+      userId,
+      id,
+      typeof tz === 'string' && tz ? tz : undefined,
+    );
     if (!result) throw new NotFoundException('Calendar not found.');
     return result;
   }

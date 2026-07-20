@@ -7,6 +7,15 @@ import type {
 } from '@pendi/data';
 import type { CalendarSource } from '@pendi/types';
 import { CalendarSourcesService } from './calendar-sources.service';
+import { fetchIcsText } from './ics-fetch';
+
+// Real SSRF/validation helpers, mocked network — the fetch itself is exercised
+// live in ics-fetch.spec.ts; here we only need to feed the sync path a body.
+jest.mock('./ics-fetch', () => ({
+  ...jest.requireActual('./ics-fetch'),
+  fetchIcsText: jest.fn(),
+}));
+const mockFetch = fetchIcsText as jest.MockedFunction<typeof fetchIcsText>;
 
 /**
  * The ingest path had no coverage at all: the SSRF work is pinned by
@@ -133,6 +142,46 @@ describe('CalendarSourcesService ingest', () => {
     await expect(svc.sync('u1', 'src1')).rejects.toBeInstanceOf(
       BadRequestException,
     );
+  });
+
+  // The self-heal: a URL source connected before we captured a zone (timeZone
+  // null) must correct itself when the user hits refresh from a zone-aware
+  // client — the zone is persisted on the row AND applied to this re-expansion,
+  // so it is not a delete-and-re-add.
+  it('persists and applies the client zone on a manual refresh', async () => {
+    const { svc, sources, events } = make();
+    const urlSource: CalendarSource = {
+      ...SOURCE,
+      kind: 'ics_url',
+      url: 'https://example.test/cal.ics',
+      timeZone: undefined,
+    };
+    (sources.get as jest.Mock).mockResolvedValue(urlSource);
+    mockFetch.mockResolvedValue(
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//t//EN',
+        'BEGIN:VEVENT',
+        'UID:tz@test',
+        'DTSTART:20260720T163000Z',
+        'DTEND:20260720T173000Z',
+        'SUMMARY:Evening',
+        'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n'),
+    );
+
+    const res = await svc.sync('u1', 'src1', 'Asia/Kolkata');
+
+    expect(res?.status).toBe('ok');
+    // Persisted, so the background poller (no client) reuses it next round.
+    expect(sources.patch).toHaveBeenCalledWith('u1', 'src1', {
+      timeZone: 'Asia/Kolkata',
+    });
+    // Applied to THIS re-expansion: 16:30Z → 22:00 IST, not the UTC wall clock.
+    const written = events.replaceForSource.mock.calls[0][2];
+    expect(written[0].start).toBe('2026-07-20T22:00:00');
   });
 
   // The bug this pins: with no client zone, a web user (no device row, an

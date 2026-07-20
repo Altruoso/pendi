@@ -269,7 +269,10 @@
 		if (refreshing) return;
 		refreshing = s.id;
 		try {
-			applyResult(await api.syncCalendarSource(s.id));
+			// Send the browser's zone so a refresh corrects a source connected
+			// before we captured one — refresh should heal, not just re-fetch.
+			const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+			applyResult(await api.syncCalendarSource(s.id, timeZone));
 		} catch {
 			toast.error("Couldn't reach that calendar just now.");
 		} finally {

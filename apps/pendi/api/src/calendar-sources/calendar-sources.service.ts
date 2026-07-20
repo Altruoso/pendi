@@ -179,9 +179,23 @@ export class CalendarSourcesService {
     return this.ingest(userId, source, opts.ics);
   }
 
-  /** Re-fetch a pollable source now (the manual "refresh" button). */
-  async sync(userId: string, id: string): Promise<CalendarSyncResult | null> {
-    const source = await this.sources.get(userId, id);
+  /**
+   * Re-fetch a pollable source now — the manual "refresh" button and every
+   * poller round land here.
+   *
+   * `timeZone` is the caller's current client zone, present only for the manual
+   * refresh (the poller has no client). Persisting it means a re-sync from a
+   * now-zone-aware client SELF-HEALS a source connected before we captured one:
+   * the row keeps the zone, and every future poll re-expands against it too.
+   * That is what makes "just hit refresh" actually correct the times, rather
+   * than requiring a delete-and-re-add.
+   */
+  async sync(
+    userId: string,
+    id: string,
+    timeZone?: string,
+  ): Promise<CalendarSyncResult | null> {
+    let source = await this.sources.get(userId, id);
     if (!source) return null;
     if (!isPollableCalendarSource(source.kind)) {
       throw new BadRequestException(
@@ -193,10 +207,19 @@ export class CalendarSourcesService {
         'This calendar has no subscription address yet.',
       );
     }
+    // Captured before the patch below can reassign `source` (which would widen
+    // `url` back to optional and lose this guard).
+    const url = source.url;
+    if (timeZone && timeZone !== source.timeZone) {
+      source = (await this.sources.patch(userId, id, { timeZone })) ?? {
+        ...source,
+        timeZone,
+      };
+    }
 
     let text: string;
     try {
-      text = await fetchIcsText(source.url);
+      text = await fetchIcsText(url);
     } catch (err) {
       // Pass the cause: the user-facing string is deliberately vague (it must
       // not become a blind-SSRF oracle), so without the log a genuine transport
