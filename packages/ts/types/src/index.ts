@@ -2001,6 +2001,11 @@ export const ProjectStep = z
     loggedMin: z.number().min(0).default(0),
     /** (Hosted group projects) the member this step is assigned to. */
     assignee: z.string().optional(),
+    /** Who proposed the hand-off. Assignment is collaborative (any member may
+     *  hand a step to another), so the person waiting on the answer is not
+     *  necessarily the owner. Absent on legacy rows and on self-pickup, where
+     *  the project owner is the sensible fallback. */
+    assignedBy: z.string().optional(),
     /** (Hosted group projects) skill tag this step wants ("design", "code"…). */
     requiredSkill: z.string().max(40).optional(),
     createdAt: z.iso.datetime(),
@@ -4050,6 +4055,13 @@ export type CreateTodoRequest = z.infer<typeof CreateTodoRequest>;
 
 export const UpdateTodoRequest = CreateTodoRequest.partial().extend({
   status: z.enum(["open", "done"]).optional(),
+  /**
+   * NULLABLE on purpose. `.optional()` alone cannot say "the user cleared the
+   * reminder time": absent and cleared look identical on the wire, so emptying
+   * the field left the linked reminder standing and it fired anyway. An
+   * explicit `null` means clear it, and the data layer removes the reminder.
+   */
+  remindAt: z.iso.datetime().nullable().optional(),
 });
 export type UpdateTodoRequest = z.infer<typeof UpdateTodoRequest>;
 

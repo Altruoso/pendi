@@ -108,6 +108,15 @@ function deepLinkPath(data) {
 		case 'circleInvite':
 		case 'story':
 			return '/social';
+		case 'project':
+			// The projects page selects a project by `?p=`, not a path segment.
+			return data.projectId ? '/projects?p=' + data.projectId : '/projects';
+		case 'planTogether':
+			// A circle hangout opens its circle; a meetup between two people has
+			// no page of its own, so it lands on the social surface that lists it.
+			return data.circleId ? '/social/c/' + data.circleId : '/social';
+		case 'reminder':
+			return '/todos';
 		case 'mediaRelease':
 			// Land on Life › You, where the Playlist + Continue rail live.
 			return '/life?tab=you';

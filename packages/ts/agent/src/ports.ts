@@ -118,11 +118,22 @@ export interface TrackedMediaPort {
 export interface TodosPort {
   createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo>;
   listByUser(userId: string): Promise<Todo[]>;
+  /**
+   * The implementation also owns the LINKED REMINDER's lifecycle: completing a
+   * todo, clearing its `remindAt` (explicit null), or moving it updates the cue
+   * to match. That is why it lives in the repository rather than the HTTP
+   * layer — these tools are a second door onto the same data, and a rule
+   * enforced only in the controller would be bypassed here.
+   */
   patch(
     userId: string,
     id: string,
-    patch: Partial<Omit<Todo, "id">>,
+    patch: Omit<Partial<Omit<Todo, "id">>, "remindAt"> & {
+      /** `null` clears the reminder time AND drops the linked reminder. */
+      remindAt?: string | null;
+    },
   ): Promise<Todo | null>;
+  /** Also drops the todo's linked reminder. */
   remove(userId: string, id: string): Promise<void>;
 }
 

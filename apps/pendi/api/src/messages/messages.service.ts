@@ -879,7 +879,11 @@ export class MessagesService {
             collapseKey: row.conversation,
           },
         },
-        'messages',
+        // A circle thread is the noisiest thing we send, so it has its own key:
+        // muting a busy circle must never cost someone their DMs. (A user who
+        // silenced `messages` before the split stays silent on both —
+        // `resolveNotificationPrefs`, read through getPrefs, carries that across.)
+        'circleMessages',
       );
     } catch {
       /* best-effort */

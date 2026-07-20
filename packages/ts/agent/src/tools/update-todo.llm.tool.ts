@@ -29,7 +29,7 @@ export const updateTodoTool: LlmTool = {
   declaration: {
     name: "update_todo",
     description:
-      "Update an existing to-do (ids from the context's openTodos): status 'done' completes it ('open' reopens a mistaken check), retitle, deadline (null clears), remindAt, priority P0-P3 (0 = most important, null clears), notBefore (hidden until then), notes, estimatedMin. Use when the user says they finished something ('paid the bill') or re-weights it ('actually the visa form is the urgent one').",
+      "Update an existing to-do (ids from the context's openTodos): status 'done' completes it ('open' reopens a mistaken check), retitle, deadline (null clears), remindAt (null clears the reminder too), priority P0-P3 (0 = most important, null clears), notBefore (hidden until then), notes, estimatedMin. Use when the user says they finished something ('paid the bill') or re-weights it ('actually the visa form is the urgent one').",
     input_schema: {
       type: "object",
       properties: {
@@ -40,7 +40,10 @@ export const updateTodoTool: LlmTool = {
             title: { type: "string" },
             status: { type: "string", enum: ["open", "done"] },
             deadline: { type: ["string", "null"], description: "YYYY-MM-DD" },
-            remindAt: { type: ["string", "null"], description: "ISO datetime" },
+            remindAt: {
+              type: ["string", "null"],
+              description: "ISO datetime; null clears it and its reminder.",
+            },
             priority: { type: ["integer", "null"], minimum: 0, maximum: 3 },
             notBefore: {
               type: ["string", "null"],

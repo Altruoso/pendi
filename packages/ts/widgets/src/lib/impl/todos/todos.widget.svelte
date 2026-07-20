@@ -73,7 +73,8 @@
 		data: {
 			title: string;
 			deadline?: string;
-			remindAt?: string;
+			/** `null` = cleared by the user; absent = unchanged. */
+			remindAt?: string | null;
 			priority: number;
 			notBefore?: string;
 			emailReminder: boolean;
@@ -99,7 +100,7 @@
 		} else {
 			ctx.todos.add(data.title, {
 				deadline: data.deadline,
-				remindAt: data.remindAt,
+				remindAt: data.remindAt ?? undefined,
 				priority: data.priority,
 				notBefore: data.notBefore,
 				emailReminder: data.emailReminder,

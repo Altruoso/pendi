@@ -148,7 +148,7 @@ export class StoriesService {
         type: 'story.created',
         authorId: userId,
       });
-      void this.pushStory(recipients, userId);
+      void this.pushStory(recipients, userId, req.storyId);
     }
     return this.toSlide(updated, true);
   }
@@ -157,6 +157,7 @@ export class StoriesService {
   private async pushStory(
     recipientIds: string[],
     authorId: string,
+    storyId: string,
   ): Promise<void> {
     if (!this.notifications) return;
     try {
@@ -167,7 +168,9 @@ export class StoriesService {
         {
           title: `${who} shared a story`,
           body: 'Tap to watch.',
-          data: { kind: 'story', actorId: authorId },
+          // `storyId` has always been on the wire; omitting it left the tap
+          // landing on the story list instead of the story.
+          data: { kind: 'story', actorId: authorId, storyId },
         },
         'stories',
       );

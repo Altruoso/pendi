@@ -654,14 +654,25 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		updateTodo: async (id: string, patch: Record<string, unknown>) => {
 			const p = patch as {
 				subtasks?: { id?: string; title: string; done: boolean }[];
+				emailReminder?: boolean;
 			} & Record<string, unknown>;
-			const normalized = p.subtasks
-				? { ...p, subtasks: p.subtasks.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() })) }
-				: p;
-			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never);
+			const { emailReminder, ...fields } = p;
+			const normalized = fields.subtasks
+				? {
+						...fields,
+						subtasks: fields.subtasks.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() }))
+					}
+				: fields;
+			// The linked reminder's lifecycle (complete/clear/move the cue) lives in
+			// TodoRepository, so it holds for this path, the hosted API, and the AI
+			// chat tools alike — nobody has to remember to mirror it.
+			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never, {
+				emailReminder
+			});
 			if (!updated) throw new Error('Todo not found');
 			return updated;
 		},
+		// Drops the linked reminder too (repository-owned lifecycle).
 		deleteTodo: (id: string) => repos.todos.remove(LOCAL_USER, id),
 		getReminders: () => repos.reminders.listByUser(LOCAL_USER),
 		createReminder: (input: Record<string, unknown>) =>

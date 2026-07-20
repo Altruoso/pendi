@@ -204,7 +204,9 @@ export interface WidgetContext {
 			todo: Todo,
 			patch: {
 				deadline?: string;
-				remindAt?: string;
+				/** `null` = the user cleared the time, which drops the linked
+				 *  reminder; absent means unchanged. */
+				remindAt?: string | null;
 				priority?: number;
 				notBefore?: string;
 				title?: string;

@@ -31,6 +31,7 @@ import {
   FocusSessionRepository,
   ReminderRepository,
   TodoRepository,
+  type TodoPatch,
 } from './todos.repository';
 import { ExamsService } from './exams.service';
 
@@ -108,8 +109,10 @@ export class TodosController {
   ): Promise<Todo> {
     const parsed = UpdateTodoRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const { emailReminder: _ignored, status, subtasks, ...rest } = parsed.data;
-    const patch: Partial<Omit<Todo, 'id'>> = { ...rest };
+    const { emailReminder, status, subtasks, ...rest } = parsed.data;
+    // `TodoPatch`, not `Partial<Todo>`: `remindAt: null` is a real value here
+    // (the user cleared the time) and must survive to the data layer.
+    const patch: TodoPatch = { ...rest };
     if (subtasks) {
       patch.subtasks = subtasks.map((s) => ({
         ...s,
@@ -121,7 +124,19 @@ export class TodosController {
       patch.completedAt =
         status === 'done' ? new Date().toISOString() : undefined;
     }
-    const updated = await this.todosRepo.patch(userId, id, patch);
+    // `emailReminder` carries a schema default, so it is ALWAYS present after
+    // parsing — `?? existing` would never fire. Only a key the caller actually
+    // sent counts as a decision about how the reminder reaches them.
+    const emailChoice =
+      body && typeof body === 'object' && 'emailReminder' in body
+        ? emailReminder
+        : undefined;
+    // The linked reminder's lifecycle (complete/clear/move the cue) lives in
+    // the repository, so the AI chat tools that write straight through it get
+    // the same behaviour as this form.
+    const updated = await this.todosRepo.patch(userId, id, patch, {
+      emailReminder: emailChoice,
+    });
     if (!updated) throw new NotFoundException('No such todo');
     return updated;
   }
@@ -131,6 +146,7 @@ export class TodosController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
+    // Drops the linked reminder too (repository-owned lifecycle).
     await this.todosRepo.remove(userId, id);
     return { ok: true };
   }

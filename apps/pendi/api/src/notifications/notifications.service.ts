@@ -113,12 +113,32 @@ export class NotificationsService {
     return out;
   }
 
+  /**
+   * MERGE, never blind replace. The stored blob is content-replaced downstream,
+   * so a client that PUTs a partial payload would silently reset every key it
+   * omitted — and because zod fills the gaps with defaults, an omitted
+   * `circleMessages` would come back as `true`. That is exactly how a user who
+   * muted messages before the split gets permanently un-muted, with
+   * `resolveNotificationPrefs` powerless to help afterwards (the resurrected
+   * `true` is now an explicit answer, not an absence).
+   *
+   * Reading the stored blob first and layering only the keys the caller
+   * actually sent means no client, present or future, can clobber a category
+   * it never mentioned.
+   */
   async setPrefs(
     userId: string,
-    prefs: NotificationPrefs,
+    prefs: Partial<NotificationPrefs>,
   ): Promise<NotificationPrefs> {
-    await this.notifications.setPrefs(userId, prefs);
-    return prefs;
+    const current = await this.getPrefs(userId).catch(() =>
+      NotificationPrefs.parse({}),
+    );
+    const sent = Object.fromEntries(
+      Object.entries(prefs).filter(([, v]) => typeof v === 'boolean'),
+    );
+    const merged = NotificationPrefs.parse({ ...current, ...sent });
+    await this.notifications.setPrefs(userId, merged);
+    return merged;
   }
 
   async getQuietHours(userId: string): Promise<NotificationQuietHours> {
