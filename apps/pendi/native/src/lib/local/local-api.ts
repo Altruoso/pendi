@@ -315,6 +315,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				name: input.name,
 				enabled: input.enabled ?? true,
 				...(input.url ? { url: input.url } : {}),
+				...(input.timeZone ? { timeZone: input.timeZone } : {}),
 				createdAt: nowIso()
 			}),
 		updateCalendarSource: async (id: string, input: UpdateCalendarSourceRequest) => {
@@ -340,12 +341,18 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 						kind: 'ics_file',
 						name: input.name?.trim() || 'Imported calendar',
 						enabled: true,
+						...(input.timeZone ? { timeZone: input.timeZone } : {}),
 						createdAt: nowIso()
 					});
 			if (!source) throw new Error('Calendar not found');
 			const profile = await repos.profiles.get(LOCAL_USER);
 			const today = todayStr();
 			try {
+				// On device the client zone (input.timeZone) is the device's own,
+				// and the source may already carry one from create; either beats the
+				// profile city, which is often un-geocoded. parseIcs falls back to the
+				// device host zone when all are absent — also correct here.
+				const timeZone = input.timeZone ?? source.timeZone ?? profile?.location?.timezone;
 				const events = engine.parseIcs(input.ics, {
 					sourceId: source.id,
 					// Recent past (so today's plan and the last month of reflection
@@ -353,7 +360,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 					// unbounded rule is infinite; expansion must always be bounded.
 					from: engine.addDays(today, -LOCAL_IMPORT_PAST_DAYS),
 					to: engine.addDays(today, LOCAL_IMPORT_FUTURE_DAYS),
-					...(profile?.location?.timezone ? { timeZone: profile.location.timezone } : {})
+					...(timeZone ? { timeZone } : {})
 				});
 				// A file import REPLACES that source's occurrences: the picked file
 				// is the whole truth for it, so an event deleted upstream must

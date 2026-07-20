@@ -5929,6 +5929,14 @@ export const CalendarSource = z.object({
   lastSyncError: z.string().optional(),
   /** Events currently stored for this source (last successful sync). */
   eventCount: z.number().int().nonnegative().optional(),
+  /**
+   * IANA zone the client was in when it connected this source, captured so the
+   * SERVER-SIDE poller (which has no client request, and cannot trust a profile
+   * whose location may never have been geocoded) can re-expand zoned/UTC ICS
+   * times into the same local wall clock the user first saw. Absent → the
+   * ingest falls back to the profile/device zone, then the host zone.
+   */
+  timeZone: z.string().optional(),
 });
 export type CalendarSource = z.infer<typeof CalendarSource>;
 
@@ -5974,6 +5982,10 @@ export const CreateCalendarSourceRequest = z.object({
   name: z.string().min(1).max(120),
   url: z.string().optional(),
   enabled: z.boolean().optional(),
+  /** The client's IANA zone (`Intl…timeZone`) — the only reliable source of the
+   *  user's real timezone on web, where no device row exists. Stored on the
+   *  source for the poller. */
+  timeZone: z.string().optional(),
 });
 export type CreateCalendarSourceRequest = z.infer<
   typeof CreateCalendarSourceRequest
@@ -5997,6 +6009,9 @@ export const ImportCalendarFileRequest = z.object({
   name: z.string().min(1).max(120).optional(),
   /** Raw iCalendar document text. */
   ics: z.string(),
+  /** The client's IANA zone (`Intl…timeZone`), used to resolve the file's
+   *  zoned/UTC times into local wall clock. See {@link CalendarSource.timeZone}. */
+  timeZone: z.string().optional(),
 });
 export type ImportCalendarFileRequest = z.infer<
   typeof ImportCalendarFileRequest

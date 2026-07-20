@@ -41,7 +41,14 @@ const SOURCE: CalendarSource = {
 const make = () => {
   const sources = {
     get: jest.fn().mockResolvedValue(SOURCE),
-    createFor: jest.fn().mockResolvedValue(SOURCE),
+    // Echo the create input (with a generated id) like the real repo, so a
+    // timeZone the caller supplied actually reaches ingest via the source.
+    createFor: jest
+      .fn()
+      .mockImplementation(async (_u, data) => ({ id: 'src-new', ...data })),
+    patch: jest
+      .fn()
+      .mockImplementation(async (_u, _id, p) => ({ ...SOURCE, ...p })),
     // Echo the patch back the way the real repo does, so assertions can read
     // what the row would actually claim afterwards.
     stampSync: jest
@@ -126,5 +133,35 @@ describe('CalendarSourcesService ingest', () => {
     await expect(svc.sync('u1', 'src1')).rejects.toBeInstanceOf(
       BadRequestException,
     );
+  });
+
+  // The bug this pins: with no client zone, a web user (no device row, an
+  // un-geocoded profile city) resolves against the host's UTC, so a 22:00 IST
+  // event stores as 16:30 and shows 5.5h early. The client's captured zone must
+  // win and reach parseIcs.
+  it('resolves ICS times against the client-supplied timezone', async () => {
+    const { svc, events } = make();
+    const utcEvent = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//t//EN',
+      'BEGIN:VEVENT',
+      'UID:tz@test',
+      'DTSTART:20260720T163000Z', // 16:30 UTC == 22:00 Asia/Kolkata
+      'DTEND:20260720T173000Z',
+      'SUMMARY:Evening',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    await svc.importText('u1', {
+      name: 'Personal',
+      ics: utcEvent,
+      timeZone: 'Asia/Kolkata',
+    });
+
+    const written = events.replaceForSource.mock.calls[0][2];
+    expect(written[0].start).toBe('2026-07-20T22:00:00');
+    expect(written[0].end).toBe('2026-07-20T23:00:00');
   });
 });

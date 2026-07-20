@@ -150,6 +150,12 @@
 			if (!f.valid) return;
 			const d = f.data;
 			const name = d.name.trim();
+			// The browser is the only reliable read of the user's real zone (no
+			// device row on web, and a hand-typed profile city is never geocoded),
+			// so the server would otherwise resolve zoned/UTC ICS times against UTC
+			// and shift every event. Captured here and persisted on the source so
+			// the background poller reuses it.
+			const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
 			const url = d.url?.trim() ?? '';
 			const target = editing;
 			try {
@@ -164,16 +170,19 @@
 					// A replacement file re-imports over the same source, so its events
 					// swap in place instead of arriving as a second calendar.
 					if (d.ics) {
-						applyResult(await api.importCalendarFile({ sourceId: target.id, ics: d.ics }));
+						applyResult(
+							await api.importCalendarFile({ sourceId: target.id, ics: d.ics, timeZone })
+						);
 					}
 				} else if (!isPollableCalendarSource(d.kind)) {
-					applyResult(await api.importCalendarFile({ name, ics: d.ics ?? '' }));
+					applyResult(await api.importCalendarFile({ name, ics: d.ics ?? '', timeZone }));
 				} else {
 					const created = await api.createCalendarSource({
 						kind: d.kind,
 						name,
 						url,
-						enabled: d.enabled
+						enabled: d.enabled,
+						timeZone
 					});
 					upsertLocal(created);
 					applyResult(await api.syncCalendarSource(created.id));

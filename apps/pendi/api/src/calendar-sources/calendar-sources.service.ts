@@ -98,6 +98,7 @@ export class CalendarSourcesService {
       createdAt: new Date().toISOString(),
       eventCount: 0,
       ...(url ? { url } : {}),
+      ...(input.timeZone ? { timeZone: input.timeZone } : {}),
     });
 
     // Pull the first batch in the background so the row appears instantly and
@@ -143,7 +144,7 @@ export class CalendarSourcesService {
   /** Import raw ICS text into a source, creating one if none was named. */
   async importText(
     userId: string,
-    opts: { sourceId?: string; name?: string; ics: string },
+    opts: { sourceId?: string; name?: string; ics: string; timeZone?: string },
   ): Promise<CalendarSyncResult> {
     if (opts.ics.length > MAX_ICS_BYTES) {
       throw new BadRequestException(
@@ -157,6 +158,13 @@ export class CalendarSourcesService {
       if (!source) {
         throw new BadRequestException('That calendar is no longer connected.');
       }
+      // A re-import from a client that now knows its zone corrects a source
+      // saved before we captured one (or after the user moved zones).
+      if (opts.timeZone && opts.timeZone !== source.timeZone) {
+        source = (await this.sources.patch(userId, source.id, {
+          timeZone: opts.timeZone,
+        })) ?? { ...source, timeZone: opts.timeZone };
+      }
     } else {
       source = await this.sources.createFor(userId, {
         kind: 'ics_file',
@@ -164,6 +172,7 @@ export class CalendarSourcesService {
         enabled: true,
         createdAt: new Date().toISOString(),
         eventCount: 0,
+        ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
       });
     }
 
@@ -219,7 +228,12 @@ export class CalendarSourcesService {
         sourceId: source.id,
         from: shift(start, -WINDOW_PAST_DAYS),
         to: shift(start, WINDOW_FUTURE_DAYS),
-        timeZone: await this.timeZoneFor(userId),
+        // The client's captured zone wins: it is the only reliable read of the
+        // user's real timezone on web (no device row, and the profile location
+        // may never have been geocoded, so it defaults to UTC and shifts every
+        // event). The profile/device zone is the fallback for older sources
+        // saved before the client sent one.
+        timeZone: source.timeZone ?? (await this.timeZoneFor(userId)),
         maxEvents: MAX_EVENTS_PER_SOURCE,
       });
     } catch (err) {
