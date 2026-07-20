@@ -88,12 +88,23 @@ professional. Follow them for any UI change. In short:
   native-only in the native `+layout.svelte` (it polls for Tauri, so never import it in
   web/app-core). Pad any bottom-pinned surface (bottom `Sheet`s, footers, the chat
   composer, the nav pill) with `var(--safe-area-inset-bottom, env(safe-area-inset-bottom))`,
-  never bare `env(...)`. Three vars live on `<html>`: `--safe-area-inset-bottom` (real
+  never bare `env(...)`. Three bottom vars live on `<html>`: `--safe-area-inset-bottom` (real
   OS bar height; the plugin zeroes it while the keyboard is open), `--kb-inset-bottom`
   (keyboard height from `keyboard.ts`, 0 when closed), and `--sysnav-inset-bottom` (the
   space the floating nav pill occupies — set BY the pill, so UNSET wherever the pill is
   hidden; use it only to clear the pill, never the OS bar). A composer that rides above
   the keyboard uses `max(var(--kb-inset-bottom,0px), var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))`.
+  A fourth var mirrors this at the TOP: `--app-chrome-top`, the height of the in-flow
+  chrome the shells render above the page (today the verify-email banner), published BY
+  that chrome (`AppChromeTop`, measured with a ResizeObserver) exactly the way the pill
+  publishes its own inset. Every viewport-fit surface (one that sizes itself to the
+  viewport so the page stops scrolling) must subtract it, e.g.
+  `h-[calc(100dvh-var(--app-chrome-top,0px)-env(safe-area-inset-top))]`; it is 0 when
+  nothing is showing and unset where the shell drops the chrome, so the fallback is the
+  no-chrome height to the pixel. Subtract it unconditionally: "the shell hides the chrome
+  on this route" is never a reason to skip it, because the two shells gate chrome
+  differently (web matches an EXACT `authRoutes` list, native matches path prefixes), so a
+  route exempt on one is often not exempt on the other.
   The nav pill is container-driven: the shells set `showNav` (hidden on immersive chat
   conversations `/social/f|c/*`) and the app shell suppresses it while a modal is open
   (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the pill component

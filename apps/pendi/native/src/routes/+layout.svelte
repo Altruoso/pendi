@@ -26,7 +26,7 @@
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
 	import ThemeBackdrop from '@pendi/app-core/components/theme-backdrop';
-	import VerifyEmailBanner from '@pendi/app-core/components/verify-email-banner';
+	import AppChromeTop from '@pendi/app-core/components/app-chrome-top';
 	import { overlay } from '@pendi/ui/overlay';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -228,13 +228,15 @@
 	</div>
 {:else if IS_MOBILE}
 	<!-- Phones/tablets keep the platform nav: the iOS glass bar / HTML pill.
-	     (This branch bypasses AppShell, so mount the verify banner AND the
-	     app-wide background backdrop here too.) -->
+	     (This branch bypasses AppShell, so mount the top chrome AND the app-wide
+	     background backdrop here too. AppChromeTop carries the verify banner and
+	     publishes --app-chrome-top, so the viewport-fit pages subtract it here
+	     exactly as they do under the shell.) -->
 	{#if showBackground}
 		<ThemeBackdrop />
 	{/if}
 	{#if showNav}
-		<VerifyEmailBanner />
+		<AppChromeTop />
 	{/if}
 	{@render children()}
 	{#if showNav}

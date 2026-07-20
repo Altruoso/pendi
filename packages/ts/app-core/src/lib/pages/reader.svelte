@@ -825,11 +825,15 @@
      the page end moves INSIDE the scrolling panes (md:pb-0 here), so the last
      card still clears the floating nav pill where it exists. The height
      subtracts the top safe-area inset because the native shell's body already
-     pads it (the Life chat pane's precedent), and a min height keeps very
-     short windows on document scroll instead of crushing the panes to zero.
+     pads it (the Life chat pane's precedent), plus --app-chrome-top: the shells
+     render their chrome (the verify banner) in flow above us, so without that
+     term the pane row is exactly banner-height too tall and the page scrolls
+     again. The var is 0 (or unset, hence the fallback) whenever no chrome shows,
+     which is the old height to the pixel. A min height keeps very short windows
+     on document scroll instead of crushing the panes to zero.
      Narrow layouts keep the single-column page scroll exactly as before. -->
 <main
-	class={`${boardWide ? 'max-w-none px-6' : 'mx-auto max-w-5xl px-5'} py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))] ${paneFit ? 'md:flex md:min-h-96 md:flex-col md:overflow-hidden md:pb-0 md:h-[calc(100dvh-env(safe-area-inset-top))]' : ''}`}
+	class={`${boardWide ? 'max-w-none px-6' : 'mx-auto max-w-5xl px-5'} py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))] ${paneFit ? 'md:flex md:min-h-96 md:flex-col md:overflow-hidden md:pb-0 md:h-[calc(100dvh-var(--app-chrome-top,0px)-env(safe-area-inset-top))]' : ''}`}
 >
 	{#if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">
