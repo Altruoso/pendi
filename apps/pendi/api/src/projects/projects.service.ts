@@ -233,7 +233,7 @@ export class ProjectsService {
       recipientId,
       actorId,
       project,
-      accepted ? `${who} took a step on` : `${who} passed on a step`,
+      accepted ? `${who} took a step` : `${who} passed on a step`,
       accepted
         ? `"${step.title}" on ${project.title} is theirs now.`
         : `"${step.title}" is back in the pool on ${project.title}.`,
@@ -926,10 +926,11 @@ export class ProjectsService {
   }
 
   /**
-   * Tell whoever offered a step that it was answered. A step records its
-   * assignee but not who proposed it, so the notice goes to the project OWNER,
-   * the person keeping the board. (When steps grow an `assignedBy`, send it to
-   * them instead and fall back to the owner.)
+   * Tell whoever offered a step that it was answered. Assignment is
+   * collaborative, so the person waiting is whoever did the handing
+   * (`assignedBy`), not automatically the owner. Legacy rows written before
+   * that field existed fall back to the owner, who keeps the board and can
+   * already read every step's assignee anyway.
    */
   private async answerHandoff(
     actorId: string,
@@ -942,7 +943,8 @@ export class ProjectsService {
       .get(ownerId, projectId)
       .catch(() => null);
     if (!project) return;
-    await this.pushHandoffAnswered(ownerId, actorId, project, step, accepted);
+    const waiting = step.assignedBy ?? ownerId;
+    await this.pushHandoffAnswered(waiting, actorId, project, step, accepted);
   }
 
   /** Patch capacity/working days/time off/skills on a member row. Members
@@ -1063,6 +1065,10 @@ export class ProjectsService {
           ? 'accepted'
           : 'proposed'
         : null,
+      // Remember who did the handing, so the answer goes back to the person
+      // actually waiting on it. Assignment is collaborative, so that is not
+      // always the owner. Self-pickup and unassign record nobody.
+      assignedBy: req.assignee && req.assignee !== userId ? userId : null,
     });
     if (!updated) throw new NotFoundException('No such step');
     await this.notifyProject(projectId, {

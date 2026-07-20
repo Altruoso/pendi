@@ -92,7 +92,7 @@ describe('ProjectsService project notices', () => {
       undefined, // realtime
       notifications as never,
     );
-    return { svc, calls, members };
+    return { svc, calls, members, steps };
   }
 
   /** Wait out the fire-and-forget `void this.push...` on the send paths. */
@@ -135,15 +135,44 @@ describe('ProjectsService project notices', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('tells the owner a hand-off was accepted', async () => {
+  it('records who did the handing, so the answer can reach them', async () => {
+    // Assignment is collaborative: without this the proposer is unknowable and
+    // every answer defaults to the owner.
+    // MEMBER hands the step to the OWNER: the proposer is MEMBER, not the owner.
+    const { svc, steps } = build();
+    await svc.assignStep(MEMBER, PID, 'step-1', { assignee: OWNER } as never);
+    expect(steps.patch.mock.calls[0][2]).toMatchObject({ assignedBy: MEMBER });
+  });
+
+  it('records nobody as the proposer on self-pickup', async () => {
+    const { svc, steps } = build();
+    await svc.assignStep(MEMBER, PID, 'step-1', { assignee: MEMBER } as never);
+    expect(steps.patch.mock.calls[0][2]).toMatchObject({ assignedBy: null });
+  });
+
+  it('tells the PROPOSER a hand-off was accepted, not just the owner', async () => {
+    // Member B hands a step to member C: B is the one waiting on the answer.
+    const { svc, calls } = build(
+      step({
+        assignee: MEMBER,
+        assigneeStatus: 'proposed',
+        assignedBy: 'proposer-1',
+      }),
+    );
+    await svc.acceptHandoff(MEMBER, PID, 'step-1');
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].ids).toEqual(['proposer-1']);
+    expect(calls[0].payload.data.kind).toBe('project');
+  });
+
+  it('falls back to the owner on a legacy step with no proposer', async () => {
     const { svc, calls } = build(
       step({ assignee: MEMBER, assigneeStatus: 'proposed' }),
     );
     await svc.acceptHandoff(MEMBER, PID, 'step-1');
     await settle();
-    expect(calls).toHaveLength(1);
     expect(calls[0].ids).toEqual([OWNER]);
-    expect(calls[0].payload.data.kind).toBe('project');
   });
 
   it('tells the owner a hand-off was declined, warmly', async () => {

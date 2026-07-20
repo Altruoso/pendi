@@ -27,6 +27,7 @@ import {
   notifyFriendChange,
   type FriendNoticeKind,
 } from '../notifications/friend-notice';
+import { formatPlanDate, formatPlanWhen } from '../notifications/when';
 
 const clock = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -262,7 +263,7 @@ export class SocialService {
     });
     void this.pushMeetup(req.friendUserId, userId, meetup.id, {
       title: (who) => `${who} would like to plan something`,
-      body: `${req.title} on ${req.date}, ${req.start}. Yours to answer.`,
+      body: `${req.title}, ${formatPlanWhen(req.date, req.start)}. Yours to answer.`,
     });
     return wire;
   }
@@ -353,7 +354,7 @@ export class SocialService {
     void this.pushMeetup(row.proposer, userId, row.id, {
       title: (who) => (accept ? `${who} is in` : `${who} cannot make that one`),
       body: accept
-        ? `${row.title} is on your ${row.date} plan.`
+        ? `${row.title} is on your plan for ${formatPlanDate(row.date)}.`
         : `Another time for ${row.title}.`,
     });
     return wire;

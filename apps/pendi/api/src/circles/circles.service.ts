@@ -74,6 +74,7 @@ import {
   notifyFriendChange,
   type FriendNoticeKind,
 } from '../notifications/friend-notice';
+import { formatPlanWhen } from '../notifications/when';
 import { StorageService } from '../storage/storage.service';
 import { UserResolver } from '../db/user-resolver.service';
 
@@ -874,7 +875,10 @@ export class CirclesService {
       row,
       {
         title: (who) => `${who} planned something`,
-        body: `${row.title}, ${row.startLocal}. Let them know if you are in.`,
+        body: `${row.title}, ${formatPlanWhen(
+          row.recurrence.kind === 'once' ? row.recurrence.date : undefined,
+          row.startLocal,
+        )}. Let them know if you are in.`,
       },
     );
     return wire;
@@ -1132,9 +1136,11 @@ export class CirclesService {
       await this.notifications.notifyUsers(
         [inviterId],
         {
+          // The friend wording matches `notifyFriendChange` exactly: one event,
+          // one voice, whichever door it came through.
           title: circle
             ? `${who} joined ${circle.name}`
-            : `${who} accepted your invite`,
+            : `${who} accepted your request`,
           body: circle
             ? 'Your circle just grew.'
             : "You're connected on Pendi 🧡",
