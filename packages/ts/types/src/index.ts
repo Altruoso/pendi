@@ -5119,6 +5119,78 @@ export function resolveNotificationPrefs(raw: unknown): NotificationPrefs {
   return parsed;
 }
 
+/** A wall-clock "HH:mm" in 24h form — the canonical value `TimeField` binds, so
+ *  the picker and the wire agree without a conversion step. */
+const WallClock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+/**
+ * A nightly window where nothing is allowed to buzz. Deliberately a SEPARATE
+ * record and endpoint from {@link NotificationPrefs}: that shape is a map of
+ * category → boolean, and quiet hours is a time window that cuts ACROSS every
+ * category. Folding it in would mean a key that isn't a category, which is the
+ * kind of shape drift that costs every future reader a second look.
+ *
+ * `from` may be later than `to` — the window wraps past midnight, which is the
+ * normal case (22:00 → 07:00). A window whose ends are equal is empty, not
+ * all-day: silencing everything forever is what the device switch is for.
+ */
+export const NotificationQuietHours = z.object({
+  enabled: z.boolean().default(false),
+  /** Local wall clock the quiet window opens (inclusive). */
+  from: WallClock.default("22:00"),
+  /** Local wall clock it closes (exclusive). */
+  to: WallClock.default("07:00"),
+});
+export type NotificationQuietHours = z.infer<typeof NotificationQuietHours>;
+
+/**
+ * Categories quiet hours may never silence.
+ *
+ * `billing` because a pre-charge notice is legally required, and `reminders`
+ * because the user wrote it and picked its instant — holding back a 3am alarm
+ * someone deliberately set is the app overruling them about their own night.
+ * Everything else is Pendi or another person choosing the moment, which is
+ * exactly what a quiet window exists to defer.
+ */
+export const QUIET_HOURS_EXEMPT: readonly NotificationCategory[] = [
+  "billing",
+  "reminders",
+];
+
+export function isQuietHoursExempt(category: NotificationCategory): boolean {
+  return QUIET_HOURS_EXEMPT.includes(category);
+}
+
+/** Minutes since local midnight for an "HH:mm", or null when unparseable. */
+export function minutesOfDay(hhmm: string): number | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/**
+ * Whether `localMinutes` (minutes since the USER'S local midnight) falls inside
+ * the quiet window. Callers own the timezone resolution and pass the already
+ * localized clock, so this stays pure and testable.
+ *
+ * Disabled or unparseable windows are never quiet: a malformed stored value
+ * must fail OPEN, because silently swallowing someone's notifications is a far
+ * worse failure than one that arrives during their evening.
+ */
+export function isWithinQuietHours(
+  quiet: NotificationQuietHours,
+  localMinutes: number,
+): boolean {
+  if (!quiet.enabled) return false;
+  const from = minutesOfDay(quiet.from);
+  const to = minutesOfDay(quiet.to);
+  if (from === null || to === null || from === to) return false;
+  return from < to
+    ? localMinutes >= from && localMinutes < to
+    : // Wraps past midnight: quiet is everything at or after `from`, plus
+      // everything before `to` on the far side of the night.
+      localMinutes >= from || localMinutes < to;
+}
+
 /** The web-subscribe flow needs the server's VAPID public key (null = web push
  *  disabled on this server). */
 export const VapidKeyResponse = z.object({ publicKey: z.string().nullable() });
