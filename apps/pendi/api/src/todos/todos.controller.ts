@@ -108,7 +108,7 @@ export class TodosController {
   ): Promise<Todo> {
     const parsed = UpdateTodoRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const { emailReminder: _ignored, status, subtasks, ...rest } = parsed.data;
+    const { emailReminder, status, subtasks, ...rest } = parsed.data;
     const patch: Partial<Omit<Todo, 'id'>> = { ...rest };
     if (subtasks) {
       patch.subtasks = subtasks.map((s) => ({
@@ -123,7 +123,68 @@ export class TodosController {
     }
     const updated = await this.todosRepo.patch(userId, id, patch);
     if (!updated) throw new NotFoundException('No such todo');
+    // `emailReminder` carries a schema default, so it is ALWAYS present after
+    // parsing — `?? existing` would never fire. Only a key the caller actually
+    // sent counts as a decision about how the reminder reaches them.
+    const emailChoice =
+      body && typeof body === 'object' && 'emailReminder' in body
+        ? emailReminder
+        : undefined;
+    await this.syncReminder(
+      userId,
+      updated,
+      rest.remindAt,
+      status,
+      emailChoice,
+    );
     return updated;
+  }
+
+  /**
+   * Keep a to-do's linked reminder honest. Two ways this used to drift, both of
+   * which turn a helpful cue into a nag for work that no longer exists:
+   *
+   * - Moving `remindAt` left the old reminder pointing at the old instant, so
+   *   the cue arrived at a time the user had already changed.
+   * - Finishing (or deleting) the to-do left its pending reminder standing, so
+   *   it fired for something already done.
+   *
+   * Completing drops the reminder; re-opening does NOT resurrect it (the
+   * instant has passed and guessing a new one would be us inventing a time the
+   * user never chose) unless this same patch carries a fresh `remindAt`.
+   */
+  private async syncReminder(
+    userId: string,
+    todo: Todo,
+    remindAt: string | undefined,
+    status: Todo['status'] | undefined,
+    emailReminder: boolean | undefined,
+  ): Promise<void> {
+    if (status === 'done') {
+      await this.remindersRepo.removeByEntity(userId, 'todo', todo.id);
+      return;
+    }
+    if (!remindAt) return;
+    // Replace rather than patch: one to-do keeps exactly one linked reminder,
+    // and a rewrite also refreshes the message when the title or deadline moved.
+    // The email choice carries forward unless this patch restates it, so moving
+    // a time never silently downgrades how the reminder reaches the user.
+    const existing = (await this.remindersRepo.listByUser(userId)).find(
+      (r) => r.entityRef?.kind === 'todo' && r.entityRef.id === todo.id,
+    );
+    await this.remindersRepo.removeByEntity(userId, 'todo', todo.id);
+    await this.remindersRepo.createFor(userId, {
+      message:
+        todo.ifThen ??
+        (todo.deadline ? `${todo.title}, due ${todo.deadline}.` : todo.title),
+      dueAt: remindAt,
+      email: emailReminder ?? existing?.email ?? false,
+      status: 'pending',
+      priority: todo.priority,
+      notBefore: todo.notBefore,
+      entityRef: { kind: 'todo', id: todo.id },
+      createdAt: new Date().toISOString(),
+    });
   }
 
   @Delete('todos/:id')
@@ -132,6 +193,8 @@ export class TodosController {
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
     await this.todosRepo.remove(userId, id);
+    // A deleted to-do's reminder has nothing left to point at.
+    await this.remindersRepo.removeByEntity(userId, 'todo', id);
     return { ok: true };
   }
 
