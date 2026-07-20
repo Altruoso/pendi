@@ -73,8 +73,12 @@ export class CalendarFeedRepository extends BaseRepository {
    *  unguarded feed route. Returns null for an unknown/rotated-away token. */
   async byToken(token: string): Promise<string | null> {
     const [rows] = await this.db.query<[{ id?: unknown }[]]>(
-      `SELECT meta::id(id) AS id FROM calendar_feed WHERE token = $token LIMIT 1;`,
-      { token },
+      // `$token` is a SurrealDB-protected variable (session auth), so the bind
+      // param is `$tok` while the COLUMN keeps its name — same workaround as
+      // notifications.repository.ts. Binding `$token` fails the whole query
+      // with a ValidationError, which 500s every feed fetch.
+      `SELECT meta::id(id) AS id FROM calendar_feed WHERE token = $tok LIMIT 1;`,
+      { tok: token },
     );
     const id = rows?.[0]?.id;
     return id == null ? null : String(id);
