@@ -1,0 +1,285 @@
+import { describe, expect, it } from "vitest";
+import { parseIcs } from "./ics-parse.js";
+
+/** Wrap VEVENT bodies in a minimal VCALENDAR. */
+const cal = (...events: string[]) =>
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//test//EN",
+    ...events,
+    "END:VCALENDAR",
+  ].join("\r\n");
+
+const vevent = (...lines: string[]) =>
+  ["BEGIN:VEVENT", ...lines, "END:VEVENT"].join("\r\n");
+
+const OPTS = {
+  sourceId: "src1",
+  from: "2026-03-01",
+  to: "2026-04-30",
+  timeZone: "UTC",
+};
+
+describe("parseIcs", () => {
+  it("normalizes a plain timed event", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:a@x",
+          "DTSTART:20260310T090000Z",
+          "DTEND:20260310T100000Z",
+          "SUMMARY:Standup",
+          "LOCATION:Room 2",
+        ),
+      ),
+      OPTS,
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      sourceId: "src1",
+      uid: "a@x",
+      title: "Standup",
+      start: "2026-03-10T09:00:00",
+      end: "2026-03-10T10:00:00",
+      date: "2026-03-10",
+      allDay: false,
+      location: "Room 2",
+    });
+  });
+
+  it("treats a DATE-valued DTEND as exclusive and fans a span into per-day rows", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:trip@x",
+          "DTSTART;VALUE=DATE:20260312",
+          "DTEND;VALUE=DATE:20260315",
+          "SUMMARY:Trip",
+        ),
+      ),
+      OPTS,
+    );
+    // 12th, 13th, 14th — the 15th is the exclusive end, not a covered day.
+    expect(out.map((e) => e.date)).toEqual([
+      "2026-03-12",
+      "2026-03-13",
+      "2026-03-14",
+    ]);
+    expect(out.every((e) => e.allDay)).toBe(true);
+    // Per-day rows need distinct uids: `(sourceId, uid)` is the upsert key.
+    expect(new Set(out.map((e) => e.uid)).size).toBe(3);
+  });
+
+  it("derives the end from DURATION when DTEND is absent", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:d@x",
+          "DTSTART:20260311T140000Z",
+          "DURATION:PT90M",
+          "SUMMARY:Deep work",
+        ),
+      ),
+      OPTS,
+    );
+    expect(out[0].start).toBe("2026-03-11T14:00:00");
+    expect(out[0].end).toBe("2026-03-11T15:30:00");
+  });
+
+  it("gives a zero-length event a visible floor", () => {
+    const out = parseIcs(
+      cal(vevent("UID:z@x", "DTSTART:20260311T140000Z", "SUMMARY:Ping")),
+      OPTS,
+    );
+    expect(out[0].start).toBe("2026-03-11T14:00:00");
+    expect(out[0].end).toBe("2026-03-11T14:30:00");
+  });
+
+  it("converts a TZID-bearing start into the requested zone", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:tz@x",
+          "DTSTART:20260310T230000Z",
+          "DTEND:20260311T000000Z",
+          "SUMMARY:Late",
+        ),
+      ),
+      { ...OPTS, timeZone: "Asia/Kolkata" },
+    );
+    // 23:00Z → 04:30 next day in IST, so it lands on the 11th.
+    expect(out[0].start).toBe("2026-03-11T04:30:00");
+    expect(out[0].date).toBe("2026-03-11");
+  });
+
+  it("expands a MONTHLY rule as monthly, not daily", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:m@x",
+          "DTSTART:20260305T100000Z",
+          "DTEND:20260305T110000Z",
+          "RRULE:FREQ=MONTHLY;BYMONTHDAY=5",
+          "SUMMARY:Rent",
+        ),
+      ),
+      OPTS,
+    );
+    // The whole point of expanding here: `occursOn` would have said "every day".
+    expect(out.map((e) => e.date)).toEqual(["2026-03-05", "2026-04-05"]);
+    expect(new Set(out.map((e) => e.uid)).size).toBe(2);
+  });
+
+  it("honours EXDATE", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:w@x",
+          "DTSTART:20260302T090000Z",
+          "DTEND:20260302T093000Z",
+          "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4",
+          "EXDATE:20260309T090000Z",
+          "SUMMARY:Weekly sync",
+        ),
+      ),
+      OPTS,
+    );
+    expect(out.map((e) => e.date)).toEqual([
+      "2026-03-02",
+      "2026-03-16",
+      "2026-03-23",
+    ]);
+  });
+
+  it("applies a RECURRENCE-ID override", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:o@x",
+          "DTSTART:20260302T090000Z",
+          "DTEND:20260302T093000Z",
+          "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=2",
+          "SUMMARY:Sync",
+        ),
+        vevent(
+          "UID:o@x",
+          "RECURRENCE-ID:20260309T090000Z",
+          "DTSTART:20260309T140000Z",
+          "DTEND:20260309T143000Z",
+          "SUMMARY:Sync (moved)",
+        ),
+      ),
+      OPTS,
+    );
+    expect(out).toHaveLength(2);
+    expect(out[1]).toMatchObject({
+      title: "Sync (moved)",
+      start: "2026-03-09T14:00:00",
+    });
+  });
+
+  it("skips CANCELLED events", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:c@x",
+          "DTSTART:20260310T090000Z",
+          "DTEND:20260310T100000Z",
+          "STATUS:CANCELLED",
+          "SUMMARY:Off",
+        ),
+        vevent(
+          "UID:k@x",
+          "DTSTART:20260310T110000Z",
+          "DTEND:20260310T120000Z",
+          "SUMMARY:On",
+        ),
+      ),
+      OPTS,
+    );
+    expect(out.map((e) => e.title)).toEqual(["On"]);
+  });
+
+  it("drops only the broken event from a partly-malformed calendar", () => {
+    const out = parseIcs(
+      cal(
+        vevent("UID:bad@x", "SUMMARY:No start at all"),
+        vevent(
+          "UID:good@x",
+          "DTSTART:20260310T090000Z",
+          "DTEND:20260310T100000Z",
+          "SUMMARY:Fine",
+        ),
+      ),
+      OPTS,
+    );
+    expect(out.map((e) => e.title)).toEqual(["Fine"]);
+  });
+
+  it("clips everything outside the window", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:old@x",
+          "DTSTART:20200101T090000Z",
+          "DTEND:20200101T100000Z",
+          "SUMMARY:Ancient",
+        ),
+        vevent(
+          "UID:far@x",
+          "DTSTART:20300101T090000Z",
+          "DTEND:20300101T100000Z",
+          "SUMMARY:Distant",
+        ),
+      ),
+      OPTS,
+    );
+    expect(out).toHaveLength(0);
+  });
+
+  it("caps an unbounded rule at maxEvents", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:inf@x",
+          "DTSTART:20260301T090000Z",
+          "DTEND:20260301T093000Z",
+          "RRULE:FREQ=DAILY",
+          "SUMMARY:Every day forever",
+        ),
+      ),
+      { ...OPTS, maxEvents: 10 },
+    );
+    expect(out).toHaveLength(10);
+  });
+
+  it("falls back to a title rather than emitting a nameless block", () => {
+    const out = parseIcs(
+      cal(
+        vevent("UID:n@x", "DTSTART:20260310T090000Z", "DTEND:20260310T100000Z"),
+      ),
+      OPTS,
+    );
+    expect(out[0].title).toBe("Untitled event");
+  });
+
+  it("rejects a document that is not a calendar at all", () => {
+    expect(() => parseIcs("this is not ics", OPTS)).toThrow();
+  });
+
+  it("returns nothing for an inverted window instead of throwing", () => {
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:a@x",
+          "DTSTART:20260310T090000Z",
+          "DTEND:20260310T100000Z",
+          "SUMMARY:X",
+        ),
+      ),
+      { ...OPTS, from: "2026-04-30", to: "2026-03-01" },
+    );
+    expect(out).toHaveLength(0);
+  });
+});
