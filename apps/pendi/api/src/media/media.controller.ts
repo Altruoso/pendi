@@ -12,12 +12,15 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  FinalizeUploadRequest,
   MediaKind,
+  PresignUploadRequest,
   TrackMediaRequest,
   UpdateTrackedRequest,
   type MediaDetail,
   type MediaRelease,
   type MediaSearchResponse,
+  type PresignedUpload,
   type TrackedMedia,
 } from '@pendi/types';
 import {
@@ -33,6 +36,7 @@ import {
 } from './media.repository';
 import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
+import { CoverArtService } from '../storage/cover-art.service';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (iso: string, n: number) =>
@@ -49,6 +53,7 @@ export class MediaController {
     private readonly releasesRepo: MediaReleaseRepository,
     private readonly releaseSync: ReleaseSyncService,
     private readonly pursuitRepo: PursuitRepository,
+    private readonly covers: CoverArtService,
   ) {}
 
   /**
@@ -71,6 +76,12 @@ export class MediaController {
         this.media.detail(provider, externalId, kind),
       (row, meta) => this.trackedRepo.setMeta(userId, row.id, meta),
       {
+        // Art rides the probe that already happened: a row missing its cover
+        // (search results sometimes omit the poster only detail carries)
+        // adopts the provider's — never a probe of its own, and never over a
+        // custom cover (display precedence lives in the imageKey override).
+        persistImage: (row, imageUrl) =>
+          this.trackedRepo.setImage(userId, row.id, imageUrl),
         // The run settled while the user was already caught up: the heal
         // resolved the completion (shared watched rule) — persist the stamp
         // and keep any linked pursuit in step, since no watch patch is coming.
@@ -149,7 +160,7 @@ export class MediaController {
     // Await the first sync so "Coming up" is populated by the time the client
     // refreshes — best-effort, a provider hiccup must not fail the track.
     await this.releaseSync.syncFor([healed]).catch(() => undefined);
-    return healed;
+    return this.covers.withCover(healed);
   }
 
   /** Patch watch progress; full coverage auto-completes, explicit flag wins. */
@@ -166,6 +177,12 @@ export class MediaController {
     );
     if (!row) throw new NotFoundException('Not tracking that');
 
+    // The manual "Fetch cover" door: adopt provider art onto the row (the
+    // repo enforces https-only). Written before the progress patch so the
+    // re-read below returns it. Never touches a custom cover (imageKey).
+    if (parsed.data.imageUrl) {
+      await this.trackedRepo.setImage(userId, id, parsed.data.imageUrl);
+    }
     const updated = await this.trackedRepo.updateProgress(
       userId,
       id,
@@ -182,7 +199,7 @@ export class MediaController {
         !!row.completedAt &&
         !updated.completedAt,
     });
-    return updated;
+    return this.covers.withCover(updated);
   }
 
   /** Rich title detail (description, genres, episode count) for the dialog. */
@@ -223,7 +240,10 @@ export class MediaController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
+    // An untracked row takes its custom cover object with it.
+    const row = await this.trackedRepo.byId(userId, id);
     await this.trackedRepo.untrack(userId, id);
+    await this.covers.discard(row?.imageKey);
     return { ok: true };
   }
 
@@ -231,10 +251,65 @@ export class MediaController {
   async tracked(@CurrentUserId() userId: string): Promise<TrackedMedia[]> {
     // Heal any show still missing its episode count (older TMDB-tracked rows),
     // so the backlog + pursuit caps work for non-anime shows too.
-    return this.healEpisodeCounts(
-      userId,
-      await this.trackedRepo.listByUser(userId),
+    return this.covers.withCovers(
+      await this.healEpisodeCounts(
+        userId,
+        await this.trackedRepo.listByUser(userId),
+      ),
     );
+  }
+
+  // ── Custom cover art: presign → direct PUT → finalize; DELETE reverts to
+  //    the provider's art ("Use source art"). Mirrors the circle photo. ────
+
+  @Post('track/:id/cover/presign')
+  async presignCover(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<PresignedUpload> {
+    const parsed = PresignUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const row = await this.trackedRepo.byId(userId, id);
+    if (!row) throw new NotFoundException('Not tracking that');
+    return this.covers.presign(userId, parsed.data);
+  }
+
+  @Post('track/:id/cover/finalize')
+  async finalizeCover(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<TrackedMedia> {
+    const parsed = FinalizeUploadRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const row = await this.trackedRepo.byId(userId, id);
+    if (!row) throw new NotFoundException('Not tracking that');
+    await this.covers.finalize(userId, parsed.data.key);
+    await this.trackedRepo.setImageKey(userId, id, parsed.data.key);
+    if (row.imageKey && row.imageKey !== parsed.data.key) {
+      await this.covers.discard(row.imageKey);
+    }
+    const fresh = await this.trackedRepo.byId(userId, id);
+    if (!fresh) throw new NotFoundException('Not tracking that');
+    return this.covers.withCover(fresh);
+  }
+
+  /** "Use source art" — drop the custom cover; provider art shows again. */
+  @Delete('track/:id/cover')
+  async removeCover(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<TrackedMedia> {
+    const row = await this.trackedRepo.byId(userId, id);
+    if (!row) throw new NotFoundException('Not tracking that');
+    if (row.imageKey) {
+      await this.trackedRepo.setImageKey(userId, id, null);
+      await this.covers.discard(row.imageKey);
+    }
+    const fresh = await this.trackedRepo.byId(userId, id);
+    if (!fresh) throw new NotFoundException('Not tracking that');
+    return fresh;
   }
 
   /** Upcoming releases for this user's tracked media (default: next 14 days). */

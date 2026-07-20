@@ -16,7 +16,8 @@ storage. Two rules shape the whole design:
 The implementation lives in `apps/pendi/api/src/storage/` (`StorageService` +
 `object-store.ts` adapters). Keys are namespaced by user, one prefix per media type:
 `avatars/{userId}/…`, `stories/{userId}/…`, `messages/{userId}/…` (chat attachments),
-and `library/{userId}/…` (custom emoji/stickers). **Any new media type adds a new
+`library/{userId}/…` (custom emoji/stickers), and `covers/{userId}/…` (custom cover
+art on pursuits + tracked media). **Any new media type adds a new
 prefix — the prod IAM policy below must cover it, or its uploads 403** (see step 3).
 
 ---
@@ -61,7 +62,7 @@ docker compose up
 
 3. **IAM policy** for the API's access key. Object actions are granted on the **whole
    bucket** (`/*`) so every media prefix — `avatars/`, `stories/`, `messages/`,
-   `library/`, `circles/`, and any added later — works without revisiting this policy. The bucket
+   `library/`, `circles/`, `covers/`, and any added later — works without revisiting this policy. The bucket
    is fully private (Block Public Access ON, step 1) and the API is the only writer, so
    a bucket-wide object grant is still least-privilege at the account level:
 
@@ -87,7 +88,8 @@ docker compose up
                "stories/*",
                "messages/*",
                "library/*",
-               "circles/*"
+               "circles/*",
+               "covers/*"
              ]
            }
          }
@@ -100,7 +102,7 @@ docker compose up
    > prefix the policy omits returns **403 AccessDenied** on upload — not a 4xx from the
    > API. The earlier per-prefix form (`avatars/*` + `stories/*` only) silently broke
    > chat-attachment and sticker uploads once those prefixes were added. If you must
-   > pin per-prefix instead, list all five object prefixes above. Dev MinIO uses the
+   > pin per-prefix instead, list all six object prefixes above. Dev MinIO uses the
    > root user (full access), so this class of gap only shows on real AWS.
 
    `ListBucket` is needed for prefix cleanup on account deletion **and circle deletion**

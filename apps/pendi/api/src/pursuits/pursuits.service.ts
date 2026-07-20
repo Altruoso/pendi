@@ -8,6 +8,8 @@ import type {
   FinishPushRequest,
   FinishPushResponse,
   LogPursuitProgressRequest,
+  PresignUploadRequest,
+  PresignedUpload,
   PromotePursuitRequest,
   Pursuit,
   PursuitLogEntry,
@@ -36,6 +38,7 @@ import { HltbProvider } from '../media/providers/hltb.provider';
 import { ScheduleRepository } from '../plans/plans.repository';
 import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
+import { CoverArtService } from '../storage/cover-art.service';
 
 /**
  * Pursuits — the one mutation path for the Goals tab (REST and the chat tools
@@ -52,6 +55,7 @@ export class PursuitsService {
     private readonly profiles: ProfileRepository,
     private readonly plans: PlansService,
     private readonly hltb: HltbProvider,
+    private readonly covers: CoverArtService,
   ) {}
 
   /**
@@ -83,8 +87,8 @@ export class PursuitsService {
     return { ...media, meta };
   }
 
-  list(userId: string): Promise<Pursuit[]> {
-    return this.pursuits.listByUser(userId);
+  async list(userId: string): Promise<Pursuit[]> {
+    return this.covers.withCovers(await this.pursuits.listByUser(userId));
   }
 
   async create(userId: string, req: CreatePursuitRequest): Promise<Pursuit> {
@@ -150,6 +154,11 @@ export class PursuitsService {
     const existing = await this.pursuits.get(userId, id);
     if (!existing) throw new NotFoundException('No such pursuit');
     const data: Partial<Omit<Pursuit, 'id'>> = { ...patch };
+    // While a custom cover overrides the display, the wire `imageUrl` is a
+    // derived (presigned) url — an edit round-tripping the form must not
+    // overwrite the stored provider art with it. Covers change only through
+    // the dedicated cover endpoints.
+    if (existing.imageKey != null) delete data.imageUrl;
     if (patch.status === 'done' && existing.status !== 'done') {
       data.completedAt = new Date().toISOString();
     }
@@ -157,13 +166,61 @@ export class PursuitsService {
     if (!updated) throw new NotFoundException('No such pursuit');
     if (patch.status && patch.status !== 'done' && existing.completedAt) {
       await this.pursuits.clearCompletion(userId, id);
-      return { ...updated, completedAt: undefined };
+      return this.covers.withCover({ ...updated, completedAt: undefined });
     }
-    return updated;
+    return this.covers.withCover(updated);
   }
 
   async remove(userId: string, id: string): Promise<void> {
+    // A deleted pursuit takes its custom cover object with it.
+    const existing = await this.pursuits.get(userId, id);
     await this.pursuits.remove(userId, id);
+    await this.covers.discard(existing?.imageKey);
+  }
+
+  // ── Custom cover art (docs/GOALS.md — especially standalone pursuits,
+  //    which have no provider art at all) ──────────────────────────────────
+
+  /** Step 1 of a cover upload: validate + mint the presigned PUT. */
+  async presignCover(
+    userId: string,
+    id: string,
+    req: PresignUploadRequest,
+  ): Promise<PresignedUpload> {
+    const existing = await this.pursuits.get(userId, id);
+    if (!existing) throw new NotFoundException('No such pursuit');
+    return this.covers.presign(userId, req);
+  }
+
+  /** Step 2: confirm the bytes landed, point the pursuit at the new key and
+   *  drop the replaced object. Returns the pursuit with the cover applied. */
+  async finalizeCover(
+    userId: string,
+    id: string,
+    key: string,
+  ): Promise<Pursuit> {
+    const existing = await this.pursuits.get(userId, id);
+    if (!existing) throw new NotFoundException('No such pursuit');
+    await this.covers.finalize(userId, key);
+    const prevKey = existing.imageKey;
+    await this.pursuits.setImageKey(userId, id, key);
+    if (prevKey && prevKey !== key) await this.covers.discard(prevKey);
+    const fresh = await this.pursuits.get(userId, id);
+    if (!fresh) throw new NotFoundException('No such pursuit');
+    return this.covers.withCover(fresh);
+  }
+
+  /** Remove the custom cover — the pursuit falls back to any provider art. */
+  async removeCover(userId: string, id: string): Promise<Pursuit> {
+    const existing = await this.pursuits.get(userId, id);
+    if (!existing) throw new NotFoundException('No such pursuit');
+    if (existing.imageKey) {
+      await this.pursuits.setImageKey(userId, id, null);
+      await this.covers.discard(existing.imageKey);
+    }
+    const fresh = await this.pursuits.get(userId, id);
+    if (!fresh) throw new NotFoundException('No such pursuit');
+    return fresh;
   }
 
   /** Record progress — the explicit act (Harkin 2016). Accepts a signed
@@ -215,9 +272,9 @@ export class PursuitsService {
     // A correction re-opened a done pursuit → unset the stamp explicitly.
     if (pursuit.completedAt && !next.completedAt) {
       await this.pursuits.clearCompletion(userId, id);
-      return { ...updated, completedAt: undefined };
+      return this.covers.withCover({ ...updated, completedAt: undefined });
     }
-    return updated;
+    return this.covers.withCover(updated);
   }
 
   /** Persist a drag-to-reorder: each owned id's position becomes its
@@ -232,7 +289,7 @@ export class PursuitsService {
         .filter((id) => owned.has(id))
         .map((id, i) => this.pursuits.patch(userId, id, { sortOrder: i })),
     );
-    return this.pursuits.listByUser(userId);
+    return this.covers.withCovers(await this.pursuits.listByUser(userId));
   }
 
   /** Promote a tracked media item — kind/unit/total derived from its
@@ -287,6 +344,9 @@ export class PursuitsService {
     // The candidate shaping (finite filter, sort, blurbs, amenity
     // cross-suggestions) is pure and lives in @pendi/engine, shared with
     // on-device mode; this service owns only the repo reads + HLTB heal above.
+    // Suggestions deliberately carry RAW provider art (never a presigned
+    // custom cover): a suggestion's imageUrl prefills CreatePursuitRequest
+    // and persists on the new row, so it must be a durable url.
     return {
       aiAvailable,
       suggestions: buildSuggestions(

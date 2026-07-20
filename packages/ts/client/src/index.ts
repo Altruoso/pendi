@@ -972,6 +972,40 @@ export class PendiClient {
     await this.del(`/media/track/${encodeURIComponent(id)}`);
   }
 
+  /** Set/replace a tracked item's custom cover: presign → direct PUT →
+   *  finalize. Overrides the provider's art without destroying it (revert
+   *  with {@link removeMediaCover}). The on-device adapter stores the image
+   *  inline instead (no S3). */
+  async uploadMediaCover(id: string, file: Blob): Promise<TrackedMedia> {
+    const base = `/media/track/${encodeURIComponent(id)}/cover`;
+    const presigned = PresignedUpload.parse(
+      await this.post(`${base}/presign`, {
+        contentType: file.type,
+        size: file.size,
+      }),
+    );
+    const put = await this.fetchImpl(presigned.uploadUrl, {
+      method: "PUT",
+      headers: presigned.requiredHeaders,
+      body: file,
+    });
+    if (!put.ok) throw new Error(`Cover upload failed (${put.status})`);
+    return TrackedMedia.parse(
+      await this.post(`${base}/finalize`, { key: presigned.key }),
+    );
+  }
+
+  /** "Use source art" — drop the custom cover; provider art shows again. */
+  async removeMediaCover(id: string): Promise<TrackedMedia> {
+    const res = await this.request(
+      `/media/track/${encodeURIComponent(id)}/cover`,
+      { method: "DELETE" },
+    );
+    if (!res.ok)
+      throw new Error(`Pendi API ${res.status} for remove media cover`);
+    return TrackedMedia.parse(await res.json());
+  }
+
   async getTrackedMedia(): Promise<TrackedMedia[]> {
     return z.array(TrackedMedia).parse(await this.json(`/media/tracked`));
   }
@@ -1185,6 +1219,42 @@ export class PendiClient {
 
   async deletePursuit(id: string): Promise<void> {
     await this.del(`/pursuits/${encodeURIComponent(id)}`);
+  }
+
+  /** Set/replace a pursuit's custom cover: presign → direct PUT → finalize.
+   *  The bytes never proxy through the API. Overrides any provider art
+   *  without destroying it; returns the pursuit with the cover applied.
+   *  The on-device adapter stores the image inline instead (no S3). */
+  async uploadPursuitCover(id: string, file: Blob): Promise<Pursuit> {
+    const base = `/pursuits/${encodeURIComponent(id)}/cover`;
+    const presigned = PresignedUpload.parse(
+      await this.post(`${base}/presign`, {
+        contentType: file.type,
+        size: file.size,
+      }),
+    );
+    const put = await this.fetchImpl(presigned.uploadUrl, {
+      method: "PUT",
+      headers: presigned.requiredHeaders,
+      body: file,
+    });
+    if (!put.ok) throw new Error(`Cover upload failed (${put.status})`);
+    return Pursuit.parse(
+      await this.post(`${base}/finalize`, { key: presigned.key }),
+    );
+  }
+
+  /** Remove the custom cover — the pursuit falls back to any provider art. */
+  async removePursuitCover(id: string): Promise<Pursuit> {
+    const res = await this.request(
+      `/pursuits/${encodeURIComponent(id)}/cover`,
+      {
+        method: "DELETE",
+      },
+    );
+    if (!res.ok)
+      throw new Error(`Pendi API ${res.status} for remove pursuit cover`);
+    return Pursuit.parse(await res.json());
   }
 
   /** Log what actually happened in a cycle (social / you-time hours) —

@@ -45,6 +45,10 @@ export class PurgeService {
     await this.storage
       .deleteByPrefix(`stories/${userId}/`)
       .catch(() => undefined);
+    // Custom cover art (pursuits + tracked media), incl. staged orphans.
+    await this.storage
+      .deleteByPrefix(`covers/${userId}/`)
+      .catch(() => undefined);
     await this.profiles.remove(userId);
     await this.schedules.clearByUser(userId);
     const db = this.dbService.getDb();
