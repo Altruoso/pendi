@@ -21,6 +21,7 @@
 		icon,
 		title,
 		class: className,
+		actions,
 		children
 	}: {
 		variant?: NoticeVariant;
@@ -29,6 +30,12 @@
 		/** Optional bold first line, tinted with the variant. */
 		title?: string;
 		class?: string;
+		/**
+		 * Optional trailing action (usually one Button). Sits beside the body on
+		 * `sm` and up, below it on phones. Put an action INSIDE `children` instead
+		 * when it should always follow the text.
+		 */
+		actions?: Snippet;
 		children?: Snippet;
 	} = $props();
 
@@ -55,14 +62,28 @@
 	const IconGlyph = $derived(icon ?? DEFAULT_ICON[variant]);
 </script>
 
+{#snippet body()}
+	{#if title}
+		<!-- Foreground, not the variant tint, and NOT shrunk to the body's `text-sm`:
+		     a notice usually outranks the neutral copy around it, so tinting and
+		     shrinking its heading inverts the hierarchy and costs a lot of contrast
+		     (--warning measures ~4.7:1 on Dawn against --foreground's ~12.4:1). The
+		     variant already reads from the icon, the border, and the tinted surface. -->
+		<p class="font-medium text-foreground">{title}</p>
+	{/if}
+	{#if children}
+		<div class="space-y-2 text-sm">{@render children()}</div>
+	{/if}
+{/snippet}
+
 <div class={cn('flex items-start gap-3 rounded-xl border p-3', SURFACE[variant], className)}>
 	<IconGlyph class={cn('mt-0.5 size-5 shrink-0', TINT[variant])} />
-	<div class="min-w-0 flex-1 space-y-2 text-sm">
-		{#if title}
-			<p class={cn('font-medium', variant === 'neutral' ? 'text-foreground' : TINT[variant])}>
-				{title}
-			</p>
-		{/if}
-		{@render children?.()}
-	</div>
+	{#if actions}
+		<div class="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+			<div class="min-w-0 space-y-1">{@render body()}</div>
+			<div class="shrink-0">{@render actions()}</div>
+		</div>
+	{:else}
+		<div class="min-w-0 flex-1 space-y-1">{@render body()}</div>
+	{/if}
 </div>

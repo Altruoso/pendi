@@ -12,6 +12,7 @@
 		RhythmSuggestion
 	} from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import EmptyState from '@pendi/ui/empty-state';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { Check, Clock, Flag, Pencil, Plus, Sparkles, Trash2, X } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
@@ -343,13 +344,11 @@
 				{/each}
 			</div>
 		{:else}
-			<div class="rounded-xl border border-dashed p-6 text-center">
-				<Clock class="mx-auto size-6 text-muted-foreground" />
-				<p class="mt-2 text-sm text-muted-foreground">
-					Nothing tracked yet. Add the things you'd hate to let slide (tidying your desk, the
-					console gathering dust, the hobby you miss), and Pendi will keep a gentle eye out.
-				</p>
-			</div>
+			<EmptyState
+				icon={Clock}
+				title="Nothing tracked yet"
+				description="Add the things you'd hate to let slide (tidying your desk, the console gathering dust, the hobby you miss), and Pendi will keep a gentle eye out."
+			/>
 		{/if}
 	</div>
 </LifeSection>

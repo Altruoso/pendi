@@ -13,6 +13,7 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
+	import ListRow from '@pendi/ui/list-row';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import LifeSection from '$lib/components/life-section.svelte';
@@ -592,35 +593,36 @@
 			{:else if mediaResults.length}
 				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 					{#each mediaResults as r (r.provider + r.externalId)}
-						<button
-							type="button"
-							class="group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+						<ListRow
 							onclick={() => track(r)}
+							title={r.title}
+							subtitle={[
+								r.year,
+								r.subtitle,
+								r.meta?.hltbMainHours ? `~${r.meta.hltbMainHours}h` : null
+							]
+								.filter(Boolean)
+								.join(' · ')}
+							class="group gap-2.5 p-2.5 hover:border-primary/40 hover:bg-muted/40"
 						>
-							{#if r.imageUrl}
-								<img
-									src={r.imageUrl}
-									alt=""
-									class="h-14 w-10 shrink-0 rounded-md object-cover"
-									loading="lazy"
-								/>
-							{:else}
-								<span
-									class="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-muted"
-								>
-									<Search class="size-4" />
-								</span>
-							{/if}
-							<span class="min-w-0 flex-1">
-								<span class="block truncate text-sm font-medium">{r.title}</span>
-								<span class="block truncate text-xs text-muted-foreground">
-									{[r.year, r.subtitle, r.meta?.hltbMainHours ? `~${r.meta.hltbMainHours}h` : null]
-										.filter(Boolean)
-										.join(' · ')}
-								</span>
-							</span>
-							<Plus class="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-						</button>
+							{#snippet leading()}
+								{#if r.imageUrl}
+									<img
+										src={r.imageUrl}
+										alt=""
+										class="h-14 w-10 rounded-md object-cover"
+										loading="lazy"
+									/>
+								{:else}
+									<span class="flex h-14 w-10 items-center justify-center rounded-md bg-muted">
+										<Search class="size-4" />
+									</span>
+								{/if}
+							{/snippet}
+							{#snippet trailing()}
+								<Plus class="size-4 text-muted-foreground group-hover:text-primary" />
+							{/snippet}
+						</ListRow>
 					{/each}
 				</div>
 			{/if}

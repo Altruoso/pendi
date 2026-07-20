@@ -2,8 +2,9 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { PublicBillingConfig } from '@pendi/types';
-	import { CreditCard, Mail, TriangleAlert, Sparkles } from '@lucide/svelte';
+	import { CreditCard, Mail, Sparkles } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import Notice from '@pendi/ui/notice';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import {
@@ -235,10 +236,9 @@
 		</div>
 
 		{#if subscription.billingWarning}
-			<div class="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
-				<TriangleAlert class="mt-0.5 size-5 shrink-0 text-amber-600" />
-				<p class="text-sm">{subscription.billingWarning}</p>
-			</div>
+			<Notice variant="warning" class="p-4">
+				<p>{subscription.billingWarning}</p>
+			</Notice>
 		{/if}
 
 		{#if subscription.duplicateBilling}
