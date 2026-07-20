@@ -138,7 +138,9 @@
             }
           ]
         },
-        "transformIgnorePatterns": [],
+        "transformIgnorePatterns": [
+          "/node_modules/(?!.*\\.mjs$)(?!.*(@noble|uncrypto|nanostores|jose|defu|kysely|standard-schema))"
+        ],
         "testEnvironment": "node"
       }
     ]
