@@ -27,6 +27,13 @@ export {
   OverrideRepository,
 } from "./repositories/plans.repository";
 export {
+  PlanBlockNoticeRepository,
+  type PlanBlockNoticeRow,
+  type PlanBlockNoticeInput,
+  type PlanBlockNoticeKey,
+  type PlanNoticeRunRow,
+} from "./repositories/plan-block-notice.repository";
+export {
   TrackedMediaRepository,
   MediaReleaseRepository,
   ReleaseNoticeRepository,

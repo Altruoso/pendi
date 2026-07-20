@@ -135,6 +135,25 @@ export class DeviceTokenRepository extends BaseRepository {
     return out;
   }
 
+  /**
+   * Distinct users with at least one registered device, most recently seen
+   * first. The candidate set for any scheduled sender: a user with no device
+   * cannot be reached at all, so walking every profile would be wasted work.
+   */
+  async usersWithDevices(limit = 20_000): Promise<string[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT user, lastSeenAt FROM device_token
+        ORDER BY lastSeenAt DESC LIMIT $lim;`,
+      { lim: Math.max(1, Math.floor(limit)) },
+    );
+    const seen = new Set<string>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (p && typeof p.user === "string") seen.add(p.user);
+    }
+    return [...seen];
+  }
+
   /** Drop a single token (stale-token pruning). */
   async deleteByToken(token: string): Promise<void> {
     await this.db.query(`DELETE device_token WHERE token = $tok;`, {
