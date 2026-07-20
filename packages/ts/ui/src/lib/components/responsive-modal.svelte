@@ -179,10 +179,14 @@
 			)}
 		>
 			<!-- Grabber — drag it down to dismiss (a pointer-only enhancement; the
-			     sheet is still dismissible via the backdrop / Escape). -->
+			     sheet is still dismissible via the backdrop / Escape). Sticky, so a
+			     tall body can't scroll the only dismiss affordance off the top: it
+			     needs its own background to stay opaque over the content sliding
+			     under it. Pointer capture is unaffected by the positioning, so the
+			     drag still tracks after the body has scrolled. -->
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div
-				class="flex shrink-0 cursor-grab touch-none justify-center pt-1 pb-2.5"
+				class="sticky top-0 z-10 flex shrink-0 cursor-grab touch-none justify-center bg-popover pt-1 pb-2.5"
 				onpointerdown={onGrabStart}
 				onpointermove={onGrabMove}
 				onpointerup={onGrabEnd}
@@ -212,7 +216,11 @@
 			)}
 		>
 			{#if headed}
-				<Dialog.Header>
+				<!-- The close button sits absolutely at right-2 and is size-7, so it
+				     intrudes 1.25rem into the content box; pr-6 clears it by a hair and
+				     a long title wraps beside it instead of running underneath. The
+				     sheet variant hides that button, so it needs no such gutter. -->
+				<Dialog.Header class="pr-6">
 					<Dialog.Title>{title}</Dialog.Title>
 					{#if description}<Dialog.Description>{description}</Dialog.Description>{/if}
 				</Dialog.Header>

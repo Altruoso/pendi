@@ -2,7 +2,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
 	import type { MediaDetail, MediaKind, TrackedMedia } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
@@ -43,21 +43,38 @@
 	let progressBusy = $state(false);
 
 	// The live row from the store (a patch elsewhere updates this view too).
-	const t = $derived(item ? (media.tracked.find((x) => x.id === item!.id) ?? item) : null);
+	const live = $derived(item ? (media.tracked.find((x) => x.id === item!.id) ?? item) : null);
 
+	// `item` drops to null the moment the modal reports closed, but the surface
+	// stays mounted for its whole exit animation. An emptied body would collapse
+	// the bottom-anchored, h-auto sheet to a grabber-high stub and only THEN slide
+	// it away, so hold the last row until a new one arrives: the sheet keeps its
+	// shape all the way off screen, and a reopen overwrites this before the
+	// browser paints, so no stale title ever shows.
+	let shown = $state<TrackedMedia | null>(null);
 	$effect(() => {
-		const cur = item;
+		if (live) shown = live;
+	});
+	const t = $derived(live ?? shown);
+
+	// Keyed off the row rather than `item`, for the same reason: closing must not
+	// pull the rich detail (and with it a third of the height) out from under the
+	// exit. Only a genuinely different row reloads.
+	let loadedFor = '';
+	$effect(() => {
+		const cur = t;
+		if (!cur || cur.id === loadedFor) return;
+		loadedFor = cur.id;
 		rich = null;
-		if (!cur) return;
 		loading = true;
 		void api
 			.getMediaDetail(cur.provider, cur.externalId, cur.kind)
 			.then((r) => {
-				if (item?.id === cur.id) rich = r;
+				if (loadedFor === cur.id) rich = r;
 			})
 			.catch(() => {})
 			.finally(() => {
-				if (item?.id === cur.id) loading = false;
+				if (loadedFor === cur.id) loading = false;
 			});
 	});
 
@@ -98,6 +115,23 @@
 	//    and "Fetch cover" adopts source art onto a row that has none. ──────
 	let pickerOpen = $state(false);
 	let coverBusy = $state(false);
+
+	// A picker belongs to the row that opened it. The modal itself now holds its
+	// last row through the exit, so the picker stays mounted too (unmounting with
+	// the flag still set is what would pop it open over the next title); close it
+	// whenever the modal closes or swaps rows instead.
+	let pickerFor = '';
+	$effect(() => {
+		const id = item?.id ?? '';
+		if (id === pickerFor) return;
+		pickerFor = id;
+		pickerOpen = false;
+	});
+
+	const coverOptionsLoader = $derived.by(() => {
+		const cur = t;
+		return cur ? () => api.getMediaCoverOptions(cur.id).then((r) => r.options) : null;
+	});
 
 	async function applyPick(choice: CoverSelection) {
 		if (!t) return;
@@ -173,6 +207,27 @@
 	const totalEps = $derived(t ? episodeCount(t, rich) : 0);
 	const watchedPrefix = $derived(t ? prefixOf(t) : 0);
 
+	// The modal's header, hoisted out of the body: ResponsiveModal owns the
+	// title/description (and keeps them sr-only on the native sheet), so they
+	// have to resolve even while the modal is closed and `t` is null.
+	const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+	const headerTitle = $derived(rich?.title ?? t?.title ?? '');
+	const headerMeta = $derived.by(() => {
+		if (!t) return undefined;
+		const unit = unitOf(t.kind);
+		return (
+			[
+				cap(t.kind),
+				rich?.year,
+				rich?.status ? cap(rich.status) : null,
+				totalEps ? `${totalEps} ${unit === 'Ch' ? 'chapters' : 'episodes'}` : null,
+				rich?.runtimeMin ? `${rich.runtimeMin} min` : null
+			]
+				.filter(Boolean)
+				.join(' · ') || undefined
+		);
+	});
+
 	// The series' run, normalized (rich detail is freshest; the tracked row's
 	// healed meta covers providers that can't answer). While the run is open,
 	// full coverage means "caught up", never "completed" — the server applies
@@ -229,27 +284,18 @@
 	}
 </script>
 
-<Dialog.Root open={item !== null} onOpenChange={(v) => !v && (item = null)}>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+<ResponsiveModal
+	open={item !== null}
+	onOpenChange={(v) => !v && (item = null)}
+	title={headerTitle}
+	description={headerMeta}
+	contentClass="sm:max-w-xl"
+>
+	<div class="space-y-4">
 		{#if t}
 			{@const eps = episodeCount(t, rich)}
 			{@const unit = unitOf(t.kind)}
 			{@const watched = new Set(t.watchedEpisodes)}
-			<Dialog.Header>
-				<Dialog.Title class="pr-6 leading-snug">{rich?.title ?? t.title}</Dialog.Title>
-				<Dialog.Description class="capitalize">
-					{[
-						t.kind,
-						rich?.year,
-						rich?.status,
-						eps ? `${eps} ${unit === 'Ch' ? 'chapters' : 'episodes'}` : null,
-						rich?.runtimeMin ? `${rich.runtimeMin} min` : null
-					]
-						.filter(Boolean)
-						.join(' · ')}
-				</Dialog.Description>
-			</Dialog.Header>
-
 			<!-- The row's art wins - it carries the user's pick (a linked cover or
 			     a chosen alternative); the detail probe's default only fills a
 			     genuinely art-less row. -->
@@ -537,15 +583,13 @@
 				</Button>
 			</div>
 		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+	</div>
+</ResponsiveModal>
 
-{#if t}
-	<CoverPicker
-		bind:open={pickerOpen}
-		currentUrl={t.imageUrl ?? rich?.imageUrl ?? null}
-		currentItemId={t.coverItemId ?? null}
-		loadOptions={() => api.getMediaCoverOptions(t.id).then((r) => r.options)}
-		onPick={applyPick}
-	/>
-{/if}
+<CoverPicker
+	bind:open={pickerOpen}
+	currentUrl={t?.imageUrl ?? rich?.imageUrl ?? null}
+	currentItemId={t?.coverItemId ?? null}
+	loadOptions={coverOptionsLoader}
+	onPick={applyPick}
+/>
