@@ -1,37 +1,131 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import {
+		BellRing,
+		Bookmark,
+		CalendarCheck,
+		CreditCard,
+		Moon,
+		Sparkles,
+		Sunrise,
+		Users,
+		type Icon as LucideIcon
+	} from '@lucide/svelte';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
+	import TimeField from '@pendi/ui/time-field';
 	import { toast } from 'svelte-sonner';
-	import type { NotificationPrefs } from '@pendi/types';
+	import type { NotificationPrefs, NotificationQuietHours } from '@pendi/types';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { notifications } from '$lib/notifications.svelte.js';
 	import { prefs as appPrefs } from '$lib/prefs.svelte.js';
+	import { isHour12 } from '$lib/time-format.js';
 
-	const CATEGORIES: { key: keyof NotificationPrefs; title: string; desc: string }[] = [
-		{ key: 'messages', title: 'Messages', desc: 'New DMs and circle messages.' },
+	type Row = { key: keyof NotificationPrefs; title: string; desc: string };
+	type Group = { title: string; icon: typeof LucideIcon; rows: Row[] };
+
+	// Grouped rather than a flat list of eleven switches: the groups are the four
+	// reasons Pendi ever reaches for you, so someone hunting for one toggle scans
+	// four headings instead of eleven near-identical lines. Every description says
+	// what actually fires and roughly how often, because "Stories: on" tells you
+	// nothing about whether you want it.
+	const GROUPS: Group[] = [
 		{
-			key: 'friendRequests',
-			title: 'Friend requests',
-			desc: 'When someone wants to connect, or accepts you.'
+			title: 'People',
+			icon: Users,
+			rows: [
+				{
+					key: 'messages',
+					title: 'Direct messages',
+					desc: 'Each time a friend messages you directly.'
+				},
+				{
+					key: 'circleMessages',
+					title: 'Circle messages',
+					desc: 'Messages in circles you belong to. In a lively circle this is the busiest thing Pendi sends.'
+				},
+				{
+					key: 'friendRequests',
+					title: 'Friend requests',
+					desc: 'When someone asks to connect, and when someone accepts you. Rare.'
+				},
+				{
+					key: 'circleInvites',
+					title: 'Circle invites',
+					desc: "When you're invited into a circle. Rare."
+				},
+				{
+					key: 'stories',
+					title: 'Stories',
+					desc: 'When a friend posts a story. A few a day at most.'
+				}
+			]
 		},
-		{ key: 'circleInvites', title: 'Circle invites', desc: "When you're invited to a circle." },
-		{ key: 'stories', title: 'New stories', desc: 'When a connection shares a story.' },
 		{
-			key: 'mediaReleases',
-			title: 'New releases',
-			desc: 'A daily heads-up when titles you track have something new.'
+			title: 'Plans and projects',
+			icon: CalendarCheck,
+			rows: [
+				{
+					key: 'planTogether',
+					title: 'Plans made together',
+					desc: 'A meetup proposed, an answer to one of yours, or an RSVP landing. Only when someone acts on a plan you share.'
+				},
+				{
+					key: 'projects',
+					title: 'Shared projects',
+					desc: 'An invite, a handoff answered, or a step finished by someone else.'
+				}
+			]
+		},
+		{
+			title: 'Your day',
+			icon: Sunrise,
+			rows: [
+				{
+					key: 'reminders',
+					title: 'Your reminders',
+					desc: 'The reminders you set, at the moment you asked for them. Quiet hours never hold these back.'
+				},
+				{
+					key: 'planBlocks',
+					title: 'Block start times',
+					desc: "A nudge as a block on today's plan begins. Also needs turning on for the block itself, so nothing nags by default."
+				},
+				{
+					key: 'dayBrief',
+					title: 'Morning brief',
+					desc: 'One note each morning, once your day has taken shape.'
+				}
+			]
+		},
+		{
+			title: 'Things you follow',
+			icon: Bookmark,
+			rows: [
+				{
+					key: 'mediaReleases',
+					title: 'New releases',
+					desc: 'A single daily roll-up when titles you track have something new. Never more than one a day.'
+				}
+			]
 		}
 	];
 
 	let prefs = $state<NotificationPrefs>({
 		messages: true,
+		circleMessages: true,
 		friendRequests: true,
 		circleInvites: true,
 		stories: true,
+		projects: true,
+		planTogether: true,
+		reminders: true,
+		planBlocks: false,
+		dayBrief: false,
 		mediaReleases: false
 	});
+	let quiet = $state<NotificationQuietHours>({ enabled: false, from: '22:00', to: '07:00' });
 	let loaded = $state(false);
 	let vapidAvailable = $state(false);
 	let webBusy = $state(false);
@@ -44,6 +138,14 @@
 	const onDevice = runtime.mode() === 'on-device';
 	const isNative = !!runtime.notifications();
 	const canWebPush = $derived(!isNative && notifications.webPushSupported() && vapidAvailable);
+	const hour12 = $derived(isHour12());
+
+	// Whether anything can actually reach the user ON THIS DEVICE. Category
+	// choices below are account-wide, so this being off doesn't make them
+	// pointless — it makes them silent here, which is what the note says.
+	const deliveryOn = $derived(
+		isNative ? notifications.nativeEnabled : canWebPush ? notifications.webEnabled : false
+	);
 
 	onMount(async () => {
 		if (!serverBacked()) {
@@ -52,6 +154,11 @@
 		}
 		try {
 			prefs = await api.getNotificationPrefs();
+		} catch {
+			/* keep defaults */
+		}
+		try {
+			quiet = await api.getQuietHours();
 		} catch {
 			/* keep defaults */
 		}
@@ -74,6 +181,19 @@
 			// Put the switch back where it really is — a failed save must not
 			// leave the flipped state on screen.
 			prefs = { ...prefs, [key]: prev };
+			toast.error("Couldn't save that. Try again.");
+		}
+	}
+
+	/** Same optimistic-with-rollback contract as the category switches: show the
+	 *  change at once, and undo exactly the field that failed. */
+	async function saveQuiet(next: NotificationQuietHours) {
+		const prev = quiet;
+		quiet = next;
+		try {
+			await api.setQuietHours(next);
+		} catch {
+			quiet = prev;
 			toast.error("Couldn't save that. Try again.");
 		}
 	}
@@ -121,34 +241,23 @@
 	}
 </script>
 
+{#snippet groupHeading(title: string, Icon: typeof LucideIcon)}
+	<h2
+		class="flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase"
+	>
+		<Icon class="size-4 text-primary" />
+		{title}
+	</h2>
+{/snippet}
+
 <header class="mb-8 space-y-1">
 	<h1 class="font-display text-2xl font-semibold tracking-tight">Notifications</h1>
 	<p class="text-sm text-muted-foreground">
 		{onDevice
 			? 'The gentle reminders and nudges Pendi keeps for you, right on this device.'
-			: 'What Pendi tells you about, and where.'}
+			: 'Everything Pendi might send you, and when it stays quiet.'}
 	</p>
 </header>
-
-<!-- Local suggestion preferences — work in every mode (a client-side pref). -->
-<section class="mb-8 space-y-3">
-	<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Suggestions</h2>
-	<label
-		class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
-	>
-		<div class="min-w-0">
-			<Label class="font-medium">Pick-it-back-up nudges</Label>
-			<p class="text-sm text-muted-foreground">
-				A quiet line on Today when something you like coming back to (a hobby, a chore, a console)
-				has gone quiet. Snoozable any day; track these under Goals → Rhythms.
-			</p>
-		</div>
-		<Switch
-			checked={appPrefs.current.rhythmNudge}
-			onCheckedChange={(v) => appPrefs.set('rhythmNudge', v === true)}
-		/>
-	</label>
-</section>
 
 {#if !serverBacked()}
 	<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -156,9 +265,10 @@
 		nudges live right here.
 	</p>
 {:else}
-	<!-- This device -->
+	<!-- This device first: it's the master tap. A category switch below can only
+	     matter once something is allowed through here. -->
 	<section class="mb-8 space-y-3">
-		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">This device</h2>
+		{@render groupHeading('This device', BellRing)}
 		{#if isNative}
 			<label
 				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
@@ -204,25 +314,120 @@
 		{/if}
 	</section>
 
-	<!-- Per-category -->
-	<section class="space-y-3">
-		<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-			Notify me about
-		</h2>
-		{#each CATEGORIES as c (c.key)}
-			<label
-				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
-			>
+	<!-- Quiet hours: a window that cuts across every category below, so it sits
+	     above them rather than inside one. -->
+	<section class="mb-8 space-y-3">
+		{@render groupHeading('Quiet hours', Moon)}
+		<div class="rounded-xl border p-4">
+			<label class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
-					<Label class="font-medium">{c.title}</Label>
-					<p class="text-sm text-muted-foreground">{c.desc}</p>
+					<Label class="font-medium">Hold notifications overnight</Label>
+					<p class="text-sm text-muted-foreground">
+						Nothing buzzes inside this window. Anything that arrives is waiting for you in Pendi in
+						the morning.
+					</p>
 				</div>
 				<Switch
-					checked={prefs[c.key]}
+					checked={quiet.enabled}
 					disabled={!loaded}
-					onCheckedChange={(v) => toggle(c.key, v === true)}
+					onCheckedChange={(v) => saveQuiet({ ...quiet, enabled: v === true })}
 				/>
 			</label>
-		{/each}
+			{#if quiet.enabled}
+				<div class="mt-4 flex flex-wrap items-end gap-3 border-t pt-4">
+					<div class="min-w-32 flex-1 space-y-1.5">
+						<Label for="quiet-from" class="text-sm">From</Label>
+						<TimeField
+							id="quiet-from"
+							class="h-10 w-full"
+							{hour12}
+							value={quiet.from}
+							disabled={!loaded}
+							aria-label="Quiet hours start"
+							onValueChange={(v) => saveQuiet({ ...quiet, from: v })}
+						/>
+					</div>
+					<div class="min-w-32 flex-1 space-y-1.5">
+						<Label for="quiet-to" class="text-sm">To</Label>
+						<TimeField
+							id="quiet-to"
+							class="h-10 w-full"
+							{hour12}
+							value={quiet.to}
+							disabled={!loaded}
+							aria-label="Quiet hours end"
+							onValueChange={(v) => saveQuiet({ ...quiet, to: v })}
+						/>
+					</div>
+				</div>
+				<p class="mt-3 text-sm text-muted-foreground">
+					Reminders you set yourself still come through, and so do billing notices.
+				</p>
+			{/if}
+		</div>
+	</section>
+
+	{#if !deliveryOn}
+		<p class="mb-8 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+			Notifications are off for this device, so nothing below reaches you here. These choices are
+			saved to your account, so they apply everywhere you do turn them on.
+		</p>
+	{/if}
+
+	{#each GROUPS as group (group.title)}
+		<section class="mb-8 space-y-3">
+			{@render groupHeading(group.title, group.icon)}
+			{#each group.rows as row (row.key)}
+				<label
+					class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+				>
+					<div class="min-w-0">
+						<Label class="font-medium">{row.title}</Label>
+						<p class="text-sm text-muted-foreground">{row.desc}</p>
+					</div>
+					<Switch
+						checked={prefs[row.key]}
+						disabled={!loaded}
+						onCheckedChange={(v) => toggle(row.key, v === true)}
+					/>
+				</label>
+			{/each}
+		</section>
+	{/each}
+
+	<!-- Shown, not hidden: a settings page that omits a channel which WILL message
+	     you is lying by omission, even when there's nothing to toggle. -->
+	<section class="mb-8 space-y-3">
+		{@render groupHeading('Billing', CreditCard)}
+		<div class="flex flex-col gap-3 rounded-xl border border-dashed p-4 sm:flex-row sm:items-start">
+			<div class="min-w-0">
+				<p class="font-medium">Payments and renewals</p>
+				<p class="text-sm text-muted-foreground">
+					A heads-up before a subscription renews, and a note if a payment fails. These stay on:
+					we're required to tell you before charging you, so it isn't ours to switch off. Only sent
+					if you have a paid plan.
+				</p>
+			</div>
+		</div>
 	</section>
 {/if}
+
+<!-- In-app nudges, not push: a client-side pref, so it works in every mode. -->
+<section class="space-y-3">
+	{@render groupHeading('In Pendi', Sparkles)}
+	<label
+		class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+	>
+		<div class="min-w-0">
+			<Label class="font-medium">Pick-it-back-up nudges</Label>
+			<p class="text-sm text-muted-foreground">
+				A quiet line on Today when something you like coming back to (a hobby, a chore, a console)
+				has gone quiet. Snoozable any day; track these under Goals → Rhythms.
+			</p>
+		</div>
+		<Switch
+			checked={appPrefs.current.rhythmNudge}
+			onCheckedChange={(v) => appPrefs.set('rhythmNudge', v === true)}
+		/>
+	</label>
+</section>
