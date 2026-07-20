@@ -16,6 +16,7 @@ import type {
   DayOverride,
   DayBalance,
   CycleActuals,
+  ExternalEvent,
   HealthSnapshot,
   MediaRelease,
   OverridePatch,
@@ -784,6 +785,129 @@ export function wakeOverrideOf(overrides: DayOverride[]): string | undefined {
     (x) => x.uid === WAKE_OVERRIDE_UID && x.op === "modify",
   );
   return o?.patch?.startLocal ?? undefined;
+}
+
+/**
+ * Uid prefix carried by every plan block materialized from an imported external
+ * calendar event.
+ *
+ * THIS PREFIX IS A CROSS-SYSTEM CONTRACT, not a cosmetic label. The outbound
+ * `.ics` feed FILTERS IT OUT of everything it publishes: without that filter a
+ * user who both imports their work calendar and subscribes their work calendar
+ * to Pendi's feed would see every event echoed back at them, duplicating
+ * forever. Producer (this file) and consumer (the feed serializer) must agree on
+ * the literal string, so it lives here once and is imported, never re-typed.
+ */
+export const EXTERNAL_EVENT_UID_PREFIX = "extcal-";
+
+/** True for a block that came FROM an external calendar (never publish these). */
+export const isExternalEventUid = (uid: string): boolean =>
+  uid.startsWith(EXTERNAL_EVENT_UID_PREFIX);
+
+/**
+ * The stable plan-block uid for one imported occurrence. `(sourceId, uid)` is
+ * the storage key, so this is deterministic across regenerations: the same
+ * event keeps the same block uid every time the day is rebuilt. A foreign UID
+ * may legally contain anything at all, and this string rides through DOM keys,
+ * URLs and override lookups, so everything outside `[A-Za-z0-9._-]` collapses
+ * to `_`. Two foreign uids differing only in stripped characters would collide;
+ * the caller de-dupes and the loser is simply not injected.
+ */
+export const externalEventUid = (e: {
+  sourceId: string;
+  uid: string;
+}): string =>
+  `${EXTERNAL_EVENT_UID_PREFIX}${`${e.sourceId}-${e.uid}`.replace(
+    /[^A-Za-z0-9._-]+/g,
+    "_",
+  )}`;
+
+/** Hard ceiling on imported anchors per day — a runaway feed must not be able
+ *  to bury the day under thousands of blocks. */
+const MAX_EXTERNAL_EVENTS_PER_DAY = 60;
+
+export interface ExternalEventOverrideOptions {
+  /** Uids the user explicitly hid for this day (their `exclude` overrides).
+   *  Imported events are mirrors of a foreign calendar, but "not on MY day"
+   *  stays the user's call. */
+  excludedUids?: ReadonlySet<string>;
+  /** Ceiling on injected anchors (defaults to {@link MAX_EXTERNAL_EVENTS_PER_DAY}). */
+  max?: number;
+}
+
+/**
+ * Imported calendar occurrences → **in-memory, never-persisted** `add` overrides
+ * for one day, so the planner treats the user's real calendar as that day's
+ * fixed anchors and schedules AROUND it.
+ *
+ * WHY OVERRIDES AND NOT SOMETHING ELSE — both alternatives are wrong:
+ *
+ *  - **Not `profile.commitments`.** The profile controller rebuilds the base
+ *    schedule from scratch on every save, so anything not derivable from
+ *    `buildBaseSchedule`'s inputs evaporates on the next Life-tab autosave. And
+ *    a `Commitment` is a weekly days+start+end shape — it cannot express "this
+ *    one Tuesday at 14:00".
+ *  - **Not PERSISTED `DayOverride` rows.** Persisted overrides are part of the
+ *    user's own plan and therefore flow into the outbound `.ics` feed, which
+ *    would echo every imported event straight back out of Pendi. Keeping these
+ *    purely in-memory means the feed physically cannot see them, with the uid
+ *    prefix as a second line of defence.
+ *
+ * The blocks land FIXED on both fixed-ness paths in resolve-day.ts: `kind:
+ * "work"` and, because they arrive as `add`s, `recurring: false` — either alone
+ * satisfies `isFixedBlock`. Mobile anchors (wind-down, meals, gentle start) and
+ * goal blocks then yield to them, which is exactly the commitment behaviour.
+ *
+ * ALL-DAY EVENTS ARE DELIBERATELY SKIPPED. "Vacation", "Bob's birthday" and
+ * "Sprint 14" carry no time commitment; injecting one as a 24-hour `work` block
+ * would erase the entire day's plan. They remain readable as `ExternalEvent`s;
+ * they just do not reserve time.
+ */
+export function externalEventOverrides(
+  events: ExternalEvent[],
+  opts: ExternalEventOverrideOptions = {},
+): DayOverride[] {
+  const excluded = opts.excludedUids ?? new Set<string>();
+  const max = opts.max ?? MAX_EXTERNAL_EVENTS_PER_DAY;
+  const out: DayOverride[] = [];
+  const seen = new Set<string>();
+  for (const e of [...events].sort((a, b) => (a.start < b.start ? -1 : 1))) {
+    if (out.length >= max) break;
+    if (e.allDay) continue;
+    const uid = externalEventUid(e);
+    if (excluded.has(uid) || seen.has(uid)) continue;
+    seen.add(uid);
+    const startMin = minutesOfISO(e.start);
+    // An event may run past midnight (or, malformed, across days). It only owns
+    // time on THIS day, so clamp the tail at the day boundary rather than
+    // letting `durationMin`'s single wrap invent a plausible-looking length.
+    const sameDay = e.end.slice(0, 10) === e.start.slice(0, 10);
+    const raw = sameDay ? minutesOfISO(e.end) - startMin : 1440 - startMin;
+    const dur = Math.max(5, Math.min(1440, raw));
+    const title = e.title.trim() || "Calendar event";
+    out.push({
+      id: uid,
+      date: e.date,
+      uid,
+      op: "add",
+      source: "user",
+      createdAt: new Date(0).toISOString(),
+      patch: {
+        title,
+        startLocal: clock(startMin),
+        durationMin: dur,
+        // Fixed on BOTH paths: `work` makes meals and goals treat it as a hard
+        // obligation, `add` makes it non-recurring. Belt and braces on purpose.
+        kind: "work",
+        activityType: "other",
+        natures: ["obligation"],
+        recommendation: e.location?.trim()
+          ? `On your calendar, at ${e.location.trim()}. Pendi plans around it.`
+          : "On your calendar. Pendi plans around it.",
+      },
+    });
+  }
+  return out;
 }
 
 /** Where the waking day went, from the day's final blocks. */

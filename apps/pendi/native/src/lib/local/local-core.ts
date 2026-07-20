@@ -63,7 +63,21 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 			};
 			await repos.schedules.append(LOCAL_USER, version);
 		}
-		const overrides = await repos.overrides.byDate(LOCAL_USER, date);
+		const own = await repos.overrides.byDate(LOCAL_USER, date);
+		// Imported calendar events are this day's FIXED ANCHORS, exactly as on the
+		// server (PlansService.generateForDate) — in-memory `add` overrides that
+		// are never persisted, so they can never leak into an exported .ics.
+		// Local mode is a first-class planning surface: an imported .ics has to
+		// shape the day here too, or on-device import would be a read-only museum.
+		const externalOverrides = await repos.externalEvents
+			.byUserAndDate(LOCAL_USER, date)
+			.then((events) =>
+				engine.externalEventOverrides(events, {
+					excludedUids: new Set(own.filter((o) => o.op === 'exclude').map((o) => o.uid))
+				})
+			)
+			.catch(() => [] as DayOverride[]);
+		const overrides = externalOverrides.length ? [...own, ...externalOverrides] : own;
 		const nextDay = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 		const nextWakeOverride = engine.wakeOverrideOf(
 			await repos.overrides.byDate(LOCAL_USER, nextDay).catch(() => [])

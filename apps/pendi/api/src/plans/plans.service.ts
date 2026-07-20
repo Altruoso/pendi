@@ -14,11 +14,13 @@ import type {
   ScheduleUpdateRequest,
   ScheduleVersion,
   DayOverride,
+  ExternalEvent,
 } from '@pendi/types';
 import {
   blockSlug,
   buildBaseSchedule,
   computeProjectAllocation,
+  externalEventOverrides,
   resolveSchedule,
   expandSchedule,
   effectiveAssignee,
@@ -31,6 +33,7 @@ import { ProfileRepository } from '../profile/profile.repository';
 import {
   CycleLogRepository,
   DayCopyRepository,
+  ExternalEventRepository,
   HealthSnapshotRepository,
   ProjectRepository,
   ProjectStepRepository,
@@ -88,6 +91,7 @@ export class PlansService {
     private readonly projectSteps: ProjectStepRepository,
     private readonly projectMembers: ProjectMemberRepository,
     private readonly cycleLogs: CycleLogRepository,
+    private readonly externalEvents: ExternalEventRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly planChanges: PlanChangeNotifier,
@@ -202,6 +206,27 @@ export class PlansService {
     );
     const blocks = await this.resolveBlocks(userId, profile, date);
     const overrides = await this.overrides.byDate(userId, date);
+    // Imported external-calendar events become this day's FIXED ANCHORS — the
+    // same role commitments play (docs/SCHEDULING.md). They ride in as
+    // IN-MEMORY `add` overrides that are never written back: persisting them
+    // would feed them into the outbound .ics and echo every imported event
+    // straight back out of Pendi. `externalEventOverrides` also stamps the
+    // `extcal-` uid prefix the feed filters on, and honours the user's own
+    // `exclude` overrides so "not on my day today" still wins. Best-effort: a
+    // calendar read must never be able to break the day.
+    const externalOverrides = await this.externalEvents
+      .byUserAndDate(userId, date)
+      .then((events) =>
+        externalEventOverrides(events, {
+          excludedUids: new Set(
+            overrides.filter((o) => o.op === 'exclude').map((o) => o.uid),
+          ),
+        }),
+      )
+      .catch(() => [] as DayOverride[]);
+    const dayOverrides = externalOverrides.length
+      ? [...overrides, ...externalOverrides]
+      : overrides;
     // Tomorrow's explicit wake (if any) lets tonight's bedtime back-plan.
     const nextWakeOverride = wakeOverrideOf(
       await this.overrides.byDate(userId, addDays(date, 1)).catch(() => []),
@@ -301,7 +326,7 @@ export class PlansService {
     const actuals = (
       await this.cycleLogs.byRange(userId, date, date).catch(() => [])
     ).find((a) => a.date === date);
-    const plan = expandSchedule(blocks, profile, date, weather, overrides, {
+    const plan = expandSchedule(blocks, profile, date, weather, dayOverrides, {
       releases,
       health,
       nextWakeOverride,
@@ -471,6 +496,28 @@ export class PlansService {
     for (const o of allOverrides) {
       byDate.set(o.date, [...(byDate.get(o.date) ?? []), o]);
     }
+    // Imported calendar time is real obligated time, so the balance lens must
+    // see it too — otherwise a week spent in meetings reads as wide open. One
+    // range read, then the same in-memory injection the single-day path uses.
+    const externalByDate = new Map<string, ExternalEvent[]>();
+    for (const e of await this.externalEvents
+      .byUserAndDateRange(userId, from, addDays(from, days - 1))
+      .catch(() => [] as ExternalEvent[])) {
+      externalByDate.set(e.date, [...(externalByDate.get(e.date) ?? []), e]);
+    }
+    const overridesFor = (date: string): DayOverride[] => {
+      const own = byDate.get(date) ?? [];
+      const ext = externalByDate.get(date);
+      if (!ext?.length) return own;
+      return [
+        ...own,
+        ...externalEventOverrides(ext, {
+          excludedUids: new Set(
+            own.filter((o) => o.op === 'exclude').map((o) => o.uid),
+          ),
+        }),
+      ];
+    };
     const out: BalanceDay[] = [];
     for (let i = 0; i < days; i++) {
       const date = addDays(from, i);
@@ -481,7 +528,7 @@ export class PlansService {
         profile,
         date,
         undefined,
-        byDate.get(date) ?? [],
+        overridesFor(date),
         { actuals: actualsByDate.get(date) },
       );
       if (plan.balance) {
