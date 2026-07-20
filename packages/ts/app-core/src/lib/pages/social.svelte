@@ -9,6 +9,7 @@
 	import * as Popover from '@pendi/ui/popover';
 	import { Button } from '@pendi/ui/button';
 	import ListRow from '@pendi/ui/list-row';
+	import EmptyState from '@pendi/ui/empty-state';
 	import { Plus, UserPlus, Users, Check, X, CalendarHeart, Clock, Share } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
@@ -424,15 +425,14 @@
 						</div>
 					{/each}
 				{:else if conversations.loaded}
-					<div class="rounded-xl border border-dashed p-6 text-center">
-						<p class="text-sm font-medium">No conversations yet</p>
-						<p class="mt-1 text-xs text-muted-foreground">
-							Invite a friend or start a circle — then find time you're all actually free.
-						</p>
-						<Button class="mt-4 gap-1.5" size="sm" onclick={() => (showInvite = true)}>
+					<EmptyState
+						title="No conversations yet"
+						description="Invite a friend or start a circle, then find time you're all actually free."
+					>
+						<Button class="gap-1.5" size="sm" onclick={() => (showInvite = true)}>
 							<UserPlus class="size-4" /> Invite a friend
 						</Button>
-					</div>
+					</EmptyState>
 				{/if}
 			</section>
 

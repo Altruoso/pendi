@@ -10,6 +10,7 @@
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
+	import EmptyState from '@pendi/ui/empty-state';
 	import { Bell, CalendarClock, Link2, Plus, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { formatClock } from '$lib/time-format.js';
@@ -356,10 +357,10 @@
 		{/if}
 
 		{#if !open.length && !deliveredNudges.length && !upcomingNudges.length}
-			<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-				Nothing on your plate. Add the small stuff here: give it a time to be reminded, or link a
-				to-do to a practice to make it a promise to yourself.
-			</p>
+			<EmptyState
+				title="Nothing on your plate"
+				description="Add the small stuff here: give it a time to be reminded, or link a to-do to a practice to make it a promise to yourself."
+			/>
 		{/if}
 
 		{#if doneRecent.length}

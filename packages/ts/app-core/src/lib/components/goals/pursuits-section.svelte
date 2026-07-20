@@ -11,6 +11,7 @@
 	} from '@pendi/types';
 	import { inCompletionCooldown, pursuitPushUid, sortPursuits } from '@pendi/engine';
 	import { Button } from '@pendi/ui/button';
+	import EmptyState from '@pendi/ui/empty-state';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { Flag, PartyPopper, Plus, Trash2 } from '@lucide/svelte';
 	import { api, ServerRequiredError } from '$lib/api.js';
@@ -339,13 +340,11 @@
 						{/each}
 					</div>
 				{:else}
-					<div class="rounded-xl border border-dashed p-6 text-center">
-						<Flag class="mx-auto size-6 text-muted-foreground" />
-						<p class="mt-2 text-sm text-muted-foreground">
-							Pick something you'd love to finish (a show, a game, a book), and Pendi will pace it
-							with you. No streaks, no guilt, just a finish line worth reaching.
-						</p>
-					</div>
+					<EmptyState
+						icon={Flag}
+						title="Pick something you'd love to finish"
+						description="A show, a game, a book, and Pendi will pace it with you. No streaks, no guilt, just a finish line worth reaching."
+					/>
 				{/if}
 
 				{#if suggestions.length && !cooling}
