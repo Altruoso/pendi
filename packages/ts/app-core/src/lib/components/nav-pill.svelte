@@ -71,6 +71,10 @@
 	// (an accessory), not a page tab — but the native bar still highlights it by
 	// this id when the user is on Settings (its home), so it reads as selected.
 	const ACCOUNT_ID = '__account__';
+	// Quick capture's stable id. Like the avatar it sits in the bar without being
+	// a page — the native bar reports it through the same selection channel, and
+	// we open the shared QuickCapture sheet instead of navigating.
+	const QUICK_ID = '__quick__';
 	// Three tabs (Today · Life · Social) followed by the avatar at the trailing
 	// end — matching iOS, where the account button is a separate accessory after
 	// the bar. Reader and Reminders live in the account menu (the avatar sheet),
@@ -189,8 +193,24 @@
 		sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
 		title: 'You'
 	});
+	// Quick capture on the native bar — the same door the HTML pill's "+" opens,
+	// with the same caption, so the two chromes read identically.
+	const quickAddButton = (): NativeNavAccessory => ({
+		id: QUICK_ID,
+		sfSymbol: 'plus.circle.fill',
+		title: 'Add'
+	});
 
 	function onNativeSelect(id: string) {
+		if (id === QUICK_ID) {
+			// No corrective select() here: UIKit has already animated the selection
+			// onto "Add" before the delegate fires, and opening the sheet tears the
+			// bar down in the same flush — so a select() would be a webview round
+			// trip that lands after the bar is gone. The re-tint effect's configure()
+			// restores the right selectedId when the sheet closes.
+			quickOpen = true;
+			return;
+		}
 		if (id === ACCOUNT_ID) {
 			openAccount();
 			// The avatar isn't a tab; keep the page's current tab state.
@@ -246,6 +266,7 @@
 				items: navItems(),
 				selectedId: navSelectedId,
 				tint: accentHex(),
+				action: quickAddButton(),
 				accessory: accountButton()
 			});
 			navUnsub = await nativeNav.onSelected(onNativeSelect);
@@ -342,6 +363,7 @@
 			items: navItems(),
 			selectedId,
 			tint: accentHex(),
+			action: quickAddButton(),
 			accessory: accountButton()
 		});
 		void nativeNav?.setProfileButton({

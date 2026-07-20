@@ -56,22 +56,35 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 
 		const compose = (config: Parameters<NativeNavBridge['configure']>[0]) => {
 			profileTapId = config.accessory?.id;
-			// The account avatar is the LAST tab item (a circular bitmap) so it lives
-			// INSIDE the glass bar, not as a separate floating button. It isn't a real
-			// page: onNativeSelect opens the account sheet and re-selects the current
-			// tab, so the bar's selection never actually lands on it.
-			const items = config.accessory
-				? [
-						...config.items,
-						{
-							id: config.accessory.id,
-							title: config.accessory.title ?? '',
-							image: config.accessory.image,
-							sfSymbol: config.accessory.sfSymbol,
-							circular: true
-						}
-					]
-				: config.items;
+			// The page tabs, then the quick-capture action, then the account avatar
+			// (a circular bitmap) — all INSIDE the glass bar rather than separate
+			// floating buttons, in the same order as the HTML pill. Neither trailing
+			// element is a real page: onNativeSelect opens its surface and re-selects
+			// the current tab, so the bar's selection never actually lands on them.
+			const items = [
+				...config.items,
+				...(config.action
+					? [
+							{
+								id: config.action.id,
+								title: config.action.title ?? '',
+								image: config.action.image,
+								sfSymbol: config.action.sfSymbol
+							}
+						]
+					: []),
+				...(config.accessory
+					? [
+							{
+								id: config.accessory.id,
+								title: config.accessory.title ?? '',
+								image: config.accessory.image,
+								sfSymbol: config.accessory.sfSymbol,
+								circular: true
+							}
+						]
+					: [])
+			];
 			const children: CreateComponentOptions[] = [
 				{
 					id: TABS_ID,
@@ -147,7 +160,27 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 	// container/tabBar components.
 	const PROFILE_ID = 'pendi-profile';
 	return {
-		configure: (config) => lg.configureTabBar(config),
+		// configureTabBar takes page tabs only, so fold the quick-capture action in
+		// as a trailing segment — otherwise macOS is the one native chrome with no
+		// quick-add door at all (the HTML pill's "+" is absent once the native bar
+		// is up). Its tap arrives through onTabSelected like any segment and is
+		// intercepted by id in NavPill, which opens the shared sheet instead of
+		// navigating; the capsule's highlight is restored by the reconfigure that
+		// follows the sheet closing.
+		configure: (config) =>
+			lg.configureTabBar({
+				...config,
+				items: config.action
+					? [
+							...config.items,
+							{
+								id: config.action.id,
+								title: config.action.title ?? '',
+								sfSymbol: config.action.sfSymbol
+							}
+						]
+					: config.items
+			}),
 		onSelected: async (handler) => {
 			const sub = await lg.onTabSelected((e) => handler(e.id));
 			return () => void sub.unregister();
