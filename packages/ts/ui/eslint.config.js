@@ -39,6 +39,16 @@ export default defineConfig(
 		}
 	},
 	{
+		// Storybook stories are showcase code, not shipped library surface: a
+		// story's `args` bag is untyped by Storybook's own contract, and an
+		// `{#each}` that only needs the index still has to bind the item.
+		files: ['src/stories/**'],
+		rules: {
+			'@typescript-eslint/no-explicit-any': 'off',
+			'@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }]
+		}
+	},
+	{
 		// Override or add rule settings here, such as:
 		// 'svelte/button-has-type': 'error'
 		rules: {}

@@ -39,8 +39,10 @@
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
+	import { arrival } from '$lib/arrival.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { formatClock, formatDuration } from '$lib/time-format.js';
+	import ArrivalCheckin from '$lib/components/arrival-checkin.svelte';
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
@@ -387,6 +389,7 @@
 					recWake: dayPlan ? recWake : undefined,
 					recWakeHint: dayPlan ? recWakeHint : undefined,
 					hour12: prefs.current.clock === '12h',
+					placeLabels: Object.fromEntries((profile?.places ?? []).map((p) => [p.id, p.label])),
 					upNext:
 						dayPlan && upNextBlock
 							? {
@@ -970,6 +973,15 @@
 		}
 	});
 
+	// Feed today's plan to the arrival store on every load/edit (refreshQuiet
+	// lands here too), so the check-in notifications track reality. Covers
+	// manual edits, which never bump planSignal.
+	$effect(() => {
+		if (view === 'ready' && plan && plan.date === dateStr && isToday) {
+			void arrival.syncPlan(plan, profile?.places ?? []);
+		}
+	});
+
 	// The chat bumps this after a mutating tool runs — refresh the visible day
 	// in place (no skeleton, no AI call; the chat already made the decisions).
 	let handledPlanVersion = planSignal.version;
@@ -1222,6 +1234,9 @@
 			     incl. the tree's WebGL canvas, stay alive). Re-mounting it on close was
 			     heavy enough to stutter the back transition; un-hiding is instant. -->
 			<div class={ActiveDetail || activeJournalDate ? 'hidden' : 'contents'}>
+				{#if isToday}
+					<ArrivalCheckin />
+				{/if}
 				<WidgetBoard ctx={widgetCtx} onOpenWidget={openWidgetDetail} />
 				<PursuitNudge />
 			</div>
@@ -1232,6 +1247,7 @@
 			<EventDetails
 				bind:open={detailsOpen}
 				block={detailsBlock}
+				places={profile?.places ?? []}
 				onEdit={openEdit}
 				onRemove={commitRemove}
 				onOutcome={commitOutcome}
@@ -1242,6 +1258,7 @@
 				block={editorBlock}
 				defaultStartMin={editorStart}
 				prefill={addPrefill}
+				places={profile?.places ?? []}
 				sleep={profile?.sleep}
 				onRemove={commitRemove}
 				onsaved={buildDay}

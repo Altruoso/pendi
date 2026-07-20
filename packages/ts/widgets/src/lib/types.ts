@@ -414,6 +414,8 @@ export interface DayView {
 	recWake?: string;
 	recWakeHint?: string;
 	hour12: boolean;
+	/** KnownPlace id → label for the timeline's quiet place chips. */
+	placeLabels?: Record<string, string>;
 	/** The next upcoming block, pre-formatted for the "Up next" card. `inLabel`
 	 *  is the decision-relevant distance ("in 40 min" / "in 2h") — recomputed on
 	 *  the app's minute tick; null when the block is under a minute away (the

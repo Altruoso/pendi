@@ -53,8 +53,13 @@ export class ClaudeGenerator implements PlanGenerator {
         (extras?.pursuits?.length ?? 0) > 0 &&
         (base.blocks.some((b) => b.uid.startsWith('pursuit-')) ||
           extras!.pursuits!.some((p) => (p.distance ?? 1) <= 0.33));
+      // The profile goes to the model for tone/context — but never the user's
+      // precise saved places (home/gym coordinates). Strip them here; the chat
+      // context and BYOK refine already curate their fields positively.
+      // TODO: flip this payload to positive curation like agent/context.ts.
+      const { places: _places, ...profileForModel } = profile;
       const payload = {
-        profile,
+        profile: profileForModel,
         health: healthContextFor(health),
         ...(pursuitDay ? { pursuits: extras?.pursuits } : {}),
         ...(pursuitDay && base.quota ? { quota: base.quota } : {}),

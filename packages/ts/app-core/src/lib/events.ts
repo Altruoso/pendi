@@ -27,6 +27,8 @@ export interface EventFields {
 	 *  social+obligation; a watch party adds leisure). */
 	natures?: NatureTag[];
 	appeal?: TaskAppeal;
+	/** Known-place ref (KnownPlace.id) — arrival check-ins. */
+	placeId?: string;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -56,7 +58,8 @@ export function fieldsOf(block: PlanBlock): EventFields {
 		goal: block.interest,
 		category: block.category,
 		natures: block.natures,
-		appeal: block.appeal
+		appeal: block.appeal,
+		placeId: block.placeId
 	};
 }
 
@@ -69,7 +72,8 @@ const patchOf = (f: EventFields) => ({
 	goal: f.goal,
 	category: f.category,
 	natures: f.natures,
-	appeal: f.appeal ?? null
+	appeal: f.appeal ?? null,
+	placeId: f.placeId ?? null
 });
 
 // ── Add ──────────────────────────────────────────────────────────────────────
@@ -90,6 +94,7 @@ export async function addRecurring(date: string, f: EventFields, days: Weekday[]
 		activityType: f.activityType,
 		natures: f.natures,
 		appeal: f.appeal,
+		placeId: f.placeId,
 		rrule: rruleFor(days),
 		startLocal: f.start,
 		durationMin: f.durationMin,
@@ -135,6 +140,7 @@ export async function editAll(
 					activityType: f.activityType,
 					natures: f.natures,
 					appeal: f.appeal,
+					placeId: f.placeId,
 					startLocal: f.start,
 					durationMin: f.durationMin,
 					goal: f.goal,

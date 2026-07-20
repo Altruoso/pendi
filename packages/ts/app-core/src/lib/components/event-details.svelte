@@ -3,7 +3,7 @@
 	// the whole recommendation — nothing clipped like on the timeline), and
 	// editing is an explicit second step.
 	import { toast } from 'svelte-sonner';
-	import type { PlanBlock, Pursuit } from '@pendi/types';
+	import type { KnownPlace, PlanBlock, Pursuit } from '@pendi/types';
 	import { minPerUnitOf } from '@pendi/engine';
 	import {
 		CalendarClock,
@@ -11,6 +11,7 @@
 		FolderKanban,
 		Guitar,
 		Library,
+		MapPin,
 		Pencil,
 		Trash2,
 		Sparkles,
@@ -25,6 +26,7 @@
 	import { KIND_ICON, GOAL_ICON } from '@pendi/ui/activity-style';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { formatClockRange } from '$lib/time-format.js';
 	import type { NativeSheetRow } from '$lib/native-nav.js';
@@ -100,12 +102,16 @@
 	let {
 		open = $bindable(false),
 		block,
+		places = [],
 		onEdit,
 		onRemove,
 		onOutcome
 	}: {
 		open?: boolean;
 		block: PlanBlock | null;
+		/** The profile's known places — resolves the block's placeId to a
+		 *  label + a Directions door. */
+		places?: KnownPlace[];
 		onEdit?: (block: PlanBlock) => void;
 		onRemove?: (block: PlanBlock) => void;
 		/** Mark reality by hand — done / didn't happen / null to UNMARK (a
@@ -117,6 +123,23 @@
 	const isoMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
 	// Detected workouts are device facts — viewable, never editable.
 	const isFact = $derived(block?.uid.startsWith('workout-') ?? false);
+
+	// The block's place (arrival check-ins) — a label + a Directions door out
+	// to the platform maps app; Pendi never becomes a map. nativeNav is the
+	// Apple-shell signal (iOS/macOS only), everywhere else the Google Maps
+	// directions URL opens the platform's own maps app.
+	const place = $derived(
+		block?.placeId ? (places.find((p) => p.id === block.placeId) ?? null) : null
+	);
+	function openDirections() {
+		if (!place) return;
+		const url = runtime.nativeNav()
+			? `https://maps.apple.com/?daddr=${place.lat},${place.lon}`
+			: `https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lon}`;
+		const external = runtime.openExternal();
+		if (external) void external(url);
+		else window.open(url, '_blank', 'noopener');
+	}
 
 	// ── Pursuit sessions: an explicit one-tap log (Harkin 2016) ───────────────
 	// A `pursuit-<id>` / `pursuit-push-<id>` block can credit its minutes to
@@ -383,6 +406,17 @@
 						{block.phases.wrapUp ?? 'a soft landing before the next thing.'}
 					</p>
 				{/if}
+			</div>
+		{/if}
+		{#if place}
+			<div class="flex items-center gap-1.5">
+				<p class="text-muted-foreground flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+					<MapPin class="size-3.5 shrink-0" />
+					<span class="truncate">At {place.label}</span>
+				</p>
+				<Button variant="ghost" size="sm" class="h-7 px-2 text-xs" onclick={openDirections}>
+					Directions
+				</Button>
 			</div>
 		{/if}
 		{#if block.interest}

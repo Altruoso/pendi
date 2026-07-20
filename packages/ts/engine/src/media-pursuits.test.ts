@@ -36,6 +36,7 @@ const profile = (over: Partial<OnboardingProfile> = {}): OnboardingProfile => ({
   sex: "female",
   wake: "07:00",
   sleep: "23:00",
+  places: [],
   amenities: [],
   commitments: [],
   goals: [],

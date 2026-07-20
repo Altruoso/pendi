@@ -9,6 +9,8 @@ import { z } from "zod";
 // Framework-agnostic clock/duration/date formatters, reachable by @pendi/ui
 // (which can't depend on app-core). See ./format.ts.
 export * from "./format.js";
+// Pure pasted-maps-link parsers (API resolve-url + on-device picker).
+export * from "./place-url.js";
 
 /**
  * Shared Zod schemas for Pendi.
@@ -232,6 +234,22 @@ export const PlaceDetails = z.object({
 });
 export type PlaceDetails = z.infer<typeof PlaceDetails>;
 
+/** Request to resolve a pasted maps link (any vendor) into coordinates. */
+export const ResolvePlaceUrlRequest = z.object({
+  url: z.string().min(1).max(2048),
+});
+export type ResolvePlaceUrlRequest = z.infer<typeof ResolvePlaceUrlRequest>;
+
+/** A location URL resolved into a pin. `resolved: false` means no vendor
+ *  parser (or the geocoder fallback) could extract coordinates. */
+export const ResolvePlaceUrlResponse = z.object({
+  resolved: z.boolean(),
+  label: z.string().optional(),
+  lat: z.number().optional(),
+  lon: z.number().optional(),
+});
+export type ResolvePlaceUrlResponse = z.infer<typeof ResolvePlaceUrlResponse>;
+
 /** A scheduled obligation — not just "work" (school, class, appointment, shift…). */
 export const CommitmentType = z.enum([
   "work",
@@ -359,6 +377,32 @@ export const Amenity = z.object({
   openEnded: z.boolean().optional(),
 });
 export type Amenity = z.infer<typeof Amenity>;
+
+/**
+ * A place the user taught Pendi (gym, studio, library…) so arriving there can
+ * check a planned block in. Provider-agnostic: only the label + coordinates
+ * persist — never a provider id. Blocks reference it by `placeId`; the
+ * deterministic matcher lives in @pendi/engine (arrival.ts). `focusTag`
+ * anticipates the Phase-3 iOS Focus Filter signal and is unused in v1.
+ */
+export const KnownPlace = z.object({
+  id: z.string(),
+  /** The user's own name for it, e.g. "Cult Gym, Sector 70". */
+  label: z.string().min(1),
+  lat: z.number().min(-90).max(90),
+  lon: z.number().min(-180).max(180),
+  /** Match radius in meters — how close counts as "there". */
+  radiusM: z.number().int().min(50).max(1000).default(150),
+  /** Icon/category family — reuses the amenity families (fitness → gym). */
+  category: AmenityCategory.default("other"),
+  /** Optional link to an Amenity by label (the SeedIdea convention). */
+  amenity: z.string().optional(),
+  /** Arriving auto-marks the block done (undo toast); default is a prompt. */
+  autoConfirm: z.boolean().default(false),
+  /** Phase 3 — matches an ArrivalSignal of kind "focus". */
+  focusTag: z.string().optional(),
+});
+export type KnownPlace = z.infer<typeof KnownPlace>;
 
 /** Optional HH:MM that treats a cleared time input ("") as unset. */
 const OptionalClockTime = z.preprocess(
@@ -580,6 +624,10 @@ export const OnboardingProfile = z.object({
         ),
     )
     .default([]),
+  /** Places Pendi can recognize arrival at (arrival check-ins). Capped so
+   *  the profile row stays small — nothing else on the profile is unbounded
+   *  geometry. */
+  places: z.array(KnownPlace).max(50).default([]),
   /** Fixed scheduled obligations (work, school, class…) — profile-driven. */
   commitments: z.array(Commitment).default([]),
   /** Recurring goals/practices the user wants; uncapped. */
@@ -662,6 +710,9 @@ export const PlanBlock = z.object({
   /** How this task sits with the person — see {@link TaskAppeal}. Drives the
    *  task-specific attention machinery (docs/ATTENTION_STYLE.md). */
   appeal: TaskAppeal.optional(),
+  /** Known-place ref (KnownPlace.id) carried from the schedule/override —
+   *  id only, never coordinates. Arrival check-ins match against it. */
+  placeId: z.string().optional(),
   /** Cost to BEGIN this block ∈ [0,1] — task initiation, distinct from the
    *  energy to SUSTAIN it (`energyRequirement`). Engine-derived default from
    *  interest/category; drives activation scaffolds when
@@ -1216,6 +1267,10 @@ export const RecurringBlock = z.object({
   natures: z.array(NatureTag).optional(),
   /** How this task sits with the person — see {@link TaskAppeal}. */
   appeal: TaskAppeal.optional(),
+  /** Known-place ref (KnownPlace.id) for arrival check-ins — set once on the
+   *  master ("my Tuesday gym block is at Cult Gym") and carried to every
+   *  expanded day. */
+  placeId: z.string().optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
 
@@ -1257,6 +1312,9 @@ export const OverridePatch = z
     natures: z.array(NatureTag),
     /** How the task sits with them (`null` clears back to neutral). */
     appeal: TaskAppeal.nullable(),
+    /** Known-place ref for this day only; `null` clears it — the same
+     *  transient clear contract as `outcome`/`appeal` above. */
+    placeId: z.string().nullable(),
   })
   .partial();
 export type OverridePatch = z.infer<typeof OverridePatch>;

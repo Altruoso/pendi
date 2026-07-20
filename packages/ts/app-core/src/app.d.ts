@@ -58,6 +58,7 @@ type AppCorePathname =
 	| '/settings/about'
 	| '/settings/account'
 	| '/settings/subscription'
+	| '/settings/places'
 	| '/privacy'
 	| '/terms';
 

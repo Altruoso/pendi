@@ -10,6 +10,7 @@
 		EyeClosed,
 		ChevronUp,
 		ChevronDown,
+		MapPin,
 		Moon,
 		MoonStar,
 		X,
@@ -50,7 +51,8 @@
 		onAdd,
 		onRemove,
 		hour12 = false,
-		focusedUid
+		focusedUid,
+		placeLabels = {}
 	}: {
 		blocks: PlanBlock[];
 		energyCurve?: EnergyPoint[];
@@ -93,6 +95,9 @@
 		/** uid of a block to scroll into view + briefly highlight (e.g. from a
 		 *  recommendation). Auto-reveals the collapsed early/late hours if needed. */
 		focusedUid?: string;
+		/** KnownPlace id → label, for the quiet place chip on placed blocks.
+		 *  A map keeps this component data-agnostic about the profile. */
+		placeLabels?: Record<string, string>;
 	} = $props();
 
 	/** Reveal the hours before wake / after sleep (off by default). */
@@ -831,6 +836,15 @@
 											class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] capitalize"
 										>
 											{block.interest}
+										</span>
+									{/if}
+									{#if block.placeId && placeLabels[block.placeId]}
+										<span
+											class="bg-muted text-muted-foreground flex max-w-28 items-center gap-1 rounded-full px-2 py-0.5 text-[11px]"
+											title="At {placeLabels[block.placeId]}"
+										>
+											<MapPin class="size-3 shrink-0" />
+											<span class="truncate">{placeLabels[block.placeId]}</span>
 										</span>
 									{/if}
 									{#if onRemove && !fact}

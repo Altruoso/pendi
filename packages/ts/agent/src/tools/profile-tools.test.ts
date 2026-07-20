@@ -14,6 +14,7 @@ import { setEssentialsTool } from "./set-essentials.llm.tool";
  */
 
 const BASE: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",

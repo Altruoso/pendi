@@ -16,6 +16,7 @@ import {
 // Meals skipped so the only HARD blockers are commitments we add explicitly —
 // the exam rotation logic then drives placement deterministically.
 const baseProfile: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",

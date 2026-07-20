@@ -16,11 +16,13 @@ import {
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Request } from 'express';
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import {
   AVATAR_MAX_BYTES,
   AVATAR_MIME,
   AvatarUrlResponse,
   FinalizeUploadRequest,
+  KnownPlace,
   OnboardingProfile,
   PresignedUpload,
   PresignUploadRequest,
@@ -120,6 +122,23 @@ export class ProfileController {
     const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile for this account');
     return this.profiles.save(userId, { ...profile, quotas: parsed.data });
+  }
+
+  /**
+   * Save known places (arrival check-ins). Like quotas, a deliberately focused
+   * PATCH — places are consumed at match time, so this never appends a schedule
+   * version (no churn, and no shadowing of same-day user schedule edits).
+   */
+  @Patch('places')
+  async savePlaces(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<OnboardingProfile> {
+    const parsed = z.array(KnownPlace).max(50).safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const profile = await this.profiles.get(userId);
+    if (!profile) throw new NotFoundException('No profile for this account');
+    return this.profiles.save(userId, { ...profile, places: parsed.data });
   }
 
   /**

@@ -26,6 +26,7 @@ import {
 // the planner never reads them here (it only appends coaching/practice), but a
 // minimal profile keeps `resolveBlocks` deterministic.
 const baseProfile: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",

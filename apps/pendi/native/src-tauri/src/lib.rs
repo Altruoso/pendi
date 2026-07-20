@@ -43,6 +43,8 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_biometric::init())
+        // One-shot When-In-Use position reads for arrival check-ins.
+        .plugin(tauri_plugin_geolocation::init())
         .plugin(tauri_plugin_health::init())
         // In-app subscriptions (StoreKit 2 on iOS; Android stub until #99).
         .plugin(tauri_plugin_purchases::init())

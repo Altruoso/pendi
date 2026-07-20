@@ -52,12 +52,16 @@ tauri-plugin-os = "2"
 # Push notifications (APNs token on iOS, FCM on Android) + foreground/tap
 # events — our own plugin (spicavi), replacing the third-party notifications
 # crate whose sync commands deadlocked the iOS main thread on logout
-# (0x8BADF00D watchdog).
-tauri-plugin-push-notifications = "0.1"
+# (0x8BADF00D watchdog). 0.2 adds OS-local scheduled notifications (arrival
+# check-ins). Git-pinned until 0.2.0 is published to crates.io.
+tauri-plugin-push-notifications = { git = "https://github.com/spicavi/tauri-plugin-push-notifications", rev = "274ad456f52ff81c6998ecafa49e2585eda88b17" }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"
 tauri-plugin-biometric = "2"
+# One-shot foreground position reads for arrival check-ins ("you're at the
+# gym — mark it done?"). When-In-Use only; no background location.
+tauri-plugin-geolocation = "2"
 tauri-plugin-health = "0.1.0"
 # In-app subscriptions (issue #100): StoreKit 2 on iOS; the Android side is a
 # stub until Play Billing (#99). 0.1.1+ requires the iOS deployment target to

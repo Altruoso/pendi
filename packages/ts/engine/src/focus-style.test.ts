@@ -50,6 +50,7 @@ const goal = (over: Partial<Goal> & Pick<Goal, "label">): Goal => ({
 });
 
 const profile: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",

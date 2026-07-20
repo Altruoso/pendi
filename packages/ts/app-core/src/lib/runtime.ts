@@ -1,5 +1,6 @@
 import type { ConnectivityMode, TreeSpec } from '@pendi/types';
 import type { PendiApi } from './api.js';
+import type { GeolocationBridge } from './geolocation-bridge.js';
 import type { HealthBridge } from './health-bridge.js';
 import type { IapBridge } from './iap-bridge.js';
 import type { NativeNavBridge } from './native-nav.js';
@@ -65,6 +66,13 @@ export interface AppRuntime {
 	 * the mobile shell; web/desktop leave undefined and health UI stays hidden.
 	 */
 	health?: HealthBridge;
+	/**
+	 * Native geolocation bridge — one-shot When-In-Use position reads for
+	 * arrival check-ins. Provided by the mobile shell; web/desktop leave it
+	 * undefined and the arrival enable/permission UI stays hidden (places
+	 * management still ships everywhere — they're profile data).
+	 */
+	geolocation?: GeolocationBridge;
 	/**
 	 * Native in-app-purchase bridge (StoreKit 2; Play Billing later). Provided
 	 * by the mobile shell; web/desktop leave it undefined. Its PRESENCE is the
@@ -188,6 +196,7 @@ export const runtime = {
 	/** Erase on-device data (native local mode only), or undefined on web/hosted. */
 	wipeLocal: (): AppRuntime['wipeLocal'] => current.wipeLocal,
 	health: (): HealthBridge | undefined => current.health,
+	geolocation: (): GeolocationBridge | undefined => current.geolocation,
 	/** The native store-IAP bridge, or undefined on web/desktop (its absence
 	 *  routes billing to the web checkout instead — see #97). */
 	iap: (): IapBridge | undefined => current.iap,

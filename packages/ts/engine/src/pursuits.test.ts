@@ -41,6 +41,7 @@ const workCommitment: Commitment = {
 };
 
 const profile: OnboardingProfile = {
+  places: [],
   name: "Sam",
   age: 30,
   sex: "female",
