@@ -13,6 +13,7 @@ function makePorts(over: Partial<TrackerDerivePorts> = {}): TrackerDerivePorts {
   return {
     planBalanceHistory: async () => [],
     messagesSent: async () => [],
+    messagesReceived: async () => [],
     reactionsGiven: async () => [],
     storiesPosted: async () => [],
     readsBetween: async () => [],
@@ -157,6 +158,38 @@ describe("deriveTrackerSpec — empty selection is empty, not the whole system",
       0,
     );
     expect(out).toEqual({ "2026-07-15": 7 });
+  });
+});
+
+describe("deriveTrackerSpec — messages direction", () => {
+  it('metric "received" reads the inbound port, scoped to the ref conversation', async () => {
+    const messagesReceived = vi.fn(async () => [
+      { createdAt: "2026-07-15T10:00:00.000Z", conversation: "dm:a:b" },
+      { createdAt: "2026-07-15T11:00:00.000Z", conversation: "dm:a:b" },
+    ]);
+    const messagesSent = vi.fn(async () => [
+      { createdAt: "2026-07-15T12:00:00.000Z", conversation: "dm:a:b" },
+    ]);
+    const spec: TrackerSignalSpec = {
+      system: "messages",
+      metric: "received",
+      sources: [{ system: "messages", metric: "received", ref: "dm:a:b" }],
+      aggregate: "sum",
+    };
+    const out = await deriveTrackerSpec(
+      makePorts({ messagesReceived, messagesSent }),
+      spec,
+      FROM,
+      TO,
+      0,
+    );
+    expect(out).toEqual({ "2026-07-15": 2 });
+    expect(messagesReceived).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      "dm:a:b",
+    );
+    expect(messagesSent).not.toHaveBeenCalled();
   });
 });
 

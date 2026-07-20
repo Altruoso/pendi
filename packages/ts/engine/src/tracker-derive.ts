@@ -49,6 +49,13 @@ export interface TrackerDerivePorts {
     toTs: string,
     conversation?: string,
   ): Promise<Array<{ createdAt: string; conversation: string }>>;
+  /** Messages OTHERS sent the user in [fromTs, toTs] — the inbound mirror.
+   *  Scoped to one conversation it reads as "messages they've sent me". */
+  messagesReceived(
+    fromTs: string,
+    toTs: string,
+    conversation?: string,
+  ): Promise<Array<{ createdAt: string; conversation: string }>>;
   reactionsGiven(
     fromTs: string,
     toTs: string,
@@ -255,6 +262,13 @@ async function deriveDated(
     case "plan":
       return balanceToCounts(await planDays(), signal.metric);
     case "messages": {
+      if (signal.metric === "received") {
+        const rows = await ports.messagesReceived(fromTs, toTs, signal.ref);
+        return bucketByDay(
+          rows.map((r) => ({ at: r.createdAt })),
+          tz,
+        );
+      }
       const rows = await ports.messagesSent(fromTs, toTs, signal.ref);
       if (signal.metric === "conversations") {
         return bucketDistinctByDay(

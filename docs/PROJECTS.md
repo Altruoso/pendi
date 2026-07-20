@@ -26,8 +26,8 @@ with per-number extractions in
 
 - A **project** carries a title, an optional `targetDate`, nature tags
   (default `obligation` — deadline work draws from the obligated budget,
-  under the ceiling), an optional per-cycle `dailyBudgetMin`, and optional
-  `workingDays`.
+  under the ceiling), an optional per-cycle `dailyBudgetMin`, optional
+  `workingDays`, and an optional **`commitment` pairing** (below).
 - A **step** is a leaf work package: three-point effort, optional
   `dependsOn` (a DAG; cycles rejected at the door), optional `targetDate`,
   a status (`todo | in-progress | done`), logged minutes, and three pieces
@@ -88,6 +88,86 @@ the end, because per-task padding is eaten by Student Syndrome and
 Parkinson's Law (~⅔ of estimators admit embedding safety; padding didn't
 convert to earliness — Ghaffari & Emsley 2015). Pendi therefore never renders
 per-step due dates with embedded slack.
+
+## Commitment projects: work that belongs to somewhere you already are
+
+Not every project is personal. The report is part of the job; the coursework is
+part of the class. Modeling those as free-time work is simply wrong: it invents
+evening hours for effort the user is already sitting in a building for, and it
+double-counts their obligated day. A project may therefore be **paired to a
+commitment** — `commitment: { id, timing? }`, keyed by the commitment's own
+`id`, so renaming or reordering commitments never breaks the link.
+
+**Timing has two values, and the distinction is physical, not stylistic:**
+
+- **`during`** — sessions are carved out of the commitment's own span. You are
+  there for eight hours; the work belongs in them.
+- **`around`** — the pairing is calendar and context only; sessions place in
+  ordinary free time. You cannot write the lab report _during_ the lecture.
+
+Absent, `timing` derives from the commitment's type (`defaultPairTiming`),
+keyed off the `HOSTS_ITS_OWN_WORK` set in `catalog.ts` rather than a branch, so
+a new `CommitmentType` is a decision someone makes rather than one it inherits:
+`work` → `during` (a commitment you sit inside can host the work it generates),
+everything else → `around`. `other` is deliberately not a member — it is the
+catch-all, so it is the type whose hours we know least about, and `around`
+assumes less. A default, never a verdict — the editor shows it and the user's
+pick always wins.
+
+What a pairing changes, in the engine:
+
+- **The capacity calendar.** A paired project runs on the days its commitment
+  runs, for BOTH timings (the coursework rides the class's week). The project's
+  own `workingDays` still narrow it — picking Fridays out of a Mon–Fri job means
+  Fridays, never Fridays plus the rest — they never widen it.
+- **The daily budget**, for `during` only: capped at the commitment's own span,
+  because a one-hour class cannot hold three hours of work whatever the budget
+  says. `around` work draws on free time, which the commitment's length says
+  nothing about. The editor surfaces the clamp under "Time per day" whenever the
+  effective budget (the user's pick, or the default when they have not picked)
+  exceeds the span, so the cap is never silent.
+- **A calendar that comes out empty.** The project's own working days can
+  intersect its commitment's to NOTHING (pair to a Mon–Fri job, then narrow the
+  project to weekends). The fill refuses to walk such a calendar — it would
+  never terminate — and both the day plan and the project's own timeline carry
+  an honest note naming both sides and the two exits.
+- **The placement window**, for `during` only: the commitment's own hours ARE
+  the window, and the daytime band never applies (a 05:00 shift's work belongs
+  at 05:00). The commitment's own block stops being an obstacle to its own
+  work — but everything ELSE inside it still is, so lunch, meetings, and earlier
+  sessions of the same project all stay busy and sessions stack sequentially
+  down the span rather than piling onto each other. The container is identified
+  by TIME, not by uid spelling: `schedule.ts` builds commitment uids from a slug
+  plus a list index and splits them around lunch, and none of that naming is a
+  contract this module depends on.
+- **The obligated ceiling.** A `during` session spends minutes the commitment's
+  block already contributed, so it is billed ONCE. Counting both would invent
+  obligated hours the user never works and fire the ceiling note on an ordinary
+  day.
+
+A commitment deleted out from under a project degrades it to unpaired rather
+than erroring: the project keeps every session, just on free time again. The
+pairing is validated at the door (the id must be one of the user's own
+commitments) on both the hosted and on-device paths, so a project can never hold
+a pairing the server would reject.
+
+**Two limits, stated plainly.**
+
+_Group allocation ignores the pairing calendar._ `computeProjectAllocation`
+takes no `ProjectCapacityCtx`, so it never sees commitments, and its windows
+bypass `capacityFill` entirely. On a day it picks that the commitment does NOT
+run, `inside` is undefined and the session falls through to the ordinary
+free-time sweep — which is exactly the invented-evening outcome this feature
+exists to prevent. Solo projects, the common case, are exact; group `during`
+pairings are only exact on days the commitment actually runs.
+
+_Pins do not beat the pairing calendar._ "Pins beat gates" below is scoped to
+the gates listed there; the working-day walk has always sat outside it (a pin on
+a non-working day was dropped before this feature too), and a paired project's
+days now come partly from the commitment rather than wholly from the user. A pin
+on a day the commitment does not run is therefore still skipped. Pre-existing
+shape, wider blast radius: worth closing, and named here so the bolded promise
+below is not read as unconditional.
 
 ## Parallelism is the default
 
@@ -151,8 +231,7 @@ A serial fill (the user is one resource) walks working days from today:
   (docs/ATTENTION_STYLE.md). After ~100 min of cognitively demanding
   same-project work the plan inserts a real break, not a micro one
   (`macroBreakMin = 15`): micro-breaks restore vigor/fatigue (d ≈ 0.35) but
-  demonstrably NOT performance on cognitive work (d = −0.09 n.s., Albulescu
-  2022) — so break copy promises feeling better, never working better.
+  demonstrably NOT performance on cognitive work (d = −0.09 n.s., Albulescu 2022) — so break copy promises feeling better, never working better.
 - **Pins beat gates.** A `dayBudgets` pin is the user's explicit call for a
   date: the fill allocates the pinned minutes VERBATIM — skipping the
   dependency gate, the `notBefore` gate, the session clamp, the shared daily
@@ -273,7 +352,11 @@ surfaces can never disagree:
   the obligated ceiling (docs/GOALS.md), but a day past its ceiling gets an
   honest note instead of silently dropped work; a day too full to hold every
   session at size notes the trim. When the day is tight, the
-  earliest-target-date project takes the best slot.
+  earliest-target-date project takes the best slot. Sessions placed INSIDE a
+  paired commitment are billed once, not twice (see above).
+- **Paired `during` work lands in its commitment's hours**, sweeping that span
+  instead of the daytime free band, and gets no session at all on a date the
+  commitment does not run.
 
 Exam practice keeps strict precedence (a dated exam outranks project
 sessions); pursuits place after projects (leisure yields to deadline work,

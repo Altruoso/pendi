@@ -26,6 +26,7 @@
  *    anywhere.
  */
 import type {
+  Commitment,
   LogProjectStepRequest,
   NatureTag,
   OnboardingProfile,
@@ -36,14 +37,15 @@ import type {
   ProjectHealth,
   ProjectListItem,
   ProjectMember,
+  ProjectPairTiming,
   ProjectSchedule,
   ProjectStep,
   ProjectStepPlan,
   Weekday,
 } from "@pendi/types";
-import { PROJECT_TUNING } from "./catalog.js";
+import { HOSTS_ITS_OWN_WORK, PROJECT_TUNING } from "./catalog.js";
 import { defaultDelta } from "./activities.js";
-import { energyAt, awakeWindow } from "./energy-model.js";
+import { energyAt, awakeWindow, parseClock } from "./energy-model.js";
 import { obligatedCeilingFor } from "./pursuits.js";
 import {
   addDaysISO,
@@ -66,6 +68,84 @@ export interface ProjectCapacityCtx {
   refDate: string;
   dailyBudgetMin?: number;
   workingDays?: Weekday[];
+  /** The user's commitments, so a project paired to one draws its capacity
+   *  calendar from that commitment (the days it actually runs, the minutes it
+   *  can actually hold) instead of the generic default. Omit and every project
+   *  behaves exactly as an unpaired one — the pairing is additive. */
+  commitments?: Commitment[];
+}
+
+// ── Commitment pairing (a project that belongs to work / school / a class) ───
+
+/**
+ * Default timing for a pairing the user hasn't decided explicitly.
+ *
+ * A commitment you SIT INSIDE for hours can host the work it generates: the
+ * report written at the job belongs to the job's hours. A commitment that IS
+ * the activity cannot — you do not write the lab report during the lecture, or
+ * take a call inside a dentist appointment — so its work sits around it.
+ *
+ * Membership lives in `HOSTS_ITS_OWN_WORK` (catalog.ts) rather than a branch
+ * here, so a new CommitmentType is a decision someone makes rather than one it
+ * inherits by accident. `other` is deliberately NOT a member: it is the
+ * catch-all, so it is the type whose span we know least about, and `around` is
+ * the option that assumes less about hours the user never described.
+ *
+ * A default, never a verdict: the editor shows it and the user's pick wins.
+ */
+export function defaultPairTiming(type: Commitment["type"]): ProjectPairTiming {
+  return HOSTS_ITS_OWN_WORK.has(type) ? "during" : "around";
+}
+
+/** The commitment a project is paired to, when it still exists. A commitment
+ *  deleted out from under a project degrades it to unpaired rather than
+ *  erroring — the project keeps every session, just on free time again. */
+function pairedCommitment(
+  project: Project,
+  ctx: ProjectCapacityCtx,
+): Commitment | undefined {
+  const id = project.commitment?.id;
+  if (!id) return undefined;
+  return ctx.commitments?.find((c) => c.id === id);
+}
+
+/** The pairing resolved to a live commitment + an effective timing, or
+ *  undefined when the project is personal (or its commitment is gone). */
+function pairingOf(
+  project: Project,
+  ctx: ProjectCapacityCtx,
+): { commitment: Commitment; timing: ProjectPairTiming } | undefined {
+  const commitment = pairedCommitment(project, ctx);
+  if (!commitment) return undefined;
+  return {
+    commitment,
+    timing: project.commitment?.timing ?? defaultPairTiming(commitment.type),
+  };
+}
+
+/** Does the project's own working-day pick leave NOTHING once intersected with
+ *  its commitment's days? A reachable state (pair to a Mon–Fri job, then narrow
+ *  the project to weekends), and the one case where a paired project can never
+ *  schedule anything. Callers surface it; the fill refuses to walk. */
+function pairingLeavesNoDays(
+  project: Project,
+  ctx: ProjectCapacityCtx,
+): boolean {
+  const set = workingSetFor(project, ctx);
+  return set != null && set.size === 0;
+}
+
+/** The honest note for that state: name both sides, offer the two exits. */
+function noOverlapNote(project: Project, commitmentLabel: string): string {
+  return `${project.title} is set to days that ${commitmentLabel} doesn't run, so there's nowhere for it to go yet. Widening its days, or pairing it elsewhere, sorts it.`;
+}
+
+/** A commitment's span in minutes from its own clock, unwrapping an overnight
+ *  end (the 22:00 → 06:00 shift is 8 hours, not −16). */
+function commitmentSpanMin(c: Commitment): number {
+  const s = parseClock(c.start ?? "09:00");
+  const e = parseClock(c.end ?? "17:00");
+  return (e <= s ? e + 1440 : e) - s;
 }
 
 // ── Identity ─────────────────────────────────────────────────────────────────
@@ -313,13 +393,36 @@ const workingSetFor = (
   ctx: ProjectCapacityCtx,
 ): WorkingSet => {
   const wd = project.workingDays ?? ctx.workingDays;
-  return wd?.length ? new Set(wd) : null;
+  const own = wd?.length ? new Set(wd) : null;
+  const pair = pairingOf(project, ctx);
+  // Defensive on `days`/`start`/`end` throughout: they carry zod defaults, but
+  // this module also runs against on-device rows written by older builds, and
+  // a malformed commitment must degrade the project to unpaired, never throw
+  // in the middle of a day plan.
+  const pairDays = pair?.commitment.days ?? [];
+  if (!pair || !pairDays.length) return own;
+  // A paired project runs on the days its commitment does: `during` work can
+  // only happen while the commitment is happening, and `around` work defaults
+  // to the same rhythm (the coursework rides the class's week). The project's
+  // OWN working days still narrow it — the user picking Fridays out of a
+  // Mon–Fri job means Fridays, never Fridays plus the rest.
+  const days = new Set(pairDays);
+  return own ? new Set([...own].filter((d) => days.has(d))) : days;
 };
 
-const budgetFor = (project: Project, ctx: ProjectCapacityCtx): number =>
-  project.dailyBudgetMin ??
-  ctx.dailyBudgetMin ??
-  PROJECT_TUNING.defaultDailyBudgetMin;
+const budgetFor = (project: Project, ctx: ProjectCapacityCtx): number => {
+  const own =
+    project.dailyBudgetMin ??
+    ctx.dailyBudgetMin ??
+    PROJECT_TUNING.defaultDailyBudgetMin;
+  const pair = pairingOf(project, ctx);
+  // Work placed INSIDE a commitment cannot exceed the commitment: a one-hour
+  // class holds at most an hour of the coursework it generates, whatever the
+  // default budget says. `around` work draws on free time, which the
+  // commitment's length says nothing about.
+  if (pair?.timing !== "during") return own;
+  return Math.min(own, commitmentSpanMin(pair.commitment));
+};
 
 const isWorkingDay = (date: string, days: WorkingSet): boolean =>
   days == null || days.has(weekdayOf(date));
@@ -363,6 +466,9 @@ function workingDaysBetween(
  *  works (n ≥ 1). Whole-week arithmetic, then a ≤ 2-week walk. */
 function nthWorkingDate(refDate: string, n: number, days: WorkingSet): string {
   if (days == null) return addDaysISO(refDate, n - 1);
+  // No working day exists: scanning for one would never stop, and `perWeek`
+  // below would be 0. There is no honest answer, so return the reference.
+  if (days.size === 0) return refDate;
   let date = refDate;
   while (!days.has(weekdayOf(date))) date = addDaysISO(date, 1);
   const perWeek = days.size;
@@ -447,7 +553,16 @@ function capacityFill(
     }
     if (sum > 0) pinnedAhead.set(s.id, sum);
   }
-  while (total > 0 && worked < FILL_MAX_WORKING_DAYS) {
+  // An EMPTY working set means no date will ever be a working day, so the walk
+  // below could never terminate: `worked` would stay 0 while `date` marched
+  // forward until it left the representable range and threw, taking the whole
+  // day plan with it. Before the commitment pairing this was unreachable (the
+  // set was either non-empty or null); intersecting the project's own days with
+  // its commitment's can genuinely empty it. Nothing schedules, and the caller
+  // surfaces WHY as an honest note rather than a project that quietly never
+  // moves. `null` still means "every day", which is not the same thing.
+  const neverWorks = days != null && days.size === 0;
+  while (!neverWorks && total > 0 && worked < FILL_MAX_WORKING_DAYS) {
     if (isWorkingDay(date, days)) {
       worked++;
       let budgetLeft = budget;
@@ -777,6 +892,12 @@ function scheduleCore(
       "Some steps depend on each other in a loop, so they were ordered by their list position instead. Worth a quick look at the dependencies.",
     );
   }
+  const noDaysPair = pairingLeavesNoDays(project, ctx)
+    ? pairingOf(project, ctx)
+    : undefined;
+  if (noDaysPair) {
+    notes.push(noOverlapNote(project, noDaysPair.commitment.label));
+  }
   if (health === "behind" || (minFloat != null && minFloat < 0)) {
     notes.push(
       `${project.title} is running past its date. Three honest levers, and any one of them works: a few more minutes per day, a later date, or a little less scope.`,
@@ -898,6 +1019,7 @@ function rankTodayProjects(
   stepsByProject: Record<string, ProjectStep[]>,
   date: string,
   mine?: (s: ProjectStep) => boolean,
+  commitments?: Commitment[],
 ): DayCandidate[] {
   const refMs = dayReferenceMs(date);
   const candidates: DayCandidate[] = [];
@@ -930,7 +1052,7 @@ function rankTodayProjects(
         );
     if (!open.length && !waitingPool.length) continue;
 
-    const ctx: ProjectCapacityCtx = { refDate: date };
+    const ctx: ProjectCapacityCtx = { refDate: date, commitments };
     const fill = capacityFill(p, steps, ctx);
     const tf = cpmFloats(
       p,
@@ -1003,13 +1125,22 @@ export function pickTodayProject(
   stepsByProject: Record<string, ProjectStep[]>,
   date: string,
   mine?: (s: ProjectStep) => boolean,
+  /** The user's commitments — a paired project is only picked on the days its
+   *  commitment actually runs. Omit and every project reads as personal. */
+  commitments?: Commitment[],
 ): {
   project: Project;
   step: ProjectStep;
   waiting: boolean;
   blockers: string[];
 } | null {
-  const ranked = rankTodayProjects(projects, stepsByProject, date, mine);
+  const ranked = rankTodayProjects(
+    projects,
+    stepsByProject,
+    date,
+    mine,
+    commitments,
+  );
   if (!ranked.length) return null;
   const { project, step, waiting } = ranked[0];
   const byId = new Map(
@@ -1138,6 +1269,10 @@ export function placeProjectBlocks(
     pinned: boolean;
     blockedNow: boolean;
     blockers: string[];
+    /** The commitment span this session must land inside, when the project is
+     *  paired `during`. Absent for personal and `around` work, which sweeps the
+     *  ordinary free window. */
+    inside?: Commitment;
   }
   const placements: Placement[] = [];
   // Earliest target date first — when the day is tight, the project that can
@@ -1150,15 +1285,37 @@ export function placeProjectBlocks(
       if (ta !== tb) return ta < tb ? -1 : 1;
       return a.id < b.id ? -1 : 1;
     });
+  // Pairings resolve against the profile's own commitments, so the day and the
+  // project timeline read the SAME capacity calendar (a paired project only
+  // has sessions on days its commitment runs).
+  const capacityCtx: ProjectCapacityCtx = {
+    refDate,
+    commitments: profile.commitments,
+  };
   for (const p of candidates) {
     const steps = stepsByProject[p.id] ?? [];
     if (!steps.length) continue;
     const byId = new Map(steps.map((s) => [s.id, s]));
     const windows = opts.allocWindows?.[p.id];
+    const pair = pairingOf(p, capacityCtx);
+    // Paired to days it can never work: say so once, here, instead of leaving a
+    // project that simply never appears and never explains itself.
+    if (pair && pairingLeavesNoDays(p, capacityCtx)) {
+      notes.push(noOverlapNote(p, pair.commitment.label));
+      continue;
+    }
+    // A `during` project's sessions belong to the commitment's own hours; on a
+    // date the commitment does not run, that span does not exist, so its work
+    // has nowhere to be (the fill already agrees — the day isn't a working one).
+    const inside =
+      pair?.timing === "during" &&
+      (pair.commitment.days ?? []).includes(weekdayOf(date))
+        ? pair.commitment
+        : undefined;
     // The fill is always computed: it is the per-step FALLBACK when the
     // allocation omitted a step (a skill nobody covers), mirroring the
     // detail view's overlay so the two surfaces list the same dates.
-    const fill = capacityFill(p, steps, { refDate }, optimistic);
+    const fill = capacityFill(p, steps, capacityCtx, optimistic);
     for (const s of fill.ordered) {
       if (s.status === "done" || !(opts.mine?.(s) ?? true)) continue;
       const sessions =
@@ -1182,6 +1339,7 @@ export function placeProjectBlocks(
               .filter((d): d is ProjectStep => d != null && d.status !== "done")
               .map((d) => d.title)
           : [],
+        ...(inside ? { inside } : {}),
       });
     }
   }
@@ -1195,6 +1353,57 @@ export function placeProjectBlocks(
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   let trimmed = false;
   const dropped: string[] = [];
+  // Sessions placed INSIDE a commitment, by uid — their minutes are already
+  // counted in the commitment's own block, so the obligated-ceiling tally must
+  // not bill them twice (see the note below).
+  const insideUids = new Set<string>();
+
+  /** The commitment's own span on this date, in the waking frame. */
+  const spanOf = (c: Commitment): [number, number] => {
+    const s = unfold(parseClock(c.start ?? "09:00"));
+    return [s, s + commitmentSpanMin(c)];
+  };
+
+  /**
+   * Busy intervals as seen by a session that belongs INSIDE `c`. The
+   * commitment's own block is the container being carved up, so it is not an
+   * obstacle to its own work — but everything else inside it still is. Lunch
+   * (which splits the span), a meeting, an earlier session of the same project:
+   * all stay busy, so sessions stack sequentially down the commitment instead
+   * of landing on top of each other.
+   */
+  const busyInside = (c: Commitment, all: PlanBlock[]) => {
+    const [cs, ce] = spanOf(c);
+    const label = (c.label ?? "").trim().toLowerCase();
+    return busyIntervalsOf(
+      all.filter((b) => {
+        if (!b.uid?.startsWith("commit-")) return true;
+        const bs = unfold(minutesOfISO(b.start));
+        const be = Math.max(bs + 5, unfold(minutesOfISO(b.end)));
+        // Two kinds of commitment block are NOT obstacles to this session:
+        //
+        //  1. The paired commitment itself. Matched by containment PLUS its
+        //     label, never containment alone: schedule.ts splits a commitment
+        //     around lunch into segments that both carry `cap(c.label)`, so
+        //     the label is what tells a segment of the container apart from a
+        //     DIFFERENT commitment that merely nests inside it (a 10:00 standup
+        //     inside the 09:00-17:00 workday is real, occupied time and must
+        //     stay busy). Matching on the uid's slug + list index would tie
+        //     this module to a naming scheme schedule.ts never promised.
+        //  2. A commitment that CONTAINS the paired span. Pair to that standup
+        //     and the surrounding workday is not in the way: you are at both
+        //     at once. Without this, the enclosing block saturates the span and
+        //     the session is dropped every single day.
+        const isContainer = bs <= cs && be >= ce;
+        const isOwnSegment =
+          bs >= cs &&
+          be <= ce &&
+          (b.title ?? "").trim().toLowerCase() === label;
+        return !(isContainer || isOwnSegment);
+      }),
+      unfold,
+    );
+  };
 
   // User-positioned blocks land FIRST, so the free-slot sweep for the auto
   // placements already sees their intervals as busy and never stacks an auto
@@ -1224,6 +1433,30 @@ export function placeProjectBlocks(
         dur = Math.max(5, 1440 - startMin);
         trimmed = true;
       }
+      // Repositioning a session does not change WHOSE minutes it spends: a
+      // `during` session the user dragged is still inside its commitment, so
+      // it stays single-billed against the obligated ceiling. Without this the
+      // note could fire purely because the user nudged a block by ten minutes.
+      if (pl.inside) insideUids.add(pl.uid);
+    } else if (pl.inside) {
+      // Paired `during`: the commitment's own hours ARE the window. The
+      // daytime band never applies — a 05:00 shift's work belongs at 05:00,
+      // and an evening class's at night.
+      const [cs, ce] = spanOf(pl.inside);
+      const slot = firstFreeSlot(
+        busyInside(pl.inside, [...blocks, ...placed]),
+        cs,
+        ce,
+        Math.min(PROJECT_TUNING.sessionMinMin, wanted),
+      );
+      if (!slot) {
+        dropped.push(pl.step.title);
+        continue;
+      }
+      startMin = slot[0];
+      if (slot[1] - slot[0] < wanted) trimmed = true;
+      dur = Math.min(wanted, slot[1] - slot[0]);
+      insideUids.add(pl.uid);
     } else {
       const slot = firstFreeSlot(
         busyIntervalsOf([...blocks, ...placed], unfold),
@@ -1256,9 +1489,11 @@ export function placeProjectBlocks(
       ? pl.pinned
         ? `${pl.step.title} still waits on ${blockedBy}, and you set this time aside for it anyway. Your call stands.`
         : `${pl.step.title} waits on ${blockedBy}. The earlier block clears the way, and this slot holds its place.`
-      : pl.project.targetDate
-        ? `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and blocks like this keep ${pl.project.targetDate} comfortable.`
-        : `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and steady beats heroic every time.`;
+      : pl.inside
+        ? `${pl.step.title} on ${pl.project.title}, inside ${pl.inside.label} where it belongs. This is time you're already there for, not an extra evening.`
+        : pl.project.targetDate
+          ? `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and blocks like this keep ${pl.project.targetDate} comfortable.`
+          : `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and steady beats heroic every time.`;
 
     placed.push({
       id: `${date}-${pl.uid}`,
@@ -1300,12 +1535,18 @@ export function placeProjectBlocks(
       "The day couldn't hold every planned session at full size, so some project time got trimmed. Nothing is lost; the timeline recomputes around what actually happens.",
     );
   }
+  // A session placed INSIDE a commitment spends minutes the commitment's own
+  // block already contributed — billing both would invent obligated hours the
+  // user never works and fire the ceiling note on a perfectly ordinary day.
   const obligated = [...blocks, ...placed]
-    .filter((b) => b.kind === "work")
+    .filter((b) => b.kind === "work" && !(b.uid && insideUids.has(b.uid)))
     .reduce((n, b) => n + durOf(b), 0);
   if (
     obligated > obligatedCeilingFor(profile) &&
-    placed.some((b) => b.natures?.includes("obligation"))
+    placed.some(
+      (b) =>
+        b.natures?.includes("obligation") && !(b.uid && insideUids.has(b.uid)),
+    )
   ) {
     notes.push(
       `This day carries about ${Math.round(obligated / 6) / 10} hours of obligated work, past the point that usually feels sustainable. The plan holds; it's worth asking if one piece can breathe.`,
@@ -1680,6 +1921,7 @@ export function projectContextFor(
   projects: Project[],
   stepsByProject: Record<string, ProjectStep[]>,
   date: string,
+  commitments?: Commitment[],
 ): ProjectContextEntry[] {
   return projects
     .filter((p) => p.status === "active")
@@ -1693,7 +1935,7 @@ export function projectContextFor(
         id: p.id,
         title: p.title,
         ...(p.targetDate ? { targetDate: p.targetDate } : {}),
-        health: projectHealthFor(p, steps, { refDate: date }),
+        health: projectHealthFor(p, steps, { refDate: date, commitments }),
         remainingMin: projectRemainingMin(steps),
         ...(next ? { nextStepTitle: next.title } : {}),
         stepsDone: steps.filter((s) => s.status === "done").length,

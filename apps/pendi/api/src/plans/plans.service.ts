@@ -182,6 +182,9 @@ export class PlansService {
       refresh?: boolean;
       /** Device-health summary; falls back to the user's synced snapshot. */
       health?: HealthSnapshot;
+      /** Client-local "now" (minutes since midnight), only for the current
+       *  day — keeps regenerated suggestions out of the past. */
+      nowMin?: number;
     } = {},
   ): Promise<GeneratedDayPlan> {
     const profile = opts.profile ?? (await this.profiles.get(userId));
@@ -314,6 +317,7 @@ export class PlansService {
       projectsRefDate,
       projectAllocWindows,
       actuals,
+      nowMin: opts.nowMin,
     });
 
     // The deterministic plan is done; resolving the words on top of it (durable

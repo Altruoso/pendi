@@ -222,6 +222,33 @@ export class MessageRepository extends BaseRepository {
         conversation: String(r.conversation ?? ""),
       }));
   }
+
+  /** Messages OTHERS sent to the user's conversations within a UTC-ISO window —
+   *  the inbound mirror of `sentBetween` (same tracker derivation, opposite
+   *  direction). Scoping to one conversation is how "messages they've sent me"
+   *  stays one person's: a DM has exactly two senders. */
+  async receivedBetween(
+    userId: string,
+    fromTs: string,
+    toTs: string,
+    conversation?: string,
+  ): Promise<Array<{ createdAt: string; conversation: string }>> {
+    const convClause = conversation ? "AND conversation = $conv" : "";
+    const [rows] = await this.db.query<
+      [Array<{ createdAt?: string; conversation?: string }>]
+    >(
+      `SELECT createdAt, conversation FROM message
+        WHERE sender != $uid ${convClause}
+          AND createdAt >= $from AND createdAt <= $to;`,
+      { uid: userId, conv: conversation, from: fromTs, to: toTs },
+    );
+    return (rows ?? [])
+      .filter((r) => typeof r.createdAt === "string")
+      .map((r) => ({
+        createdAt: String(r.createdAt),
+        conversation: String(r.conversation ?? ""),
+      }));
+  }
 }
 
 /**

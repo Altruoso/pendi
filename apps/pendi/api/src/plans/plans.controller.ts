@@ -48,12 +48,13 @@ export class PlansController {
   ): Promise<GeneratedDayPlan> {
     const parsed = GenerateDayPlanRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const { profile, date, refresh, refine, health } = parsed.data;
+    const { profile, date, refresh, refine, health, nowMin } = parsed.data;
     return this.plans.generateForDate(userId, date, {
       profile,
       refine,
       refresh,
       health,
+      nowMin,
     });
   }
 

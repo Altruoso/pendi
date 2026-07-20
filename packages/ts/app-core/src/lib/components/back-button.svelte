@@ -45,8 +45,11 @@
 			history.back();
 			return;
 		}
+		// Cold entry (deep link / hard refresh): REPLACE instead of push, so the
+		// abandoned screen doesn't stay stacked under the fallback — a push here
+		// pins it at the bottom of history and every later back returns to it.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
-		void goto(resolvePath(fallback));
+		void goto(resolvePath(fallback), { replaceState: true });
 	}
 </script>
 

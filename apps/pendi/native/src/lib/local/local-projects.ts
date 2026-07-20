@@ -58,6 +58,27 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 		return profile?.focusStyle?.timeSense === 'optimistic';
 	};
 
+	/** The capacity frame every schedule read shares: local today plus the
+	 *  user's commitments, so a project paired to one is paced on the days that
+	 *  commitment runs — exactly the hosted service's `capacityCtxFor`. */
+	const capacityCtx = async () => {
+		const profile = await repos.profiles.get(LOCAL_USER).catch(() => null);
+		return { refDate: core.todayStr(), commitments: profile?.commitments ?? [] };
+	};
+
+	/** A pairing may only name one of the user's own commitments — the same
+	 *  door-check the hosted service does, so on-device can't hold a project the
+	 *  server would reject. */
+	const assertPairable = async (
+		pairing: CreateProjectRequest['commitment'] | null | undefined
+	): Promise<void> => {
+		if (!pairing) return;
+		const profile = await repos.profiles.get(LOCAL_USER).catch(() => null);
+		if (!(profile?.commitments ?? []).some((c) => c.id === pairing.id)) {
+			throw new Error('That commitment does not exist on your profile.');
+		}
+	};
+
 	/** The detail payload: entity + topologically sorted steps + a schedule
 	 *  recomputed on every read, like a day plan (never persisted). */
 	const buildDetail = async (project: Project, steps: ProjectStep[]): Promise<ProjectDetail> => {
@@ -66,12 +87,9 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 		return {
 			project,
 			steps: ordered,
-			schedule: engine.computeProjectSchedule(
-				project,
-				ordered,
-				{ refDate: core.todayStr() },
-				{ optimistic }
-			)
+			schedule: engine.computeProjectSchedule(project, ordered, await capacityCtx(), {
+				optimistic
+			})
 		};
 	};
 
@@ -125,7 +143,7 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			for (const s of allSteps) {
 				byProject.set(s.projectId, [...(byProject.get(s.projectId) ?? []), s]);
 			}
-			const ctx = { refDate: core.todayStr() };
+			const ctx = await capacityCtx();
 			return projects
 				.slice()
 				.sort(shelfOrder)
@@ -133,12 +151,14 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 		},
 
 		createProject: async (req: CreateProjectRequest): Promise<ProjectDetail> => {
+			await assertPairable(req.commitment);
 			const now = core.nowIso();
 			const project = await repos.projects.createFor(LOCAL_USER, {
 				title: req.title,
 				description: req.description,
 				targetDate: req.targetDate,
 				status: 'active',
+				commitment: req.commitment,
 				// Deadline work defaults to the obligated budget (docs/PROJECTS.md);
 				// the user's tags win when given.
 				nature: req.nature ?? ['obligation'],
@@ -180,6 +200,7 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 
 		updateProject: async (id: string, patch: UpdateProjectRequest): Promise<Project> => {
 			const existing = await owned(id);
+			await assertPairable(patch.commitment);
 			const data: Parameters<PendiRepositories['projects']['patch']>[2] = { ...patch };
 			if (patch.status === 'done' && existing.status !== 'done') {
 				data.completedAt = core.nowIso();

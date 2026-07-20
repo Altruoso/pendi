@@ -14,7 +14,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
-	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
 	import {
 		ADULT_AGE,
@@ -38,7 +37,6 @@
 	import {
 		Plus,
 		Rss,
-		ExternalLink,
 		CheckCheck,
 		Sparkles,
 		ChevronRight,
@@ -57,8 +55,9 @@
 	import { resolve } from '$app/paths';
 	import { reader } from '$lib/reader-store.svelte.js';
 	import { prefs } from '$lib/prefs.svelte.js';
-	import { applyBionic, bionicText } from '$lib/bionic.js';
+	import { bionicText } from '$lib/bionic.js';
 	import BackButton from '$lib/components/back-button.svelte';
+	import FeedArticleSheet from '$lib/components/feed-article-sheet.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -565,16 +564,6 @@
 		div.innerHTML = html;
 		return (div.textContent ?? '').trim();
 	};
-	// Server-side sanitizer already restricts iframe hosts to known players;
-	// client pass re-checks everything else but must let those media tags through.
-	const clean = (html: string): string =>
-		DOMPurify.sanitize(html, {
-			ADD_TAGS: ['iframe', 'video', 'audio', 'source'],
-			ADD_ATTR: ['allowfullscreen', 'frameborder', 'allow', 'controls', 'poster', 'preload']
-		});
-	/** Sanitize, then bionic-format text nodes when the reading pref is on. */
-	const cleanForReading = (html: string): string =>
-		prefs.current.bionic ? applyBionic(clean(html)) : clean(html);
 	const timeAgo = (iso?: string): string => timeAgoOf(iso, Date.now());
 	const dayLabel = (iso?: string): string => (iso ? relativeDayLabel(iso) : 'Earlier');
 	const hideBrokenImg = (e: Event) =>
@@ -1241,40 +1230,9 @@
 	</form>
 </ResponsiveModal>
 
-<!-- Article view — rich HTML/video, so it stays a web sheet (bottom sheet on
-     mobile/iOS, dialog on desktop); native flat rows can't carry the content. -->
-<ResponsiveModal
-	open={reading !== null}
-	onOpenChange={(v) => !v && (reading = null)}
-	headed
-	title={reading?.title ?? ''}
-	description={reading
-		? `${reading.feedTitle}${reading.publishedAt ? ` · ${timeAgo(reading.publishedAt)} ago` : ''}`
-		: undefined}
-	class="sm:max-w-xl"
->
-	{#if reading}
-		{#if reading.videoUrl}
-			<!-- Media enclosure per the RSS spec — podcast audio or a video file. -->
-			{#if reading.videoType?.startsWith('audio/')}
-				<audio controls preload="metadata" src={reading.videoUrl} class="w-full"></audio>
-			{:else}
-				<!-- svelte-ignore a11y_media_has_caption -->
-				<video controls preload="metadata" src={reading.videoUrl} class="w-full rounded-lg"></video>
-			{/if}
-		{/if}
-		<article
-			class="prose-sm space-y-3 text-sm leading-relaxed [&_a]:underline [&_iframe]:aspect-video [&_iframe]:w-full [&_iframe]:rounded-lg [&_img]:rounded-lg [&_video]:w-full [&_video]:rounded-lg"
-		>
-			<!-- eslint-disable-next-line svelte/no-at-html-tags — sanitized server-side AND client-side -->
-			{@html cleanForReading(reading.content || reading.summary)}
-		</article>
-		{#if reading.link}
-			<div class="flex justify-end">
-				<Button variant="outline" size="sm" class="gap-1.5" href={reading.link} target="_blank">
-					<ExternalLink class="size-3.5" /> Open original
-				</Button>
-			</div>
-		{/if}
-	{/if}
-</ResponsiveModal>
+<!-- Article view — the shared FeedArticleSheet, the same one the "This day" digest
+     and the journal open. This page used to carry its own copy, which drifted: the
+     copy never grew the hero-image branch, so feeds that ship their picture only as
+     media:thumbnail/og:image (not inside the body HTML) read here without it. One
+     component now, so the two surfaces can't disagree again. -->
+<FeedArticleSheet bind:item={reading} />

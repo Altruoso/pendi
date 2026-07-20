@@ -36,6 +36,7 @@
 	import { runtime } from '$lib/runtime.js';
 	import { onLive } from '$lib/live.js';
 	import { isLoggedInOrLocal, auth } from '$lib/auth.svelte.js';
+	import { loadProfile } from '$lib/profile.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import BackButton from '$lib/components/back-button.svelte';
 	import ProjectEditor from '$lib/components/projects/project-editor.svelte';
@@ -106,11 +107,20 @@
 	let editorStep = $state<ProjectStep | null>(null);
 	let confirmDelete = $state<Project | null>(null);
 
+	// Labels for the commitment a project is paired to, so a card can read "part
+	// of Work" without opening it. A pairing whose commitment is gone simply has
+	// no label here, matching the engine's degrade-to-unpaired.
+	let commitmentLabels = $state<Record<string, string>>({});
+
 	onMount(() => {
 		void (async () => {
 			await auth.restore().catch(() => undefined);
 			await projectsData.load();
 			await loadInvites();
+			const profile = await loadProfile().catch(() => null);
+			commitmentLabels = Object.fromEntries(
+				(profile?.commitments ?? []).map((c) => [c.id, c.label])
+			);
 			ready = true;
 			// Deep link from a day's project block: ?p=<projectId>&tab=timeline
 			// expands that project straight onto the requested view.
@@ -651,6 +661,7 @@
 			{#snippet projectCard(li: (typeof projectsData.items)[number])}
 				{@const p = li.project}
 				{@const isOpen = selected === p.id}
+				{@const pairedLabel = p.commitment ? commitmentLabels[p.commitment.id] : undefined}
 				<section class="rounded-xl border transition-colors {isOpen ? '' : 'hover:bg-muted/40'}">
 					<button
 						type="button"
@@ -668,6 +679,13 @@
 									{p.title}
 								</span>
 								<HealthChip health={li.health} />
+								{#if pairedLabel}
+									<span
+										class="max-w-32 shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+									>
+										part of {pairedLabel}
+									</span>
+								{/if}
 								{#if p.status === 'shelved'}
 									<span
 										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
