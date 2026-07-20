@@ -402,8 +402,11 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}) => prefs,
 		// Nothing sends on-device, so the window is inert — but answer honestly
 		// rather than throwing, so a settings surface can still read it.
-		getQuietHours: async () => ({ enabled: false, from: '22:00', to: '07:00' }),
-		setQuietHours: async (quietHours: { enabled: boolean; from: string; to: string }) => quietHours,
+		getQuietHours: async () => ({ enabled: false, from: '22:00', to: '07:00', zone: null }),
+		setQuietHours: async (quietHours: { enabled: boolean; from: string; to: string }) => ({
+			...quietHours,
+			zone: null
+		}),
 		getVapidKey: async () => null,
 		getNotificationInbox: async () => [],
 		markNotificationRead: async () => {},

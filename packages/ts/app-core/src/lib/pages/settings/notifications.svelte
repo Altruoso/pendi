@@ -15,7 +15,7 @@
 	import { Switch } from '@pendi/ui/switch';
 	import TimeField from '@pendi/ui/time-field';
 	import { toast } from 'svelte-sonner';
-	import type { NotificationPrefs, NotificationQuietHours } from '@pendi/types';
+	import type { NotificationPrefs, NotificationQuietHoursState } from '@pendi/types';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { notifications } from '$lib/notifications.svelte.js';
@@ -125,7 +125,22 @@
 		dayBrief: false,
 		mediaReleases: false
 	});
-	let quiet = $state<NotificationQuietHours>({ enabled: false, from: '22:00', to: '07:00' });
+	let quiet = $state<NotificationQuietHoursState>({
+		enabled: false,
+		from: '22:00',
+		to: '07:00',
+		zone: null
+	});
+	// The last window the server confirmed. Rollback restores THIS rather than a
+	// value captured at click time, because the time fields debounce: by the time
+	// a save fails, "the previous value" from three wheel clicks ago is not where
+	// the user should land.
+	let quietSaved = $state<NotificationQuietHoursState>({
+		enabled: false,
+		from: '22:00',
+		to: '07:00',
+		zone: null
+	});
 	let loaded = $state(false);
 	let vapidAvailable = $state(false);
 	let webBusy = $state(false);
@@ -147,6 +162,11 @@
 		isNative ? notifications.nativeEnabled : canWebPush ? notifications.webEnabled : false
 	);
 
+	// A window whose ends match holds nothing. The switch still reads "on", so
+	// without saying this the screen would claim to be guarding a night it is
+	// letting straight through.
+	const windowEmpty = $derived(quiet.enabled && quiet.from === quiet.to);
+
 	onMount(async () => {
 		if (!serverBacked()) {
 			loaded = true;
@@ -159,6 +179,7 @@
 		}
 		try {
 			quiet = await api.getQuietHours();
+			quietSaved = quiet;
 		} catch {
 			/* keep defaults */
 		}
@@ -171,31 +192,59 @@
 		loaded = true;
 	});
 
-	async function toggle(key: keyof NotificationPrefs, value: boolean) {
-		const prev = prefs[key];
-		const next = { ...prefs, [key]: value };
-		prefs = next;
-		try {
-			await api.setNotificationPrefs(next);
-		} catch {
-			// Put the switch back where it really is — a failed save must not
-			// leave the flipped state on screen.
-			prefs = { ...prefs, [key]: prev };
-			toast.error("Couldn't save that. Try again.");
-		}
+	// Every save PUTs the WHOLE blob, so two in flight at once means the later-
+	// landing older payload silently reverts the newer one. With eleven switches
+	// and a time wheel that fires per click, that race is routine rather than
+	// exotic, so writes go through one chain and each link sends the state as it
+	// stands when its turn comes, not as it stood when the user clicked.
+	let saves: Promise<unknown> = Promise.resolve();
+	function enqueue(task: () => Promise<void>): void {
+		saves = saves.then(task, task);
 	}
 
-	/** Same optimistic-with-rollback contract as the category switches: show the
-	 *  change at once, and undo exactly the field that failed. */
-	async function saveQuiet(next: NotificationQuietHours) {
-		const prev = quiet;
-		quiet = next;
-		try {
-			await api.setQuietHours(next);
-		} catch {
-			quiet = prev;
-			toast.error("Couldn't save that. Try again.");
-		}
+	function toggle(key: keyof NotificationPrefs, value: boolean) {
+		const prev = prefs[key];
+		prefs = { ...prefs, [key]: value };
+		enqueue(async () => {
+			try {
+				await api.setNotificationPrefs($state.snapshot(prefs));
+			} catch {
+				// Put the switch back where it really is — a failed save must not
+				// leave the flipped state on screen.
+				prefs = { ...prefs, [key]: prev };
+				toast.error("Couldn't save that. Try again.");
+			}
+		});
+	}
+
+	/** Same optimistic-with-rollback contract as the category switches, rolling
+	 *  back to the last CONFIRMED window rather than the pre-click value. */
+	function commitQuiet() {
+		enqueue(async () => {
+			const sent = $state.snapshot(quiet);
+			try {
+				quiet = await api.setQuietHours(sent);
+				quietSaved = quiet;
+			} catch {
+				quiet = quietSaved;
+				toast.error("Couldn't save that. Try again.");
+			}
+		});
+	}
+
+	/** The switch commits at once; nobody flips a toggle twice a second. */
+	function setQuietEnabled(enabled: boolean) {
+		quiet = { ...quiet, enabled };
+		commitQuiet();
+	}
+
+	// A time wheel fires on every click, so the fields debounce: one save for a
+	// scroll from 22:00 to 23:30, not eighteen.
+	let quietTimer: ReturnType<typeof setTimeout> | undefined;
+	function setQuietTime(field: 'from' | 'to', value: string) {
+		quiet = { ...quiet, [field]: value };
+		clearTimeout(quietTimer);
+		quietTimer = setTimeout(commitQuiet, 500);
 	}
 
 	async function toggleWeb(value: boolean) {
@@ -330,7 +379,7 @@
 				<Switch
 					checked={quiet.enabled}
 					disabled={!loaded}
-					onCheckedChange={(v) => saveQuiet({ ...quiet, enabled: v === true })}
+					onCheckedChange={(v) => setQuietEnabled(v === true)}
 				/>
 			</label>
 			{#if quiet.enabled}
@@ -339,35 +388,55 @@
 						<Label for="quiet-from" class="text-sm">From</Label>
 						<TimeField
 							id="quiet-from"
-							class="h-10 w-full"
+							class="h-11 w-full"
 							{hour12}
 							value={quiet.from}
 							disabled={!loaded}
 							aria-label="Quiet hours start"
-							onValueChange={(v) => saveQuiet({ ...quiet, from: v })}
+							onValueChange={(v) => setQuietTime('from', v)}
 						/>
 					</div>
 					<div class="min-w-32 flex-1 space-y-1.5">
 						<Label for="quiet-to" class="text-sm">To</Label>
 						<TimeField
 							id="quiet-to"
-							class="h-10 w-full"
+							class="h-11 w-full"
 							{hour12}
 							value={quiet.to}
 							disabled={!loaded}
 							aria-label="Quiet hours end"
-							onValueChange={(v) => saveQuiet({ ...quiet, to: v })}
+							onValueChange={(v) => setQuietTime('to', v)}
 						/>
 					</div>
 				</div>
-				<p class="mt-3 text-sm text-muted-foreground">
-					Reminders you set yourself still come through, and so do billing notices.
-				</p>
+				{#if windowEmpty}
+					<p class="mt-3 text-sm font-medium text-primary">
+						Start and end are the same, so this window holds nothing right now. Move one of them to
+						give yourself some quiet.
+					</p>
+				{:else}
+					<p class="mt-3 text-sm text-muted-foreground">
+						Reminders you set yourself still come through, and so do billing notices.
+					</p>
+				{/if}
+				{#if quiet.zone}
+					<p class="mt-2 text-sm text-muted-foreground">
+						Times are read in {quiet.zone}, from the device you used most recently. Open Pendi
+						somewhere else and that follows you.
+					</p>
+				{:else}
+					<p class="mt-2 text-sm text-muted-foreground">
+						Pendi doesn't know this account's time zone yet, so nothing is being held. Turn on
+						notifications on a device and its clock becomes the one these times follow.
+					</p>
+				{/if}
 			{/if}
 		</div>
 	</section>
 
-	{#if !deliveryOn}
+	<!-- Gated on `loaded`: web push resolves over several awaits, so an ungated
+	     banner tells every browser user they're unreachable and then takes it back. -->
+	{#if loaded && !deliveryOn}
 		<p class="mb-8 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
 			Notifications are off for this device, so nothing below reaches you here. These choices are
 			saved to your account, so they apply everywhere you do turn them on.
