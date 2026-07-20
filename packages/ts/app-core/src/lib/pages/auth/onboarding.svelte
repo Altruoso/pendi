@@ -29,7 +29,10 @@
 		peekOnboardingDraft,
 		clearOnboardingDraft
 	} from '$lib/onboarding-draft.js';
-	import { pollVerificationClaim } from '$lib/verification-claim.js';
+	import {
+		pollVerificationClaim,
+		getPendingVerification as peekPendingVerification
+	} from '$lib/verification-claim.js';
 
 	// Build first, save later. A fresh visitor walks the narrative acts (who you
 	// are → what you do → what you have → a first look at a REAL generated day)
@@ -257,6 +260,16 @@
 				resumeSub = 99; // clamped by the wizard to the last micro-step
 			} else if (auth.isLoggedIn) {
 				resumeAct = clampAct(draft.act ?? 1);
+			} else if (draft.readyToSave && peekPendingVerification()) {
+				// A reload while waiting on the verification link. WITHOUT this the
+				// guest falls through to the account form and signs up again with
+				// the same address — which, by design, returns a synthetic user and
+				// mints a DECOY claim, while clearing the good one. They would then
+				// watch a live spinner against a claim that can never resolve. So
+				// restore the wait instead and let the poll below pick it up.
+				resumeAct = clampAct(draft.act ?? 1);
+				signupEmail = peekPendingVerification()?.email ?? '';
+				awaitingVerification = true;
 			} else {
 				resumeAct = clampAct(draft.act ?? 1);
 				if (draft.readyToSave) atAccount = true;
@@ -546,9 +559,18 @@
 	let signupEmail = $state('');
 	let resending = $state(false);
 	let resent = $state(false);
-	// The poll stopped without a session (timed out, claim lapsed, or the server
-	// was unreachable). Purely a copy switch: the manual path was already there.
-	let verificationPollStopped = $state(false);
+	// How the wait is going, for copy only — the manual path is on screen in
+	// every one of these states.
+	//  - 'waiting' : polling.
+	//  - 'stopped' : the budget ran out or the claim lapsed. Say so.
+	//  - 'off'     : there was never a claim to poll (an API too old to issue
+	//                one, a proxy stripping the header, unreadable storage).
+	//                Renders the ORIGINAL pre-poll copy verbatim: promising a
+	//                wait and then reporting it ended would be a lie about
+	//                something that never happened.
+	let verificationWait = $state<'waiting' | 'stopped' | 'off'>('waiting');
+	// Bumping this re-runs the poll effect (Resend restarts a dead wait).
+	let pollAttempt = $state(0);
 
 	// The account now exists and a session is in hand — from a signup that signed
 	// us straight in, or from the verification poll landing. Same continuation
@@ -576,33 +598,55 @@
 			onAccountEstablished();
 		} else {
 			signupEmail = req.email;
-			verificationPollStopped = false;
+			verificationWait = 'waiting';
 			awaitingVerification = true;
 		}
 	}
 
 	// Wait for the verification click. Cancelled on unmount (or if the screen is
-	// left any other way) so a departed page never keeps polling.
+	// left any other way) so a departed page never keeps polling. Re-runs when
+	// pollAttempt is bumped, which is how Resend revives a stopped wait.
 	$effect(() => {
 		if (!awaitingVerification) return;
+		void pollAttempt;
 		const signal = { aborted: false };
 		void (async () => {
 			const outcome = await pollVerificationClaim({
 				signal,
-				redeem: (claim) => auth.redeemVerificationClaim(claim)
+				redeem: (claim, sig) => auth.redeemVerificationClaim(claim, sig)
 			});
 			if (signal.aborted) return;
 			if (outcome === 'verified') {
 				awaitingVerification = false;
 				onAccountEstablished();
 			} else {
-				// timeout / expired / unavailable all mean the same thing to the
-				// person reading the screen: this tab stopped waiting.
-				verificationPollStopped = true;
+				// 'no-claim' means we never had anything to wait on, so there is
+				// nothing to tell the user about — degrade silently to the copy
+				// they would have seen before any of this existed.
+				verificationWait = outcome === 'no-claim' ? 'off' : 'stopped';
 			}
 		})();
 		return () => {
 			signal.aborted = true;
+		};
+	});
+
+	// A tab that was asleep or offline can have burned its budget doing nothing.
+	// Coming back to it is the clearest possible "I am still here", so treat it
+	// as a reason to look again rather than making the user find a button.
+	$effect(() => {
+		if (!awaitingVerification || verificationWait !== 'stopped') return;
+		const revive = () => {
+			if (document.visibilityState === 'visible' && verificationWait === 'stopped') {
+				verificationWait = 'waiting';
+				pollAttempt += 1;
+			}
+		};
+		window.addEventListener('online', revive);
+		document.addEventListener('visibilitychange', revive);
+		return () => {
+			window.removeEventListener('online', revive);
+			document.removeEventListener('visibilitychange', revive);
 		};
 	});
 
@@ -612,6 +656,15 @@
 		try {
 			await auth.resendVerification(signupEmail);
 			resent = true;
+			// Tapping Resend is the strongest statement of intent in this flow, so
+			// it must not land in a state where nothing can happen. Restart the
+			// wait. If the claim is genuinely dead the restarted poll learns that
+			// within seconds and returns here, and it costs no extra email: the
+			// redeem endpoint never sends one.
+			if (verificationWait === 'stopped') {
+				verificationWait = 'waiting';
+				pollAttempt += 1;
+			}
 		} catch {
 			// Visible failure: with the original email lost, this button is the
 			// user's one sure path to a fresh link.
@@ -645,31 +698,42 @@
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
 			<p class="text-muted-foreground">
 				We sent a verification link to <span class="font-medium text-foreground">{signupEmail}</span
-				>. Open it on any device and we'll pick things up from here.
+				>.
+				{#if verificationWait === 'off'}
+					Open it to verify your email, then log in to finish saving your setup.
+				{:else}
+					Open it on any device and we'll pick things up from here.
+				{/if}
 			</p>
-			{#if verificationPollStopped}
-				<!-- The wait ended without a session. Never a failure to apologise
-				     for: the link still works, and the manual path was always here. -->
-				<p class="text-sm text-muted-foreground">
-					We've stopped watching for it on this page. Verify whenever you're ready, then log in and
-					your setup will be waiting.
-				</p>
-			{:else}
-				<p class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-					<span
-						class="size-3 shrink-0 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-						aria-hidden="true"
-					></span>
-					Waiting for that link. You can leave this page open.
-				</p>
-			{/if}
+			<!-- One live region for the whole wait, so a screen reader is told when
+			     it ends and not only when it starts. -->
+			<div role="status">
+				{#if verificationWait === 'waiting'}
+					<p class="flex items-center gap-2 text-sm text-muted-foreground">
+						<span
+							class="size-3 shrink-0 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
+							aria-hidden="true"
+						></span>
+						Waiting for that link. You can leave this page open.
+					</p>
+				{:else if verificationWait === 'stopped'}
+					<!-- Covers BOTH "hasn't verified yet" and "verified while this tab
+					     slept", because we cannot tell which, and guessing wrong reads
+					     as the app not knowing what happened. -->
+					<p class="text-sm text-muted-foreground">
+						Verified already? Log in and your setup will be waiting. Not yet? The link still works.
+					</p>
+				{/if}
+			</div>
 			<p class="text-sm text-muted-foreground">
 				Everything you built is kept safe on this device either way.
 			</p>
+			<!-- The log-in button keeps ONE weight throughout. Demoting it while
+			     waiting would quietly bury the only working path for the person who
+			     already has an account: their signup returned a decoy claim by
+			     design, so their wait can never resolve and we cannot detect that. -->
 			<div class="flex flex-wrap items-center gap-3 pt-2">
-				<Button variant={verificationPollStopped ? 'default' : 'outline'} href={resolve('/login')}>
-					Go to log in
-				</Button>
+				<Button href={resolve('/login')}>Go to log in</Button>
 				<Button variant="ghost" onclick={resend} disabled={resending}>
 					{resending ? 'Sending…' : 'Resend email'}
 				</Button>
@@ -677,6 +741,13 @@
 			{#if resent}
 				<p class="text-sm text-muted-foreground">Sent. Check your inbox (and spam).</p>
 			{/if}
+			<p class="pt-1 text-sm text-muted-foreground">
+				Already have an account? <button
+					type="button"
+					class="underline underline-offset-4 hover:text-foreground"
+					onclick={goLogin}>Log in</button
+				> and pick up where you left off.
+			</p>
 		</div>
 	{:else if postAccountTrial}
 		<!-- The post-setup trial: every act done, the account exists — the one
