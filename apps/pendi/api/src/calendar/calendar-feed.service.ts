@@ -37,9 +37,31 @@ const RATE_MAX_PER_WINDOW = 120;
  * anti-enumeration control, and it can afford to be strict because a legitimate
  * subscriber never misses: it holds a token that resolves. Someone walking the
  * token space misses every single time and runs out of budget almost at once,
- * after which their requests are refused without touching the database.
+ * after which their UNRESOLVED lookups are refused without touching the
+ * database.
+ *
+ * A spent miss budget must never refuse a request whose token is known to
+ * resolve. Legitimate subscribers share addresses with each other — a company
+ * NAT, or the shared egress ranges the big fetchers use — and one dead
+ * subscription there (user A rotated; their client keeps polling the old URL
+ * and 404ing) would otherwise burn the budget for everyone behind that address
+ * and 429 their calendars too. See {@link SEEN_TTL_MS}.
  */
 const RATE_MAX_MISSES_PER_WINDOW = 10;
+
+/**
+ * How long a token that resolved is remembered as resolvable. This is what lets
+ * the miss budget gate only the lookups that are ABOUT to miss: a token in this
+ * set is still looked up for real (so a rotation takes effect immediately — the
+ * lookup misses, charges a miss, and drops it from the set), it is merely
+ * exempt from being turned away by a budget that somebody else's dead
+ * subscription spent.
+ *
+ * It cannot help an enumerator: entries only ever get here by resolving, so a
+ * caller walking the token space never has one.
+ */
+const SEEN_TTL_MS = 30 * 60_000;
+const SEEN_MAX_TOKENS = 4096;
 
 /**
  * Hard ceilings on the in-memory maps. Every write evicts the oldest entry once
@@ -48,21 +70,6 @@ const RATE_MAX_MISSES_PER_WINDOW = 10;
  */
 const RATE_MAX_KEYS = 4096;
 const CACHE_MAX_USERS = 2048;
-
-/**
- * Whether an `X-Forwarded-For` hop may be believed when deriving the limiter
- * key. Off by default, and deliberately so: the header is client-supplied, so
- * trusting it unconditionally would let a single client mint a fresh limiter
- * key per request and walk straight past every budget above — reintroducing the
- * bypass this keying exists to close. Turn it on only where a proxy you control
- * rewrites the header (which is every hosted deployment); a direct-to-node
- * deployment must leave it off and key on the socket, which cannot be forged.
- *
- * Note this is a stricter bar than `feedUrlFrom` applies to the same family of
- * headers, and the asymmetry is intended: getting a displayed URL wrong is
- * cosmetic, getting a limiter key wrong is a bypass.
- */
-const TRUST_FORWARDED_FOR = process.env.CALENDAR_FEED_TRUST_PROXY === 'true';
 
 /** Days of overrides published around today — enough context for a subscriber
  *  to show recent history and the coming quarter. */
@@ -128,6 +135,9 @@ export class CalendarFeedService {
   private readonly cache = new BoundedMap<CacheEntry>(CACHE_MAX_USERS);
   /** Keyed by CLIENT — see the RATE_* constants for why not by token. */
   private readonly rate = new BoundedMap<RateEntry>(RATE_MAX_KEYS);
+  /** Tokens observed to resolve recently, and until when — see SEEN_TTL_MS.
+   *  Exempts a real subscriber from a miss budget somebody else spent. */
+  private readonly seen = new BoundedMap<number>(SEEN_MAX_TOKENS);
 
   constructor(
     private readonly feeds: CalendarFeedRepository,
@@ -169,14 +179,27 @@ export class CalendarFeedService {
     // client: a per-token charge would never fire for exactly this traffic.
     this.charge(clientKey);
 
+    // The miss budget gates only lookups that have no reason to resolve. A
+    // token we've recently seen resolve is still looked up for real — so a
+    // rotation revokes instantly — it just isn't turned away by a budget spent
+    // by some other subscriber behind the same address. Without this split, one
+    // dead subscription polling from a shared egress range would 429 every
+    // valid feed behind it.
+    if (!this.recentlyResolved(token) && this.missBudgetSpent(clientKey)) {
+      throw new FeedRateLimited();
+    }
+
     const userId = await this.feeds.byToken(token);
     if (!userId) {
       // A miss is the signature of enumeration — a real subscriber holds a
       // token that resolves. Charging it separately lets the miss budget stay
-      // strict without throttling anybody legitimate.
+      // strict without throttling anybody legitimate. Drop any stale exemption:
+      // a rotated-away token stops being trusted on its first miss.
+      this.seen.delete(token);
       this.chargeMiss(clientKey);
       return null;
     }
+    this.seen.set(token, Date.now() + SEEN_TTL_MS);
 
     const cached = this.cache.get(userId);
     const now = Date.now();
@@ -227,43 +250,68 @@ export class CalendarFeedService {
     return fresh;
   }
 
-  /** Charge one request, and refuse outright if this client has already spent
-   *  its miss budget this window (so a spent enumerator stops reaching the DB
-   *  at all, rather than being re-checked one lookup at a time). */
+  /** Charge one request against the volume budget. This one applies to every
+   *  caller alike: it is about load, not about intent. */
   private charge(clientKey: string): void {
     const now = Date.now();
     const entry = this.bucket(clientKey, now);
     entry.count += 1;
-    if (
-      entry.count > RATE_MAX_PER_WINDOW ||
-      entry.misses >= RATE_MAX_MISSES_PER_WINDOW
-    ) {
-      throw new FeedRateLimited();
-    }
+    if (entry.count > RATE_MAX_PER_WINDOW) throw new FeedRateLimited();
+  }
+
+  /** Whether this client has burned its unknown-token budget this window. The
+   *  caller applies it only to a lookup with no reason to resolve, so a spent
+   *  enumerator stops reaching the DB while real subscribers behind the same
+   *  address keep being served. */
+  private missBudgetSpent(clientKey: string): boolean {
+    return (
+      this.bucket(clientKey, Date.now()).misses >= RATE_MAX_MISSES_PER_WINDOW
+    );
   }
 
   private chargeMiss(clientKey: string): void {
     this.bucket(clientKey, Date.now()).misses += 1;
   }
+
+  /** Whether this token resolved recently enough to skip the miss gate. */
+  private recentlyResolved(token: string): boolean {
+    const until = this.seen.get(token);
+    if (until === undefined) return false;
+    if (until <= Date.now()) {
+      this.seen.delete(token);
+      return false;
+    }
+    return true;
+  }
 }
 
 /**
- * The identity a rate budget is charged to: the caller's address, preferring a
- * forwarded hop only where we've been told a proxy we control sets it (see
- * {@link TRUST_FORWARDED_FOR} — believing it by default would hand every client
- * an unlimited supply of fresh keys). Falls back to the socket address, which
- * is the peer we're actually talking to and cannot be spoofed.
+ * The identity a rate budget is charged to: `x-real-ip`, the one client-address
+ * header this stack trusts, falling back to the socket peer when nothing set it.
+ *
+ * `x-real-ip` and NOT `x-forwarded-for`, for the reason spelled out at
+ * docker/dev/nginx.conf: our proxy sets `X-Real-IP $remote_addr`, which
+ * OVERWRITES whatever the client sent, while `X-Forwarded-For` is
+ * `$proxy_add_x_forwarded_for` — it APPENDS to the client's value, so its first
+ * hop is attacker-controlled and rotating it per request would mint unlimited
+ * fresh limiter keys. This is also the header the rest of the API is pinned to
+ * (better-auth's `ipAddressHeaders`, auth.module.ts), so the feed does not get
+ * its own notion of who a caller is.
+ *
+ * The socket fallback is NOT a substitute behind a proxy — it is nginx's own
+ * container address for every request on earth, i.e. one shared bucket — which
+ * is exactly why the miss budget below may never refuse a request that
+ * resolved. It is correct only for a direct-to-node deployment, where it is the
+ * real peer and cannot be spoofed.
  *
  * An empty key is fine and still limits: everything unattributable simply
  * shares one bucket.
  */
 export function clientKeyFrom(req: Request): string {
-  if (TRUST_FORWARDED_FOR) {
-    const fwd = String(req.headers['x-forwarded-for'] ?? '')
-      .split(',')[0]
-      ?.trim();
-    if (fwd) return fwd;
-  }
+  const real = String(req.headers['x-real-ip'] ?? '')
+    .split(',')[0]
+    ?.trim();
+  if (real) return real;
   return req.socket?.remoteAddress ?? req.ip ?? '';
 }
 

@@ -1,7 +1,12 @@
 import type { CalendarFeedRepository } from '@pendi/data';
 import type { OverrideRepository } from '../plans/plans.repository';
 import type { PlansService } from '../plans/plans.service';
-import { CalendarFeedService, FeedRateLimited } from './calendar-feed.service';
+import type { Request } from 'express';
+import {
+  CalendarFeedService,
+  FeedRateLimited,
+  clientKeyFrom,
+} from './calendar-feed.service';
 
 /**
  * The public feed route is unauthenticated, so its budgets are the only thing
@@ -115,5 +120,80 @@ describe('CalendarFeedService rate limiting', () => {
   it('treats an unknown token as absent rather than throwing', async () => {
     const { svc } = makeService();
     await expect(svc.renderByToken('nope', '10.0.0.8')).resolves.toBeNull();
+  });
+
+  // Legitimate subscribers share addresses: a company NAT, or the shared egress
+  // ranges the big fetchers poll from. One dead subscription there (a user
+  // rotated; their client keeps hammering the old URL) must not take everyone
+  // else's calendar down with it.
+  it('does not let a dead subscription block a valid one on the same address', async () => {
+    const { svc } = makeService();
+    const SHARED = '10.0.0.9';
+    // Warm the valid subscriber first, the way a real one would already be.
+    await expect(svc.renderByToken(KNOWN, SHARED)).resolves.toContain(
+      'BEGIN:VCALENDAR',
+    );
+    // Now burn the whole miss budget from that same address.
+    let n = 0;
+    await drain(svc, () => `dead-${n++}`, SHARED, 100);
+
+    // The valid token still resolves; only the unknown ones are refused.
+    await expect(svc.renderByToken(KNOWN, SHARED)).resolves.toContain(
+      'BEGIN:VCALENDAR',
+    );
+    await expect(
+      svc.renderByToken('still-unknown', SHARED),
+    ).rejects.toBeInstanceOf(FeedRateLimited);
+  });
+
+  // The exemption above must not become a way to keep a revoked URL working.
+  it('stops serving a token the moment it stops resolving', async () => {
+    const byToken = jest.fn(async () => 'user-1' as string | null);
+    const svc = new CalendarFeedService(
+      { byToken } as never,
+      { getSchedule: jest.fn(async () => null) } as never,
+      { byRange: jest.fn(async () => []) } as never,
+    );
+    await expect(svc.renderByToken(KNOWN, '10.0.0.10')).resolves.toContain(
+      'BEGIN:VCALENDAR',
+    );
+    // Rotation: the same token now resolves to nobody.
+    byToken.mockResolvedValue(null);
+    await expect(svc.renderByToken(KNOWN, '10.0.0.10')).resolves.toBeNull();
+  });
+});
+
+describe('clientKeyFrom', () => {
+  const req = (headers: Record<string, string>, socket = '172.18.0.5') =>
+    ({ headers, socket: { remoteAddress: socket } }) as unknown as Request;
+
+  // X-Real-IP is the only client-address header this stack trusts: nginx
+  // OVERWRITES it with $remote_addr, so it cannot be forged.
+  it('keys on x-real-ip', () => {
+    expect(clientKeyFrom(req({ 'x-real-ip': '203.0.113.7' }))).toBe(
+      '203.0.113.7',
+    );
+  });
+
+  // X-Forwarded-For is $proxy_add_x_forwarded_for — it APPENDS to whatever the
+  // client sent, so reading it would let a caller rotate a fresh limiter key
+  // per request and walk past every budget.
+  it('ignores a client-supplied x-forwarded-for', () => {
+    const key = clientKeyFrom(
+      req({ 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '1.2.3.4' }),
+    );
+    expect(key).toBe('203.0.113.7');
+  });
+
+  it('never lets x-forwarded-for alone mint a key', () => {
+    // Two requests differing only in a forged XFF must share one bucket.
+    const a = clientKeyFrom(req({ 'x-forwarded-for': '1.2.3.4' }));
+    const b = clientKeyFrom(req({ 'x-forwarded-for': '5.6.7.8' }));
+    expect(a).toBe(b);
+  });
+
+  // Direct-to-node deployments have no proxy to set the header.
+  it('falls back to the socket peer', () => {
+    expect(clientKeyFrom(req({}))).toBe('172.18.0.5');
   });
 });
