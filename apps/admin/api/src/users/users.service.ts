@@ -17,6 +17,16 @@ const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 const DAY_MS = 86_400_000;
 const INACTIVE_DAYS = 30;
 
+/** Epoch SECONDS → ISO, or null when the aggregate came back as anything a
+ *  Date can't hold (NONE, a decimal wrapper, a corrupt session row). The
+ *  admin page must degrade to "never seen", never 500 on one bad row. */
+const unixToIso = (v: unknown): string | null => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const d = new Date(n * 1000);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
 /** Every user-scoped table — drives the 360 counts and the full-purge delete. */
 const SCOPED = ADMIN_RESOURCES.filter(
   (r) => r.owner.kind !== 'none' && r.table !== 'user',
@@ -213,9 +223,7 @@ export class UsersService {
     const sess =
       (fixed[3] as Array<{ lastSeenUnix?: number; sessions?: number }>)?.[0] ??
       {};
-    const lastSeenAt = sess.lastSeenUnix
-      ? new Date(sess.lastSeenUnix * 1000).toISOString()
-      : null;
+    const lastSeenAt = unixToIso(sess.lastSeenUnix);
     const sessions = sess.sessions ?? 0;
     const cnt = (i: number) =>
       (fixed[i] as Array<{ count?: number }> | undefined)?.[0]?.count ?? 0;
@@ -449,11 +457,8 @@ export class UsersService {
       );
     const out = new Map<string, string>();
     for (const r of rows[0] ?? []) {
-      if (r.lastSeenUnix)
-        out.set(
-          String(r.userId),
-          new Date(r.lastSeenUnix * 1000).toISOString(),
-        );
+      const iso = unixToIso(r.lastSeenUnix);
+      if (iso) out.set(String(r.userId), iso);
     }
     return out;
   }
