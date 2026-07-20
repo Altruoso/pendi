@@ -16,6 +16,7 @@ import type {
   DayOverride,
   DayBalance,
   CycleActuals,
+  ExternalEvent,
   HealthSnapshot,
   MediaRelease,
   OverridePatch,
@@ -786,6 +787,148 @@ export function wakeOverrideOf(overrides: DayOverride[]): string | undefined {
   return o?.patch?.startLocal ?? undefined;
 }
 
+/**
+ * Uid prefix carried by every plan block materialized from an imported external
+ * calendar event.
+ *
+ * THIS PREFIX IS A CROSS-SYSTEM CONTRACT, not a cosmetic label. The outbound
+ * `.ics` feed FILTERS IT OUT of everything it publishes: without that filter a
+ * user who both imports their work calendar and subscribes their work calendar
+ * to Pendi's feed would see every event echoed back at them, duplicating
+ * forever. Producer (this file) and consumer (the feed serializer) must agree on
+ * the literal string, so it lives here once and is imported, never re-typed.
+ */
+export const EXTERNAL_EVENT_UID_PREFIX = "extcal-";
+
+/** True for a block that came FROM an external calendar (never publish these). */
+export const isExternalEventUid = (uid: string): boolean =>
+  uid.startsWith(EXTERNAL_EVENT_UID_PREFIX);
+
+/**
+ * The stable plan-block uid for one imported occurrence. `(sourceId, uid)` is
+ * the storage key, so this is deterministic across regenerations: the same
+ * event keeps the same block uid every time the day is rebuilt. A foreign UID
+ * may legally contain anything at all, and this string rides through DOM keys,
+ * URLs and override lookups, so everything outside `[A-Za-z0-9._-]` collapses
+ * to `_`. Two foreign uids differing only in stripped characters would collide;
+ * the caller de-dupes and the loser is simply not injected.
+ */
+export const externalEventUid = (e: {
+  sourceId: string;
+  uid: string;
+}): string =>
+  `${EXTERNAL_EVENT_UID_PREFIX}${`${e.sourceId}-${e.uid}`.replace(
+    /[^A-Za-z0-9._-]+/g,
+    "_",
+  )}`;
+
+/** Hard ceiling on imported anchors per day — a runaway feed must not be able
+ *  to bury the day under thousands of blocks. */
+const MAX_EXTERNAL_EVENTS_PER_DAY = 60;
+
+export interface ExternalEventOverrideOptions {
+  /** Uids the user explicitly hid for this day (their `exclude` overrides).
+   *  Imported events are mirrors of a foreign calendar, but "not on MY day"
+   *  stays the user's call. */
+  excludedUids?: ReadonlySet<string>;
+  /**
+   * Source ids whose events may anchor the day. Omitted = no filtering (every
+   * event passed in counts). Callers that read events by `(user, date)` — which
+   * is every caller, because that is the only indexed query — MUST pass this,
+   * built from the user's sources with `enabled !== false`: a disabled source
+   * keeps its rows (so re-enabling is instant and costs no re-sync) and the
+   * only thing "off" can mean is "stop shaping my days".
+   */
+  enabledSourceIds?: ReadonlySet<string>;
+  /** Ceiling on injected anchors (defaults to {@link MAX_EXTERNAL_EVENTS_PER_DAY}). */
+  max?: number;
+}
+
+/**
+ * Imported calendar occurrences → **in-memory, never-persisted** `add` overrides
+ * for one day, so the planner treats the user's real calendar as that day's
+ * fixed anchors and schedules AROUND it.
+ *
+ * WHY OVERRIDES AND NOT SOMETHING ELSE — both alternatives are wrong:
+ *
+ *  - **Not `profile.commitments`.** The profile controller rebuilds the base
+ *    schedule from scratch on every save, so anything not derivable from
+ *    `buildBaseSchedule`'s inputs evaporates on the next Life-tab autosave. And
+ *    a `Commitment` is a weekly days+start+end shape — it cannot express "this
+ *    one Tuesday at 14:00".
+ *  - **Not PERSISTED `DayOverride` rows.** Persisted overrides are part of the
+ *    user's own plan and therefore flow into the outbound `.ics` feed, which
+ *    would echo every imported event straight back out of Pendi. Keeping these
+ *    purely in-memory means the feed physically cannot see them, with the uid
+ *    prefix as a second line of defence.
+ *
+ * The blocks land FIXED because they arrive as `add`s and are therefore
+ * `recurring: false`, which satisfies `isFixedBlock` (resolve-day.ts) on its
+ * own. Mobile anchors (wind-down, meals, gentle start) and goal blocks then
+ * yield to them, which is exactly the commitment behaviour. They are
+ * deliberately NOT stamped `kind: "work"`: that adds nothing to fixedness and
+ * would count an imported personal calendar as obligated work in the balance.
+ *
+ * ALL-DAY EVENTS ARE DELIBERATELY SKIPPED. "Vacation", "Bob's birthday" and
+ * "Sprint 14" carry no time commitment; injecting one as a 24-hour fixed block
+ * would erase the entire day's plan. They remain readable as `ExternalEvent`s;
+ * they just do not reserve time.
+ */
+export function externalEventOverrides(
+  events: ExternalEvent[],
+  opts: ExternalEventOverrideOptions = {},
+): DayOverride[] {
+  const excluded = opts.excludedUids ?? new Set<string>();
+  const enabledSources = opts.enabledSourceIds;
+  const max = opts.max ?? MAX_EXTERNAL_EVENTS_PER_DAY;
+  const out: DayOverride[] = [];
+  const seen = new Set<string>();
+  for (const e of [...events].sort((a, b) => (a.start < b.start ? -1 : 1))) {
+    if (out.length >= max) break;
+    if (e.allDay) continue;
+    if (enabledSources && !enabledSources.has(e.sourceId)) continue;
+    const uid = externalEventUid(e);
+    if (excluded.has(uid) || seen.has(uid)) continue;
+    seen.add(uid);
+    const startMin = minutesOfISO(e.start);
+    // An event may run past midnight (or, malformed, across days). It only owns
+    // time on THIS day, so clamp the tail at the day boundary rather than
+    // letting `durationMin`'s single wrap invent a plausible-looking length.
+    const sameDay = e.end.slice(0, 10) === e.start.slice(0, 10);
+    const raw = sameDay ? minutesOfISO(e.end) - startMin : 1440 - startMin;
+    const dur = Math.max(5, Math.min(1440, raw));
+    const title = e.title.trim() || "Calendar event";
+    out.push({
+      id: uid,
+      date: e.date,
+      uid,
+      op: "add",
+      source: "user",
+      createdAt: new Date(0).toISOString(),
+      patch: {
+        title,
+        startLocal: clock(startMin),
+        durationMin: dur,
+        // NOT `kind: "work"`. Fixedness already holds — an `add` is
+        // non-recurring, which is one of `isFixedBlock`'s two paths — so the
+        // work stamp buys no immovability and would LIE to the balance lens:
+        // `computeBalance` splits obligated/personal purely on `kind ===
+        // "work"`, and an imported personal calendar (gym, dinner, dentist)
+        // would read back as a week of obligated work. `natures:
+        // ["obligation"]` is the honest signal that this is time already spoken
+        // for, and it is what the focus-style lens reads.
+        kind: "personal",
+        activityType: "other",
+        natures: ["obligation"],
+        recommendation: e.location?.trim()
+          ? `On your calendar, at ${e.location.trim()}. Pendi plans around it.`
+          : "On your calendar. Pendi plans around it.",
+      },
+    });
+  }
+  return out;
+}
+
 /** Where the waking day went, from the day's final blocks. */
 function computeBalance(
   profile: OnboardingProfile,
@@ -1124,9 +1267,12 @@ function applyDetectedWorkouts(
     if (b.activityType === "movement") {
       return b.outcome ? b : { ...b, outcome: "success" as const };
     }
-    // Meals and work survive a workout (people eat around it; commitments
-    // aren't ours to contradict).
+    // Meals and obligations survive a workout (people eat around it;
+    // commitments aren't ours to contradict). The obligation nature carries
+    // imported calendar anchors too — moving one would be Pendi rewriting the
+    // user's real calendar, which it never does.
     if (b.kind === "meal" || b.kind === "work") return b;
+    if (b.natures?.includes("obligation")) return b;
     displaced.push(b);
     return b;
   });
@@ -1613,6 +1759,18 @@ function applyFocusStyleTouches(
  * optionally suggest a watch slot for tracked releases, apply weather/amenity
  * substitutions, and compute the predicted energy curve.
  */
+/** Layer `over` onto `base`, key by key. Only keys the later patch actually
+ *  carries win — an absent key must never erase the base's value, while an
+ *  explicit `null` (e.g. `appeal`) is a real value and does. */
+function mergePatch(base: OverridePatch, over?: OverridePatch): OverridePatch {
+  if (!over) return base;
+  const out: OverridePatch = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
+}
+
 export function expandSchedule(
   schedule: RecurringBlock[],
   profile: OnboardingProfile,
@@ -1686,33 +1844,40 @@ export function expandSchedule(
   // One-off added events for the day.
   for (const o of overrides) {
     if (o.op !== "add" || !o.patch || o.uid.startsWith("project-")) continue;
-    const startMin = parseClock(o.patch.startLocal ?? "12:00");
+    // A `modify` on the same uid layers on top of the add. For a persisted add
+    // the two are normally folded together on write, but an add can also be
+    // IN-MEMORY (imported calendar anchors, `externalEventOverrides`) — there
+    // is no stored add row to fold into, so the user's drag, resize or "done"
+    // arrives as its own `modify` row. Without this merge every edit to an
+    // imported anchor would be silently thrown away on the next fetch, and
+    // `pinned` below would pin the block at the time the user moved it AWAY
+    // from.
+    const patch = mergePatch(o.patch, modifyByUid.get(o.uid)?.patch);
+    const startMin = parseClock(patch.startLocal ?? "12:00");
     const added = toPlanBlock(
       {
         uid: o.uid,
-        title: o.patch.title ?? "Personal time",
-        kind: o.patch.kind ?? "personal",
-        activityType: o.patch.activityType ?? "other",
+        title: patch.title ?? "Personal time",
+        kind: patch.kind ?? "personal",
+        activityType: patch.activityType ?? "other",
         rrule: "FREQ=DAILY",
         startLocal: clock(startMin),
-        durationMin: o.patch.durationMin ?? 45,
-        goal: o.patch.goal,
-        category: o.patch.category,
-        natures: o.patch.natures,
-        appeal: o.patch.appeal ?? undefined,
-        notifyAtStart: o.patch.notifyAtStart,
-        notifyLeadMin: o.patch.notifyLeadMin,
+        durationMin: patch.durationMin ?? 45,
+        goal: patch.goal,
+        category: patch.category,
+        natures: patch.natures,
+        appeal: patch.appeal ?? undefined,
+        notifyAtStart: patch.notifyAtStart,
+        notifyLeadMin: patch.notifyLeadMin,
         energyRequirement: 0.3,
         value: 0.5,
-        recommendation: o.patch.recommendation ?? "",
+        recommendation: patch.recommendation ?? "",
       },
       date,
       baseline,
       false,
     );
-    blocks.push(
-      o.patch.outcome ? { ...added, outcome: o.patch.outcome } : added,
-    );
+    blocks.push(patch.outcome ? { ...added, outcome: patch.outcome } : added);
   }
 
   // Blocks the user explicitly placed/resized today stay exactly where put.
