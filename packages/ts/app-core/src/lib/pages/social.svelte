@@ -8,6 +8,8 @@
 	import * as Dialog from '@pendi/ui/dialog';
 	import * as Popover from '@pendi/ui/popover';
 	import { Button } from '@pendi/ui/button';
+	import ListRow from '@pendi/ui/list-row';
+	import EmptyState from '@pendi/ui/empty-state';
 	import { Plus, UserPlus, Users, Check, X, CalendarHeart, Clock, Share } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
@@ -423,29 +425,29 @@
 						</div>
 					{/each}
 				{:else if conversations.loaded}
-					<div class="rounded-xl border border-dashed p-6 text-center">
-						<p class="text-sm font-medium">No conversations yet</p>
-						<p class="mt-1 text-xs text-muted-foreground">
-							Invite a friend or start a circle — then find time you're all actually free.
-						</p>
-						<Button class="mt-4 gap-1.5" size="sm" onclick={() => (showInvite = true)}>
+					<EmptyState
+						title="No conversations yet"
+						description="Invite a friend or start a circle, then find time you're all actually free."
+					>
+						<Button class="gap-1.5" size="sm" onclick={() => (showInvite = true)}>
 							<UserPlus class="size-4" /> Invite a friend
 						</Button>
-					</div>
+					</EmptyState>
 				{/if}
 			</section>
 
 			<!-- My availability -->
-			<a
+			<ListRow
 				href={resolve('/social/availability')}
-				class="mt-5 flex items-center gap-3 rounded-xl border p-3 text-left transition-colors hover:bg-accent/40"
+				title="My availability"
+				subtitle="When I'm open, and who can see my free time."
+				wrap
+				class="mt-5"
 			>
-				<Clock class="size-5 shrink-0 text-primary" />
-				<div class="min-w-0 flex-1">
-					<p class="text-sm font-medium">My availability</p>
-					<p class="text-xs text-muted-foreground">When I'm open, and who can see my free time.</p>
-				</div>
-			</a>
+				{#snippet leading()}
+					<Clock class="size-5 text-primary" />
+				{/snippet}
+			</ListRow>
 		{/if}
 	{/if}
 </main>
@@ -504,23 +506,21 @@
 			     native sharekit bridge in the app, or the Web Share API on phone browsers.
 			     Hidden on desktop, where non-users are emailed instead. -->
 			<div class="border-t pt-3">
-				<button
-					type="button"
+				<ListRow
 					onclick={inviteToPendi}
-					class="flex w-full items-center gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted"
+					title="Not on Pendi yet?"
+					subtitle="Send them an invite through your apps."
+					wrap
+					class="rounded-lg bg-card hover:bg-muted"
 				>
-					<span
-						class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
-					>
-						<Share class="size-4" />
-					</span>
-					<span class="min-w-0 flex-1">
-						<span class="block text-sm font-medium">Not on Pendi yet?</span>
-						<span class="block text-xs text-muted-foreground">
-							Send them an invite through your apps.
+					{#snippet leading()}
+						<span
+							class="flex size-9 items-center justify-center rounded-full bg-primary/10 text-primary"
+						>
+							<Share class="size-4" />
 						</span>
-					</span>
-				</button>
+					{/snippet}
+				</ListRow>
 			</div>
 		{/if}
 	</div>

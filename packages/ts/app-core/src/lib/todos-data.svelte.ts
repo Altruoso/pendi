@@ -63,7 +63,9 @@ class TodosData {
 		todo: Todo,
 		patch: {
 			deadline?: string;
-			remindAt?: string;
+			/** `null` = cleared by the user (drops the linked reminder); absent =
+			 *  unchanged. The two must stay distinguishable on the wire. */
+			remindAt?: string | null;
 			priority?: number;
 			notBefore?: string;
 			title?: string;
@@ -79,7 +81,10 @@ class TodosData {
 			...patch,
 			subtasks: patch.subtasks?.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() }))
 		};
-		this.items = this.items.map((x) => (x.id === todo.id ? { ...x, ...normalized } : x));
+		// The wire keeps `remindAt: null` (an explicit clear); the local row has no
+		// null, so the optimistic copy drops the field instead of storing one.
+		const local = { ...normalized, remindAt: normalized.remindAt ?? undefined };
+		this.items = this.items.map((x) => (x.id === todo.id ? { ...x, ...local } : x));
 		try {
 			await api.updateTodo(todo.id, normalized);
 		} catch {

@@ -72,7 +72,16 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label>{only === 'name' ? 'Your name' : 'What should we call you?'}</Form.Label>
-						<Input {...props} bind:value={$formData.name} placeholder="Your name" />
+						<!-- In the wizard's one-question micro-step the keyboard's Enter
+						     advances (the wizard intercepts it), so the key says so. -->
+						<Input
+							{...props}
+							autocomplete="name"
+							autocapitalize="words"
+							enterkeyhint={only === 'name' ? 'next' : undefined}
+							bind:value={$formData.name}
+							placeholder="Your name"
+						/>
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />

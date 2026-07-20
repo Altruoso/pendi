@@ -5,7 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
-	import { House, Sprout, Users } from '@lucide/svelte';
+	import { House, Plus, Sprout, Users } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import * as Avatar from '@pendi/ui/avatar';
 	import PillTabs from '@pendi/ui/pill-tabs';
@@ -17,12 +17,16 @@
 	import { runtime } from '$lib/runtime.js';
 	import type { NativeNavItem, NativeNavAccessory } from '$lib/native-nav.js';
 	import AccountMenu from './account-menu.svelte';
+	import QuickCapture from './quick-capture.svelte';
 
 	// Presentational visibility control, driven by the container (app-shell). When a
 	// bottom sheet / dialog opens, the shell sets `suppressed` and the pill slides out
 	// of the way — it never learns WHY, it just hides. This keeps the sheet↔pill
-	// coordination in the container that renders both, not in here.
-	let { suppressed = false }: { suppressed?: boolean } = $props();
+	// coordination in the container that renders both, not in here. `tucked` is the
+	// container's scroll-aware hint (reading direction, not modality): the pill
+	// slides out the same way but KEEPS publishing --sysnav-inset-bottom, so page
+	// padding never jumps while it's merely tucked.
+	let { suppressed = false, tucked = false }: { suppressed?: boolean; tucked?: boolean } = $props();
 
 	// The account menu's open state + the values its trigger needs. The rich menu
 	// (body, native rows, handlers) lives in AccountMenu — the same component the
@@ -67,6 +71,10 @@
 	// (an accessory), not a page tab — but the native bar still highlights it by
 	// this id when the user is on Settings (its home), so it reads as selected.
 	const ACCOUNT_ID = '__account__';
+	// Quick capture's stable id. Like the avatar it sits in the bar without being
+	// a page — the native bar reports it through the same selection channel, and
+	// we open the shared QuickCapture sheet instead of navigating.
+	const QUICK_ID = '__quick__';
 	// Three tabs (Today · Life · Social) followed by the avatar at the trailing
 	// end — matching iOS, where the account button is a separate accessory after
 	// the bar. Reader and Reminders live in the account menu (the avatar sheet),
@@ -185,8 +193,24 @@
 		sfSymbol: avatarData ? undefined : 'person.crop.circle.fill',
 		title: 'You'
 	});
+	// Quick capture on the native bar — the same door the HTML pill's "+" opens,
+	// with the same caption, so the two chromes read identically.
+	const quickAddButton = (): NativeNavAccessory => ({
+		id: QUICK_ID,
+		sfSymbol: 'plus.circle.fill',
+		title: 'Add'
+	});
 
 	function onNativeSelect(id: string) {
+		if (id === QUICK_ID) {
+			// No corrective select() here: UIKit has already animated the selection
+			// onto "Add" before the delegate fires, and opening the sheet tears the
+			// bar down in the same flush — so a select() would be a webview round
+			// trip that lands after the bar is gone. The re-tint effect's configure()
+			// restores the right selectedId when the sheet closes.
+			quickOpen = true;
+			return;
+		}
 		if (id === ACCOUNT_ID) {
 			openAccount();
 			// The avatar isn't a tab; keep the page's current tab state.
@@ -202,6 +226,12 @@
 	function openAccount() {
 		accountOpen = true;
 	}
+
+	// Quick capture — the most frequent action (a to-do, a reminder, an event)
+	// gets an ambient door on the pill. The sheet itself is the QuickCapture
+	// component's ResponsiveModal (mounted below, the AccountMenu pattern), so
+	// opening it declares an overlay and the shell suppresses this pill.
+	let quickOpen = $state(false);
 
 	// The HTML pill's tabs, shaped for the generic PillTabs (it stays dumb: ids
 	// in, real hrefs out — anchors keep middle-click, long-press open-in-new-tab
@@ -236,6 +266,7 @@
 				items: navItems(),
 				selectedId: navSelectedId,
 				tint: accentHex(),
+				action: quickAddButton(),
 				accessory: accountButton()
 			});
 			navUnsub = await nativeNav.onSelected(onNativeSelect);
@@ -332,6 +363,7 @@
 			items: navItems(),
 			selectedId,
 			tint: accentHex(),
+			action: quickAddButton(),
 			accessory: accountButton()
 		});
 		void nativeNav?.setProfileButton({
@@ -382,10 +414,10 @@
 {#if showPill}
 	<nav
 		aria-label="Primary"
-		inert={suppressed}
+		inert={suppressed || tucked}
 		class={cn(
 			'fixed bottom-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+1rem)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none',
-			suppressed
+			suppressed || tucked
 				? 'pointer-events-none translate-y-[calc(100%+2rem)] opacity-0'
 				: 'translate-y-0 opacity-100'
 		)}
@@ -397,6 +429,21 @@
 		     no tab, so PillTabs parks its indicator (correct: the avatar lights up
 		     instead). -->
 		<PillTabs items={pillItems} activeId={navSelectedId} />
+
+		<!-- Quick capture: the ambient "+" between the tabs and the avatar. Same
+		     anatomy as the tabs (glyph + persistent caption, 44px floor, press
+		     dip) but it opens a sheet instead of navigating, so it never carries
+		     a selected state. -->
+		<button
+			type="button"
+			aria-label="Quick add"
+			title="Quick add"
+			onclick={() => (quickOpen = true)}
+			class="flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-full px-2 font-medium text-foreground/60 transition-[color,background-color,scale] duration-150 ease-out hover:bg-muted/70 hover:text-foreground/80 motion-safe:active:scale-95 motion-reduce:transition-none"
+		>
+			<Plus class="size-5" />
+			<span class="text-[11px] leading-none whitespace-nowrap">Add</span>
+		</button>
 
 		<!-- The avatar sits last (trailing), opening the account menu (AccountMenu's
 		     adaptive ResponsiveModal); it carries the waiting-reminders count now that
@@ -448,3 +495,8 @@
 	bind:reminderCount={accountReminders}
 	{avatarData}
 />
+
+<!-- The quick-capture sheet (a ResponsiveModal — it declares the overlay that
+     suppresses this pill while open). Mounted here like AccountMenu so every
+     shell that renders the pill gets it, mobile native included. -->
+<QuickCapture bind:open={quickOpen} />

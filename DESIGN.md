@@ -128,6 +128,41 @@ as neutral/past, never as failure.
   spinners.
 - Spacing varies for rhythm (section gaps > intra-section gaps); avoid uniform padding.
 
+## Scrolling (themed scroller + edge fades)
+
+Scroll chrome is part of the theme, not the OS's. Both halves live in `@pendi/ui`'s
+`app.css` and apply app-wide; never restyle either per surface.
+
+- **One themed scrollbar, everywhere, by inheritance.** The base layer sets every
+  scroller thin (`scrollbar-width` on `*`) with a faint foreground-tinted thumb on a
+  transparent track (`scrollbar-color` on `html`, inherited), so the bar reads as part
+  of the surface — warm on Dawn/Dusk — instead of the chunky OS grey. WebKit
+  pseudo-element rules cover the Tauri WKWebView shells; the `contrast` theme raises
+  thumb contrast (a faint tint is coziness that theme explicitly trades away). New code
+  needs **no class** — do not add per-element scrollbar styling, and never reintroduce a
+  `scrollbar-subtle`-style alias; the global rule IS the scrollbar.
+- **Hiding the bar is reserved for compact rails.** Only decorative horizontal strips
+  (chip rails, poster shelves, story rings, mini-bar charts) may hide it
+  (`[scrollbar-width:none] [&::-webkit-scrollbar]:hidden`) — and a rail that hides its
+  bar MUST carry `scroll-fade-x`, because the fade then becomes the only "there's more
+  this way" affordance.
+- **Overflowing content dissolves at the parent's edges; it never hard-clips.** Any
+  region that scrolls inside the page gets the eased mask utilities: `scroll-fade-x`
+  for rails/strips, `scroll-fade-y` for capped vertical lists (pickers, chat threads,
+  bounded editors), `scroll-fade-r` when the start edge is anchored content that must
+  stay legible at rest (a Gantt's label column, a right-anchored chart). Tune depth per
+  region with `[--scroll-fade:8px…2rem]` (small for dense lists, larger for airy
+  rails); cancel with `sm:scroll-fade-none` at a breakpoint where the region stops
+  scrolling (a strip that becomes a grid).
+- **Masks go on the inner scroller, never on the surface that owns the background.**
+  A mask makes the element itself translucent at the edges — applied to a sheet, a
+  sticky header, or any `bg-*`-carrying container it lets the page bleed through.
+  Structure as: opaque wrapper holds the background, inner child scrolls and fades
+  (see the reader's scope-chip row).
+- **Viewport edges use scrims, not masks.** For page-level scroll on mobile/native,
+  `edge-scrim-t`/`edge-scrim-b` overlay the safe-area insets so content fades into the
+  surface under the status bar / home indicator instead of bleeding through them.
+
 ## Calendar & scheduling
 
 Time is core, so we own the calendar rather than embedding a heavy third-party widget —

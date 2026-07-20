@@ -47,6 +47,7 @@ import {
   HangoutRepository,
   InviteRepository,
   MessageRepository,
+  UserBlockRepository,
   UserRepository,
   type AvatarResult,
   type CircleMemberRow,
@@ -69,6 +70,11 @@ import { AvailabilityNotifierService } from '../plans/availability-notifier.serv
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import {
+  notifyFriendChange,
+  type FriendNoticeKind,
+} from '../notifications/friend-notice';
+import { formatPlanWhen } from '../notifications/when';
 import { StorageService } from '../storage/storage.service';
 import { UserResolver } from '../db/user-resolver.service';
 
@@ -117,6 +123,7 @@ export class CirclesService {
     private readonly users: UserRepository,
     private readonly avatars: AvatarRepository,
     private readonly messages: MessageRepository,
+    private readonly blocks: UserBlockRepository,
     private readonly conversationReads: ConversationReadRepository,
     private readonly availabilityService: AvailabilityService,
     private readonly visibility: AvailabilityVisibilityService,
@@ -582,8 +589,15 @@ export class CirclesService {
   ): Promise<void> {
     if (!this.notifications || !recipientIds.length) return;
     try {
+      // Blocks apply here as they do on every other path: an invite is still
+      // someone reaching you, and this one skipped the filter its siblings run.
+      const blocked = new Set(await this.blocks.blockedEitherWayIds(actorId));
+      const recipients = recipientIds.filter(
+        (id) => id !== actorId && !blocked.has(id),
+      );
+      if (!recipients.length) return;
       await this.notifications.notifyUsers(
-        recipientIds,
+        recipients,
         {
           title: circleName
             ? `${inviterName} invited you to ${circleName}`
@@ -855,7 +869,60 @@ export class CirclesService {
       members.map((m) => m.user),
       { type: 'circle.changed', circleId },
     );
+    void this.pushHangout(
+      members.map((m) => m.user),
+      userId,
+      row,
+      {
+        title: (who) => `${who} planned something`,
+        body: `${row.title}, ${formatPlanWhen(
+          row.recurrence.kind === 'once' ? row.recurrence.date : undefined,
+          row.startLocal,
+        )}. Let them know if you are in.`,
+      },
+    );
     return wire;
+  }
+
+  /**
+   * A circle hangout notice. The audience is always explicit and block-filtered
+   * the way `pushCircle` filters a circle message: the organizer never hears
+   * their own plan, and neither does anyone either side of a block.
+   */
+  private async pushHangout(
+    recipientIds: string[],
+    actorId: string,
+    hangout: HangoutRow,
+    copy: { title: (who: string) => string; body: string },
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const blocked = new Set(await this.blocks.blockedEitherWayIds(actorId));
+      const recipients = recipientIds.filter(
+        (id) => id !== actorId && !blocked.has(id),
+      );
+      if (!recipients.length) return;
+      const actor = await this.users.publicById(actorId);
+      await this.notifications.notifyUsers(
+        recipients,
+        {
+          title: copy.title(actor?.name || 'Someone'),
+          body: copy.body,
+          data: {
+            kind: 'planTogether',
+            actorId,
+            circleId: hangout.circle,
+            entityId: hangout.id,
+            // Per hangout, so a burst of RSVPs leaves the organizer one notice
+            // rather than one per person.
+            collapseKey: `hangout-${hangout.id}`,
+          },
+        },
+        'planTogether',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   async rsvp(
@@ -878,6 +945,16 @@ export class CirclesService {
     await this.notifyCircle(row.circle, {
       type: 'circle.changed',
       circleId: row.circle,
+    });
+    // The ORGANIZER only. Broadcasting every RSVP to the whole circle is noise
+    // nobody asked for; the person who has to count heads is the one who cares.
+    void this.pushHangout([row.organizer], userId, updated, {
+      title: (who) =>
+        status === 'going' ? `${who} is in` : `${who} cannot make it`,
+      body:
+        status === 'going'
+          ? `${row.title} is on their plan.`
+          : `${row.title} is not one for them this time.`,
     });
     return wire;
   }
@@ -1030,6 +1107,54 @@ export class CirclesService {
         });
       }
     }
+    // Close the loop for whoever sent it: an accepted invite was silent before,
+    // so an inviter learned nothing unless they went looking. A friend-only
+    // invite stores '' for the circle, so normalize it away and the notice
+    // picks the friend wording instead of looking up an empty circle.
+    void this.pushInviteAccepted(
+      row.inviter,
+      userId,
+      row.circle || undefined,
+    ).catch(() => undefined);
+  }
+
+  /** Tell the inviter their invite was taken up (best-effort). */
+  private async pushInviteAccepted(
+    inviterId: string,
+    actorId: string,
+    circleId: string | undefined,
+  ): Promise<void> {
+    if (!this.notifications || inviterId === actorId) return;
+    try {
+      const blocked = new Set(await this.blocks.blockedEitherWayIds(actorId));
+      if (blocked.has(inviterId)) return;
+      const [actor, circle] = await Promise.all([
+        this.users.publicById(actorId),
+        circleId ? this.circles.byId(circleId) : Promise.resolve(null),
+      ]);
+      const who = actor?.name || 'Someone';
+      await this.notifications.notifyUsers(
+        [inviterId],
+        {
+          // The friend wording matches `notifyFriendChange` exactly: one event,
+          // one voice, whichever door it came through.
+          title: circle
+            ? `${who} joined ${circle.name}`
+            : `${who} accepted your request`,
+          body: circle
+            ? 'Your circle just grew.'
+            : "You're connected on Pendi 🧡",
+          data: {
+            kind: circleId ? 'circleInvite' : 'friendAccepted',
+            actorId,
+            ...(circleId ? { circleId } : {}),
+          },
+        },
+        circleId ? 'circleInvites' : 'friendRequests',
+      );
+    } catch {
+      /* best-effort */
+    }
   }
 
   private occurrenceDates(recurrence: HangoutRecurrenceRow): string[] {
@@ -1095,34 +1220,21 @@ export class CirclesService {
     }
   }
 
-  /** Notify a registered user of a fresh friend request / acceptance (best-effort). */
-  private async pushFriendRequest(
+  /** Notify a registered user of a fresh friend request / acceptance
+   *  (best-effort). Shares one sender with SocialService: a friend-only invite
+   *  here IS a friend request, so the two must never word it differently. */
+  private pushFriendRequest(
     recipientId: string,
     actorId: string,
-    kind: 'friendRequest' | 'friendAccepted',
+    kind: FriendNoticeKind,
   ): Promise<void> {
-    if (!this.notifications) return;
-    try {
-      const actor = await this.users.publicById(actorId);
-      const who = actor?.name || 'Someone';
-      await this.notifications.notifyUsers(
-        [recipientId],
-        {
-          title:
-            kind === 'friendAccepted'
-              ? `${who} accepted your request`
-              : `${who} wants to connect`,
-          body:
-            kind === 'friendAccepted'
-              ? "You're connected on Pendi 🧡"
-              : 'Tap to see their request.',
-          data: { kind, actorId },
-        },
-        'friendRequests',
-      );
-    } catch {
-      /* best-effort */
-    }
+    return notifyFriendChange(
+      this.notifications,
+      this.users,
+      recipientId,
+      actorId,
+      kind,
+    );
   }
 
   private async sendInviteEmail(

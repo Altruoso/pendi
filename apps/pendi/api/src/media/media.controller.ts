@@ -13,8 +13,10 @@ import {
 } from '@nestjs/common';
 import {
   MediaKind,
+  SetCoverRequest,
   TrackMediaRequest,
   UpdateTrackedRequest,
+  type CoverOptionsResponse,
   type MediaDetail,
   type MediaRelease,
   type MediaSearchResponse,
@@ -22,8 +24,8 @@ import {
 } from '@pendi/types';
 import {
   healTrackedCounts,
-  pursuitCurrentFromWatched,
   resolveWatchedPatch,
+  syncPursuitFromMedia,
 } from '@pendi/engine';
 import { PursuitRepository } from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -33,6 +35,7 @@ import {
 } from './media.repository';
 import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
+import { LibraryService } from '../library/library.service';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (iso: string, n: number) =>
@@ -49,6 +52,7 @@ export class MediaController {
     private readonly releasesRepo: MediaReleaseRepository,
     private readonly releaseSync: ReleaseSyncService,
     private readonly pursuitRepo: PursuitRepository,
+    private readonly library: LibraryService,
   ) {}
 
   /**
@@ -70,7 +74,57 @@ export class MediaController {
       (provider, externalId, kind) =>
         this.media.detail(provider, externalId, kind),
       (row, meta) => this.trackedRepo.setMeta(userId, row.id, meta),
+      {
+        // Art rides the probe that already happened: a row missing its cover
+        // (search results sometimes omit the poster only detail carries)
+        // adopts the provider's — never a probe of its own, and never over a
+        // custom cover (display precedence lives in the coverItemId link).
+        persistImage: (row, imageUrl) =>
+          this.trackedRepo.setImage(userId, row.id, imageUrl),
+        // The run settled while the user was already caught up: the heal
+        // resolved the completion (shared watched rule) — persist the stamp
+        // and keep any linked pursuit in step, since no watch patch is coming.
+        complete: async (row) => {
+          await this.trackedRepo.updateProgress(userId, row.id, {
+            watchedEpisodes: row.watchedEpisodes,
+            completedAt: row.completedAt ?? null,
+          });
+          await this.mirrorToPursuit(userId, row);
+        },
+      },
     );
+  }
+
+  /**
+   * Mirror a media row's watched state onto its linked pursuit (if any) via
+   * the shared engine rule: episode/chapter deltas are credited, a completed
+   * title closes the pursuit too — never a stranded active card — and an
+   * explicit completed:false reopens a done one (`explicitReopen`).
+   */
+  private async mirrorToPursuit(
+    userId: string,
+    media: TrackedMedia,
+    options: { explicitReopen?: boolean } = {},
+  ): Promise<void> {
+    const pursuit = await this.pursuitRepo.byMediaId(userId, media.id);
+    if (!pursuit) return;
+    const mirrored = syncPursuitFromMedia(
+      pursuit,
+      media,
+      new Date().toISOString(),
+      options,
+    );
+    if (!mirrored) return;
+    await this.pursuitRepo.patch(userId, pursuit.id, {
+      progress: mirrored.progress,
+      log: mirrored.log,
+      status: mirrored.status,
+      completedAt: mirrored.completedAt,
+    });
+    // A shrink reopened it — MERGE ignores undefined, so clear explicitly.
+    if (pursuit.completedAt && !mirrored.completedAt) {
+      await this.pursuitRepo.clearCompletion(userId, pursuit.id);
+    }
   }
 
   /** Search games/anime/movies/… across whichever providers have keys. */
@@ -105,7 +159,7 @@ export class MediaController {
     // Await the first sync so "Coming up" is populated by the time the client
     // refreshes — best-effort, a provider hiccup must not fail the track.
     await this.releaseSync.syncFor([healed]).catch(() => undefined);
-    return healed;
+    return this.library.withCover(userId, healed);
   }
 
   /** Patch watch progress; full coverage auto-completes, explicit flag wins. */
@@ -122,6 +176,19 @@ export class MediaController {
     );
     if (!row) throw new NotFoundException('Not tracking that');
 
+    // The manual "Fetch cover" door: adopt provider art onto a row that has
+    // NONE (the repo enforces https-only), written before the progress patch
+    // so the re-read below returns it. The contract is enforced here, not
+    // just in the UI: a row with art keeps it — a client round-tripping the
+    // wire row it just read must never replace stored provider art (or a
+    // custom cover's underlay) with a derived, expiring url.
+    if (
+      parsed.data.imageUrl &&
+      row.coverItemId == null &&
+      row.imageUrl == null
+    ) {
+      await this.trackedRepo.setImage(userId, id, parsed.data.imageUrl);
+    }
     const updated = await this.trackedRepo.updateProgress(
       userId,
       id,
@@ -129,26 +196,16 @@ export class MediaController {
       { captureDay: parsed.data.captureDay },
     );
     if (!updated) throw new NotFoundException('Not tracking that');
-    // Mirror the shared watched-episode count onto the linked pursuit (if any),
-    // so marking an episode here also moves that pursuit's progress + log.
-    const pursuit = await this.pursuitRepo.byMediaId(userId, id);
-    if (pursuit) {
-      const mirrored = pursuitCurrentFromWatched(
-        pursuit,
-        updated.watchedEpisodes.length,
-        new Date().toISOString(),
-        updated.meta?.episodes,
-      );
-      if (mirrored) {
-        await this.pursuitRepo.patch(userId, pursuit.id, {
-          progress: mirrored.progress,
-          log: mirrored.log,
-          status: mirrored.status,
-          completedAt: mirrored.completedAt,
-        });
-      }
-    }
-    return updated;
+    // Mirror the shared watched state onto the linked pursuit (if any): a
+    // mark here moves its progress + log, completing the title closes it,
+    // and an explicit reopen reactivates it.
+    await this.mirrorToPursuit(userId, updated, {
+      explicitReopen:
+        parsed.data.completed === false &&
+        !!row.completedAt &&
+        !updated.completedAt,
+    });
+    return this.library.withCover(userId, updated);
   }
 
   /** Rich title detail (description, genres, episode count) for the dialog. */
@@ -189,6 +246,8 @@ export class MediaController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
+    // A linked cover is the user's own library item — untracking drops only
+    // the row (and with it the link); the image stays in their library.
     await this.trackedRepo.untrack(userId, id);
     return { ok: true };
   }
@@ -197,10 +256,89 @@ export class MediaController {
   async tracked(@CurrentUserId() userId: string): Promise<TrackedMedia[]> {
     // Heal any show still missing its episode count (older TMDB-tracked rows),
     // so the backlog + pursuit caps work for non-anime shows too.
-    return this.healEpisodeCounts(
+    return this.library.withCovers(
       userId,
-      await this.trackedRepo.listByUser(userId),
+      await this.healEpisodeCounts(
+        userId,
+        await this.trackedRepo.listByUser(userId),
+      ),
     );
+  }
+
+  // ── Covers: alternatives from the source + a library-linked custom one.
+  //    POST picks (provider url or owned library item); DELETE unlinks the
+  //    custom cover only — the library item is the user's asset and stays. ──
+
+  /** Alternative covers the item's own source offers (posters, banners,
+   *  artworks). Empty when the provider has nothing — the picker hides the
+   *  section rather than showing empty chrome. */
+  @Get('track/:id/covers')
+  async coverOptions(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<CoverOptionsResponse> {
+    const row = await this.trackedRepo.byId(userId, id);
+    if (!row) throw new NotFoundException('Not tracking that');
+    return {
+      options: await this.media.coverOptions(
+        row.provider,
+        row.externalId,
+        row.kind,
+      ),
+    };
+  }
+
+  /** Point the cover somewhere: a provider alternative (replaces the default
+   *  art in the provider slot, https-only) or an owned image library item
+   *  (linked as the custom cover; the asset itself is untouched). */
+  @Post('track/:id/cover')
+  async setCover(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<TrackedMedia> {
+    const parsed = SetCoverRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const row = await this.trackedRepo.byId(userId, id);
+    if (!row) throw new NotFoundException('Not tracking that');
+    if (parsed.data.source === 'provider') {
+      if (!parsed.data.url.startsWith('https://')) {
+        throw new BadRequestException('Cover urls must be https');
+      }
+      await this.trackedRepo.setImage(userId, id, parsed.data.url);
+      // An explicit source pick means "show THIS": it also unlinks any
+      // library cover, or the write above would hide behind it invisibly.
+      if (row.coverItemId) {
+        await this.trackedRepo.setCoverItemId(userId, id, null);
+      }
+    } else {
+      if (!(await this.library.canLinkAsCover(userId, parsed.data.itemId))) {
+        throw new BadRequestException(
+          'That library item is not an image of yours',
+        );
+      }
+      await this.trackedRepo.setCoverItemId(userId, id, parsed.data.itemId);
+    }
+    const fresh = await this.trackedRepo.byId(userId, id);
+    if (!fresh) throw new NotFoundException('Not tracking that');
+    return this.library.withCover(userId, fresh);
+  }
+
+  /** "Use source art" — unlink the custom cover; provider art shows again.
+   *  Unlink only: the image stays in the user's library. */
+  @Delete('track/:id/cover')
+  async removeCover(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<TrackedMedia> {
+    const row = await this.trackedRepo.byId(userId, id);
+    if (!row) throw new NotFoundException('Not tracking that');
+    if (row.coverItemId) {
+      await this.trackedRepo.setCoverItemId(userId, id, null);
+    }
+    const fresh = await this.trackedRepo.byId(userId, id);
+    if (!fresh) throw new NotFoundException('Not tracking that');
+    return fresh;
   }
 
   /** Upcoming releases for this user's tracked media (default: next 14 days). */

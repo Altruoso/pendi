@@ -8,6 +8,7 @@
 	import { Separator } from '@pendi/ui/separator';
 	import Slider from '@pendi/ui/slider';
 	import * as Dialog from '@pendi/ui/dialog';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Tabs from '@pendi/ui/tabs';
 	import {
 		UserPlus,
@@ -52,6 +53,12 @@
 	let hangouts = $state<Hangout[]>([]);
 	let showPlan = $state(false);
 	let planSuggestion = $state<MutualFreeWindow | undefined>(undefined);
+
+	// Destructive actions confirm before they run (they can't be undone).
+	let confirmDeleteOpen = $state(false);
+	let confirmLeaveOpen = $state(false);
+	let confirmRemoveOpen = $state(false);
+	let memberToRemove = $state<{ id: string; name: string } | null>(null);
 
 	const isOwner = $derived(circle.role === 'owner');
 	// Free-time helpers: who shares, the max overlap achievable, and the windows
@@ -343,7 +350,10 @@
 							variant="ghost"
 							class="size-7 text-muted-foreground"
 							aria-label="Remove {firstName(m.user.name)}"
-							onclick={() => removeMember(m.user.id)}
+							onclick={() => {
+								memberToRemove = { id: m.user.id, name: m.user.name };
+								confirmRemoveOpen = true;
+							}}
 						>
 							<X class="size-3.5" />
 						</Button>
@@ -566,11 +576,19 @@
 	<!-- Danger zone -->
 	<section>
 		{#if isOwner}
-			<Button variant="ghost" class="gap-1.5 text-destructive" onclick={deleteCircle}>
+			<Button
+				variant="ghost"
+				class="gap-1.5 text-destructive"
+				onclick={() => (confirmDeleteOpen = true)}
+			>
 				<Trash2 class="size-4" /> Delete circle
 			</Button>
 		{:else}
-			<Button variant="ghost" class="gap-1.5 text-muted-foreground" onclick={leave}>
+			<Button
+				variant="ghost"
+				class="gap-1.5 text-muted-foreground"
+				onclick={() => (confirmLeaveOpen = true)}
+			>
 				<LogOut class="size-4" /> Leave circle
 			</Button>
 		{/if}
@@ -592,3 +610,37 @@
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>
+
+<!-- Destructive confirms -->
+<ConfirmDialog
+	bind:open={confirmDeleteOpen}
+	destructive
+	title="Delete this circle for everyone?"
+	description={`This removes ${circle.name}, its chat, and its hangouts for every member. There's no undo.`}
+	confirmLabel="Delete circle"
+	cancelLabel="Keep it"
+	onConfirm={() => void deleteCircle()}
+/>
+
+<ConfirmDialog
+	bind:open={confirmLeaveOpen}
+	destructive
+	title={`Leave ${circle.name}?`}
+	description="You'll stop seeing its chat and hangouts. A member can invite you back any time."
+	confirmLabel="Leave circle"
+	cancelLabel="Stay"
+	onConfirm={() => void leave()}
+/>
+
+{#if memberToRemove}
+	{@const removalTarget = memberToRemove}
+	<ConfirmDialog
+		bind:open={confirmRemoveOpen}
+		destructive
+		title={`Remove ${firstName(removalTarget.name)} from ${circle.name}?`}
+		description="They'll lose access to this circle's chat and hangouts. You can invite them back any time."
+		confirmLabel={`Remove ${firstName(removalTarget.name)}`}
+		cancelLabel="Keep them"
+		onConfirm={() => void removeMember(removalTarget.id)}
+	/>
+{/if}

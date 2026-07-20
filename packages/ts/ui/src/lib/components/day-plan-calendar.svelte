@@ -17,6 +17,7 @@
 	import { CalendarDate, getLocalTimeZone, today, type DateValue } from '@internationalized/date';
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
+	import { KIND_CLASS, ENERGY_BORDER } from '$lib/internal/activity-style.js';
 	import { cn } from '$lib/utils.js';
 
 	let {
@@ -45,22 +46,6 @@
 		'December'
 	];
 	const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-	// Calm, theme-aware tints per kind of time. Holistic: rest/movement/meal read
-	// as legitimately as work. Static strings so Tailwind keeps them.
-	const KIND_CLASS: Record<TimeKind, string> = {
-		work: 'bg-kind-work/15 text-kind-work',
-		rest: 'bg-kind-rest/15 text-kind-rest',
-		movement: 'bg-kind-movement/15 text-kind-movement',
-		meal: 'bg-kind-meal/15 text-kind-meal',
-		connection: 'bg-kind-connection/15 text-kind-connection',
-		personal: 'bg-kind-personal/15 text-kind-personal'
-	};
-	const ENERGY_BORDER: Record<EnergyLevel, string> = {
-		low: 'border-l-energy-low',
-		medium: 'border-l-energy-medium',
-		high: 'border-l-energy-high'
-	};
 
 	const tz = getLocalTimeZone();
 	const now = today(tz);

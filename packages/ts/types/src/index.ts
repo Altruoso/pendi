@@ -627,6 +627,13 @@ export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
 
 // ── Plans, blocks, energy ────────────────────────────────────────────────────
 
+/**
+ * Default head start for a block's "about to start" nudge, in minutes. Long
+ * enough to finish a sentence and walk to the next thing, short enough that it
+ * is still about the block rather than a countdown to it.
+ */
+export const DEFAULT_NOTIFY_LEAD_MIN = 10;
+
 /** A single planned block within a day. */
 export const PlanBlock = z.object({
   id: z.string(),
@@ -662,6 +669,13 @@ export const PlanBlock = z.object({
   /** How this task sits with the person — see {@link TaskAppeal}. Drives the
    *  task-specific attention machinery (docs/ATTENTION_STYLE.md). */
   appeal: TaskAppeal.optional(),
+  /** The per-block nudge opt-in, carried through from whatever seeded this
+   *  block (recurring master or that day's override) so the materialization
+   *  pass can read a resolved day and see which blocks asked to be announced.
+   *  See `RecurringBlock.notifyAtStart`. */
+  notifyAtStart: z.boolean().optional(),
+  /** Minutes of head start for that nudge. Absent = {@link DEFAULT_NOTIFY_LEAD_MIN}. */
+  notifyLeadMin: z.number().int().min(0).max(120).optional(),
   /** Cost to BEGIN this block ∈ [0,1] — task initiation, distinct from the
    *  energy to SUSTAIN it (`energyRequirement`). Engine-derived default from
    *  interest/category; drives activation scaffolds when
@@ -1216,6 +1230,13 @@ export const RecurringBlock = z.object({
   natures: z.array(NatureTag).optional(),
   /** How this task sits with the person — see {@link TaskAppeal}. */
   appeal: TaskAppeal.optional(),
+  /** Ask for a nudge shortly before this block starts. Per-block opt-IN on top
+   *  of the `planBlocks` category, which is itself off by default: a blanket
+   *  "tell me about every block" is a taskmaster, so the user marks the few
+   *  things they actually want a hand remembering. Absent/false = silent. */
+  notifyAtStart: z.boolean().optional(),
+  /** Minutes of head start for that nudge. Absent = {@link DEFAULT_NOTIFY_LEAD_MIN}. */
+  notifyLeadMin: z.number().int().min(0).max(120).optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
 
@@ -1257,6 +1278,13 @@ export const OverridePatch = z
     natures: z.array(NatureTag),
     /** How the task sits with them (`null` clears back to neutral). */
     appeal: TaskAppeal.nullable(),
+    /** Per-block nudge opt-in for THIS day (see `RecurringBlock.notifyAtStart`).
+     *  Setting it on a `modify` marks just today's instance, leaving the
+     *  recurring master silent — "remind me about today's dentist" without
+     *  signing up for every Tuesday. */
+    notifyAtStart: z.boolean(),
+    /** Minutes of head start for that nudge. */
+    notifyLeadMin: z.number().int().min(0).max(120),
   })
   .partial();
 export type OverridePatch = z.infer<typeof OverridePatch>;
@@ -1404,6 +1432,18 @@ export type EnrichAmenityResponse = z.infer<typeof EnrichAmenityResponse>;
 const nullish = <T extends z.ZodType>(schema: T) =>
   z.preprocess((v) => (v === null ? undefined : v), schema.optional());
 
+/** Normalized run state of a serialized title — is more of it still coming?
+ *  Provider dialects (a "returning series", RELEASING, HIATUS…) map into this
+ *  at the adapter edge, so a new provider is a new mapping, never a schema
+ *  change. `ongoing` covers pauses too: a run on hold is still an open run. */
+export const MediaReleaseStatus = z.enum([
+  "ongoing",
+  "finished",
+  "upcoming",
+  "cancelled",
+]);
+export type MediaReleaseStatus = z.infer<typeof MediaReleaseStatus>;
+
 /** Provider metadata for a media item (playtime estimates, counts). Shared by
  *  the search hit, the tracked item, and the track request so they can't drift. */
 const MediaMeta = z.object({
@@ -1412,6 +1452,13 @@ const MediaMeta = z.object({
   hltbCompletionistHours: nullish(z.number()),
   episodes: nullish(z.number().int()),
   runtimeMin: nullish(z.number().int()),
+  /** Whether the series' run is still open — gates "all watched" completing
+   *  the title (a caught-up airing show is not finished). Absent on legacy
+   *  rows and kinds with no airing dimension. */
+  releaseStatus: nullish(MediaReleaseStatus),
+  /** When the run status was last probed from the provider — throttles the
+   *  open-run re-check (a probe that changes nothing still records here). */
+  statusCheckedAt: nullish(z.iso.datetime()),
 });
 
 export const MediaSearchResult = z.object({
@@ -1443,6 +1490,14 @@ export const TrackedMedia = z.object({
   externalId: z.string(),
   title: z.string(),
   imageUrl: z.string().optional(),
+  /** The user's custom cover: the id of an image `media` library item they
+   *  own, linked here (their asset — unlinking never deletes it). Overrides
+   *  `imageUrl` at display without destroying it: the wire layer resolves the
+   *  item's cacheable url INTO `imageUrl` at read (hosted presigned GET,
+   *  on-device inline data url), falling back to provider art if the item is
+   *  gone. Set only via the dedicated cover endpoints, never through
+   *  track/update requests. */
+  coverItemId: z.string().optional(),
   url: z.string().optional(),
   /** Provider metadata captured at track time (episode counts, runtime…). */
   meta: MediaMeta.optional(),
@@ -1458,11 +1513,35 @@ export type TrackedMedia = z.infer<typeof TrackedMedia>;
 export const UpdateTrackedRequest = z.object({
   watchedEpisodes: z.array(z.number().int().min(1)).optional(),
   completed: z.boolean().optional(),
+  /** Adopt provider art onto a row that has none (the manual "Fetch cover"
+   *  door; the automatic heal rides the detail probe). https-only at the
+   *  write choke; never touches a custom cover (`coverItemId`). An explicit
+   *  alternative-art pick goes through the cover endpoint instead. */
+  imageUrl: z.string().optional(),
   /** The client's LOCAL day for the "episodes watched/day" ambient capture (the
    *  counter buckets locally). Supplied by the client layer; see {@link localDayISO}. */
   captureDay: z.iso.date().optional(),
 });
 export type UpdateTrackedRequest = z.infer<typeof UpdateTrackedRequest>;
+
+/** Point an item's cover somewhere (tracked media + pursuits share this).
+ *  `provider` adopts one of the source's alternative images (https-only)
+ *  into the provider-art slot — an explicit pick REPLACES the default art.
+ *  `library` links an image `media` library item the user owns into the
+ *  custom-cover slot (`coverItemId`); DELETE on the same route unlinks it
+ *  (the library item itself is never touched). */
+export const SetCoverRequest = z.discriminatedUnion("source", [
+  z.object({ source: z.literal("provider"), url: z.string().min(1) }),
+  z.object({ source: z.literal("library"), itemId: z.string().min(1) }),
+]);
+export type SetCoverRequest = z.infer<typeof SetCoverRequest>;
+
+/** Alternative cover images the item's source can offer (poster variants,
+ *  banners, artworks…). Empty when the provider has nothing to offer. */
+export const CoverOptionsResponse = z.object({
+  options: z.array(z.string()).default([]),
+});
+export type CoverOptionsResponse = z.infer<typeof CoverOptionsResponse>;
 
 /** Rich per-title detail for the watchlist dialog (provider-backed). */
 export const MediaDetail = z.object({
@@ -1475,7 +1554,10 @@ export const MediaDetail = z.object({
   bannerUrl: nullish(z.string()),
   url: nullish(z.string()),
   year: nullish(z.number().int()),
+  /** The provider's own status wording, for display ("releasing", "ended"…). */
   status: nullish(z.string()),
+  /** The same state normalized — what the completion rules read. */
+  releaseStatus: nullish(MediaReleaseStatus),
   genres: z.array(z.string()).default([]),
   episodes: nullish(z.number().int()),
   runtimeMin: nullish(z.number().int()),
@@ -1594,6 +1676,13 @@ export const Pursuit = z.object({
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
   mediaId: z.string().optional(),
   imageUrl: z.string().optional(),
+  /** The user's custom cover: the id of an image `media` library item they
+   *  own, linked here (their asset — unlinking never deletes it). Overrides
+   *  `imageUrl` at display without destroying it; the wire layer resolves
+   *  the item's cacheable url into `imageUrl` at read, falling back to any
+   *  provider art if the item is gone. Set only via the dedicated cover
+   *  endpoints — create/update requests never carry it. */
+  coverItemId: z.string().optional(),
   progress: PursuitProgress,
   targetDate: z.iso.date().optional(),
   /** Set when this pursuit is an exam: its sitting windows + cadence drive
@@ -1912,6 +2001,11 @@ export const ProjectStep = z
     loggedMin: z.number().min(0).default(0),
     /** (Hosted group projects) the member this step is assigned to. */
     assignee: z.string().optional(),
+    /** Who proposed the hand-off. Assignment is collaborative (any member may
+     *  hand a step to another), so the person waiting on the answer is not
+     *  necessarily the owner. Absent on legacy rows and on self-pickup, where
+     *  the project owner is the sensible fallback. */
+    assignedBy: z.string().optional(),
     /** (Hosted group projects) skill tag this step wants ("design", "code"…). */
     requiredSkill: z.string().max(40).optional(),
     createdAt: z.iso.datetime(),
@@ -3229,6 +3323,19 @@ export const LIBRARY_MEDIA_UPLOAD_MIME = new Set([
 /** `media` is full-fidelity (incl. video), so it gets the larger message cap. */
 export const LIBRARY_MEDIA_MAX_BYTES = 25 * 1024 * 1024; // 25 MB, stored as-is
 
+/** Cover art (pursuits + tracked media) uploads ride the library `media`
+ *  flow — same storage, same size cap — restricted to its image types (a
+ *  cover is a poster, never a video). The upload lands in the user's library
+ *  and is LINKED to the item (`coverItemId`); unlinking keeps the asset. */
+export const COVER_IMAGE_MIME = [
+  "image/png",
+  "image/apng",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const;
+export const COVER_IMAGE_MAX_BYTES = LIBRARY_MEDIA_MAX_BYTES;
+
 /** A `tree` library item is a baked-geometry blob (all growth stages) + a PNG
  *  thumbnail, both stored as-is under `library/{userId}/tree/`. */
 export const LIBRARY_TREE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB baked bundle
@@ -3948,6 +4055,13 @@ export type CreateTodoRequest = z.infer<typeof CreateTodoRequest>;
 
 export const UpdateTodoRequest = CreateTodoRequest.partial().extend({
   status: z.enum(["open", "done"]).optional(),
+  /**
+   * NULLABLE on purpose. `.optional()` alone cannot say "the user cleared the
+   * reminder time": absent and cleared look identical on the wire, so emptying
+   * the field left the linked reminder standing and it fired anyway. An
+   * explicit `null` means clear it, and the data layer removes the reminder.
+   */
+  remindAt: z.iso.datetime().nullable().optional(),
 });
 export type UpdateTodoRequest = z.infer<typeof UpdateTodoRequest>;
 
@@ -4938,6 +5052,12 @@ export const RegisterDeviceRequest = z
     deviceId: z.string().optional(),
     token: z.string().optional(),
     subscription: WebPushSubscription.optional(),
+    /** The device's IANA zone (`Intl…resolvedOptions().timeZone`). The one
+     *  reliable way to know a user's wall clock: the profile location's
+     *  `timezone` is only populated on the Open-Meteo geocoding path, so on a
+     *  Google-Places deployment it is absent for nearly everyone. Time-of-day
+     *  sensitive sends (release roll-ups) resolve the user's clock from here. */
+    timezone: z.string().optional(),
   })
   .refine((v) => (v.transport === "webpush" ? !!v.subscription : !!v.token), {
     message: "token required for fcm/apns; subscription required for webpush",
@@ -4957,10 +5077,35 @@ export type UnregisterDeviceRequest = z.infer<typeof UnregisterDeviceRequest>;
 
 /** What a user can be notified about (per-category opt-out, default on). */
 export const NotificationCategory = z.enum([
+  // Direct messages. Circle messages are a SEPARATE key: a busy circle is the
+  // noisiest thing the app can send, and silencing it must never cost the user
+  // their DMs.
   "messages",
+  "circleMessages",
   "friendRequests",
   "circleInvites",
   "stories",
+  // Shared projects: an invite, a handoff answered, a step finished by someone
+  // else. Previously laundered through `messages`, which meant turning off DMs
+  // silently killed project handoffs.
+  "projects",
+  // Plans made with other people: a meetup proposed or answered, a circle
+  // hangout, an RSVP landing with the organizer.
+  "planTogether",
+  // The user's own reminders, delivered at the instant they chose. Their words,
+  // their time: the least surprising notification the app can send.
+  "reminders",
+  // A block on today's plan is about to start. Opt-IN as a category, and opt-in
+  // AGAIN per block, so nothing nags by default (see `notifyAtStart` on an
+  // event override).
+  "planBlocks",
+  // One morning note when the day is shaped. Opt-IN: a daily self-invited
+  // summary is welcome, a daily uninvited one is a summons.
+  "dayBrief",
+  // New-release roll-ups for media the user explicitly tracks. Unlike a person
+  // reaching out, this is a content broadcast — so it is opt-IN, invited in
+  // context from the Playlist.
+  "mediaReleases",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
   // a subscription charge reminder is legally required, so it is never
   // user-suppressible (the sender treats a missing pref key as "always on").
@@ -4968,13 +5113,151 @@ export const NotificationCategory = z.enum([
 ]);
 export type NotificationCategory = z.infer<typeof NotificationCategory>;
 
+/**
+ * Per-category opt-outs. A key missing from the stored blob falls back to the
+ * default below, so every default is a decision about people who never opened
+ * this screen: ON only where another PERSON is acting toward the user (or the
+ * user set the cue themselves), OFF for anything the product initiates.
+ *
+ * `circleMessages` is the one key that must not be read naively: it was split
+ * out of `messages` after launch, so a stored blob with `messages: false` and
+ * no `circleMessages` means the user silenced BOTH. Read prefs through
+ * {@link resolveNotificationPrefs}, never `NotificationPrefs.parse` directly.
+ */
 export const NotificationPrefs = z.object({
   messages: z.boolean().default(true),
+  circleMessages: z.boolean().default(true),
   friendRequests: z.boolean().default(true),
   circleInvites: z.boolean().default(true),
   stories: z.boolean().default(true),
+  projects: z.boolean().default(true),
+  planTogether: z.boolean().default(true),
+  /** The user authored the reminder and picked its instant: that IS consent. */
+  reminders: z.boolean().default(true),
+  /** Opt-IN, and opt-in again per block. */
+  planBlocks: z.boolean().default(false),
+  /** Opt-IN: a daily note must be invited. */
+  dayBrief: z.boolean().default(false),
+  /** Opt-IN: a content broadcast, not a person reaching out, so existing users
+   *  are never retroactively enrolled by a schema default. */
+  mediaReleases: z.boolean().default(false),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
+
+/**
+ * Parse stored prefs, honouring the `messages` → `circleMessages` split: a blob
+ * written before the split carries one answer for both, and an explicit `false`
+ * there must keep circle messages silent rather than resurrect them at the
+ * schema default.
+ */
+export function resolveNotificationPrefs(raw: unknown): NotificationPrefs {
+  const parsed = NotificationPrefs.parse(raw ?? {});
+  const blob = (raw ?? {}) as Record<string, unknown>;
+  if (blob.circleMessages === undefined && blob.messages === false) {
+    return { ...parsed, circleMessages: false };
+  }
+  return parsed;
+}
+
+/** A wall-clock "HH:mm" in 24h form — the canonical value `TimeField` binds, so
+ *  the picker and the wire agree without a conversion step. */
+const WallClock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+/**
+ * A nightly window where nothing is allowed to buzz. Deliberately a SEPARATE
+ * record and endpoint from {@link NotificationPrefs}: that shape is a map of
+ * category → boolean, and quiet hours is a time window that cuts ACROSS every
+ * category. Folding it in would mean a key that isn't a category, which is the
+ * kind of shape drift that costs every future reader a second look.
+ *
+ * `from` may be later than `to` — the window wraps past midnight, which is the
+ * normal case (22:00 → 07:00). A window whose ends are equal is empty, not
+ * all-day: silencing everything forever is what the device switch is for.
+ */
+export const NotificationQuietHours = z.object({
+  enabled: z.boolean().default(false),
+  /** Local wall clock the quiet window opens (inclusive). */
+  from: WallClock.default("22:00"),
+  /** Local wall clock it closes (exclusive). */
+  to: WallClock.default("07:00"),
+});
+export type NotificationQuietHours = z.infer<typeof NotificationQuietHours>;
+
+/**
+ * Quiet hours plus the zone they are actually judged in, which is the most
+ * recently seen device's IANA zone rather than anything the user picked here.
+ *
+ * Read-only, and surfaced deliberately: someone whose phone is in Kolkata but
+ * who last opened Pendi on a London laptop is held mid-afternoon and rung at
+ * half three, and the only defensible version of that is one the settings
+ * screen names out loud. `null` when no device has reported a zone yet, which
+ * is also when quiet hours cannot apply at all.
+ */
+export const NotificationQuietHoursState = NotificationQuietHours.extend({
+  zone: z.string().nullable().default(null),
+});
+export type NotificationQuietHoursState = z.infer<
+  typeof NotificationQuietHoursState
+>;
+
+/**
+ * Categories quiet hours may never silence.
+ *
+ * `billing` because a pre-charge notice is legally required, and `reminders`
+ * because the user wrote it and picked its instant — holding back a 3am alarm
+ * someone deliberately set is the app overruling them about their own night.
+ *
+ * `planBlocks` for the same reason, only more so: a block nudge takes THREE
+ * deliberate acts — the category on, the per-block switch, and an explicitly
+ * chosen lead time — which is strictly more consent than a reminder. Someone
+ * who flags an 05:00 departure asked for that nudge three times, and this is
+ * why the sender drops its own sleep-window filter rather than second-guessing
+ * them. The exemption is safe here specifically because every row in that queue
+ * is individually flagged by construction: there is no "notify me for all
+ * blocks" path that could turn it into a nightly firehose.
+ *
+ * Everything else is Pendi or another person choosing the moment, which is
+ * exactly what a quiet window exists to defer.
+ */
+export const QUIET_HOURS_EXEMPT: readonly NotificationCategory[] = [
+  "billing",
+  "reminders",
+  "planBlocks",
+];
+
+export function isQuietHoursExempt(category: NotificationCategory): boolean {
+  return QUIET_HOURS_EXEMPT.includes(category);
+}
+
+/** Minutes since local midnight for an "HH:mm", or null when unparseable. */
+export function minutesOfDay(hhmm: string): number | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/**
+ * Whether `localMinutes` (minutes since the USER'S local midnight) falls inside
+ * the quiet window. Callers own the timezone resolution and pass the already
+ * localized clock, so this stays pure and testable.
+ *
+ * Disabled or unparseable windows are never quiet: a malformed stored value
+ * must fail OPEN, because silently swallowing someone's notifications is a far
+ * worse failure than one that arrives during their evening.
+ */
+export function isWithinQuietHours(
+  quiet: NotificationQuietHours,
+  localMinutes: number,
+): boolean {
+  if (!quiet.enabled) return false;
+  const from = minutesOfDay(quiet.from);
+  const to = minutesOfDay(quiet.to);
+  if (from === null || to === null || from === to) return false;
+  return from < to
+    ? localMinutes >= from && localMinutes < to
+    : // Wraps past midnight: quiet is everything at or after `from`, plus
+      // everything before `to` on the far side of the night.
+      localMinutes >= from || localMinutes < to;
+}
 
 /** The web-subscribe flow needs the server's VAPID public key (null = web push
  *  disabled on this server). */
@@ -5566,12 +5849,24 @@ export const PushNotificationData = z.object({
     "friendAccepted",
     "circleInvite",
     "story",
+    "project",
+    "planTogether",
+    "reminder",
+    "planBlock",
+    "dayBrief",
+    "mediaRelease",
     "billing",
   ]),
   conversationId: z.string().optional(),
   circleId: z.string().optional(),
   actorId: z.string().optional(),
   storyId: z.string().optional(),
+  projectId: z.string().optional(),
+  /** Meetup, hangout, or the plan block a notice is about, so a tap lands on
+   *  the thing itself rather than the tab it lives in. */
+  entityId: z.string().optional(),
+  /** Local date (YYYY-MM-DD) a day-scoped notice belongs to. */
+  date: z.string().optional(),
   collapseKey: z.string().optional(),
 });
 export type PushNotificationData = z.infer<typeof PushNotificationData>;

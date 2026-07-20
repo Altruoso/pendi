@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { MediaDetail, MediaKind, MediaSearchResponse } from '@pendi/types';
 import {
+  coverOptions,
   keyedOnlyLineup,
   keylessOnlyLineup,
   mediaDetail,
@@ -57,6 +58,38 @@ export class MediaService {
 
   search(query: string, kind?: MediaKind): Promise<MediaSearchResponse> {
     return searchMedia(this.providers, query, kind);
+  }
+
+  /** Light per-title memo for the covers fan-out — a picker reopening
+   *  within a few minutes (media dialog or pursuit editor, which share this
+   *  path) must not re-hit the providers. */
+  private readonly coverOptionsCache = new Map<
+    string,
+    { options: string[]; at: number }
+  >();
+  private static readonly COVER_OPTIONS_TTL_MS = 10 * 60 * 1000;
+
+  /** Alternative cover images for one item, from its own source (deduped
+   *  https urls, capped, the source's current default first). [] when the
+   *  provider has nothing to offer. */
+  async coverOptions(
+    provider: string,
+    externalId: string,
+    kind: MediaKind,
+  ): Promise<string[]> {
+    const key = `${provider}:${externalId}:${kind}`;
+    const hit = this.coverOptionsCache.get(key);
+    if (hit && Date.now() - hit.at < MediaService.COVER_OPTIONS_TTL_MS) {
+      return hit.options;
+    }
+    const options = await coverOptions(
+      this.providers,
+      provider,
+      externalId,
+      kind,
+    );
+    this.coverOptionsCache.set(key, { options, at: Date.now() });
+    return options;
   }
 
   /** The two halves of the hosted hybrid search: the browser runs the keyless

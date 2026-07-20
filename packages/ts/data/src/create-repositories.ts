@@ -148,6 +148,9 @@ export interface PendiRepositories {
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
   const trackedMedia = new TrackedMediaRepository(handle);
+  // Todos own their linked reminder's lifecycle, so the repository needs the
+  // reminder repository to complete/clear/move the cue alongside the todo.
+  const reminders = new ReminderRepository(handle);
   return {
     profiles: new ProfileRepository(handle),
     dashboards: new DashboardRepository(handle),
@@ -156,8 +159,8 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     overrides: new OverrideRepository(handle),
     trackedMedia,
     mediaReleases: new MediaReleaseRepository(handle, trackedMedia),
-    todos: new TodoRepository(handle),
-    reminders: new ReminderRepository(handle),
+    todos: new TodoRepository(handle, reminders),
+    reminders,
     focusSessions: new FocusSessionRepository(handle),
     examPlans: new ExamPlanRepository(handle),
     pursuits: new PursuitRepository(handle),

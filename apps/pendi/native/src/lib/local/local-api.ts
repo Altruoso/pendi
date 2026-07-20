@@ -400,6 +400,13 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			circleInvites: boolean;
 			stories: boolean;
 		}) => prefs,
+		// Nothing sends on-device, so the window is inert — but answer honestly
+		// rather than throwing, so a settings surface can still read it.
+		getQuietHours: async () => ({ enabled: false, from: '22:00', to: '07:00', zone: null }),
+		setQuietHours: async (quietHours: { enabled: boolean; from: string; to: string }) => ({
+			...quietHours,
+			zone: null
+		}),
 		getVapidKey: async () => null,
 		getNotificationInbox: async () => [],
 		markNotificationRead: async () => {},
@@ -647,14 +654,25 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		updateTodo: async (id: string, patch: Record<string, unknown>) => {
 			const p = patch as {
 				subtasks?: { id?: string; title: string; done: boolean }[];
+				emailReminder?: boolean;
 			} & Record<string, unknown>;
-			const normalized = p.subtasks
-				? { ...p, subtasks: p.subtasks.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() })) }
-				: p;
-			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never);
+			const { emailReminder, ...fields } = p;
+			const normalized = fields.subtasks
+				? {
+						...fields,
+						subtasks: fields.subtasks.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() }))
+					}
+				: fields;
+			// The linked reminder's lifecycle (complete/clear/move the cue) lives in
+			// TodoRepository, so it holds for this path, the hosted API, and the AI
+			// chat tools alike — nobody has to remember to mirror it.
+			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never, {
+				emailReminder
+			});
 			if (!updated) throw new Error('Todo not found');
 			return updated;
 		},
+		// Drops the linked reminder too (repository-owned lifecycle).
 		deleteTodo: (id: string) => repos.todos.remove(LOCAL_USER, id),
 		getReminders: () => repos.reminders.listByUser(LOCAL_USER),
 		createReminder: (input: Record<string, unknown>) =>
@@ -803,7 +821,12 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return updated;
 		},
 		deleteTrackerGroup: (id: string) => repos.trackerGroups.remove(LOCAL_USER, id),
-		getPursuits: async () => engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER)),
+		getPursuits: async () =>
+			engine.sortPursuits(
+				await Promise.all(
+					(await repos.pursuits.listByUser(LOCAL_USER)).map((p) => core.withCover(p))
+				)
+			),
 		reorderPursuits: async ({ ids }: ReorderPursuitsRequest) => {
 			const owned = new Set((await repos.pursuits.listByUser(LOCAL_USER)).map((p) => p.id));
 			await Promise.all(
@@ -811,23 +834,14 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 					.filter((id) => owned.has(id))
 					.map((id, i) => repos.pursuits.patch(LOCAL_USER, id, { sortOrder: i }))
 			);
-			return engine.sortPursuits(await repos.pursuits.listByUser(LOCAL_USER));
+			return engine.sortPursuits(
+				await Promise.all(
+					(await repos.pursuits.listByUser(LOCAL_USER)).map((p) => core.withCover(p))
+				)
+			);
 		},
 		createPursuit: (input: CreatePursuitRequest) => core.createPursuit(input),
-		updatePursuit: async (id: string, patch: UpdatePursuitRequest) => {
-			const existing = await repos.pursuits.get(LOCAL_USER, id);
-			if (!existing) throw new Error('No such pursuit');
-			const updated = await repos.pursuits.patch(LOCAL_USER, id, {
-				...patch,
-				...(patch.status === 'done' && existing.status !== 'done' ? { completedAt: nowIso() } : {})
-			});
-			if (!updated) throw new Error('No such pursuit');
-			if (patch.status && patch.status !== 'done' && existing.completedAt) {
-				await repos.pursuits.clearCompletion(LOCAL_USER, id);
-				return { ...updated, completedAt: undefined };
-			}
-			return updated;
-		},
+		updatePursuit: (id: string, patch: UpdatePursuitRequest) => core.updatePursuit(id, patch),
 		deletePursuit: (id: string) => repos.pursuits.remove(LOCAL_USER, id),
 		logPursuitProgress: (id: string, input: LogPursuitProgressRequest) =>
 			core.logPursuitProgress(id, input),

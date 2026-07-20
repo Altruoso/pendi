@@ -27,7 +27,12 @@ export interface NativeNavItem {
 	badge?: string;
 }
 
-/** A standalone account button beside the bar (Apple Music search-button style). */
+/**
+ * A non-tab element rendered alongside the page tabs — the account avatar, or a
+ * one-shot action like quick capture. Distinct from {@link NativeNavItem}
+ * because these never navigate and never own the bar's selection: the nav
+ * intercepts their id and re-asserts the current tab.
+ */
 export interface NativeNavAccessory {
 	/** Stable id reported through {@link NativeNavBridge.onSelected} when tapped. */
 	id: string;
@@ -50,6 +55,18 @@ export interface NativeNavConfig {
 	 * macOS uses {@link NativeNavBridge.setProfileButton} instead.
 	 */
 	accessory?: NativeNavAccessory;
+	/**
+	 * Optional non-navigating action rendered between the tabs and the
+	 * `accessory` — Pendi uses it for quick capture, so the native bar offers the
+	 * same "+" the HTML pill does. Taps arrive via `onSelected` with this id; the
+	 * caller opens its surface and re-selects the real tab, so the bar's
+	 * highlight never rests here.
+	 *
+	 * Kept apart from `items` on purpose: `items` are page tabs (they carry
+	 * selection and badges), and folding an action in would blur that. Honoured
+	 * by the iOS composition; macOS's dedicated tab-bar path ignores it.
+	 */
+	action?: NativeNavAccessory;
 }
 
 // The native-sheet row / config types now live in @pendi/ui (the shared

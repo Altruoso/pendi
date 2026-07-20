@@ -88,12 +88,23 @@ professional. Follow them for any UI change. In short:
   native-only in the native `+layout.svelte` (it polls for Tauri, so never import it in
   web/app-core). Pad any bottom-pinned surface (bottom `Sheet`s, footers, the chat
   composer, the nav pill) with `var(--safe-area-inset-bottom, env(safe-area-inset-bottom))`,
-  never bare `env(...)`. Three vars live on `<html>`: `--safe-area-inset-bottom` (real
+  never bare `env(...)`. Three bottom vars live on `<html>`: `--safe-area-inset-bottom` (real
   OS bar height; the plugin zeroes it while the keyboard is open), `--kb-inset-bottom`
   (keyboard height from `keyboard.ts`, 0 when closed), and `--sysnav-inset-bottom` (the
   space the floating nav pill occupies — set BY the pill, so UNSET wherever the pill is
   hidden; use it only to clear the pill, never the OS bar). A composer that rides above
   the keyboard uses `max(var(--kb-inset-bottom,0px), var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))`.
+  A fourth var mirrors this at the TOP: `--app-chrome-top`, the height of the in-flow
+  chrome the shells render above the page (today the verify-email banner), published BY
+  that chrome (`AppChromeTop`, measured with a ResizeObserver) exactly the way the pill
+  publishes its own inset. Every viewport-fit surface (one that sizes itself to the
+  viewport so the page stops scrolling) must subtract it, e.g.
+  `h-[calc(100dvh-var(--app-chrome-top,0px)-env(safe-area-inset-top))]`; it is 0 when
+  nothing is showing and unset where the shell drops the chrome, so the fallback is the
+  no-chrome height to the pixel. Subtract it unconditionally: "the shell hides the chrome
+  on this route" is never a reason to skip it, because the two shells gate chrome
+  differently (web matches an EXACT `authRoutes` list, native matches path prefixes), so a
+  route exempt on one is often not exempt on the other.
   The nav pill is container-driven: the shells set `showNav` (hidden on immersive chat
   conversations `/social/f|c/*`) and the app shell suppresses it while a modal is open
   (`overlay.open` from `@pendi/ui/overlay` → `<NavPill suppressed>`); the pill component
@@ -150,6 +161,26 @@ In today's sea of internet slop, nobody cares _which_ AI someone used — what m
 is _who_ is filtering that slop and whether they are doing it correctly. AI is a
 tool, not a colleague you can point to and blame. The human author owns every commit
 and is accountable for it. Write commit messages as the author, full stop.
+
+## Multi-System Prompts (parallel agents + adversarial review)
+
+When the developer asks for changes to **different systems in the same prompt**, the
+master agent may parallelize instead of working through them serially:
+
+- **One agent per system, each in its own git worktree**, branched from the branch
+  under work (not from `main` unless that is the branch under work), with
+  non-overlapping file territories so the merge stays conflict-free.
+- **Adversarial review in a loop, two adversaries per change**: after implementation,
+  two independent adversary agents review each change with distinct lenses (e.g.
+  correctness/regressions vs design-system and product-rule compliance). Real findings
+  go back to the implementing agent to refine; re-review until the adversaries come
+  back clean. Cap the loop (two rounds is usually enough) and surface anything still
+  contested to the developer instead of looping forever.
+- **Merge the worktree branches into the working branch** and run the repo checks on
+  the merged result, not just per-worktree.
+- **Rebuild/restart the dev containers** (packages-watch, then api/web, per the
+  container workflow above) so the developer can review the result running live, and
+  report what changed per system.
 
 ## MarkItDown Preprocessing (required)
 

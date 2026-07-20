@@ -26,6 +26,7 @@ import type {
   QuotaReport,
   RecurringBlock,
   TimeKind,
+  TrackedMedia,
   Weekday,
 } from "@pendi/types";
 import {
@@ -37,6 +38,7 @@ import {
 import { energyAt } from "./energy-model.js";
 import { awakeWindow, parseClock } from "./energy-model.js";
 import { defaultDelta } from "./activities.js";
+import { seriesCanAutoComplete } from "./backlog.js";
 import { sleepNeedMin } from "./health.js";
 import {
   addDaysISO,
@@ -238,8 +240,10 @@ const STRUCTURAL_UNITS: ReadonlySet<Pursuit["progress"]["unit"]> = new Set([
 /**
  * Apply one explicit progress recording. Structural units clamp to
  * [0, total], auto-complete at the total, and re-open when a correction
- * drops back under; hour-based progress runs past its estimate freely (see
- * `isComfortGame`). Pure — server and local mode call this same function.
+ * SHRINKS progress back under it — growth never reopens, so a pursuit
+ * closed early stays closed while more of it is logged. Hour-based progress
+ * runs past its estimate freely (see `isComfortGame`). Pure — server and
+ * local mode call this same function.
  */
 export function applyProgressLog(p: Pursuit, entry: PursuitLogEntry): Pursuit {
   const total = p.progress.total;
@@ -254,21 +258,60 @@ export function applyProgressLog(p: Pursuit, entry: PursuitLogEntry): Pursuit {
       : Math.max(0, raw);
   const log = [...p.log, entry].slice(-PURSUIT_TUNING.logCap);
   const finished = structural && total != null && current >= total;
+  const reopens =
+    structural && p.status === "done" && !finished && entry.delta < 0;
   return {
     ...p,
     progress: { ...p.progress, current },
     log,
-    status: finished
-      ? "done"
-      : structural && p.status === "done"
-        ? "active"
-        : p.status,
+    status: finished ? "done" : reopens ? "active" : p.status,
     completedAt: finished
       ? (p.completedAt ?? entry.at)
-      : structural && p.status === "done"
+      : reopens
         ? undefined
         : p.completedAt,
   };
+}
+
+/**
+ * The pursuit's honest finish line against its linked media. Legacy promotes
+ * wrote `total` = the listed episode count before the run status existed, so
+ * a stored total that merely mirrors an OPEN run's listed count is machine-
+ * aimed — a bookmark at the cour, not a finish line — and must not complete
+ * anything. A total that differs from the listed count is the user's own
+ * target and always wins; on a settled (or unlinked) row the stored total
+ * stands as-is.
+ */
+export function pursuitFinishTotal(
+  p: Pick<Pursuit, "progress">,
+  meta: TrackedMedia["meta"] | undefined,
+): number | undefined {
+  const total = p.progress.total;
+  if (total == null || seriesCanAutoComplete(meta)) return total ?? undefined;
+  return total === meta?.episodes ? undefined : total;
+}
+
+/**
+ * Apply a progress log against the pursuit's HONEST finish line (see
+ * `pursuitFinishTotal`): a machine-aimed open-run total is set aside for the
+ * clamp/completion decision and restored on the result, so logging against a
+ * still-airing show can catch up but never finish at the cour. The shared
+ * door for every log path that knows the linked media row.
+ */
+export function applyProgressLogWithMedia(
+  p: Pursuit,
+  entry: PursuitLogEntry,
+  meta: TrackedMedia["meta"] | undefined,
+): Pursuit {
+  const finishTotal = pursuitFinishTotal(p, meta);
+  if (finishTotal === p.progress.total) return applyProgressLog(p, entry);
+  const next = applyProgressLog(
+    { ...p, progress: { ...p.progress, total: finishTotal } },
+    entry,
+  );
+  // The stored total stays on the row (it may be a target the user set that
+  // happens to equal the listed count) — only the completion math ignored it.
+  return { ...next, progress: { ...next.progress, total: p.progress.total } };
 }
 
 /**
@@ -282,24 +325,71 @@ export function pursuitCurrentFromWatched(
   p: Pursuit,
   watchedCount: number,
   at: string,
-  metaEpisodes?: number,
+  meta?: TrackedMedia["meta"],
 ): Pursuit | null {
   if (p.progress.unit !== "episodes" && p.progress.unit !== "chapters")
     return null;
   const delta = watchedCount - p.progress.current;
   if (delta === 0) return null;
-  // Aim the finish line at the show's real length the first time we know it, so
-  // applyProgressLog's structural clamp/auto-complete can fire.
+  // Aim the finish line at the show's real length the first time we know it,
+  // so applyProgressLog's structural clamp/auto-complete can fire — but only
+  // once the run is over: an airing show's listed count is how much is out so
+  // far, not an ending, and catching up must never read as finishing.
   const base =
-    p.progress.total == null && metaEpisodes != null
-      ? { ...p, progress: { ...p.progress, total: metaEpisodes } }
+    p.progress.total == null &&
+    meta?.episodes != null &&
+    seriesCanAutoComplete(meta)
+      ? { ...p, progress: { ...p.progress, total: meta.episodes } }
       : p;
-  return applyProgressLog(base, {
+  return applyProgressLogWithMedia(
+    base,
+    {
+      at,
+      delta,
+      note: "synced from the watchlist",
+      source: "media-sync",
+    },
+    meta,
+  );
+}
+
+/**
+ * Mirror a media row's full watched state onto its linked pursuit: credit the
+ * watched-count delta (episode/chapter pursuits), and carry a completion
+ * across regardless of unit — a title marked done (explicitly, or because its
+ * settled run got fully watched) leaves no active pursuit stranded behind it.
+ * The mirror is symmetric for the user's word: pass `explicitReopen` when the
+ * patch carried completed:false against a completed row, and a done linked
+ * pursuit reactivates too. (Only the caller knows that transition — a done
+ * pursuit beside an un-completed row is otherwise legitimate, e.g. a reached
+ * catch-up target — so it can never be inferred from the row alone.)
+ * Returns `null` when nothing changes. The one rule the REST controller, the
+ * on-device media path, and the read-time settle heal all share.
+ */
+export function syncPursuitFromMedia(
+  p: Pursuit,
+  media: Pick<TrackedMedia, "watchedEpisodes" | "completedAt" | "meta">,
+  at: string,
+  options: { explicitReopen?: boolean } = {},
+): Pursuit | null {
+  const synced = pursuitCurrentFromWatched(
+    p,
+    media.watchedEpisodes.length,
     at,
-    delta,
-    note: "synced from the watchlist",
-    source: "media-sync",
-  });
+    media.meta,
+  );
+  const base = synced ?? p;
+  if (media.completedAt && base.status !== "done") {
+    return {
+      ...base,
+      status: "done",
+      completedAt: base.completedAt ?? media.completedAt,
+    };
+  }
+  if (!media.completedAt && options.explicitReopen && base.status === "done") {
+    return { ...base, status: "active", completedAt: undefined };
+  }
+  return synced;
 }
 
 /**

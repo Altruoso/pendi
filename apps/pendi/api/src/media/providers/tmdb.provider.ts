@@ -39,6 +39,10 @@ export class TmdbProvider {
     return this.client.detail(externalId, kind);
   }
 
+  coverOptions(externalId: string, kind: 'movie' | 'tv'): Promise<string[]> {
+    return this.client.coverOptions(externalId, kind);
+  }
+
   upcomingFor(
     items: { externalId: string; kind: 'movie' | 'tv' }[],
   ): Promise<MediaRelease[]> {

@@ -26,6 +26,8 @@ import {
   FriendshipRepository,
   HealthSnapshotRepository,
   MediaReleaseRepository,
+  ReleaseNoticeRepository,
+  PlanBlockNoticeRepository,
   MeetupRepository,
   MessageRepository,
   OverrideRepository,
@@ -75,7 +77,8 @@ const simpleRepos = [
   ScheduleRepository,
   OverrideRepository,
   TrackedMediaRepository,
-  TodoRepository,
+  ReleaseNoticeRepository,
+  PlanBlockNoticeRepository,
   CycleLogRepository,
   JournalRepository,
   TrackerRepository,
@@ -147,6 +150,14 @@ const repositoryProviders: Provider[] = [
       new MediaReleaseRepository(db, tracked),
     inject: [DbService, TrackedMediaRepository],
   },
+  {
+    // Todos own their linked reminder's lifecycle (complete/clear/move the cue
+    // with the todo), so this one is composed rather than simple.
+    provide: TodoRepository,
+    useFactory: (db: DbService, reminders: ReminderRepository) =>
+      new TodoRepository(db, reminders),
+    inject: [DbService, ReminderRepository],
+  },
 ];
 
 /** The syren db pattern: one connection service + thin per-table repositories. */
@@ -159,6 +170,7 @@ const repositoryProviders: Provider[] = [
     UserResolver,
     ...simpleRepos,
     MediaReleaseRepository,
+    TodoRepository,
   ],
 })
 export class DbModule {}

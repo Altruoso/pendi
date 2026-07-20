@@ -76,6 +76,16 @@ self.addEventListener('pushsubscriptionchange', (event) => {
 	);
 });
 
+/** `/?d=<date>&w=your-day&focus=<uid>` — the day surface, opened on the block.
+ *  Keep in sync with app-core's planBlockPath (same construction, same order). */
+function planBlockPath(data) {
+	const parts = [];
+	if (/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) parts.push('d=' + data.date);
+	parts.push('w=your-day');
+	if (data.entityId) parts.push('focus=' + encodeURIComponent(data.entityId));
+	return '/?' + parts.join('&');
+}
+
 /** Map a push payload to an in-app route. Message pushes deep-link to the exact
  *  conversation: a circle thread (`/social/c/<circleId>`) or a friend DM
  *  (`/social/f/<actorId>` — in a DM the other party is the push actor). The
@@ -98,6 +108,22 @@ function deepLinkPath(data) {
 		case 'circleInvite':
 		case 'story':
 			return '/social';
+		case 'project':
+			// The projects page selects a project by `?p=`, not a path segment.
+			return data.projectId ? '/projects?p=' + data.projectId : '/projects';
+		case 'planTogether':
+			// A circle hangout opens its circle; a meetup between two people has
+			// no page of its own, so it lands on the social surface that lists it.
+			return data.circleId ? '/social/c/' + data.circleId : '/social';
+		case 'reminder':
+			return '/todos';
+		case 'mediaRelease':
+			// Land on Life › You, where the Playlist + Continue rail live.
+			return '/life?tab=you';
+		case 'planBlock':
+			// Land ON the block: the Your-day surface for its date, scrolled and
+			// pulsed to the block itself. Mirrors app-core's deepLinkForPush.
+			return planBlockPath(data);
 		default:
 			return '/';
 	}

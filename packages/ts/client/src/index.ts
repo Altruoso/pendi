@@ -101,6 +101,8 @@ import {
   InAppNotification,
   MediaConfig,
   NotificationPrefs,
+  NotificationQuietHours,
+  NotificationQuietHoursState,
   SupportConfig,
   VapidKeyResponse,
   type RegisterDeviceRequest,
@@ -109,6 +111,8 @@ import {
   GenerateMotivationResponse,
   Todo,
   TrackedMedia,
+  CoverOptionsResponse,
+  type SetCoverRequest,
   type ConfirmExamPlanRequest,
   type ConnectivityMode,
   type CreateExamPlanRequest,
@@ -754,6 +758,22 @@ export class PendiClient {
     );
   }
 
+  /** The nightly window where nothing buzzes — separate from the per-category
+   *  prefs blob, because it cuts across every category. */
+  async getQuietHours(): Promise<NotificationQuietHoursState> {
+    return NotificationQuietHoursState.parse(
+      await this.json(`/notifications/quiet-hours`),
+    );
+  }
+
+  async setQuietHours(
+    quietHours: NotificationQuietHours,
+  ): Promise<NotificationQuietHoursState> {
+    return NotificationQuietHoursState.parse(
+      await this.put(`/notifications/quiet-hours`, quietHours),
+    );
+  }
+
   /** The server's VAPID public key for web push (null when web push is off). */
   async getVapidKey(): Promise<string | null> {
     return VapidKeyResponse.parse(await this.json(`/notifications/vapid`))
@@ -972,6 +992,35 @@ export class PendiClient {
     await this.del(`/media/track/${encodeURIComponent(id)}`);
   }
 
+  /** Alternative covers the item's source offers (posters, banners…). */
+  async getMediaCoverOptions(id: string): Promise<CoverOptionsResponse> {
+    return CoverOptionsResponse.parse(
+      await this.json(`/media/track/${encodeURIComponent(id)}/covers`),
+    );
+  }
+
+  /** Point the cover somewhere: a provider alternative (replaces the default
+   *  art) or an owned image library item (linked as the custom cover). */
+  async setMediaCover(
+    id: string,
+    input: SetCoverRequest,
+  ): Promise<TrackedMedia> {
+    return TrackedMedia.parse(
+      await this.post(`/media/track/${encodeURIComponent(id)}/cover`, input),
+    );
+  }
+
+  /** "Use source art" — unlink the custom cover (the library item stays). */
+  async clearMediaCover(id: string): Promise<TrackedMedia> {
+    const res = await this.request(
+      `/media/track/${encodeURIComponent(id)}/cover`,
+      { method: "DELETE" },
+    );
+    if (!res.ok)
+      throw new Error(`Pendi API ${res.status} for clear media cover`);
+    return TrackedMedia.parse(await res.json());
+  }
+
   async getTrackedMedia(): Promise<TrackedMedia[]> {
     return z.array(TrackedMedia).parse(await this.json(`/media/tracked`));
   }
@@ -1185,6 +1234,34 @@ export class PendiClient {
 
   async deletePursuit(id: string): Promise<void> {
     await this.del(`/pursuits/${encodeURIComponent(id)}`);
+  }
+
+  /** Alternative covers for a pursuit (from its linked media's source). */
+  async getPursuitCoverOptions(id: string): Promise<CoverOptionsResponse> {
+    return CoverOptionsResponse.parse(
+      await this.json(`/pursuits/${encodeURIComponent(id)}/covers`),
+    );
+  }
+
+  /** Point the cover somewhere: a provider alternative or an owned image
+   *  library item (linked as the custom cover; the asset is untouched). */
+  async setPursuitCover(id: string, input: SetCoverRequest): Promise<Pursuit> {
+    return Pursuit.parse(
+      await this.post(`/pursuits/${encodeURIComponent(id)}/cover`, input),
+    );
+  }
+
+  /** Unlink the custom cover (the library item stays in the library). */
+  async clearPursuitCover(id: string): Promise<Pursuit> {
+    const res = await this.request(
+      `/pursuits/${encodeURIComponent(id)}/cover`,
+      {
+        method: "DELETE",
+      },
+    );
+    if (!res.ok)
+      throw new Error(`Pendi API ${res.status} for clear pursuit cover`);
+    return Pursuit.parse(await res.json());
   }
 
   /** Log what actually happened in a cycle (social / you-time hours) —

@@ -1,25 +1,31 @@
 <script lang="ts">
 	// Pre-commit PREVIEW card: the filled-out form a chat tool WILL write, shown
-	// pending with Confirm / Edit / Cancel. Nothing is saved until the user
-	// confirms; Confirm/Cancel send a follow-up turn, Edit stages a
-	// conversational tweak. Only the latest, still-unanswered preview is `live`
-	// (interactive) — historical/answered previews render read-only so a reload
-	// can't double-commit.
+	// pending with Confirm / Edit in form / Ask Pendi / Cancel. Nothing is saved
+	// until the user confirms; "Edit in form" hands the thing to its manual
+	// editor (settling the proposal), "Ask Pendi" stages a conversational tweak.
+	// Only the latest, still-unanswered preview is `live` (interactive) —
+	// historical/answered previews render read-only so a reload can't
+	// double-commit.
 	import type { ChatCard } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
-	import { Check, Clapperboard, Pencil, X } from '@lucide/svelte';
-	import { ANCHOR_META } from './anchor-meta.js';
+	import { Check, Clapperboard, MessageCircle, Pencil, X } from '@lucide/svelte';
+	import type { LifeEditRequest } from '$lib/life-intent.svelte.js';
+	import { ANCHOR_META, FORM_EDIT_ANCHORS } from './anchor-meta.js';
 
 	let {
 		card,
 		onConfirm,
-		onEdit,
+		onAskPendi,
+		onEditForm,
 		onCancel,
 		live = true
 	}: {
 		card: Extract<ChatCard, { kind: 'preview' }>;
 		onConfirm?: () => void;
-		onEdit?: () => void;
+		/** Conversational tweak — prefills the composer for a chat round-trip. */
+		onAskPendi?: () => void;
+		/** Manual hand-off — opens the owning section's real editor prefilled. */
+		onEditForm?: (req: LifeEditRequest) => void;
 		onCancel?: () => void;
 		live?: boolean;
 	} = $props();
@@ -34,6 +40,14 @@
 	// card read-only even after a re-mount clears the in-session `live` hint —
 	// once declined, the buttons never come back.
 	const interactive = $derived(live && !card.dismissed);
+	// "Edit in form" only where a manual surface can receive the hand-off: the
+	// thing must already exist (update/remove) and its anchor must have a
+	// consuming section. Create previews stay conversational — there is no
+	// entity to open yet, so the chat is the door that holds the draft.
+	const formEdit = $derived.by((): LifeEditRequest | null => {
+		if (card.action === 'create' || !FORM_EDIT_ANCHORS.has(card.anchor)) return null;
+		return { anchor: card.anchor, label: card.title };
+	});
 </script>
 
 <div
@@ -88,32 +102,44 @@
 	{/if}
 
 	{#if interactive}
-		<div class="mt-3 flex items-center gap-1.5 border-t pt-2.5">
+		<div class="mt-3 flex flex-wrap items-center gap-1.5 border-t pt-2.5">
 			<Button
 				size="sm"
 				variant={destructive ? 'destructive' : 'default'}
-				class="h-7 gap-1.5 px-2.5 text-xs"
+				class="h-10 gap-1.5 px-3.5 text-xs"
 				onclick={() => onConfirm?.()}
 			>
-				<Check class="size-3" /> Confirm
+				<Check class="size-3.5" /> Confirm
 			</Button>
-			{#if onEdit}
+			{#if onEditForm && formEdit}
+				<Button
+					size="sm"
+					variant="outline"
+					class="h-10 gap-1.5 px-3 text-xs"
+					title="Open the editor and adjust it yourself"
+					onclick={() => formEdit && onEditForm?.(formEdit)}
+				>
+					<Pencil class="size-3.5" /> Edit in form
+				</Button>
+			{/if}
+			{#if onAskPendi}
 				<Button
 					size="sm"
 					variant="ghost"
-					class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-					onclick={() => onEdit?.()}
+					class="h-10 gap-1.5 px-3 text-xs text-muted-foreground"
+					title="Ask Pendi to change it"
+					onclick={() => onAskPendi?.()}
 				>
-					<Pencil class="size-3" /> Edit
+					<MessageCircle class="size-3.5" /> Ask Pendi
 				</Button>
 			{/if}
 			<Button
 				size="sm"
 				variant="ghost"
-				class="ml-auto h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+				class="ml-auto h-10 gap-1.5 px-3 text-xs text-muted-foreground"
 				onclick={() => onCancel?.()}
 			>
-				<X class="size-3" /> Cancel
+				<X class="size-3.5" /> Cancel
 			</Button>
 		</div>
 	{/if}

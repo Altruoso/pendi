@@ -27,14 +27,28 @@ export {
   OverrideRepository,
 } from "./repositories/plans.repository";
 export {
+  PlanBlockNoticeRepository,
+  type PlanBlockNoticeRow,
+  type PlanBlockNoticeInput,
+  type PlanBlockNoticeKey,
+  type PlanNoticeRunRow,
+} from "./repositories/plan-block-notice.repository";
+export {
   TrackedMediaRepository,
   MediaReleaseRepository,
+  ReleaseNoticeRepository,
+  type TrackerOfMedia,
+  type ReleaseNoticeRow,
+  type ReleaseNoticeInput,
+  type ReleaseNoticeKey,
 } from "./repositories/media.repository";
 export {
   TodoRepository,
   ReminderRepository,
   FocusSessionRepository,
   ExamPlanRepository,
+  type TodoLinkedReminders,
+  type TodoPatch,
 } from "./repositories/todos.repository";
 export {
   FriendshipRepository,

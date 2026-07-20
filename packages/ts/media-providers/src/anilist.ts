@@ -1,6 +1,7 @@
 import type {
   MediaDetail,
   MediaRelease,
+  MediaReleaseStatus,
   MediaSearchResult,
 } from "@pendi/types";
 import type { AnilistPort, ProviderClientOptions } from "./ports.js";
@@ -17,7 +18,18 @@ interface AlMedia {
   chapters?: number;
   siteUrl?: string;
   format?: string;
+  status?: string;
 }
+
+/** AniList's dialect → the normalized run state. A hiatus is still an open
+ *  run (more is coming, eventually), so it folds into `ongoing`. */
+const RELEASE_STATUS: Record<string, MediaReleaseStatus> = {
+  RELEASING: "ongoing",
+  HIATUS: "ongoing",
+  FINISHED: "finished",
+  NOT_YET_RELEASED: "upcoming",
+  CANCELLED: "cancelled",
+};
 
 /**
  * AniList — anime & manga metadata and *airing schedules*, free GraphQL with
@@ -64,7 +76,6 @@ export class AnilistClient implements AnilistPort {
       Media: AlMedia & {
         description?: string;
         genres?: string[];
-        status?: string;
         bannerImage?: string;
         coverImage?: { large?: string; extraLarge?: string };
       };
@@ -95,10 +106,33 @@ export class AnilistClient implements AnilistPort {
       url: m.siteUrl,
       year: m.startDate?.year,
       status: m.status?.toLowerCase().replace(/_/g, " "),
+      releaseStatus: m.status ? RELEASE_STATUS[m.status] : undefined,
       genres: m.genres ?? [],
       episodes: m.episodes ?? m.chapters ?? undefined,
       runtimeMin: m.duration ?? undefined,
     };
+  }
+
+  /** Alternative cover art for one title: both cover sizes + the banner —
+   *  AniList serves fully-qualified https CDN urls, so no assembly needed. */
+  async coverOptions(externalId: string): Promise<string[]> {
+    const data = await this.gql<{
+      Media: {
+        coverImage?: { large?: string; extraLarge?: string };
+        bannerImage?: string;
+      };
+    }>(
+      `query ($id: Int) {
+        Media(id: $id) { coverImage { large extraLarge } bannerImage }
+      }`,
+      { id: Number(externalId) },
+    );
+    const m = data?.Media;
+    return [
+      m?.coverImage?.extraLarge,
+      m?.coverImage?.large,
+      m?.bannerImage,
+    ].filter((u): u is string => !!u);
   }
 
   async search(
@@ -110,7 +144,7 @@ export class AnilistClient implements AnilistPort {
         Page(perPage: 8) {
           media(search: $q, type: $type, sort: SEARCH_MATCH) {
             id title { romaji english } coverImage { large }
-            startDate { year } episodes duration chapters siteUrl format
+            startDate { year } episodes duration chapters siteUrl format status
           }
         }
       }`,
@@ -131,6 +165,7 @@ export class AnilistClient implements AnilistPort {
         // AniList answers null for unaired counts — emit absent, not null.
         episodes: m.episodes ?? m.chapters ?? undefined,
         runtimeMin: m.duration ?? undefined,
+        releaseStatus: m.status ? RELEASE_STATUS[m.status] : undefined,
       },
     }));
   }

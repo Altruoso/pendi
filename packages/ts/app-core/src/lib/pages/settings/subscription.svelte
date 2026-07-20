@@ -2,8 +2,9 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { PublicBillingConfig } from '@pendi/types';
-	import { CreditCard, Mail, TriangleAlert, Sparkles } from '@lucide/svelte';
+	import { CreditCard, Mail, Sparkles } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import Notice from '@pendi/ui/notice';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import {
@@ -197,8 +198,25 @@
 {:else if !subscription.loaded}
 	<div class="rounded-xl border p-4 text-sm text-muted-foreground">Loading your plan…</div>
 {:else if !subscription.aiEntitled}
-	<div class="rounded-xl border p-6">
-		<AiUpsell />
+	<div class="space-y-4">
+		<!-- Where the user stands today, before any pitch — mirrors the entitled
+		     plan card's structure, in neutral tones. -->
+		<div class="rounded-xl border p-4">
+			<div class="flex items-center gap-3">
+				<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+					<CreditCard class="size-5" />
+				</span>
+				<div>
+					<p class="font-medium">Free plan</p>
+					<p class="text-sm text-muted-foreground">
+						All of Pendi's planning, no AI. Nothing is billed.
+					</p>
+				</div>
+			</div>
+		</div>
+		<div class="rounded-xl border p-6">
+			<AiUpsell />
+		</div>
 	</div>
 {:else}
 	<div class="space-y-4">
@@ -218,10 +236,9 @@
 		</div>
 
 		{#if subscription.billingWarning}
-			<div class="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
-				<TriangleAlert class="mt-0.5 size-5 shrink-0 text-amber-600" />
-				<p class="text-sm">{subscription.billingWarning}</p>
-			</div>
+			<Notice variant="warning" class="p-4">
+				<p>{subscription.billingWarning}</p>
+			</Notice>
 		{/if}
 
 		{#if subscription.duplicateBilling}

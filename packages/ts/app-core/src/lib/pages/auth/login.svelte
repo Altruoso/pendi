@@ -4,6 +4,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
@@ -15,6 +16,12 @@
 	import AppleButton from '$lib/components/auth/apple-button.svelte';
 
 	let error = $state('');
+	// Arriving from a successful password reset (/reset navigates here with
+	// ?reset=1) — greet the save instead of a silent landing.
+	const resetDone = $derived(page.url.searchParams.get('reset') === '1');
+	// Arriving straight off the verification link (the email lands here with
+	// ?verified=1) — very often on a different device than the one mid-setup.
+	const justVerified = $derived(page.url.searchParams.get('verified') === '1');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
 	let githubBusy = $state(false);
@@ -116,6 +123,24 @@
 		<p class="text-muted-foreground">Log in to pick up your day.</p>
 	</header>
 
+	{#if resetDone}
+		<p class="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm" role="status">
+			Password saved. Log in with it now.
+		</p>
+	{/if}
+
+	{#if justVerified}
+		<!-- Landed here by opening the verification link. Often that's a PHONE,
+		     while the setup being built sits on a laptop that is already picking
+		     this up on its own. Say so: without it people log in here, find no
+		     profile, and start a second empty onboarding whose finish would
+		     overwrite the setup waiting on the other device. -->
+		<p class="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm" role="status">
+			Email verified. If you were setting Pendi up on another device, head back to it and it will
+			carry on from here. Otherwise log in below.
+		</p>
+	{/if}
+
 	<form method="POST" use:enhance class="space-y-4">
 		<Form.Field {form} name="email">
 			<Form.Control>
@@ -124,6 +149,8 @@
 					<Input
 						{...props}
 						type="email"
+						autocomplete="email"
+						inputmode="email"
 						bind:value={$formData.email}
 						placeholder="you@example.com"
 					/>
@@ -142,7 +169,12 @@
 							href={resolve('/forgot-password')}>Forgot password?</a
 						>
 					</div>
-					<Input {...props} type="password" bind:value={$formData.password} />
+					<Input
+						{...props}
+						type="password"
+						autocomplete="current-password"
+						bind:value={$formData.password}
+					/>
 				{/snippet}
 			</Form.Control>
 			<Form.FieldErrors />

@@ -43,6 +43,7 @@ import { MediaReleaseRepository } from '../media/media.repository';
 import { CacheService } from '../cache/cache.service';
 import { EntitlementService } from '@pendi/billing';
 import { AvailabilityNotifierService } from './availability-notifier.service';
+import { PlanChangeNotifier } from './plan-change.notifier';
 import { PLAN_GENERATOR, type PlanGenerator } from './plan-generator';
 import {
   healthContextFor,
@@ -89,6 +90,7 @@ export class PlansService {
     private readonly cycleLogs: CycleLogRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
+    private readonly planChanges: PlanChangeNotifier,
     private readonly ent: EntitlementService,
   ) {}
 
@@ -542,6 +544,7 @@ export class PlansService {
       if (op === 'modify' && Object.keys(patch ?? {}).length === 0) {
         await this.overrides.remove(userId, req.date, req.uid).catch(() => {});
         void this.availabilityNotifier.availabilityChanged(userId);
+        this.planChanges.dayChanged(userId, req.date);
         return {
           id: `${req.date}:${req.uid}`,
           date: req.date,
@@ -564,6 +567,7 @@ export class PlansService {
     };
     await this.overrides.upsert(userId, override);
     void this.availabilityNotifier.availabilityChanged(userId);
+    this.planChanges.dayChanged(userId, req.date);
     return override;
   }
 
@@ -575,6 +579,7 @@ export class PlansService {
   ): Promise<void> {
     await this.overrides.remove(userId, date, uid);
     void this.availabilityNotifier.availabilityChanged(userId);
+    this.planChanges.dayChanged(userId, date);
   }
 
   /** The effective recurring schedule version for a date, or null. */
@@ -611,6 +616,9 @@ export class PlansService {
     };
     await this.schedules.append(userId, version);
     void this.availabilityNotifier.availabilityChanged(userId);
+    // The standing schedule is where a recurring block's notifyAtStart lives,
+    // so every upcoming day may have changed shape under a queued nudge.
+    this.planChanges.scheduleChanged(userId);
     return version;
   }
 
@@ -686,6 +694,9 @@ export class PlansService {
     await this.overrides.clearFrom(userId, today());
     const base = this.baseVersion(profile);
     await this.schedules.append(userId, base);
+    // A full reset: versions gone, upcoming per-day edits gone. Anything queued
+    // off the old shape is owed to nobody.
+    this.planChanges.scheduleChanged(userId);
     return base;
   }
 }

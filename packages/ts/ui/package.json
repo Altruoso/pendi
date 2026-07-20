@@ -104,6 +104,11 @@
 			"svelte": "./dist/components/emoji-picker.svelte",
 			"default": "./dist/components/emoji-picker.svelte"
 		},
+		"./empty-state": {
+			"types": "./dist/components/empty-state.svelte.d.ts",
+			"svelte": "./dist/components/empty-state.svelte",
+			"default": "./dist/components/empty-state.svelte"
+		},
 		"./energy-curve": {
 			"types": "./dist/components/energy-curve.svelte.d.ts",
 			"svelte": "./dist/components/energy-curve.svelte",
@@ -124,6 +129,11 @@
 			"svelte": "./dist/components/info-hint.svelte",
 			"default": "./dist/components/info-hint.svelte"
 		},
+		"./list-row": {
+			"types": "./dist/components/list-row.svelte.d.ts",
+			"svelte": "./dist/components/list-row.svelte",
+			"default": "./dist/components/list-row.svelte"
+		},
 		"./native-sheet": {
 			"types": "./dist/native-sheet.d.ts",
 			"default": "./dist/native-sheet.js"
@@ -132,6 +142,11 @@
 			"types": "./dist/components/needs-bars.svelte.d.ts",
 			"svelte": "./dist/components/needs-bars.svelte",
 			"default": "./dist/components/needs-bars.svelte"
+		},
+		"./notice": {
+			"types": "./dist/components/notice.svelte.d.ts",
+			"svelte": "./dist/components/notice.svelte",
+			"default": "./dist/components/notice.svelte"
 		},
 		"./overlay": {
 			"types": "./dist/overlay.svelte.d.ts",

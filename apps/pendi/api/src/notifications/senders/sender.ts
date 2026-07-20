@@ -34,6 +34,9 @@ export function flattenData(
     'circleId',
     'actorId',
     'storyId',
+    'projectId',
+    'entityId',
+    'date',
     'collapseKey',
   ] as const) {
     const value = data[key];

@@ -67,6 +67,12 @@ class MediaStore {
 		trackerState.invalidateSignal('media', id);
 		return updated;
 	}
+
+	/** Reflect a row returned by a side channel (cover upload/revert) in the
+	 *  list, so every shelf shows the change without a full reload. */
+	adopt(updated: TrackedMedia): void {
+		this.tracked = this.tracked.map((t) => (t.id === updated.id ? updated : t));
+	}
 }
 
 export const media = new MediaStore();

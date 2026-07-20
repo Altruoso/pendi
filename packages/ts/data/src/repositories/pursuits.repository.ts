@@ -57,6 +57,28 @@ export class PursuitRepository extends BaseRepository {
       .flatMap((p) => (p.success ? [p.data] : []));
   }
 
+  /** Link a pursuit's custom cover to a library item the user owns (or clear
+   *  the link — MERGE can't unset, so the clear is an explicit SET NONE).
+   *  Only the LINK lives here; the library item is the user's asset and is
+   *  never touched. Ownership/image checks belong to the caller. */
+  async setCoverItemId(
+    userId: string,
+    id: string,
+    itemId: string | null,
+  ): Promise<void> {
+    if (itemId == null) {
+      await this.db.query(
+        `UPDATE pursuit SET coverItemId = NONE WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+        { tid: id, uid: userId },
+      );
+      return;
+    }
+    await this.db.query(
+      `UPDATE pursuit MERGE { coverItemId: $itemId } WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, itemId },
+    );
+  }
+
   /** Unset `completedAt` (a correction re-opened a done pursuit) — MERGE
    *  can't remove a field, so this is an explicit UNSET-style update. */
   async clearCompletion(userId: string, id: string): Promise<void> {

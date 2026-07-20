@@ -13,8 +13,10 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Checkbox } from '@pendi/ui/checkbox';
+	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import {
 		CircleCheck,
+		EllipsisVertical,
 		ListTodo,
 		Pencil,
 		Plus,
@@ -71,7 +73,8 @@
 		data: {
 			title: string;
 			deadline?: string;
-			remindAt?: string;
+			/** `null` = cleared by the user; absent = unchanged. */
+			remindAt?: string | null;
 			priority: number;
 			notBefore?: string;
 			emailReminder: boolean;
@@ -97,7 +100,7 @@
 		} else {
 			ctx.todos.add(data.title, {
 				deadline: data.deadline,
-				remindAt: data.remindAt,
+				remindAt: data.remindAt ?? undefined,
 				priority: data.priority,
 				notBefore: data.notBefore,
 				emailReminder: data.emailReminder,
@@ -185,10 +188,13 @@
 		{#if chip && t.status === 'open'}
 			<span class={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${chip.cls}`}>{chip.label}</span>
 		{/if}
+		<!-- Fine pointers keep the hover-revealed inline icons; a coarse pointer has no
+		     hover, so those collapse into one always-visible menu at a comfortable tap
+		     size instead of three cramped glyphs. -->
 		{#if t.status === 'open'}
 			<button
 				type="button"
-				class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-primary"
+				class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:hidden hover:text-primary focus-visible:opacity-100"
 				title="Edit deadline, reminder, priority"
 				aria-label="Edit {t.title}"
 				onclick={() => openEditor(t)}
@@ -197,7 +203,7 @@
 			</button>
 			<button
 				type="button"
-				class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-primary"
+				class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:hidden hover:text-primary focus-visible:opacity-100"
 				title="Start a focus session"
 				aria-label="Start a focus session on {t.title}"
 				onclick={() => ctx.todos.startFocus(t)}
@@ -207,13 +213,34 @@
 		{/if}
 		<button
 			type="button"
-			class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive"
+			class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:hidden hover:text-destructive focus-visible:opacity-100"
 			title="Delete"
 			aria-label="Delete {t.title}"
 			onclick={() => ctx.todos.remove(t)}
 		>
 			<Trash2 class="size-3.5" />
 		</button>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger
+				class="hidden size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors pointer-coarse:flex hover:bg-muted"
+				aria-label="Options for {t.title}"
+			>
+				<EllipsisVertical class="size-4" />
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end">
+				{#if t.status === 'open'}
+					<DropdownMenu.Item onclick={() => openEditor(t)}>
+						<Pencil class="size-4" /> Edit details
+					</DropdownMenu.Item>
+					<DropdownMenu.Item onclick={() => ctx.todos.startFocus(t)}>
+						<Timer class="size-4" /> Start a focus session
+					</DropdownMenu.Item>
+				{/if}
+				<DropdownMenu.Item class="text-destructive" onclick={() => ctx.todos.remove(t)}>
+					<Trash2 class="size-4" /> Delete
+				</DropdownMenu.Item>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
 	</li>
 {/snippet}
 

@@ -15,6 +15,7 @@
 		ChevronDown
 	} from '@lucide/svelte';
 	import * as Collapsible from '@pendi/ui/collapsible';
+	import ListRow from '@pendi/ui/list-row';
 	import type { ConnectivityMode } from '@pendi/types';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
@@ -373,20 +374,18 @@
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 					Community &amp; support
 				</h2>
-				<a
+				<ListRow
 					href={discordUrl}
 					target="_blank"
 					rel="external noreferrer"
-					class="flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors hover:bg-muted"
+					title="Join us on Discord"
+					subtitle="Questions, feedback, and a friendly community. Come say hi."
+					wrap
 				>
-					<MessageCircle class="size-5 shrink-0 text-primary" />
-					<span class="min-w-0">
-						<span class="block text-sm font-medium">Join us on Discord</span>
-						<span class="block text-xs text-muted-foreground">
-							Questions, feedback, and a friendly community. Come say hi.
-						</span>
-					</span>
-				</a>
+					{#snippet leading()}
+						<MessageCircle class="size-5 text-primary" />
+					{/snippet}
+				</ListRow>
 			</section>
 		{/if}
 	{/await}

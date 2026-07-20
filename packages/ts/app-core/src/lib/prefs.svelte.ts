@@ -42,6 +42,12 @@ export interface Prefs {
 	voiceNoiseSuppression: boolean;
 	/** App-wide background image(s) from the media library; null = plain theme. */
 	background: BackgroundPrefs | null;
+	/** User ids who have answered the Playlist's one-time "want a heads-up for new
+	 *  releases?" invitation (either way), so the ask never repeats. Keyed BY
+	 *  IDENTITY, not just by browser: this file is shared by everyone who signs in
+	 *  here, and one person declining must not silence the invitation for the
+	 *  next account (the dashboards cache namespaces for the same reason). */
+	releaseNudgeAnsweredFor: string[];
 }
 
 /** Selectable voice-note quality presets (kbps). Opus is efficient, so even the
@@ -111,7 +117,8 @@ function defaults(): Prefs {
 		voiceBitrate: 32,
 		voiceEchoCancellation: false,
 		voiceNoiseSuppression: false,
-		background: null
+		background: null,
+		releaseNudgeAnsweredFor: []
 	};
 }
 

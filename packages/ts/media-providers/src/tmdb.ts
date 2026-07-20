@@ -1,12 +1,29 @@
 import type {
   MediaDetail,
   MediaRelease,
+  MediaReleaseStatus,
   MediaSearchResult,
 } from "@pendi/types";
 import type { ProviderClientOptions, TmdbPort } from "./ports.js";
 
 const BASE = "https://api.themoviedb.org/3";
 const IMG = "https://image.tmdb.org/t/p/w342";
+/** Poster size for the alternative-covers sheet (crisper than the list art). */
+const IMG_POSTER = "https://image.tmdb.org/t/p/w500";
+
+/** TMDB's dialect (already lowercased) → the normalized run state. A
+ *  "returning series" is the open run; pre-air phases read as upcoming. */
+const RELEASE_STATUS: Record<string, MediaReleaseStatus> = {
+  "returning series": "ongoing",
+  pilot: "ongoing",
+  "in production": "upcoming",
+  "post production": "upcoming",
+  planned: "upcoming",
+  rumored: "upcoming",
+  ended: "finished",
+  released: "finished",
+  canceled: "cancelled",
+};
 
 export interface TmdbClientOptions extends ProviderClientOptions {
   apiKey?: string;
@@ -122,6 +139,9 @@ export class TmdbClient implements TmdbPort {
           (kind === "movie" ? d.release_date : d.first_air_date)?.slice(0, 4),
         ) || undefined,
       status: d.status?.toLowerCase(),
+      releaseStatus: d.status
+        ? RELEASE_STATUS[d.status.toLowerCase()]
+        : undefined,
       genres: (d.genres ?? []).map((g) => g.name),
       episodes: d.number_of_episodes,
       runtimeMin: d.episode_run_time?.[0] ?? d.runtime,
@@ -129,6 +149,21 @@ export class TmdbClient implements TmdbPort {
   }
 
   /** Upcoming releases: a movie's release date / a show's next episode. */
+  /** Alternative posters for one title via the /images endpoint (w500).
+   *  English + language-neutral art only, so the sheet stays coherent. */
+  async coverOptions(
+    externalId: string,
+    kind: "movie" | "tv",
+  ): Promise<string[]> {
+    const d = await this.get<{ posters?: { file_path?: string }[] }>(
+      `/${kind}/${externalId}/images`,
+      { include_image_language: "en,null" },
+    );
+    return (d?.posters ?? [])
+      .map((x) => (x.file_path ? `${IMG_POSTER}${x.file_path}` : undefined))
+      .filter((u): u is string => !!u);
+  }
+
   async upcomingFor(
     items: { externalId: string; kind: "movie" | "tv" }[],
   ): Promise<MediaRelease[]> {

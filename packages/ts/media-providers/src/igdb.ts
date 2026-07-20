@@ -101,6 +101,42 @@ export class IgdbClient implements IgdbPort {
     }
   }
 
+  /** Alternative art for one game: its cover + supplementary artworks. */
+  async coverOptions(externalId: string): Promise<string[]> {
+    const id = Number(externalId);
+    if (!this.available || !Number.isFinite(id)) return [];
+    try {
+      const token = await this.accessToken();
+      const res = await this.fetch("https://api.igdb.com/v4/games", {
+        method: "POST",
+        headers: {
+          "Client-ID": this.clientId!,
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+        body: `fields cover.image_id,artworks.image_id; where id = ${id};`,
+      });
+      if (!res.ok) throw new Error(`IGDB ${res.status}`);
+      const games = (await res.json()) as {
+        cover?: { image_id?: string };
+        artworks?: { image_id?: string }[];
+      }[];
+      const g = games[0];
+      const img = (imageId: string, size: string) =>
+        `https://images.igdb.com/igdb/image/upload/${size}/${imageId}.jpg`;
+      return [
+        ...(g?.cover?.image_id ? [img(g.cover.image_id, "t_cover_big")] : []),
+        ...(g?.artworks ?? [])
+          .map((a) => a.image_id)
+          .filter((x): x is string => !!x)
+          .map((x) => img(x, "t_720p")),
+      ];
+    } catch (err) {
+      this.onWarn(`IGDB covers failed: ${(err as Error).message}`);
+      return [];
+    }
+  }
+
   /** Upcoming release dates for tracked games (launches, ports, DLC dates). */
   async upcomingFor(externalIds: string[]): Promise<MediaRelease[]> {
     if (!this.available || !externalIds.length) return [];

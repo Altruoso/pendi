@@ -6,6 +6,7 @@
 	// own tracker editor in `manage` mode (no view/span chrome) and the group manager,
 	// both fed a small ctx wired straight to the shared tracker store.
 	import { Button } from '@pendi/ui/button';
+	import EmptyState from '@pendi/ui/empty-state';
 	import { BarChart3, ChevronDown, Plus, Pencil, Users } from '@lucide/svelte';
 	import {
 		TrackerConfig,
@@ -213,13 +214,11 @@
 			{/each}
 		</div>
 	{:else}
-		<div class="rounded-xl border border-dashed p-6 text-center">
-			<BarChart3 class="mx-auto size-6 text-muted-foreground" />
-			<p class="mt-2 text-sm text-muted-foreground">
-				No trackers yet. Add one to watch something each day — a habit you log, episodes you watch,
-				time on a project — or fold a few together into one.
-			</p>
-		</div>
+		<EmptyState
+			icon={BarChart3}
+			title="No trackers yet"
+			description="Add one to watch something each day: a habit you log, episodes you watch, time on a project. Or fold a few together into one."
+		/>
 	{/if}
 </LifeSection>
 

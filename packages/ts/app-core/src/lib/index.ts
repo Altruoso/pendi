@@ -89,6 +89,7 @@ export { planSignal, bumpPlanSignal } from './plan-signal.svelte';
 export { reader, type ReaderFolder, type ReaderSub } from './reader-store.svelte';
 export { media } from './media-store.svelte';
 export { useSyncedTab } from './use-synced-tab.svelte';
+export { createNavTuck } from './nav-tuck.svelte';
 export { setSettingsCtx, getSettingsCtx, type SettingsCtx } from './components/settings/context.js';
 export * from './components/settings/labels.js';
 // The Tree Studio return trip — the native shell's deep-link handler places a

@@ -6,6 +6,7 @@
 		type NatureTag,
 		type Pursuit,
 		type PursuitKind,
+		type LibraryItem,
 		type PursuitUnit,
 		type TaskAppeal
 	} from '@pendi/types';
@@ -21,6 +22,10 @@
 	import DateField from '@pendi/ui/date-field';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
+	import { Button } from '@pendi/ui/button';
+	import { Label } from '@pendi/ui/label';
+	import { Image as ImageIcon, ImagePlus, LoaderCircle, Trash2 } from '@lucide/svelte';
+	import CoverPicker, { type CoverSelection } from './cover-picker.svelte';
 	import { api } from '$lib/api.js';
 
 	// Create/edit a pursuit. Endowed progress is a first-class field — "Where
@@ -71,6 +76,11 @@
 	];
 
 	const kindSeed = (): PursuitKind => pursuit?.kind ?? prefill?.kind ?? 'finish-game';
+	// NOTE: `imageUrl` is deliberately NOT seeded or sent. On edit the wire
+	// value is derived (a presigned custom cover while one is set, a dead url
+	// right after removing one), and round-tripping it would poison the stored
+	// provider art. The cover preview reads it separately (coverUrl below);
+	// covers change only through the dedicated cover endpoints.
 	const seed = (): CreatePursuitRequest => ({
 		title: pursuit?.title ?? prefill?.title ?? '',
 		kind: kindSeed(),
@@ -78,11 +88,66 @@
 		progress: pursuit?.progress ??
 			prefill?.progress ?? { unit: 'hours', current: 0, minPerUnit: 60 },
 		mediaId: pursuit?.mediaId ?? prefill?.mediaId,
-		imageUrl: pursuit?.imageUrl ?? prefill?.imageUrl,
 		targetDate: pursuit?.targetDate ?? prefill?.targetDate,
 		linkedGoalLabel: pursuit?.linkedGoalLabel ?? prefill?.linkedGoalLabel,
 		appeal: pursuit?.appeal
 	});
+
+	// ── Cover (a LINK to an image library item, over any provider art) ─────
+	// "Change" opens the shared picker (source alternatives + library +
+	// upload). On an existing pursuit a choice commits immediately - it is
+	// just a link. A NEW pursuit has no id yet, so the picked library item is
+	// staged and linked right after the save creates it; the upload itself
+	// already lives in the library either way, so Cancel loses nothing.
+	let pickerOpen = $state(false);
+	let coverUrl = $state<string | null>(null);
+	let hasCustomCover = $state(false);
+	let pendingItem = $state<LibraryItem | null>(null);
+	let coverBusy = $state(false);
+
+	const optionsLoader = $derived.by(() => {
+		const p = pursuit;
+		return p?.mediaId ? () => api.getPursuitCoverOptions(p.id).then((r) => r.options) : null;
+	});
+
+	async function applyPick(choice: CoverSelection) {
+		if (pursuit) {
+			const updated = await api.setPursuitCover(
+				pursuit.id,
+				choice.source === 'provider'
+					? { source: 'provider', url: choice.url }
+					: { source: 'library', itemId: choice.item.id }
+			);
+			coverUrl = updated.imageUrl ?? null;
+			hasCustomCover = Boolean(updated.coverItemId);
+			onSaved(updated);
+		} else if (choice.source === 'library') {
+			pendingItem = choice.item;
+			coverUrl = choice.item.url;
+		}
+	}
+
+	function clearPendingCover() {
+		pendingItem = null;
+		coverUrl = pursuit?.imageUrl ?? prefill?.imageUrl ?? null;
+	}
+
+	/** Unlink only - the image stays in the library, so nothing to confirm. */
+	async function removeCustomCover() {
+		if (!pursuit || coverBusy) return;
+		coverBusy = true;
+		try {
+			const updated = await api.clearPursuitCover(pursuit.id);
+			coverUrl = updated.imageUrl ?? null;
+			hasCustomCover = false;
+			onSaved(updated);
+			toast.success('Back to the original art. The image stays in your library.');
+		} catch {
+			toast.error("Couldn't remove that cover.");
+		} finally {
+			coverBusy = false;
+		}
+	}
 
 	const form = superForm(defaults(seed(), zod4(CreatePursuitRequest)), {
 		SPA: true,
@@ -92,19 +157,33 @@
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			// An eternal practice carries no finish line or target date — strip
-			// anything left over from a kind switch mid-edit.
-			const data =
-				f.data.kind === 'eternal'
+			// anything left over from a kind switch mid-edit. imageUrl is
+			// stripped belt-and-braces with the seed above: this editor never
+			// writes provider art (covers go through the cover endpoints).
+			const data = {
+				...(f.data.kind === 'eternal'
 					? {
 							...f.data,
 							progress: { ...f.data.progress, total: undefined },
 							targetDate: undefined
 						}
-					: f.data;
+					: f.data),
+				imageUrl: undefined
+			};
 			try {
-				const saved = pursuit
+				let saved = pursuit
 					? await api.updatePursuit(pursuit.id, data)
 					: await api.createPursuit(data);
+				if (pendingItem) {
+					try {
+						saved = await api.setPursuitCover(saved.id, {
+							source: 'library',
+							itemId: pendingItem.id
+						});
+					} catch {
+						toast.error("Saved, but the cover didn't link. Try it again from Edit.");
+					}
+				}
 				open = false;
 				onSaved(saved);
 				toast.success(pursuit ? 'Saved.' : `"${saved.title}" is a pursuit now.`);
@@ -117,7 +196,12 @@
 
 	// Re-seed whenever the dialog opens for a different pursuit/prefill.
 	$effect(() => {
-		if (open) reset({ data: seed() });
+		if (open) {
+			reset({ data: seed() });
+			pendingItem = null;
+			coverUrl = pursuit?.imageUrl ?? prefill?.imageUrl ?? null;
+			hasCustomCover = Boolean(pursuit?.coverItemId);
+		}
 	});
 
 	const pct = $derived(
@@ -151,6 +235,72 @@
 			</Form.Control>
 			<Form.FieldErrors />
 		</Form.Field>
+
+		<!-- Cover: a link to an image in the user's library, over any provider
+		     art. Choosing opens the shared picker; unlinking keeps the image. -->
+		<div class="space-y-2">
+			<Label>Cover <span class="text-muted-foreground">(optional)</span></Label>
+			<div class="flex items-center gap-3">
+				{#if coverUrl}
+					<img src={coverUrl} alt="" class="h-20 w-14 shrink-0 rounded-lg border object-cover" />
+				{:else}
+					<span
+						class="flex h-20 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed text-muted-foreground"
+					>
+						<ImageIcon class="size-5" />
+					</span>
+				{/if}
+				<div class="min-w-0 space-y-1.5">
+					<div class="flex flex-wrap gap-2">
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={coverBusy || $submitting}
+							onclick={() => (pickerOpen = true)}
+						>
+							{#if coverBusy}
+								<LoaderCircle class="size-4 animate-spin" />
+							{:else}
+								<ImagePlus class="size-4" />
+							{/if}
+							{coverUrl ? 'Change' : 'Add a cover'}
+						</Button>
+						{#if pendingItem}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								disabled={coverBusy || $submitting}
+								onclick={clearPendingCover}
+							>
+								Undo pick
+							</Button>
+						{:else if hasCustomCover && pursuit}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="text-destructive"
+								disabled={coverBusy || $submitting}
+								onclick={removeCustomCover}
+							>
+								<Trash2 class="size-4" /> Remove
+							</Button>
+						{/if}
+					</div>
+					<p class="text-xs text-muted-foreground">
+						{#if pendingItem}
+							Links with the save. The image is already in your library.
+						{:else if hasCustomCover}
+							Your own cover, from your library. Removing it only unlinks the image.
+						{:else}
+							Art from the source, your library, or a fresh upload.
+						{/if}
+					</p>
+				</div>
+			</div>
+		</div>
 
 		<div class="grid grid-cols-2 gap-3">
 			<Form.Field {form} name="kind">
@@ -401,3 +551,11 @@
 		</div>
 	</form>
 </ResponsiveModal>
+
+<CoverPicker
+	bind:open={pickerOpen}
+	currentUrl={coverUrl}
+	currentItemId={pendingItem?.id ?? pursuit?.coverItemId ?? null}
+	loadOptions={optionsLoader}
+	onPick={applyPick}
+/>

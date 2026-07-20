@@ -20,12 +20,13 @@
 		disconnectLive,
 		ensureOnboarded,
 		resetOnboardingStatus,
-		initStorePurchaseSync
+		initStorePurchaseSync,
+		createNavTuck
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
 	import ThemeBackdrop from '@pendi/app-core/components/theme-backdrop';
-	import VerifyEmailBanner from '@pendi/app-core/components/verify-email-banner';
+	import AppChromeTop from '@pendi/app-core/components/app-chrome-top';
 	import { overlay } from '@pendi/ui/overlay';
 	import { DEFAULT_API_URL } from '$lib/api';
 	import { conn } from '$lib/conn.svelte';
@@ -190,6 +191,14 @@
 	);
 
 	const wide = new MediaQuery('(min-width: 640px)');
+
+	// Scroll-aware pill, same as the web/desktop AppShell — this mobile branch
+	// mounts its own NavPill (bypassing AppShell to keep the platform nav), so it
+	// has to opt in explicitly. It only ever moves the HTML pill: where the nav is
+	// the iOS 26 glass bar, NavPill renders no pill at all and simply ignores
+	// `tucked` — correct, since that bar is platform chrome drawn over the webview
+	// and stays put.
+	const navTuck = createNavTuck(() => IS_MOBILE && showNav);
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
@@ -219,17 +228,19 @@
 	</div>
 {:else if IS_MOBILE}
 	<!-- Phones/tablets keep the platform nav: the iOS glass bar / HTML pill.
-	     (This branch bypasses AppShell, so mount the verify banner AND the
-	     app-wide background backdrop here too.) -->
+	     (This branch bypasses AppShell, so mount the top chrome AND the app-wide
+	     background backdrop here too. AppChromeTop carries the verify banner and
+	     publishes --app-chrome-top, so the viewport-fit pages subtract it here
+	     exactly as they do under the shell.) -->
 	{#if showBackground}
 		<ThemeBackdrop />
 	{/if}
 	{#if showNav}
-		<VerifyEmailBanner />
+		<AppChromeTop />
 	{/if}
 	{@render children()}
 	{#if showNav}
-		<NavPill suppressed={overlay.open} />
+		<NavPill suppressed={overlay.open} tucked={navTuck.tucked} />
 	{/if}
 {:else}
 	<!-- Desktop native gets the same adaptive shell as the web: a sidebar +

@@ -19,6 +19,8 @@ export interface AnilistPort {
     externalId: string,
     kind: "anime" | "manga",
   ): Promise<MediaDetail | null>;
+  /** Alternative cover art for one title (cover sizes + banner), https urls. */
+  coverOptions(externalId: string): Promise<string[]>;
   upcomingEpisodes(
     externalIds: string[],
     days?: number,
@@ -30,6 +32,8 @@ export interface TmdbPort {
   readonly available: boolean;
   search(query: string, kind: "movie" | "tv"): Promise<MediaSearchResult[]>;
   detail(externalId: string, kind: "movie" | "tv"): Promise<MediaDetail | null>;
+  /** Alternative posters for one title (the /images endpoint), https urls. */
+  coverOptions(externalId: string, kind: "movie" | "tv"): Promise<string[]>;
   upcomingFor(
     items: { externalId: string; kind: "movie" | "tv" }[],
   ): Promise<MediaRelease[]>;
@@ -39,12 +43,16 @@ export interface OpenLibraryPort {
   readonly id: string;
   readonly available: boolean;
   search(query: string): Promise<MediaSearchResult[]>;
+  /** Alternative covers for one work (its covers list at -L size), https urls. */
+  coverOptions(externalId: string): Promise<string[]>;
 }
 
 export interface IgdbPort {
   readonly id: string;
   readonly available: boolean;
   searchGames(query: string, limit?: number): Promise<MediaSearchResult[]>;
+  /** Alternative art for one game (cover + artworks), https urls. */
+  coverOptions(externalId: string): Promise<string[]>;
   upcomingFor(externalIds: string[]): Promise<MediaRelease[]>;
 }
 
@@ -61,6 +69,8 @@ export interface TvmazePort {
   readonly id: string;
   readonly available: boolean;
   search(query: string): Promise<MediaSearchResult[]>;
+  /** Alternative art for one show (its image sizes), https urls. */
+  coverOptions(externalId: string): Promise<string[]>;
   upcomingFor(externalIds: string[]): Promise<MediaRelease[]>;
 }
 

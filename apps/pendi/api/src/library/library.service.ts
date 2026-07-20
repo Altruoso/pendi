@@ -439,6 +439,62 @@ export class LibraryService {
     return this.toWire(row, userId);
   }
 
+  // ── Cover links (pursuits + tracked media) ─────────────────────────────
+  // A custom cover is a LINK to an image `media` item the user owns — their
+  // asset, managed from the library page. The link lives on the pursuit /
+  // tracked row (`coverItemId`); nothing here ever deletes the item.
+
+  /** The item, iff it can back a cover link: an image `media` upload the
+   *  user OWNS (global/klipy items are not theirs to pin). */
+  private async coverRow(
+    userId: string,
+    itemId: string,
+  ): Promise<LibraryItemRow | null> {
+    const row = await this.library.byId(itemId);
+    if (!row || row.user !== userId || row.scope !== 'user') return null;
+    if (row.kind !== 'media' || row.source !== 'upload' || !row.key) {
+      return null;
+    }
+    if (!row.mimeType.startsWith('image/')) return null;
+    return row;
+  }
+
+  /** Can this item be linked as a cover? (Validation for the set endpoint.) */
+  async canLinkAsCover(userId: string, itemId: string): Promise<boolean> {
+    return (await this.coverRow(userId, itemId)) != null;
+  }
+
+  /** The stable, cacheable url for a linked cover item — undefined when the
+   *  item is gone / foreign / not an image, so callers fall back gracefully
+   *  to provider art instead of serving a broken cover. */
+  async coverUrl(userId: string, itemId: string): Promise<string | undefined> {
+    const row = await this.coverRow(userId, itemId);
+    if (!row?.key) return undefined;
+    return this.resolveMediaUrl(row.key);
+  }
+
+  /** The one wire rule for covers: a row with a linked cover serves the
+   *  item's cacheable url AS `imageUrl` (the stored provider art stays
+   *  untouched underneath), so every rendering surface keeps working
+   *  unchanged; a dangling link falls back to provider art. */
+  async withCover<T extends { coverItemId?: string; imageUrl?: string }>(
+    userId: string,
+    row: T,
+  ): Promise<T> {
+    if (!row.coverItemId) return row;
+    const url = await this.coverUrl(userId, row.coverItemId);
+    return url ? { ...row, imageUrl: url } : row;
+  }
+
+  /** {@link withCover} across a list — urls resolve from the per-key memo,
+   *  so a shelf read stays one signature per distinct cover. */
+  withCovers<T extends { coverItemId?: string; imageUrl?: string }>(
+    userId: string,
+    rows: T[],
+  ): Promise<T[]> {
+    return Promise.all(rows.map((r) => this.withCover(userId, r)));
+  }
+
   /** The lightweight emoji+sticker catalog the composer + renderer consume. */
   async catalog(userId: string): Promise<EmojiCatalog> {
     const rows = await this.library.listByKinds(userId, ['emoji', 'sticker']);

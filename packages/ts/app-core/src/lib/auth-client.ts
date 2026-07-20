@@ -2,6 +2,7 @@ import { createAuthClient } from 'better-auth/client';
 import { dodopaymentsClient } from '@dodopayments/better-auth/client';
 import { runtime } from './runtime.js';
 import { getToken, setToken, clearToken } from './token.js';
+import { CLAIM_HEADER, setVerificationClaim } from './verification-claim.js';
 
 /**
  * Better Auth client, talking to the active API's `/api/auth/*` endpoints in
@@ -37,6 +38,12 @@ function build(apiUrl: string): PendiAuthClient {
 			onSuccess: (ctx) => {
 				const token = ctx.response.headers.get('set-auth-token');
 				if (token) setToken(token);
+				// A signup that couldn't establish a session (email verification
+				// required) hands back a short-lived claim instead, so the client can
+				// poll for the verification click rather than sending the user away to
+				// log in. See verification-claim.ts.
+				const claim = ctx.response.headers.get(CLAIM_HEADER);
+				if (claim) setVerificationClaim(claim);
 			}
 		}
 	});

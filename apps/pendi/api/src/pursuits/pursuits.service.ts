@@ -8,6 +8,7 @@ import type {
   FinishPushRequest,
   FinishPushResponse,
   LogPursuitProgressRequest,
+  SetCoverRequest,
   PromotePursuitRequest,
   Pursuit,
   PursuitLogEntry,
@@ -16,7 +17,7 @@ import type {
   UpdatePursuitRequest,
 } from '@pendi/types';
 import {
-  applyProgressLog,
+  applyProgressLogWithMedia,
   buildSuggestions,
   classifyGameHeuristic,
   composeFinishPush,
@@ -33,9 +34,11 @@ import {
 import { PursuitRepository } from './pursuits.repository';
 import { TrackedMediaRepository } from '../media/media.repository';
 import { HltbProvider } from '../media/providers/hltb.provider';
+import { MediaService } from '../media/media.service';
 import { ScheduleRepository } from '../plans/plans.repository';
 import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
+import { LibraryService } from '../library/library.service';
 
 /**
  * Pursuits — the one mutation path for the Goals tab (REST and the chat tools
@@ -52,6 +55,8 @@ export class PursuitsService {
     private readonly profiles: ProfileRepository,
     private readonly plans: PlansService,
     private readonly hltb: HltbProvider,
+    private readonly library: LibraryService,
+    private readonly media: MediaService,
   ) {}
 
   /**
@@ -83,8 +88,11 @@ export class PursuitsService {
     return { ...media, meta };
   }
 
-  list(userId: string): Promise<Pursuit[]> {
-    return this.pursuits.listByUser(userId);
+  async list(userId: string): Promise<Pursuit[]> {
+    return this.library.withCovers(
+      userId,
+      await this.pursuits.listByUser(userId),
+    );
   }
 
   async create(userId: string, req: CreatePursuitRequest): Promise<Pursuit> {
@@ -150,6 +158,11 @@ export class PursuitsService {
     const existing = await this.pursuits.get(userId, id);
     if (!existing) throw new NotFoundException('No such pursuit');
     const data: Partial<Omit<Pursuit, 'id'>> = { ...patch };
+    // While a custom cover overrides the display, the wire `imageUrl` is a
+    // derived (presigned) url — an edit round-tripping the form must not
+    // overwrite the stored provider art with it. Covers change only through
+    // the dedicated cover endpoints.
+    if (existing.coverItemId != null) delete data.imageUrl;
     if (patch.status === 'done' && existing.status !== 'done') {
       data.completedAt = new Date().toISOString();
     }
@@ -157,13 +170,85 @@ export class PursuitsService {
     if (!updated) throw new NotFoundException('No such pursuit');
     if (patch.status && patch.status !== 'done' && existing.completedAt) {
       await this.pursuits.clearCompletion(userId, id);
-      return { ...updated, completedAt: undefined };
+      return this.library.withCover(userId, {
+        ...updated,
+        completedAt: undefined,
+      });
     }
-    return updated;
+    return this.library.withCover(userId, updated);
   }
 
   async remove(userId: string, id: string): Promise<void> {
+    // A linked cover is the user's own library item — deleting the pursuit
+    // drops only the link; the image stays in their library.
     await this.pursuits.remove(userId, id);
+  }
+
+  // ── Covers (docs/GOALS.md — especially standalone pursuits, which have
+  //    no provider art at all). A custom cover is a LINK to an owned image
+  //    library item; provider alternatives come from the linked media. ─────
+
+  /** Alternative covers for a pursuit: its linked media's source offers
+   *  them (posters, banners, artworks); a standalone pursuit has none. */
+  async coverOptions(userId: string, id: string): Promise<string[]> {
+    const pursuit = await this.pursuits.get(userId, id);
+    if (!pursuit) throw new NotFoundException('No such pursuit');
+    if (!pursuit.mediaId) return [];
+    const media = (await this.trackedMedia.listByUser(userId)).find(
+      (m) => m.id === pursuit.mediaId,
+    );
+    if (!media) return [];
+    return this.media.coverOptions(
+      media.provider,
+      media.externalId,
+      media.kind,
+    );
+  }
+
+  /** Point the cover somewhere: a provider alternative (replaces the art
+   *  copied from the linked media, https-only) or an owned image library
+   *  item (linked as the custom cover; the asset itself is untouched). */
+  async setCover(
+    userId: string,
+    id: string,
+    req: SetCoverRequest,
+  ): Promise<Pursuit> {
+    const existing = await this.pursuits.get(userId, id);
+    if (!existing) throw new NotFoundException('No such pursuit');
+    if (req.source === 'provider') {
+      if (!req.url.startsWith('https://')) {
+        throw new BadRequestException('Cover urls must be https');
+      }
+      await this.pursuits.patch(userId, id, { imageUrl: req.url });
+      // An explicit source pick means "show THIS": it also unlinks any
+      // library cover, or the write above would hide behind it invisibly.
+      if (existing.coverItemId) {
+        await this.pursuits.setCoverItemId(userId, id, null);
+      }
+    } else {
+      if (!(await this.library.canLinkAsCover(userId, req.itemId))) {
+        throw new BadRequestException(
+          'That library item is not an image of yours',
+        );
+      }
+      await this.pursuits.setCoverItemId(userId, id, req.itemId);
+    }
+    const fresh = await this.pursuits.get(userId, id);
+    if (!fresh) throw new NotFoundException('No such pursuit');
+    return this.library.withCover(userId, fresh);
+  }
+
+  /** Unlink the custom cover — the pursuit falls back to any provider art.
+   *  Unlink only: the image stays in the user's library. */
+  async removeCover(userId: string, id: string): Promise<Pursuit> {
+    const existing = await this.pursuits.get(userId, id);
+    if (!existing) throw new NotFoundException('No such pursuit');
+    if (existing.coverItemId) {
+      await this.pursuits.setCoverItemId(userId, id, null);
+    }
+    const fresh = await this.pursuits.get(userId, id);
+    if (!fresh) throw new NotFoundException('No such pursuit');
+    return fresh;
   }
 
   /** Record progress — the explicit act (Harkin 2016). Accepts a signed
@@ -184,13 +269,27 @@ export class PursuitsService {
         progress: { ...pursuit.progress, total: req.total },
       };
     }
+    // A media-linked pursuit logs against its HONEST finish line: a stored
+    // total that merely mirrors an open run's listed count is machine-aimed
+    // and must not complete at the cour. A total re-aimed in THIS request is
+    // the user's own word, so the heuristic stands down for it.
+    const linkedMeta =
+      req.total == null && pursuit.mediaId
+        ? (await this.trackedMedia.listByUser(userId)).find(
+            (m) => m.id === pursuit.mediaId,
+          )?.meta
+        : undefined;
     const delta = req.delta ?? (req.current ?? 0) - pursuit.progress.current;
-    const next = applyProgressLog(pursuit, {
-      at: new Date().toISOString(),
-      delta,
-      note: req.note,
-      source,
-    });
+    const next = applyProgressLogWithMedia(
+      pursuit,
+      {
+        at: new Date().toISOString(),
+        delta,
+        note: req.note,
+        source,
+      },
+      linkedMeta,
+    );
     const updated = await this.pursuits.patch(userId, id, {
       progress: next.progress,
       log: next.log,
@@ -201,9 +300,12 @@ export class PursuitsService {
     // A correction re-opened a done pursuit → unset the stamp explicitly.
     if (pursuit.completedAt && !next.completedAt) {
       await this.pursuits.clearCompletion(userId, id);
-      return { ...updated, completedAt: undefined };
+      return this.library.withCover(userId, {
+        ...updated,
+        completedAt: undefined,
+      });
     }
-    return updated;
+    return this.library.withCover(userId, updated);
   }
 
   /** Persist a drag-to-reorder: each owned id's position becomes its
@@ -218,7 +320,10 @@ export class PursuitsService {
         .filter((id) => owned.has(id))
         .map((id, i) => this.pursuits.patch(userId, id, { sortOrder: i })),
     );
-    return this.pursuits.listByUser(userId);
+    return this.library.withCovers(
+      userId,
+      await this.pursuits.listByUser(userId),
+    );
   }
 
   /** Promote a tracked media item — kind/unit/total derived from its
@@ -273,6 +378,9 @@ export class PursuitsService {
     // The candidate shaping (finite filter, sort, blurbs, amenity
     // cross-suggestions) is pure and lives in @pendi/engine, shared with
     // on-device mode; this service owns only the repo reads + HLTB heal above.
+    // Suggestions deliberately carry RAW provider art (never a presigned
+    // custom cover): a suggestion's imageUrl prefills CreatePursuitRequest
+    // and persists on the new row, so it must be a durable url.
     return {
       aiAvailable,
       suggestions: buildSuggestions(

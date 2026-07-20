@@ -4,6 +4,7 @@
 		TimeKind,
 		ActivityType,
 		ClockTime,
+		DEFAULT_NOTIFY_LEAD_MIN,
 		type NatureTag,
 		type PlanBlock,
 		type TaskAppeal
@@ -11,6 +12,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -20,9 +22,12 @@
 	import TimeRangeReadout, { formatClockRange } from '@pendi/ui/time-range-readout';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Label } from '@pendi/ui/label';
+	import { Switch } from '@pendi/ui/switch';
 	import { Button } from '@pendi/ui/button';
+	import { ChevronDown } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { isHour12 } from '$lib/time-format.js';
+	import { formatClock, isHour12 } from '$lib/time-format.js';
+	import { api } from '$lib/api.js';
 	import Time from '$lib/components/time.svelte';
 	import {
 		addOneTime,
@@ -44,6 +49,8 @@
 		defaultStartMin = 540,
 		prefill = null,
 		sleep = null,
+		wake = null,
+		dayBlocks = [],
 		onsaved,
 		onEdited,
 		onRemove
@@ -56,6 +63,12 @@
 		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
 		/** The user's usual sleep time ("HH:mm") — powers the gentle past-wind-down note. */
 		sleep?: string | null;
+		/** The user's usual wake ("HH:mm") — powers the honest "that lands before
+		 *  your usual start" note on a nudge. Never a block, only a heads-up. */
+		wake?: string | null;
+		/** Today's other blocks, so the nudge control can say how many already
+		 *  ask for one. Self-regulation the user does, not a ceiling Pendi imposes. */
+		dayBlocks?: PlanBlock[];
 		onsaved: () => void;
 		/** After a this-day edit of an existing block, before the refresh —
 		 *  the page mirrors project-block minutes back onto the step's pin. */
@@ -112,6 +125,39 @@
 	function toggleAppeal(v: TaskAppeal) {
 		appeal = appeal === v ? undefined : v;
 	}
+	// A nudge shortly before this one starts. Per-block on purpose: the
+	// notification category is off by default AND every block starts unmarked,
+	// so Pendi only ever speaks up about the handful of things the person
+	// actually asked it to hold for them. Never a default, never all of them.
+	const LEADS = [
+		{ v: 5, l: '5 min' },
+		{ v: 10, l: '10 min' },
+		{ v: 15, l: '15 min' },
+		{ v: 30, l: '30 min' },
+		{ v: 60, l: '1 hour' }
+	];
+	let notifyAtStart = $state(false);
+	let notifyLeadMin = $state(DEFAULT_NOTIFY_LEAD_MIN);
+	// Is the CATEGORY on? The nudge is per block, but the category gates all of
+	// them, so pointing at settings is only useful for someone who has not
+	// turned it on. Loaded lazily and never blocking: unknown reads as on, so a
+	// failed fetch cannot nag someone who is already set up.
+	let categoryOn = $state<boolean | null>(null);
+	$effect(() => {
+		if (!open || categoryOn !== null) return;
+		void api
+			.getNotificationPrefs()
+			.then((p) => (categoryOn = p.planBlocks))
+			.catch(() => (categoryOn = true));
+	});
+
+	// Select speaks strings; the wire wants minutes. An unparseable value falls
+	// back to the default rather than writing NaN into the plan.
+	function setLead(v: string) {
+		const n = Number(v);
+		notifyLeadMin = Number.isFinite(n) ? n : DEFAULT_NOTIFY_LEAD_MIN;
+	}
+
 	const WEEKDAYS: { v: Weekday; l: string }[] = [
 		{ v: 'MO', l: 'Mon' },
 		{ v: 'TU', l: 'Tue' },
@@ -126,6 +172,23 @@
 	let scope = $state<'day' | 'all'>('day'); // edit mode (recurring)
 	let days = $state<Weekday[]>(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']);
 	let busy = $state(false);
+
+	// The quick path is title → time → save; category, character, tags, appeal, and
+	// goal live one tap away in "More about this time" (the Life-tab collapsible
+	// pattern), with a compact readback on the trigger so what's set stays legible.
+	let moreOpen = $state(false);
+	const moreSummary = $derived.by(() => {
+		const parts: string[] = [];
+		const kind = KINDS.find((k) => k.v === $formData.kind)?.l;
+		if (kind) parts.push(kind);
+		const act = ACTS.find((a) => a.v === $formData.activityType)?.l.split(' — ')[0];
+		if (act) parts.push(act);
+		if (natures.length) parts.push(`+${natures.length} tag${natures.length > 1 ? 's' : ''}`);
+		if (appeal) parts.push(APPEALS.find((a) => a.v === appeal)?.l ?? '');
+		if ($formData.goal) parts.push('goal');
+		if (notifyAtStart) parts.push('nudge');
+		return parts.join(' · ');
+	});
 
 	// Do-the-math (issue #157): the form performs the start+duration arithmetic
 	// and surfaces it live — between the inputs and on the CTA — instead of
@@ -142,6 +205,35 @@
 		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 	};
 	const hour12 = $derived(isHour12());
+
+	// How many OTHER blocks today already ask for a nudge. Purely informational:
+	// per-block consent IS the design, so Pendi never caps this. It just makes
+	// the running total visible so the person can self-regulate rather than
+	// having a ceiling imposed on a choice they keep making deliberately.
+	const otherNudges = $derived(
+		dayBlocks.filter((b) => b.notifyAtStart && b.uid !== block?.uid).length
+	);
+
+	/** Is this minute-of-day inside the user's usual night? The complement of
+	 *  the waking band, wrapping midnight for a past-midnight bedtime. */
+	function inUsualNight(min: number): boolean {
+		const w = toMin(wake);
+		const s = toMin(sleep);
+		if (w == null || s == null || w === s) return false;
+		return w < s ? min < w || min >= s : min < w && min >= s;
+	}
+
+	// Where the nudge actually lands. This is the honest replacement for the
+	// server-side waking-band filter that used to DROP such nudges: reaching
+	// that queue takes three deliberate acts, so the consequence belongs here
+	// at the point of consent, as a heads-up that never blocks, rather than in
+	// a queue nobody can see.
+	const nudgeAt = $derived.by(() => {
+		const startMin = toMin($formData.start);
+		if (startMin == null) return null;
+		return (((startMin - notifyLeadMin) % 1440) + 1440) % 1440;
+	});
+	const nudgeInNight = $derived(nudgeAt !== null && inUsualNight(nudgeAt));
 	const span = $derived.by(() => {
 		const startMin = toMin($formData.start);
 		const durationMin = Number($formData.durationMin);
@@ -177,7 +269,9 @@
 				durationMin: Number(f.data.durationMin),
 				goal: f.data.goal || undefined,
 				natures: natures.length ? natures : undefined,
-				appeal
+				appeal,
+				notifyAtStart,
+				notifyLeadMin: notifyAtStart ? notifyLeadMin : undefined
 			};
 			busy = true;
 			try {
@@ -223,9 +317,12 @@
 		$formData.goal = f.goal ?? '';
 		natures = f.natures ?? [];
 		appeal = f.appeal;
+		notifyAtStart = f.notifyAtStart ?? false;
+		notifyLeadMin = f.notifyLeadMin ?? DEFAULT_NOTIFY_LEAD_MIN;
 		repeat = 'once';
 		scope = 'day';
 		days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+		moreOpen = false;
 	});
 
 	function toggleDay(d: Weekday) {
@@ -348,102 +445,166 @@
 			{/if}
 		{/if}
 
-		<div class="grid grid-cols-2 gap-3">
-			<div class="space-y-1">
-				<Label>Counts as</Label>
-				<Select.Root type="single" bind:value={$formData.kind}>
-					<Select.Trigger class="w-full min-w-0">
-						<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
-					</Select.Trigger>
-					<Select.Content>
-						{#each KINDS as k (k.v)}
-							<Select.Item value={k.v} label={k.l} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
-			<div class="space-y-1">
-				<Label>Its character</Label>
-				<Select.Root type="single" bind:value={$formData.activityType}>
-					<Select.Trigger class="w-full min-w-0">
-						<span class="truncate">{ACTS.find((a) => a.v === $formData.activityType)?.l}</span>
-					</Select.Trigger>
-					<Select.Content>
-						{#each ACTS as a (a.v)}
-							<Select.Item value={a.v} label={a.l} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
-		</div>
+		<Collapsible.Root bind:open={moreOpen} class="rounded-lg border">
+			<Collapsible.Trigger class="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left">
+				<ChevronDown
+					class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 {moreOpen
+						? ''
+						: '-rotate-90'}"
+				/>
+				<span class="shrink-0 text-sm font-medium">More about this time</span>
+				{#if moreSummary}
+					<span class="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
+						{moreSummary}
+					</span>
+				{/if}
+			</Collapsible.Trigger>
+			<Collapsible.Content class="space-y-4 px-3 pb-3 pt-1">
+				<div class="grid grid-cols-2 gap-3">
+					<div class="space-y-1">
+						<Label>Counts as</Label>
+						<Select.Root type="single" bind:value={$formData.kind}>
+							<Select.Trigger class="w-full min-w-0">
+								<span class="truncate">{KINDS.find((k) => k.v === $formData.kind)?.l}</span>
+							</Select.Trigger>
+							<Select.Content>
+								{#each KINDS as k (k.v)}
+									<Select.Item value={k.v} label={k.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+					<div class="space-y-1">
+						<Label>Its character</Label>
+						<Select.Root type="single" bind:value={$formData.activityType}>
+							<Select.Trigger class="w-full min-w-0">
+								<span class="truncate">{ACTS.find((a) => a.v === $formData.activityType)?.l}</span>
+							</Select.Trigger>
+							<Select.Content>
+								{#each ACTS as a (a.v)}
+									<Select.Item value={a.v} label={a.l} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+				</div>
 
-		<div class="space-y-1">
-			<Label>
-				Nature tags <span class="font-normal text-muted-foreground">(combine freely)</span>
-			</Label>
-			<div class="flex flex-wrap gap-1.5">
-				{#each NATURES as n (n.v)}
-					{@const on = natures.includes(n.v)}
-					<button
-						type="button"
-						title={n.d}
-						aria-pressed={on}
-						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-							? 'border-primary/50 bg-primary/10 font-medium'
-							: 'text-muted-foreground hover:bg-muted'}"
-						onclick={() => toggleNature(n.v)}
+				<div class="space-y-1">
+					<Label
+						title="A funeral is with people plus an obligation; a watch party adds leisure. The balance lenses read these."
 					>
-						{n.l}
-					</button>
-				{/each}
-			</div>
-			<p class="text-xs text-muted-foreground">
-				A funeral is "with people + an obligation"; a watch party adds leisure. The balance lenses
-				read these.
-			</p>
-		</div>
+						Nature tags <span class="font-normal text-muted-foreground">(combine freely)</span>
+					</Label>
+					<div class="flex flex-wrap gap-1.5">
+						{#each NATURES as n (n.v)}
+							{@const on = natures.includes(n.v)}
+							<button
+								type="button"
+								title={n.d}
+								aria-pressed={on}
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								onclick={() => toggleNature(n.v)}
+							>
+								{n.l}
+							</button>
+						{/each}
+					</div>
+				</div>
 
-		<div class="space-y-1">
-			<Label>
-				How is this one for you? <span class="font-normal text-muted-foreground">(optional)</span>
-			</Label>
-			<div class="flex flex-wrap gap-1.5">
-				{#each APPEALS as a (a.v)}
-					{@const on = appeal === a.v}
-					<button
-						type="button"
-						title={a.d}
-						aria-pressed={on}
-						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-							? 'border-primary/50 bg-primary/10 font-medium'
-							: 'text-muted-foreground hover:bg-muted'}"
-						onclick={() => toggleAppeal(a.v)}
+				<div class="space-y-1">
+					<Label
+						title="Unset means Pendi reads the task's own signals (interest, tags) instead of assuming."
 					>
-						{a.l}
-					</button>
-				{/each}
-			</div>
-			{#if appeal === 'dread'}
-				<p class="text-xs text-muted-foreground">
-					It gets a tiny first step and, when a deadline nears, no nudge at all: urgency does its
-					own starting. Never treated as something you'd get lost in.
-				</p>
-			{:else if appeal === 'love'}
-				<p class="text-xs text-muted-foreground">
-					When your stopping dial is on, Pendi leaves landing room after it and guards the meals and
-					wind-down behind it.
-				</p>
-			{:else}
-				<p class="text-xs text-muted-foreground">
-					Unset means Pendi reads the task's own signals (interest, tags) instead of assuming.
-				</p>
-			{/if}
-		</div>
+						How is this one for you? <span class="font-normal text-muted-foreground"
+							>(optional)</span
+						>
+					</Label>
+					<div class="flex flex-wrap gap-1.5">
+						{#each APPEALS as a (a.v)}
+							{@const on = appeal === a.v}
+							<button
+								type="button"
+								title={a.d}
+								aria-pressed={on}
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								onclick={() => toggleAppeal(a.v)}
+							>
+								{a.l}
+							</button>
+						{/each}
+					</div>
+					{#if appeal === 'dread'}
+						<p class="text-xs text-muted-foreground">
+							Gets a tiny first step and honest padding; near a deadline, no nudge at all.
+						</p>
+					{:else if appeal === 'love'}
+						<p class="text-xs text-muted-foreground">
+							Gets landing room after it, with the meals and wind-down behind it guarded.
+						</p>
+					{/if}
+				</div>
 
-		<div class="space-y-1">
-			<Label>Goal (optional)</Label>
-			<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
-		</div>
+				<div class="space-y-1">
+					<Label>Goal (optional)</Label>
+					<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
+				</div>
+
+				<div class="space-y-2 border-t pt-3">
+					<div class="flex items-start justify-between gap-3">
+						<div class="min-w-0 space-y-0.5">
+							<Label for="notify-at-start">Nudge me before it starts</Label>
+							<p class="text-xs text-muted-foreground">
+								Just this one. Nothing else on your day sends a nudge unless you ask it to.
+							</p>
+						</div>
+						<Switch id="notify-at-start" bind:checked={notifyAtStart} />
+					</div>
+					{#if notifyAtStart}
+						<div class="space-y-1">
+							<Label for="notify-lead">How much of a head start?</Label>
+							<Select.Root type="single" value={String(notifyLeadMin)} onValueChange={setLead}>
+								<Select.Trigger id="notify-lead" class="w-full min-w-0">
+									<span class="truncate">
+										{LEADS.find((l) => l.v === notifyLeadMin)?.l ?? `${notifyLeadMin} min`}
+									</span>
+								</Select.Trigger>
+								<Select.Content>
+									{#each LEADS as l (l.v)}
+										<Select.Item value={String(l.v)} label={l.l} />
+									{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
+						{#if nudgeInNight && nudgeAt !== null}
+							<!-- Say it plainly and let them have it. Pendi does not overrule a
+							     choice made this deliberately; it just makes sure it was not an
+							     accident. -->
+							<p class="text-xs text-muted-foreground">
+								That lands at {formatClock(nudgeAt, hour12)}, outside your usual
+								{formatClock(toMin(wake) ?? 0, hour12)} to {formatClock(toMin(sleep) ?? 0, hour12)} day.
+								Pendi will still nudge you.
+							</p>
+						{/if}
+						{#if otherNudges > 0}
+							<p class="text-xs text-muted-foreground">
+								{otherNudges === 1
+									? '1 other block today will nudge you.'
+									: `${otherNudges} other blocks today will nudge you.`}
+							</p>
+						{/if}
+						{#if categoryOn === false}
+							<p class="text-xs text-muted-foreground">
+								Turn on Plan blocks in notification settings for this to reach you.
+							</p>
+						{/if}
+					{/if}
+				</div>
+			</Collapsible.Content>
+		</Collapsible.Root>
 
 		<!-- Repeat (add) / scope (edit a recurring event) -->
 		{#if !block}

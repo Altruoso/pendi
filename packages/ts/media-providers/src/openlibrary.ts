@@ -13,6 +13,28 @@ export class OpenLibraryClient implements OpenLibraryPort {
     this.onWarn = options.onWarn ?? (() => {});
   }
 
+  /** Alternative covers for one work: its covers list at the large size.
+   *  `externalId` is the works key (OL…W) the search results carry. */
+  async coverOptions(externalId: string): Promise<string[]> {
+    try {
+      const res = await this.fetch(
+        `https://openlibrary.org/works/${encodeURIComponent(externalId)}.json`,
+        {
+          headers: { "user-agent": "Pendi/0.1 (+https://pendi.io)" },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!res.ok) throw new Error(`Open Library ${res.status}`);
+      const data = (await res.json()) as { covers?: number[] };
+      return (data.covers ?? [])
+        .filter((n): n is number => typeof n === "number" && n > 0)
+        .map((n) => `https://covers.openlibrary.org/b/id/${n}-L.jpg`);
+    } catch (err) {
+      this.onWarn(`Open Library covers failed: ${(err as Error).message}`);
+      return [];
+    }
+  }
+
   async search(query: string): Promise<MediaSearchResult[]> {
     try {
       const qs = new URLSearchParams({ q: query, limit: "8" });

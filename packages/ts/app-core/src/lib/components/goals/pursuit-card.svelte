@@ -12,8 +12,10 @@
 		isComfortGame,
 		paceNeededMinPerWeek,
 		projectedFinishDate,
+		pursuitFinishTotal,
 		pursuitRemainingMin,
 		recentPaceMinPerWeek,
+		seriesCanAutoComplete,
 		PURSUIT_TUNING
 	} from '@pendi/engine';
 	import * as Popover from '@pendi/ui/popover';
@@ -87,9 +89,20 @@
 	const structuralCount = $derived(
 		pursuit.progress.unit === 'episodes' || pursuit.progress.unit === 'chapters'
 	);
+	// The listed episode/chapter count bounds what can be MARKED, but while the
+	// linked series' run is still open it is not a finish line: reaching it is
+	// being caught up, never finishing. Only a settled run's count (or the
+	// user's own total) may complete anything — and a STORED total that merely
+	// mirrors an open run's listed count is machine-aimed (legacy promotes
+	// wrote it before the run status existed), so pursuitFinishTotal sets it
+	// aside; a total that differs from the listed count is the user's own and
+	// always wins.
+	const knownCount = $derived(
+		structuralCount ? (linkedMedia?.meta?.episodes ?? undefined) : undefined
+	);
+	const linkedSettled = $derived(!linkedMedia || seriesCanAutoComplete(linkedMedia.meta));
 	const effectiveTotal = $derived(
-		pursuit.progress.total ??
-			(structuralCount ? (linkedMedia?.meta?.episodes ?? undefined) : undefined)
+		pursuitFinishTotal(pursuit, linkedMedia?.meta) ?? (linkedSettled ? knownCount : undefined)
 	);
 	// Only clamp episode/chapter shows — hour-based pursuits (comfort games)
 	// intentionally run past their estimate, so they're never capped.
@@ -107,19 +120,29 @@
 	const atFinish = $derived(
 		structuralCount && effectiveTotal != null && currentValue >= effectiveTotal
 	);
-	// The lowest episode number not yet watched (1..total) — the one a mark records next.
+	// Everything listed so far is watched but the series is still running: a
+	// resting state, not a finish. The card waits with the show.
+	const caughtUpOpenRun = $derived(
+		isEpisodeMedia && !linkedSettled && knownCount != null && (watchedFromMedia ?? 0) >= knownCount
+	);
+	// The lowest episode number not yet watched (1..count) — the one a mark
+	// records next. Bounded by the LISTED count regardless of run status: an
+	// airing show has no finish line, but episode 13 of a 12-listed run still
+	// isn't a thing to mark.
 	const nextUnwatched = $derived.by(() => {
 		if (!linkedMedia) return null;
 		const watched = new Set(linkedMedia.watchedEpisodes);
-		const cap = effectiveTotal ?? watched.size + 1;
+		const cap = effectiveTotal ?? knownCount ?? watched.size + 1;
 		for (let n = 1; n <= cap; n++) if (!watched.has(n)) return n;
 		return null;
 	});
 
-	// A caught-up media show reads as FINISHED, not a lingering "Caught up" active
-	// card: mirror the auto-completion the minute-log path already does at the total.
-	// Fires once; the server bridge handles this too the moment the last episode is
-	// marked, so this is the safety net for shows already at 100%.
+	// A fully-watched FINISHED show reads as done, not a lingering "Caught up"
+	// active card: mirror the auto-completion the minute-log path already does at
+	// the total. Fires once; the server bridge handles this too the moment the
+	// last episode is marked, so this is the safety net for shows already at
+	// 100%. Never fires for a still-running series (effectiveTotal stays open
+	// there) — being caught up with an airing show is not finishing it.
 	let reconciledDone = $state(false);
 	$effect(() => {
 		if (
@@ -239,7 +262,10 @@
 								label: pursuit.title,
 								category: 'game',
 								tags: ['gaming'],
-								imageUrl: pursuit.imageUrl,
+								// A custom cover's wire url is derived (presigned/inline) and
+								// would rot on the amenity row; only durable provider art
+								// carries over.
+								...(pursuit.coverItemId || !pursuit.imageUrl ? {} : { imageUrl: pursuit.imageUrl }),
 								openEnded: true
 							}
 						]
@@ -393,8 +419,9 @@
 					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}{natureTag}
 				{:else}
 					<!-- Open finish line (an airing show, an unsized game/book) — the
-					     journey logs all the same; edit to set a target anytime. -->
-					{pursuit.progress.current}
+					     journey logs all the same; edit to set a target anytime. The
+					     shared watchlist count leads for media-linked shows. -->
+					{shownCurrent}
 					{pursuit.progress.unit} so far{natureTag}{openTag}
 				{/if}
 				{#if pursuit.status === 'shelved'}&nbsp;· shelved{/if}
@@ -444,7 +471,9 @@
 		</DropdownMenu.Root>
 	</div>
 
-	{#if pursuit.progress.total != null}
+	<!-- Keyed on the HONEST finish line: a machine-aimed open-run total would
+	     read as a full bar over a finish line that doesn't exist. -->
+	{#if effectiveTotal != null}
 		<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
 			<div class="bg-primary transition-all" style="width:{Math.min(100, pct ?? 0)}%"></div>
 		</div>
@@ -554,11 +583,11 @@
 		{/if}
 
 		<div class="flex flex-wrap items-center gap-1.5">
-			{#if atFinish}
+			{#if atFinish || caughtUpOpenRun}
 				<span
 					class="rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-xs text-primary"
 				>
-					Caught up
+					{caughtUpOpenRun ? 'Caught up, more on the way' : 'Caught up'}
 				</span>
 			{:else if isEpisodeMedia}
 				<Button

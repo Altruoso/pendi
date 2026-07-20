@@ -15,9 +15,11 @@ import {
   FinishPushRequest,
   LogPursuitProgressRequest,
   PromotePursuitRequest,
+  SetCoverRequest,
   ReorderPursuitsRequest,
   UpdatePursuitRequest,
   type ClassifyGameResponse,
+  type CoverOptionsResponse,
   type FinishPushResponse,
   type Pursuit,
   type PursuitSuggestionsResponse,
@@ -92,6 +94,37 @@ export class PursuitsController {
     const parsed = LogPursuitProgressRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.pursuits.logProgress(userId, id, parsed.data);
+  }
+
+  // ── Covers: alternatives from the linked media's source + a
+  //    library-linked custom one. DELETE unlinks only — the image stays in
+  //    the user's library. ────────────────────────────────────────────────
+
+  @Get(':id/covers')
+  async coverOptions(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<CoverOptionsResponse> {
+    return { options: await this.pursuits.coverOptions(userId, id) };
+  }
+
+  @Post(':id/cover')
+  async setCover(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<Pursuit> {
+    const parsed = SetCoverRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.pursuits.setCover(userId, id, parsed.data);
+  }
+
+  @Delete(':id/cover')
+  async removeCover(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<Pursuit> {
+    return this.pursuits.removeCover(userId, id);
   }
 
   @Post('from-media')

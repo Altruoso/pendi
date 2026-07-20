@@ -6,6 +6,7 @@
 	import { ChevronLeft, Send, Users, UserRound, Image, FileText, Loader2 } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
+	import { Skeleton, SkeletonBlock, SkeletonRow } from '@pendi/ui/skeleton';
 	import * as Tabs from '@pendi/ui/tabs';
 	import type { Circle, FriendEdge, SendAttachment } from '@pendi/types';
 	import type { SharedItem } from '$lib/share-bridge.js';
@@ -216,7 +217,13 @@
 	}
 </script>
 
-<div class="mx-auto flex min-h-dvh w-full max-w-xl flex-col">
+<!-- Viewport-fit column: a scrolling middle between a fixed header and the send
+     bar, so it subtracts --app-chrome-top like every other one. The native shell
+     hides its chrome here (the share target is its route), but the web shell's
+     authRoutes list does NOT cover /share, so the verify banner can ride above
+     this and push the column into a spurious page scroll. The var is 0 or unset
+     everywhere else, which is the old min-h-dvh to the pixel. -->
+<div class="mx-auto flex min-h-[calc(100dvh-var(--app-chrome-top,0px))] w-full max-w-xl flex-col">
 	<header
 		class="flex items-center gap-2 border-b px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
 	>
@@ -234,8 +241,18 @@
 			<Button variant="outline" onclick={cancel}>Back to Pendi</Button>
 		</div>
 	{:else if loading}
-		<div class="flex flex-1 items-center justify-center p-8">
-			<Loader2 class="size-5 animate-spin text-muted-foreground" />
+		<!-- Skeletons shaped like the settled page (preview block + recipient rows). -->
+		<div class="flex-1 space-y-5 p-4" aria-busy="true">
+			<div class="space-y-2">
+				<Skeleton class="h-4 w-20" />
+				<SkeletonBlock class="h-20" />
+			</div>
+			<div class="space-y-2">
+				<Skeleton class="h-4 w-16" />
+				<SkeletonRow />
+				<SkeletonRow />
+				<SkeletonRow />
+			</div>
 		</div>
 	{:else if items.length === 0}
 		<div class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
@@ -347,7 +364,11 @@
 			</section>
 		</div>
 
-		<!-- Send bar. No NavPill on this route, so just clear the home indicator. -->
+		<!-- Send bar. It only exists where the share bridge does (the native shell),
+		     and that shell hides the nav pill on this route, so clearing the home
+		     indicator is enough. The web shell DOES show the pill on /share, but it
+		     never reaches this branch: without a bridge the page stops at the
+		     "only in the app" fallback above. -->
 		<footer
 			class="border-t px-3 pt-3 pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))]"
 		>

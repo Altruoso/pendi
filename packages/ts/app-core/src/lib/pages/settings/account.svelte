@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button } from '@pendi/ui/button';
+	import Notice from '@pendi/ui/notice';
 	import { LogOut, MailWarning } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { auth } from '$lib/auth.svelte.js';
@@ -36,6 +37,8 @@
 	async function logout() {
 		// auth.logout() rejects on-device (no server session to end); its own
 		// finally clears local state, so navigate regardless (lands on /welcome).
+		// On-device this parks the local profile — resumable from /welcome, never
+		// deleted — which is why the button reads "Switch profile" there.
 		try {
 			await auth.logout();
 		} catch {
@@ -58,40 +61,29 @@
 	<div class="min-w-0">
 		<p class="font-medium">{onDevice ? 'On this device' : 'Signed in'}</p>
 		{#if onDevice}
-			<p class="truncate text-sm text-muted-foreground">Nothing leaves this device.</p>
+			<p class="truncate text-sm text-muted-foreground">Your data stays here. Come back anytime.</p>
 		{:else}
 			<p class="truncate text-sm text-muted-foreground">{auth.user?.email}</p>
 		{/if}
 	</div>
 	<Button variant="outline" size="sm" onclick={logout}>
-		<LogOut class="size-4" /> Log out
+		<LogOut class="size-4" />
+		{onDevice ? 'Switch profile' : 'Log out'}
 	</Button>
 </div>
 
 {#if !onDevice && auth.emailVerified === false}
-	<div
-		class="mt-3 flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 sm:flex-row sm:items-center sm:justify-between"
-	>
-		<div class="flex items-start gap-3">
-			<MailWarning class="mt-0.5 size-5 shrink-0 text-amber-600" />
-			<div class="min-w-0 space-y-0.5">
-				<p class="font-medium">Email not verified</p>
-				<p class="text-sm break-words text-muted-foreground">
-					Verify {auth.user?.email} to keep your account secure. Check your inbox for the link, or resend
-					it below.
-				</p>
-			</div>
-		</div>
-		<Button
-			class="shrink-0"
-			variant="outline"
-			size="sm"
-			onclick={resendVerify}
-			disabled={verifySending}
-		>
-			{verifySending ? 'Sending…' : 'Resend email'}
-		</Button>
-	</div>
+	<Notice variant="warning" icon={MailWarning} title="Email not verified" class="mt-3 p-4">
+		<p class="break-words text-muted-foreground">
+			Verify {auth.user?.email} to keep your account secure. Check your inbox for the link, or resend
+			it below.
+		</p>
+		{#snippet actions()}
+			<Button variant="outline" size="sm" onclick={resendVerify} disabled={verifySending}>
+				{verifySending ? 'Sending…' : 'Resend email'}
+			</Button>
+		{/snippet}
+	</Notice>
 {/if}
 
 {#if !onDevice}

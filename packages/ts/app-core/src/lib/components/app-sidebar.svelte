@@ -10,7 +10,7 @@
 	import { resolvePath } from '$lib/resolve.js';
 	import type { Pathname } from '$app/types';
 	import type { Component } from 'svelte';
-	import { ChevronsUpDown, House, Sprout, Users } from '@lucide/svelte';
+	import { ChevronsUpDown, House, Plus, Sprout, Users } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
 	import * as Avatar from '@pendi/ui/avatar';
 	import { auth } from '$lib/auth.svelte.js';
@@ -18,6 +18,7 @@
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
 	import AccountMenu from './account-menu.svelte';
+	import QuickCapture from './quick-capture.svelte';
 
 	const tabs: { href: Pathname; label: string; icon: Component; exact: boolean }[] = [
 		{ href: '/', label: 'Today', icon: House, exact: true },
@@ -31,6 +32,10 @@
 	// (Settings, To-dos, Reader, Recreate, Log out) lives in AccountMenu — shared
 	// with the bottom NavPill — so this footer can never drift from mobile.
 	let accountOpen = $state(false);
+	// Quick capture, the same sheet the bottom pill's "+" opens. NavPill doesn't
+	// mount in this layout, so without this the whole sidebar chrome (desktop web
+	// and native desktop alike) has no quick-add door.
+	let quickOpen = $state(false);
 	let accountAvatarUrl = $state<string | null>(null);
 	let accountReminders = $state(0);
 	const initials = $derived(initialsFromName(auth.user?.name));
@@ -66,6 +71,17 @@
 	<a href={resolve('/')} class="mb-6 px-2 font-display text-xl font-semibold tracking-tight"
 		>Pendi</a
 	>
+	<!-- Quick capture sits above the destinations, not among them: it opens a
+	     sheet rather than going anywhere, so it never carries a selected state. -->
+	<button
+		type="button"
+		onclick={() => (quickOpen = true)}
+		class="mb-3 flex items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:border-solid hover:bg-muted/60 hover:text-foreground"
+	>
+		<Plus class="size-4" />
+		Quick add
+	</button>
+
 	<nav class="flex flex-col gap-1">
 		{#each tabs as t (t.href)}
 			{@const Icon = t.icon}
@@ -125,3 +141,5 @@
 	bind:avatarUrl={accountAvatarUrl}
 	bind:reminderCount={accountReminders}
 />
+
+<QuickCapture bind:open={quickOpen} />

@@ -66,7 +66,7 @@
 			</div>
 		</div>
 
-		<div class="max-h-64 overflow-y-auto p-2">
+		<div class="scroll-fade-y max-h-64 overflow-y-auto p-2 [--scroll-fade:8px]">
 			{#if query.trim()}
 				{#if results.length}
 					<div class="grid grid-cols-8 gap-0.5">

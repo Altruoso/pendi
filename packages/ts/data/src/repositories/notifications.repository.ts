@@ -11,6 +11,10 @@ export interface DeviceTokenRow {
   p256dh?: string;
   auth?: string;
   deviceId?: string;
+  /** The device's IANA zone, captured at registration — the reliable source for
+   *  "what time is it for this user" (profile location zones are only set on
+   *  the Open-Meteo geocoding path). */
+  timezone?: string;
   createdAt: string;
   lastSeenAt: string;
 }
@@ -19,7 +23,7 @@ export type RegisterDeviceInput = Pick<
   DeviceTokenRow,
   "transport" | "platform" | "token"
 > &
-  Partial<Pick<DeviceTokenRow, "p256dh" | "auth" | "deviceId">>;
+  Partial<Pick<DeviceTokenRow, "p256dh" | "auth" | "deviceId" | "timezone">>;
 
 /** Per-user device push tokens. The `token` column is UNIQUE; registration is
  *  a single atomic UPSERT keyed on it — updating (and re-homing to a new
@@ -50,6 +54,7 @@ export class DeviceTokenRepository extends BaseRepository {
         p256dh = $p256 ?? NONE,
         auth = $authKey ?? NONE,
         deviceId = $devId ?? NONE,
+        timezone = $tz ?? NONE,
         createdAt = createdAt ?? $now,
         lastSeenAt = $now
       WHERE token = $tok;`;
@@ -61,6 +66,7 @@ export class DeviceTokenRepository extends BaseRepository {
       p256: input.p256dh ?? null,
       authKey: input.auth ?? null,
       devId: input.deviceId ?? null,
+      tz: input.timezone ?? null,
       now,
     };
     // Concurrent same-token registrations can still trip SurrealDB's optimistic
@@ -101,6 +107,57 @@ export class DeviceTokenRepository extends BaseRepository {
       const row = this.toRow(r);
       return row ? [row] : [];
     });
+  }
+
+  /**
+   * Most-recently-seen device IANA zone per user (batched). Time-of-day
+   * sensitive sends resolve a user's wall clock from this when the profile
+   * location carries no `timezone` — which, on a Google-Places deployment, is
+   * nearly everyone. Users with no zone-carrying device are simply absent.
+   */
+  async timezonesForUsers(userIds: string[]): Promise<Map<string, string>> {
+    if (!userIds.length) return new Map();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT user, timezone, lastSeenAt FROM device_token
+        WHERE user IN $ids AND timezone != NONE
+        ORDER BY lastSeenAt ASC;`,
+      { ids: userIds },
+    );
+    // Ascending order means the newest write per user lands last and wins.
+    const out = new Map<string, string>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (!p || typeof p.user !== "string" || typeof p.timezone !== "string") {
+        continue;
+      }
+      out.set(p.user, p.timezone);
+    }
+    return out;
+  }
+
+  /**
+   * Distinct users with at least one registered device. The candidate set for
+   * any scheduled sender: a user with no device cannot be reached at all, so
+   * walking every profile would be wasted work.
+   *
+   * The GROUP is load-bearing, not a tidy-up. Limiting device ROWS and
+   * de-duplicating in memory silently drops users off the tail: someone with
+   * four devices consumes four slots, so a single-device user who has not
+   * opened the app lately falls outside the window and simply stops being
+   * materialized, with nothing anywhere saying so. Grouping first makes the
+   * limit mean what the name says — users, not tokens.
+   */
+  async usersWithDevices(limit = 20_000): Promise<string[]> {
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT user FROM device_token GROUP BY user LIMIT $lim;`,
+      { lim: Math.max(1, Math.floor(limit)) },
+    );
+    const seen = new Set<string>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (p && typeof p.user === "string") seen.add(p.user);
+    }
+    return [...seen];
   }
 
   /** Drop a single token (stale-token pruning). */
@@ -149,6 +206,32 @@ export class NotificationRepository extends BaseRepository {
     await this.db.query(`CREATE notification CONTENT $data;`, { data: row });
   }
 
+  /**
+   * Append unless this user already has a row carrying the same `collapseKey`
+   * within the last day.
+   *
+   * A `collapseKey` is the sender declaring "these are the same notification",
+   * which makes it exactly the right inbox dedupe key. It matters because a
+   * send can be attempted more than once for one logical event: a notice held
+   * by quiet hours reports zero delivered, and senders that retry on that (the
+   * release queue) would otherwise stack an identical row per attempt, so the
+   * user wakes to three copies of one announcement.
+   */
+  async appendOnce(
+    row: Omit<NotificationRow, "id">,
+    collapseKey: string,
+  ): Promise<void> {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT id FROM notification
+         WHERE user = $uid AND data.collapseKey = $ck AND createdAt > $since
+         LIMIT 1;`,
+      { uid: row.user, ck: collapseKey, since },
+    );
+    if (rows?.length) return;
+    await this.append(row);
+  }
+
   async listForUser(userId: string, limit = 50): Promise<NotificationRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM notification
@@ -178,6 +261,32 @@ export class NotificationRepository extends BaseRepository {
   // ── Per-category preferences (own `notification_prefs:⟨userId⟩` record so the
   //    profile's CONTENT-replace save never clobbers them) ─────────────────────
 
+  /**
+   * Prefs for many users in ONE query. A scheduled sender walking tens of
+   * thousands of candidates every few minutes cannot afford a round trip each;
+   * users with no stored blob are simply absent, and the caller applies the
+   * schema defaults for them exactly as the single-user read does.
+   */
+  async getPrefsForUsers(
+    userIds: string[],
+  ): Promise<Map<string, Record<string, boolean>>> {
+    if (!userIds.length) return new Map();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT meta::id(id) AS id, prefs FROM notification_prefs
+        WHERE meta::id(id) IN $ids;`,
+      { ids: userIds },
+    );
+    const out = new Map<string, Record<string, boolean>>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (!p || typeof p.id !== "string") continue;
+      if (p.prefs && typeof p.prefs === "object") {
+        out.set(p.id, p.prefs as Record<string, boolean>);
+      }
+    }
+    return out;
+  }
+
   async getPrefs(userId: string): Promise<Record<string, boolean> | null> {
     const [rows] = await this.db.query<[{ prefs?: unknown }[]]>(
       `SELECT prefs FROM type::record('notification_prefs', $uid);`,
@@ -203,5 +312,38 @@ export class NotificationRepository extends BaseRepository {
     await this.db.query(`DELETE type::record('notification_prefs', $uid);`, {
       uid: userId,
     });
+  }
+
+  // ── Quiet hours (its own `notification_quiet_hours:⟨userId⟩` record for the
+  //    same reason the prefs blob has one: setPrefs writes CONTENT, which
+  //    REPLACES the record, so a field sharing it would vanish on the next
+  //    category toggle) ─────────────────────────────────────────────────────
+
+  async getQuietHours(userId: string): Promise<Record<string, unknown> | null> {
+    const [rows] = await this.db.query<[{ quietHours?: unknown }[]]>(
+      `SELECT quietHours FROM type::record('notification_quiet_hours', $uid);`,
+      { uid: userId },
+    );
+    const quietHours = rows?.[0]?.quietHours;
+    return quietHours && typeof quietHours === "object"
+      ? (quietHours as Record<string, unknown>)
+      : null;
+  }
+
+  async setQuietHours(
+    userId: string,
+    quietHours: Record<string, unknown>,
+  ): Promise<void> {
+    await this.db.query(
+      `UPSERT type::record('notification_quiet_hours', $uid) CONTENT $data;`,
+      { uid: userId, data: { quietHours } },
+    );
+  }
+
+  async purgeQuietHoursForUser(userId: string): Promise<void> {
+    await this.db.query(
+      `DELETE type::record('notification_quiet_hours', $uid);`,
+      { uid: userId },
+    );
   }
 }

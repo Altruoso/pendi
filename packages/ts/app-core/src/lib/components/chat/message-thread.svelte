@@ -9,6 +9,7 @@
 		type PublicUser,
 		type SendAttachment
 	} from '@pendi/types';
+	import { ChevronDown } from '@lucide/svelte';
 	import { conversations, optimisticId } from '$lib/conversations.svelte.js';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
@@ -136,13 +137,37 @@
 	});
 	onDestroy(() => conversations.closeThread());
 
-	// Auto-scroll on new messages while pinned to the bottom.
+	// Auto-scroll on new messages while pinned to the bottom; while scrolled up,
+	// count the messages that land at the tail into the jump-to-latest pill.
+	// (A prepend from loadOlder grows the count without changing the tail id, so
+	// it never inflates the pill.)
+	let unseenCount = $state(0);
+	let farFromBottom = $state(false);
 	let prevCount = 0;
+	let prevLastId = '';
 	$effect(() => {
 		const count = messages.length;
-		if (count > prevCount && container && stickToBottom) requestAnimationFrame(scrollToBottom);
+		const lastId = messages[messages.length - 1]?.id ?? '';
+		if (count > prevCount && container) {
+			if (stickToBottom) requestAnimationFrame(scrollToBottom);
+			else if (lastId && lastId !== prevLastId) unseenCount += count - prevCount;
+		}
 		prevCount = count;
+		prevLastId = lastId;
 	});
+
+	// Back at the bottom (by scrolling or by jumping) — nothing is unseen anymore.
+	$effect(() => {
+		if (stickToBottom) unseenCount = 0;
+	});
+
+	const showJumpPill = $derived(!stickToBottom && (unseenCount > 0 || farFromBottom));
+	function jumpToLatest() {
+		if (!container) return;
+		unseenCount = 0;
+		stickToBottom = true;
+		container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+	}
 
 	// Stay pinned while content height grows (wrapping text, media decoding).
 	$effect(() => {
@@ -158,6 +183,7 @@
 		if (!container) return;
 		const dist = container.scrollHeight - container.scrollTop - container.clientHeight;
 		stickToBottom = dist <= STICK_SLOP_PX;
+		farFromBottom = dist > 240;
 		if (loadingOlder || !conversations.threadHasMore) return;
 		if (container.scrollTop < 100) {
 			loadingOlder = true;
@@ -207,27 +233,37 @@
 		replyingTo = [];
 		stickToBottom = true;
 		void tick().then(scrollToBottom);
+		const body = {
+			text,
+			attachments,
+			...(replyToIds.length ? { replyToIds } : {}),
+			clientMsgId
+		};
 		try {
-			const body = {
-				text,
-				attachments,
-				...(replyToIds.length ? { replyToIds } : {}),
-				clientMsgId
-			};
 			const real =
 				kind === 'dm'
 					? await api.sendDirectMessage(targetId, body)
 					: await api.sendCircleMessage(targetId, body);
 			conversations.reconcile(conversationId, real);
-		} catch {
-			conversations.dropOptimistic(conversationId, clientMsgId);
-			toast.error("Couldn't send that message.");
-		} finally {
-			// The optimistic bubble has been replaced/dropped — free the local
-			// object URLs the previews held.
+			// The optimistic bubble has been replaced — free the local object URLs
+			// the previews held.
 			for (const p of previews) {
 				if (p.url.startsWith('blob:')) URL.revokeObjectURL(p.url);
 			}
+		} catch {
+			// Keep the bubble (and the typed message) — flip it to a retryable
+			// failed state. The store frees the preview URLs on retry or discard.
+			conversations.markFailed({ conversationId, kind, targetId, body, previews });
+			toast.error("That message didn't send. It's kept here so you can try again.");
+		}
+	}
+
+	async function retryFailed(clientMsgId?: string) {
+		if (!clientMsgId) return;
+		try {
+			await conversations.retrySend(clientMsgId);
+		} catch {
+			toast.error("Still couldn't send it. It'll wait here for another try.");
 		}
 	}
 
@@ -257,7 +293,7 @@
 <div class="flex min-h-0 flex-1 flex-col">
 	<div
 		bind:this={container}
-		class="scrollbar-subtle scroll-fade-y flex-1 overflow-y-auto px-1 [--scroll-fade:0.75rem]"
+		class="scroll-fade-y flex-1 overflow-y-auto px-1 [--scroll-fade:0.75rem]"
 		onscroll={handleScroll}
 	>
 		{#if loadingOlder}
@@ -290,6 +326,10 @@
 						{lastInGroup}
 						{isOwn}
 						{showSender}
+						failed={conversations.isFailed(msg.clientMsgId)}
+						retrying={conversations.isRetrying(msg.clientMsgId)}
+						onretry={() => retryFailed(msg.clientMsgId)}
+						ondiscard={() => conversations.discardFailed(msg.clientMsgId)}
 						onreply={() => startReply(msg)}
 						onedit={isOwn ? (text) => editMessage(msg.id, text) : undefined}
 						ondelete={isOwn ? () => deleteMessage(msg.id) : undefined}
@@ -302,6 +342,28 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if showJumpPill}
+		<!-- Zero-height anchor so the pill floats just above the composer,
+		     whatever height the composer currently has. -->
+		<div class="pointer-events-none relative z-10 h-0">
+			<div class="absolute inset-x-0 bottom-2 flex justify-center">
+				<button
+					type="button"
+					onclick={jumpToLatest}
+					class="animate-in fade-in slide-in-from-bottom-1 pointer-events-auto flex h-10 min-w-10 items-center justify-center gap-1 rounded-full border bg-card px-3 text-xs font-medium shadow-md transition-colors hover:bg-muted"
+					aria-label={unseenCount > 0
+						? `${unseenCount} new ${unseenCount === 1 ? 'message' : 'messages'}, jump to latest`
+						: 'Jump to latest'}
+				>
+					{#if unseenCount > 0}
+						<span class="tabular-nums">{unseenCount} new</span>
+					{/if}
+					<ChevronDown class="size-4" />
+				</button>
+			</div>
+		</div>
+	{/if}
 
 	<MessageComposer
 		onSend={send}

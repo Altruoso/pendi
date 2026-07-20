@@ -5,3 +5,4 @@ export {
   FocusSessionRepository,
   ExamPlanRepository,
 } from '@pendi/data';
+export type { TodoPatch } from '@pendi/data';
