@@ -269,29 +269,6 @@ export class MediaController {
   //    POST picks (provider url or owned library item); DELETE unlinks the
   //    custom cover only — the library item is the user's asset and stays. ──
 
-  /** Light per-title memo for the provider fan-out — a picker reopening
-   *  within a few minutes must not re-hit the provider. */
-  private readonly coverOptionsCache = new Map<
-    string,
-    { options: string[]; at: number }
-  >();
-  private static readonly COVER_OPTIONS_TTL_MS = 10 * 60 * 1000;
-
-  private async optionsFor(row: TrackedMedia): Promise<string[]> {
-    const key = `${row.provider}:${row.externalId}:${row.kind}`;
-    const hit = this.coverOptionsCache.get(key);
-    if (hit && Date.now() - hit.at < MediaController.COVER_OPTIONS_TTL_MS) {
-      return hit.options;
-    }
-    const options = await this.media.coverOptions(
-      row.provider,
-      row.externalId,
-      row.kind,
-    );
-    this.coverOptionsCache.set(key, { options, at: Date.now() });
-    return options;
-  }
-
   /** Alternative covers the item's own source offers (posters, banners,
    *  artworks). Empty when the provider has nothing — the picker hides the
    *  section rather than showing empty chrome. */
@@ -302,7 +279,13 @@ export class MediaController {
   ): Promise<CoverOptionsResponse> {
     const row = await this.trackedRepo.byId(userId, id);
     if (!row) throw new NotFoundException('Not tracking that');
-    return { options: await this.optionsFor(row) };
+    return {
+      options: await this.media.coverOptions(
+        row.provider,
+        row.externalId,
+        row.kind,
+      ),
+    };
   }
 
   /** Point the cover somewhere: a provider alternative (replaces the default
@@ -323,6 +306,11 @@ export class MediaController {
         throw new BadRequestException('Cover urls must be https');
       }
       await this.trackedRepo.setImage(userId, id, parsed.data.url);
+      // An explicit source pick means "show THIS": it also unlinks any
+      // library cover, or the write above would hide behind it invisibly.
+      if (row.coverItemId) {
+        await this.trackedRepo.setCoverItemId(userId, id, null);
+      }
     } else {
       if (!(await this.library.canLinkAsCover(userId, parsed.data.itemId))) {
         throw new BadRequestException(

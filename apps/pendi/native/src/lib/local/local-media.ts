@@ -273,6 +273,9 @@ export function makeLocalMedia(
 			if (input.source === 'provider') {
 				if (!input.url.startsWith('https://')) throw new Error('Cover urls must be https');
 				await repos.trackedMedia.setImage(LOCAL_USER, id, input.url);
+				// An explicit source pick means "show THIS": unlink any library
+				// cover too, mirroring hosted.
+				if (row.coverItemId) await repos.trackedMedia.setCoverItemId(LOCAL_USER, id, null);
 			} else {
 				if (!(await core.canLinkAsCover(input.itemId))) {
 					throw new Error('That library item is not an image of yours');
@@ -307,6 +310,9 @@ export function makeLocalMedia(
 			if (input.source === 'provider') {
 				if (!input.url.startsWith('https://')) throw new Error('Cover urls must be https');
 				await repos.pursuits.patch(LOCAL_USER, id, { imageUrl: input.url });
+				// An explicit source pick means "show THIS": unlink any library
+				// cover too, mirroring hosted.
+				if (existing.coverItemId) await repos.pursuits.setCoverItemId(LOCAL_USER, id, null);
 			} else {
 				if (!(await core.canLinkAsCover(input.itemId))) {
 					throw new Error('That library item is not an image of yours');

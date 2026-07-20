@@ -239,9 +239,7 @@
 		<!-- Cover: a link to an image in the user's library, over any provider
 		     art. Choosing opens the shared picker; unlinking keeps the image. -->
 		<div class="space-y-2">
-			<Label id="pursuit-cover-label"
-				>Cover <span class="text-muted-foreground">(optional)</span></Label
-			>
+			<Label>Cover <span class="text-muted-foreground">(optional)</span></Label>
 			<div class="flex items-center gap-3">
 				{#if coverUrl}
 					<img src={coverUrl} alt="" class="h-20 w-14 shrink-0 rounded-lg border object-cover" />
@@ -258,7 +256,6 @@
 							type="button"
 							variant="outline"
 							size="sm"
-							aria-labelledby="pursuit-cover-label"
 							disabled={coverBusy || $submitting}
 							onclick={() => (pickerOpen = true)}
 						>

@@ -250,8 +250,10 @@
 				</Dialog.Description>
 			</Dialog.Header>
 
-			<!-- The user's own cover wins; provider detail art fills in otherwise. -->
-			{@const cover = t.coverItemId ? t.imageUrl : (rich?.imageUrl ?? t.imageUrl)}
+			<!-- The row's art wins - it carries the user's pick (a linked cover or
+			     a chosen alternative); the detail probe's default only fills a
+			     genuinely art-less row. -->
+			{@const cover = t.imageUrl ?? rich?.imageUrl}
 			<div class="flex gap-4">
 				{#if cover}
 					<img src={cover} alt="" class="h-36 w-24 shrink-0 rounded-lg object-cover" />
@@ -541,7 +543,7 @@
 {#if t}
 	<CoverPicker
 		bind:open={pickerOpen}
-		currentUrl={(t.coverItemId ? t.imageUrl : (rich?.imageUrl ?? t.imageUrl)) ?? null}
+		currentUrl={t.imageUrl ?? rich?.imageUrl ?? null}
 		currentItemId={t.coverItemId ?? null}
 		loadOptions={() => api.getMediaCoverOptions(t.id).then((r) => r.options)}
 		onPick={applyPick}

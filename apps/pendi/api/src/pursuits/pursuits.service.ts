@@ -220,6 +220,11 @@ export class PursuitsService {
         throw new BadRequestException('Cover urls must be https');
       }
       await this.pursuits.patch(userId, id, { imageUrl: req.url });
+      // An explicit source pick means "show THIS": it also unlinks any
+      // library cover, or the write above would hide behind it invisibly.
+      if (existing.coverItemId) {
+        await this.pursuits.setCoverItemId(userId, id, null);
+      }
     } else {
       if (!(await this.library.canLinkAsCover(userId, req.itemId))) {
         throw new BadRequestException(

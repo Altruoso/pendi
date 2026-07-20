@@ -77,6 +77,34 @@ describe("coverOptions fan-out", () => {
     ]);
   });
 
+  it("leads with the source's current default art, deduped by image not size", async () => {
+    // The default (via detail) is the guaranteed way back once an
+    // alternative occupies imageUrl; the same poster at another CDN size is
+    // one choice, not two.
+    const base = stubProviders();
+    const providers = stubProviders({
+      tmdb: {
+        ...base.tmdb,
+        detail: async () => ({
+          provider: "tmdb",
+          externalId: "42",
+          kind: "tv" as const,
+          title: "X",
+          imageUrl: "https://image.tmdb.org/t/p/w342/one.jpg",
+          genres: [],
+        }),
+        coverOptions: async () => [
+          "https://image.tmdb.org/t/p/w500/one.jpg",
+          "https://image.tmdb.org/t/p/w500/two.jpg",
+        ],
+      },
+    });
+    expect(await coverOptions(providers, "tmdb", "42", "tv")).toEqual([
+      "https://image.tmdb.org/t/p/w342/one.jpg",
+      "https://image.tmdb.org/t/p/w500/two.jpg",
+    ]);
+  });
+
   it("answers [] for unknown providers and kind mismatches", async () => {
     const providers = stubProviders();
     expect(await coverOptions(providers, "rss", "x", "webtoon")).toEqual([]);

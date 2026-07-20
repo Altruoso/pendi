@@ -159,11 +159,38 @@ export async function coverOptions(
     }
     return [];
   };
-  const urls = await fetchOptions().catch(() => [] as string[]);
-  return [...new Set(urls.filter((u) => u.startsWith("https://")))].slice(
-    0,
-    COVER_OPTIONS_MAX,
-  );
+  // The way back to the source's CURRENT DEFAULT rides along as the first
+  // option: once an alternative is picked, `imageUrl` is occupied, so the
+  // heal / "Fetch cover" doors can never restore the default — the grid must
+  // always contain it. detail() answers null for providers without that API;
+  // their own option lists already lead with the primary art.
+  const [defaultArt, urls] = await Promise.all([
+    mediaDetail(providers, provider, externalId, kind)
+      .then((d) => d?.imageUrl ?? undefined)
+      .catch(() => undefined),
+    fetchOptions().catch(() => [] as string[]),
+  ]);
+  // Dedupe by the image itself (the canonical trailing file name), not the
+  // full url — the same poster at two CDN sizes is one choice, and the ring
+  // in the picker compares the same way.
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const u of [...(defaultArt ? [defaultArt] : []), ...urls]) {
+    if (!u.startsWith("https://")) continue;
+    const c = coverImageKey(u);
+    if (seen.has(c)) continue;
+    seen.add(c);
+    out.push(u);
+  }
+  return out.slice(0, COVER_OPTIONS_MAX);
+}
+
+/** The canonical identity of a cover url — its trailing file name, so the
+ *  same image at different CDN sizes (TMDB w342/w500, AniList large/xl)
+ *  compares equal. Shared with the picker's current-selection ring. */
+export function coverImageKey(url: string): string {
+  const path = url.split("?")[0];
+  return path.split("/").pop() || path;
 }
 
 /**

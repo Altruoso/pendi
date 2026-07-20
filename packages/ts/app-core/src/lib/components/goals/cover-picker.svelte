@@ -11,6 +11,7 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { COVER_IMAGE_MAX_BYTES, COVER_IMAGE_MIME } from '@pendi/types';
+	import { coverImageKey } from '@pendi/media-providers';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { LoaderCircle, Upload } from '@lucide/svelte';
@@ -44,6 +45,15 @@
 	let libraryItems = $state<LibraryItem[] | null>(null);
 	let busy = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
+
+	// The ring compares images, not urls: the same poster arrives at
+	// different CDN sizes (row art vs option grid), so strict equality would
+	// never match. First match only - size variants share an image key.
+	const ringedSourceIndex = $derived.by(() => {
+		if (currentItemId || !currentUrl || !options?.length) return -1;
+		const cur = coverImageKey(currentUrl);
+		return options.findIndex((o) => coverImageKey(o) === cur);
+	});
 
 	// (Re)load both sections each time the picker opens.
 	$effect(() => {
@@ -89,23 +99,43 @@
 			return;
 		}
 		busy = true;
+		// The upload is the user's asset first: it joins their library, then
+		// the fresh item is linked as the cover.
+		let item: LibraryItem;
 		try {
-			// The upload is the user's asset first: it joins their library, then
-			// the fresh item is linked as the cover.
-			const item = await api.saveMedia({
+			item = await api.saveMedia({
 				bytes: await file.arrayBuffer(),
 				mimeType: mime
 			});
-			busy = false;
-			await commit({ source: 'library', item });
 		} catch {
 			toast.error("Couldn't upload that image.");
+			busy = false;
+			return;
+		}
+		// Show the new item in the grid right away (link success or not), so a
+		// retry is a tap on it - never a duplicate upload.
+		libraryItems = [item, ...(libraryItems ?? []).filter((i) => i.id !== item.id)];
+		try {
+			await onPick({ source: 'library', item });
+			open = false;
+			toast.success('Cover updated.');
+		} catch {
+			toast.error(
+				"The image is in your library, but linking it didn't stick. Tap it to try again."
+			);
+		} finally {
 			busy = false;
 		}
 	}
 </script>
 
-{#snippet coverTile(url: string, ringed: boolean, pick: () => void, label: string)}
+{#snippet coverTile(
+	url: string,
+	ringed: boolean,
+	pick: () => void,
+	label: string,
+	badge: string | null
+)}
 	<button
 		type="button"
 		class={`relative h-24 w-16 shrink-0 overflow-hidden rounded-lg border transition-shadow focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50 ${ringed ? 'ring-2 ring-primary' : 'hover:ring-2 hover:ring-primary/40'}`}
@@ -115,6 +145,13 @@
 		onclick={pick}
 	>
 		<img src={url} alt="" loading="lazy" class="h-full w-full object-cover" />
+		{#if badge}
+			<span
+				class="absolute inset-x-0 bottom-0 bg-background/80 py-0.5 text-center text-[10px] leading-none text-muted-foreground"
+			>
+				{badge}
+			</span>
+		{/if}
 	</button>
 {/snippet}
 
@@ -143,12 +180,13 @@
 					From the source
 				</p>
 				<div class="flex flex-wrap gap-2">
-					{#each options as u (u)}
+					{#each options as u, i (u)}
 						{@render coverTile(
 							u,
-							!currentItemId && u === currentUrl,
+							i === ringedSourceIndex,
 							() => void commit({ source: 'provider', url: u }),
-							'Use this art from the source'
+							`Cover option ${i + 1} of ${options.length}${i === 0 ? ', the source default' : ''}`,
+							i === 0 ? 'Default' : null
 						)}
 					{/each}
 				</div>
@@ -161,12 +199,13 @@
 					From your library
 				</p>
 				<div class="flex flex-wrap gap-2">
-					{#each libraryItems as item (item.id)}
+					{#each libraryItems as item, i (item.id)}
 						{@render coverTile(
 							item.url,
 							item.id === currentItemId,
 							() => void commit({ source: 'library', item }),
-							'Use this image from your library'
+							`Library image ${i + 1} of ${libraryItems.length}`,
+							null
 						)}
 					{/each}
 				</div>
