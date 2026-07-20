@@ -70,21 +70,58 @@ function newCalendar(
   return cal;
 }
 
-/** A recurring master VEVENT for one block, anchored on `anchorDate`. */
+/**
+ * The first instance of `recur` on or after `anchor`.
+ *
+ * RFC 5545 §3.8.5.3 makes DTSTART itself the first occurrence of the recurrence
+ * set, whatever BYDAY says — clients do not filter it against the rule. So
+ * anchoring every block on `schedule.validFrom` (which `plans.service` sets to
+ * the day the base schedule was built) publishes a phantom occurrence whenever
+ * that day isn't one the rule admits: save your profile on a Sunday with a
+ * Mon–Fri commitment and every subscriber renders a Sunday instance that
+ * Pendi's own resolver says does not exist. It can't even be suppressed with an
+ * EXDATE, because Pendi never generates that instance for the user to override.
+ *
+ * `ical.js`'s own iterator is the authority for "does this rule admit this
+ * date": it returns the anchor unchanged when the rule admits it and advances
+ * to the next admitted date when it doesn't, across every RRULE shape it can
+ * parse. Hand-rolled weekday math would re-derive a subset of that — and note
+ * `@pendi/engine`'s `occursOn` is emphatically not usable here: it silently
+ * answers "every day" for any rule beyond FREQ=DAILY / FREQ=WEEKLY;BYDAY.
+ */
+function firstOccurrence(
+  recur: InstanceType<typeof ICAL.Recur>,
+  anchor: InstanceType<typeof ICAL.Time>,
+): InstanceType<typeof ICAL.Time> {
+  try {
+    // An exhausted or unparseable rule yields null; publishing the raw anchor is
+    // then strictly better than dropping the block out of the feed.
+    return recur.iterator(anchor).next() ?? anchor;
+  } catch {
+    return anchor;
+  }
+}
+
+/** A recurring master VEVENT for one block, anchored on the first date on or
+ *  after `anchorDate` that the block's own RRULE actually admits. */
 function masterEvent(
   block: RecurringBlock,
   anchorDate: string,
   stamp: InstanceType<typeof ICAL.Time>,
 ) {
+  const recur = ICAL.Recur.fromString(block.rrule);
   const ve = new ICAL.Component('vevent');
   ve.updatePropertyWithValue('uid', uidOf(block.uid));
   ve.updatePropertyWithValue('dtstamp', stamp);
-  ve.updatePropertyWithValue('dtstart', atLocal(anchorDate, block.startLocal));
+  ve.updatePropertyWithValue(
+    'dtstart',
+    firstOccurrence(recur, atLocal(anchorDate, block.startLocal)),
+  );
   ve.updatePropertyWithValue('duration', `PT${block.durationMin}M`);
   ve.updatePropertyWithValue('summary', block.title);
   if (block.recommendation)
     ve.updatePropertyWithValue('description', block.recommendation);
-  ve.updatePropertyWithValue('rrule', ICAL.Recur.fromString(block.rrule));
+  ve.updatePropertyWithValue('rrule', recur);
   ve.updatePropertyWithValue('categories', block.kind);
   return ve;
 }

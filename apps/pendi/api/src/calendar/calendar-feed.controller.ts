@@ -16,6 +16,7 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import {
   CalendarFeedService,
   FeedRateLimited,
+  clientKeyFrom,
   feedUrlFrom,
 } from './calendar-feed.service';
 
@@ -40,11 +41,15 @@ export class CalendarFeedPublicController {
   @Get(':token.ics')
   async feed(
     @Param('token') token: string,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
     let ics: string | null;
     try {
-      ics = await this.feeds.renderByToken(token);
+      // Budgets are charged to the CALLER, not the token — the token is
+      // attacker-supplied, so a per-token budget never fires for the flood and
+      // enumeration traffic it is meant to stop.
+      ics = await this.feeds.renderByToken(token, clientKeyFrom(req));
     } catch (err) {
       if (err instanceof FeedRateLimited) {
         throw new HttpException(

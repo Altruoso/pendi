@@ -110,6 +110,57 @@ describe('scheduleToICS', () => {
     expect(vevents(ics)).toHaveLength(1);
     expect(ics).toContain('Deep work');
   });
+
+  // RFC 5545 §3.8.5.3: DTSTART is itself the first instance of the recurrence
+  // set — clients do NOT filter it against BYDAY. Anchoring on validFrom (the
+  // day the base schedule happened to be built) therefore publishes a phantom
+  // occurrence whenever that day isn't one the rule admits, and no EXDATE can
+  // suppress it because Pendi never generates that instance to override.
+  describe('DTSTART anchoring', () => {
+    const on = (validFrom: string, blocks: RecurringBlock[]): ScheduleVersion =>
+      ScheduleVersion.parse({
+        id: 'sched-1',
+        validFrom,
+        blocks,
+        createdAt: `${validFrom}T00:00:00.000Z`,
+      });
+
+    it('advances a weekday block off a weekend validFrom', () => {
+      // 2026-07-19 is a Sunday; the block runs Mon–Fri.
+      const ics = scheduleToICS(on('2026-07-19', [block()]));
+      expect(ics).toContain('DTSTART:20260720T090000'); // the Monday
+      expect(ics).not.toContain('DTSTART:20260719T090000');
+    });
+
+    it('leaves validFrom alone when the rule already admits it', () => {
+      // 2026-07-20 is a Monday — already a valid instance, so it must not move.
+      const ics = scheduleToICS(on('2026-07-20', [block()]));
+      expect(ics).toContain('DTSTART:20260720T090000');
+    });
+
+    it('advances a weekend block off a weekday validFrom', () => {
+      const weekend = block({ rrule: 'FREQ=WEEKLY;BYDAY=SA,SU' });
+      // Monday 2026-07-20 → the coming Saturday.
+      const ics = scheduleToICS(on('2026-07-20', [weekend]));
+      expect(ics).toContain('DTSTART:20260725T090000');
+    });
+
+    it('leaves a daily block on validFrom whatever weekday it is', () => {
+      const ics = scheduleToICS(
+        on('2026-07-19', [block({ rrule: 'FREQ=DAILY' })]),
+      );
+      expect(ics).toContain('DTSTART:20260719T090000');
+    });
+
+    it('still publishes a block whose rule cannot be expanded', () => {
+      // Degrading to the raw anchor beats dropping the block out of the feed.
+      const ics = scheduleToICS(
+        on('2026-07-19', [block({ rrule: 'FREQ=DAILY;COUNT=0' })]),
+      );
+      expect(vevents(ics)).toHaveLength(1);
+      expect(ics).toContain('DTSTART:20260719T090000');
+    });
+  });
 });
 
 describe('dayToICS', () => {
