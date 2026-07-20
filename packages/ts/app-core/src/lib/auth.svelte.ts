@@ -8,6 +8,8 @@ import { clearOnboardingDraft } from './onboarding-draft.js';
 import { clearPendingConsent } from './consent.js';
 import {
 	clearVerificationClaim,
+	rememberVerificationEmail,
+	VerificationRetryLater,
 	type VerificationClaimResult,
 	type VerificationClaimStatus
 } from './verification-claim.js';
@@ -199,6 +201,10 @@ class AuthStore {
 			this.adopt(data.user);
 			return true;
 		}
+		// No session: the auth client has just stashed a claim from the response
+		// header. Pair it with the address so a reload of the awaiting screen can
+		// name the right inbox.
+		rememberVerificationEmail(input.email);
 		return false;
 	}
 
@@ -211,7 +217,10 @@ class AuthStore {
 	 * Throws on transport failure so the poll loop can back off; a live server
 	 * answering "not yet" is a resolved `pending`, not an error.
 	 */
-	async redeemVerificationClaim(claim: string): Promise<VerificationClaimResult> {
+	async redeemVerificationClaim(
+		claim: string,
+		signal?: { aborted: boolean }
+	): Promise<VerificationClaimResult> {
 		// apiUrl already includes the `/api` prefix; Better Auth lives at `/auth`.
 		const base = runtime.apiUrl().replace(/\/+$/, '');
 		const res = await runtime.fetchImpl()(`${base}/auth/verification-claim/redeem`, {
@@ -219,6 +228,15 @@ class AuthStore {
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ claim })
 		});
+		// 429 (the shared per-IP ceiling) and 5xx are "ask again shortly", NOT
+		// failures — distinguishing them from a dead network matters because the
+		// poll must never treat a rate limit as a reason to stop waiting.
+		if (res.status === 429 || res.status >= 500) {
+			const header = Number(res.headers.get('retry-after'));
+			throw new VerificationRetryLater(
+				Number.isFinite(header) && header > 0 ? header * 1000 : undefined
+			);
+		}
 		if (!res.ok) throw new Error(`Verification check failed (${res.status})`);
 		const data = (await res.json()) as {
 			status?: VerificationClaimStatus;
@@ -232,6 +250,11 @@ class AuthStore {
 		// Verified but unusable (shouldn't happen) — treat as a dead claim rather
 		// than looping on a response we can't act on.
 		if (!sessionToken || !data.user) return { status: 'expired' };
+		// Bail BEFORE touching global state. The request may have been in flight
+		// while the user gave up and signed into a different account: adopting
+		// here would silently overwrite THAT account's bearer, entitlement, and
+		// push registration with this one, and no UI would reflect the swap.
+		if (signal?.aborted) return { status: 'pending' };
 		// The claim is spent server-side now, whatever happens next.
 		clearVerificationClaim();
 		setToken(sessionToken);

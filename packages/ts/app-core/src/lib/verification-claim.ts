@@ -18,26 +18,57 @@ export const CLAIM_HEADER = 'set-verification-claim';
 
 const KEY = 'pendi_verification_claim';
 
+/** The pending signup this tab is waiting on. */
+export interface PendingVerification {
+	claim: string;
+	/** The address the link went to, so a reload can name it again. */
+	email: string;
+}
+
 /**
  * sessionStorage, not localStorage. The claim belongs to THIS onboarding attempt
  * in THIS tab: it should survive a reload (so a refresh on the inbox screen
  * keeps waiting) but never outlive the tab, and never sit around on a shared
  * device where the next person's flow could inherit it.
+ *
+ * The email rides along because it is the one thing the awaiting screen needs
+ * that isn't otherwise recoverable after a reload — and getting it wrong means
+ * showing somebody a different address than the one the link went to.
  */
 export function setVerificationClaim(claim: string): void {
+	// The auth client sets this from a response header, before the caller knows
+	// which address it was for; `rememberVerificationEmail` fills that in.
+	writePending({ claim, email: getPendingVerification()?.email ?? '' });
+}
+
+/** Record which address the pending claim's link was sent to. */
+export function rememberVerificationEmail(email: string): void {
+	const pending = getPendingVerification();
+	if (pending) writePending({ ...pending, email });
+}
+
+function writePending(pending: PendingVerification): void {
 	try {
-		sessionStorage.setItem(KEY, claim);
+		sessionStorage.setItem(KEY, JSON.stringify(pending));
 	} catch {
 		/* private mode / no storage — polling just won't survive a reload */
 	}
 }
 
-export function getVerificationClaim(): string | null {
+export function getPendingVerification(): PendingVerification | null {
 	try {
-		return sessionStorage.getItem(KEY);
+		const raw = sessionStorage.getItem(KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw) as Partial<PendingVerification>;
+		if (!parsed || typeof parsed.claim !== 'string' || !parsed.claim) return null;
+		return { claim: parsed.claim, email: typeof parsed.email === 'string' ? parsed.email : '' };
 	} catch {
 		return null;
 	}
+}
+
+export function getVerificationClaim(): string | null {
+	return getPendingVerification()?.claim ?? null;
 }
 
 export function clearVerificationClaim(): void {
@@ -59,13 +90,14 @@ export interface VerificationClaimResult {
  * How a poll run ended.
  * - `verified` — the address was verified and a session was adopted.
  * - `expired`  — the claim lapsed or was already spent server-side.
- * - `timeout`  — we hit the budget while still pending (the user is slow, or
- *                never coming back to this tab).
- * - `unavailable` — repeated transport failures, or nothing to poll with.
- * Only `verified` continues the flow; every other outcome falls back to the
- * manual "verify, then log in" path, which never stopped working.
+ * - `timeout`  — the budget ran out. The ONLY terminal outcome that a transport
+ *                problem can produce, deliberately (see below).
+ * - `no-claim` — there was nothing to poll with: an API too old to issue claims,
+ *                a proxy stripping the header, or storage we can't read. The
+ *                caller must degrade SILENTLY here — the user was never promised
+ *                a wait, so there is nothing to report ending.
  */
-export type VerificationPollOutcome = 'verified' | 'expired' | 'timeout' | 'unavailable';
+export type VerificationPollOutcome = 'verified' | 'expired' | 'timeout' | 'no-claim';
 
 /** First wait, before the user could plausibly have reached their inbox. */
 const FIRST_DELAY_MS = 3_000;
@@ -78,17 +110,28 @@ const MAX_DELAY_MS = 20_000;
  * screen can then say something true and calm instead of erroring.
  */
 const BUDGET_MS = 14 * 60 * 1000;
-/** Consecutive transport failures we tolerate before giving the user the manual path. */
-const MAX_CONSECUTIVE_ERRORS = 5;
+
+/**
+ * Thrown by `redeem` when the server asked us to slow down (429) or was briefly
+ * broken (5xx). Distinct from a network failure only in that it may carry a
+ * `Retry-After`; both are treated as transient.
+ */
+export class VerificationRetryLater extends Error {
+	constructor(readonly retryAfterMs?: number) {
+		super('Verification check deferred');
+		this.name = 'VerificationRetryLater';
+	}
+}
 
 export interface PollVerificationOptions {
 	/**
 	 * Ask the server about the claim, and — when the answer is `verified` —
 	 * adopt the session it returns before resolving. Adoption belongs to the
 	 * caller's auth store, so the loop itself never touches a session token.
-	 * Rejects on transport or rate-limit failure.
+	 * Rejects on transport failure, or with {@link VerificationRetryLater} when
+	 * the server asked us to back off.
 	 */
-	redeem: (claim: string) => Promise<VerificationClaimResult>;
+	redeem: (claim: string, signal: { aborted: boolean }) => Promise<VerificationClaimResult>;
 	/** The claim to poll with. Defaults to whatever signup stashed. */
 	claim?: string | null;
 	/** Stop early (component unmounted, user navigated away). */
@@ -102,47 +145,73 @@ const defaultSleep = (ms: number): Promise<void> =>
 	new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Poll a claim until the address is verified, the claim dies, or we run out of
- * budget. Never throws: every failure mode resolves to an outcome, because the
- * caller's job on anything but `verified` is identical (show the manual path).
+ * Poll a claim until the address is verified, the claim dies, or the budget runs
+ * out. Never throws: every failure mode resolves to an outcome.
+ *
+ * ## Transport failure is never terminal on its own
+ *
+ * An earlier revision gave up after five consecutive errors, which with backoff
+ * was 72 seconds — so closing a laptop lid to go and fetch your phone, or a wifi
+ * link that hadn't re-associated, permanently killed a wait with thirteen
+ * minutes of budget left. Worse, a 429 was indistinguishable from being offline,
+ * and since the per-IP ceiling is shared by everyone behind one NAT, the rate
+ * limiter could act as a kill switch on the very feature it was protecting.
+ *
+ * So retry policy and terminal state are now separate concerns: errors and 429s
+ * back off (honouring `Retry-After` when offered) and keep waiting; only the
+ * budget ends the run. The cost of being wrong in this direction is a spinner
+ * that runs its 14 minutes against a dead server — and the copy already tells
+ * the user the manual path is right there.
  */
 export async function pollVerificationClaim(
 	opts: PollVerificationOptions
 ): Promise<VerificationPollOutcome> {
 	const claim = opts.claim === undefined ? getVerificationClaim() : opts.claim;
-	if (!claim) return 'unavailable';
+	if (!claim) return 'no-claim';
+	// A claim we have stopped polling is a live credential nobody is watching.
+	// `verified` clears it in the auth store (it is spent server-side by then);
+	// the terminal branches here clear it because up to a minute of TTL can
+	// remain, and this may well be a shared device.
+	const settle = (outcome: VerificationPollOutcome): VerificationPollOutcome => {
+		if (outcome !== 'verified') clearVerificationClaim();
+		return outcome;
+	};
 
 	const sleep = opts.sleep ?? defaultSleep;
 	const now = opts.now ?? (() => Date.now());
+	const signal = opts.signal ?? { aborted: false };
 	const startedAt = now();
 	let delay = FIRST_DELAY_MS;
-	let consecutiveErrors = 0;
 
-	while (!opts.signal?.aborted) {
+	while (!signal.aborted) {
 		// Wait FIRST: nobody has read their email in the 200ms since they tapped
 		// "create account", so an immediate call is pure noise.
 		await sleep(delay);
-		if (opts.signal?.aborted) break;
-		if (now() - startedAt > BUDGET_MS) return 'timeout';
+		if (signal.aborted) break;
 
 		let result: VerificationClaimResult;
 		try {
-			result = await opts.redeem(claim);
-			consecutiveErrors = 0;
-		} catch {
-			// Offline, a blip, or the rate limiter. Back off harder and try again;
-			// give up only if it keeps failing, so a flaky minute doesn't strand
-			// someone whose email is about to arrive.
-			consecutiveErrors += 1;
-			if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) return 'unavailable';
-			delay = Math.min(delay * BACKOFF_FACTOR * 2, MAX_DELAY_MS);
+			result = await opts.redeem(claim, signal);
+		} catch (e) {
+			// Offline, a blip, or the rate limiter. Back off and keep waiting.
+			if (signal.aborted) break;
+			const retryAfter = e instanceof VerificationRetryLater ? e.retryAfterMs : undefined;
+			delay = Math.min(Math.max(retryAfter ?? delay * BACKOFF_FACTOR * 2, delay), MAX_DELAY_MS);
+			// The budget is checked AFTER the attempt, so the last thing we ever do
+			// is ask — someone who verified at 13:50 and reopens the lid at 14:05
+			// still gets a real answer instead of an unconditional timeout.
+			if (now() - startedAt > BUDGET_MS) return settle('timeout');
 			continue;
 		}
+		if (signal.aborted) break;
 
-		if (result.status === 'verified') return 'verified';
-		if (result.status === 'expired') return 'expired';
+		if (result.status === 'verified') return settle('verified');
+		if (result.status === 'expired') return settle('expired');
 
+		if (now() - startedAt > BUDGET_MS) return settle('timeout');
 		delay = Math.min(delay * BACKOFF_FACTOR, MAX_DELAY_MS);
 	}
+	// Aborted: the caller is tearing down (unmount, navigation), NOT giving up,
+	// so the claim stays put for whoever resumes the wait.
 	return 'timeout';
 }
