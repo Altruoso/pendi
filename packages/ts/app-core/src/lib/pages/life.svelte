@@ -193,6 +193,8 @@
 	// Pursuits live here so Lists can show the "pursuit" tag and promote into it.
 	let pursuits = $state<Pursuit[]>([]);
 	let pursuitsLoaded = $state(false);
+	// The Continue rail's "+N more" overflow card opens the Playlist below.
+	let playlistOpen = $state(false);
 	const pursuitMediaIds = $derived(
 		new Set(pursuits.map((p) => p.mediaId).filter((v): v is string => v != null))
 	);
@@ -346,18 +348,23 @@
 			<Tabs.Content value="you" class="pt-4">
 				{#if profile}
 					<div class="space-y-2">
-						<!-- The open threads of a whole life, one small card each: a rhythm
-						     with room today, a pursuit mid-way, the next episode. Pinned
-						     above the accordion so the day's easiest wins never hide in a
-						     collapsed section; renders nothing when there's nothing open. -->
-						<ContinueRail />
+						<!-- Every open thread, one small card each: each due rhythm, every
+						     pursuit underway (games and books included), the next episode
+						     of each series, with an overflow card into the Playlist below.
+						     Pinned above the accordion so nothing open hides in a collapsed
+						     section; renders nothing when there's nothing to pick up. -->
+						<ContinueRail onMoreMedia={() => (playlistOpen = true)} />
 
 						<p class="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
 							Your world
 						</p>
 						<WorldSection {form} />
 						<RhythmsSection {profile} />
-						<MediaListsSection {pursuitMediaIds} onPromote={promoteFromList} />
+						<MediaListsSection
+							{pursuitMediaIds}
+							onPromote={promoteFromList}
+							bind:sectionOpen={playlistOpen}
+						/>
 						<TrackersSection />
 
 						<p

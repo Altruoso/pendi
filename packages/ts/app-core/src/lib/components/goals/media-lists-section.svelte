@@ -41,17 +41,19 @@
 	// game↔amenity cross-suggestion.
 	let {
 		pursuitMediaIds = new Set<string>(),
-		onPromote
+		onPromote,
+		sectionOpen = $bindable(false)
 	}: {
 		/** TrackedMedia ids that already have a pursuit (hides promote). */
 		pursuitMediaIds?: Set<string>;
 		onPromote?: (t: TrackedMedia) => void;
+		/** Bindable: the Continue rail's overflow card opens the Playlist here. */
+		sectionOpen?: boolean;
 	} = $props();
 
 	let mediaQuery = $state('');
 	let mediaKind = $state<MediaKind>('anime');
 	let addOpen = $state(false);
-	let sectionOpen = $state(false);
 	let mediaResults = $state<MediaSearchResult[]>([]);
 	let mediaSearching = $state(false);
 	/** Which providers answered the LAST search — [] means none configured. */

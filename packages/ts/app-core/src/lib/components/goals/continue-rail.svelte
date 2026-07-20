@@ -31,14 +31,24 @@
 
 	// The "Pick back up" rail: every open thread of a whole life, one small
 	// card each — each due rhythm, every pursuit that's underway (games and
-	// books included), the next episode of every tracked series. Life first,
-	// media last, so the top of the You tab reads as a day-and-wellbeing
-	// companion rather than a watchlist. Renders nothing at all when there's
-	// nothing to pick up (no empty chrome).
+	// books included), the next episode of each tracked series, with a tail
+	// card into the Playlist when the backlog runs long. Life first, media
+	// last, so the top of the You tab reads as a day-and-wellbeing companion
+	// rather than a watchlist. Renders nothing at all when there's nothing to
+	// pick up (no empty chrome).
 
-	// The backlog is complete in practice; the cap only keeps a pathological
-	// watchlist from flooding the DOM.
-	const MEDIA_LIMIT = 24;
+	let {
+		onMoreMedia
+	}: {
+		/** Opens the Playlist section below when the backlog overflows the rail. */
+		onMoreMedia?: () => void;
+	} = $props();
+
+	// Generous lane caps — DOM sanity, not curation. Media stays tighter so it
+	// can't crowd the first viewport; the tail "+N more" card is its doorway.
+	const RHYTHM_LIMIT = 24;
+	const PURSUIT_LIMIT = 24;
+	const MEDIA_LIMIT = 8;
 
 	let rhythms = $state<Rhythm[]>([]);
 	let pursuits = $state<Pursuit[]>([]);
@@ -59,26 +69,37 @@
 	});
 
 	// Rhythms: the engine's canonical staleness ranking (due and near-due
-	// only, at its natural limit); seeded suggestions carry no id and belong
-	// to the Rhythms section, not here.
-	const rhythmCards = $derived(rankRhythms(rhythms, localDateStr()).filter((s) => s.rhythmId));
-
-	const mediaCards = $derived(
-		media.unavailable
-			? []
-			: computeBacklog(media.tracked, media.releases, media.pastReleases).slice(0, MEDIA_LIMIT)
+	// only), asked for explicitly more than its default so a rich life is
+	// never silently sampled; seeded suggestions carry no id and belong to
+	// the Rhythms section, not here.
+	const rhythmCards = $derived(
+		rankRhythms(rhythms, localDateStr(), { limit: RHYTHM_LIMIT }).filter((s) => s.rhythmId)
 	);
 
-	// Pursuits: every active one that's underway — standalone, media-linked
-	// (games, books), and exam practice alike. A media-linked pursuit steps
-	// aside only when its series already has an episode card in this rail:
-	// that's the one true duplicate.
-	const backlogIds = $derived(new Set(mediaCards.map((c) => c.t.id)));
+	const backlog = $derived(
+		media.unavailable ? [] : computeBacklog(media.tracked, media.releases, media.pastReleases)
+	);
+	const mediaCards = $derived(backlog.slice(0, MEDIA_LIMIT));
+	const mediaOverflow = $derived(backlog.length - mediaCards.length);
+
+	// Units the watchlist mirrors one-way onto a linked pursuit (media →
+	// pursuit): a raw +1 here would be snapped back by the next episode or
+	// chapter toggle, and a caught-up series has nothing real to log. Those
+	// threads are represented by the media lane's backlog cards instead.
+	const MIRRORED_UNITS: ReadonlySet<string> = new Set(['episodes', 'chapters', 'pages']);
+
+	// Pursuits: every active one that's underway — standalone (any unit),
+	// plus media-linked ones whose unit the watchlist never mirrors (hours,
+	// percent, sessions: games and misc), exam practice alike.
 	const pursuitCards = $derived(
-		pursuits.filter(
-			(p) =>
-				p.status === 'active' && p.progress.current > 0 && !(p.mediaId && backlogIds.has(p.mediaId))
-		)
+		pursuits
+			.filter(
+				(p) =>
+					p.status === 'active' &&
+					p.progress.current > 0 &&
+					(!p.mediaId || !MIRRORED_UNITS.has(p.progress.unit))
+			)
+			.slice(0, PURSUIT_LIMIT)
 	);
 
 	const CATEGORY_ICON: Record<RhythmCategory, typeof Sparkles> = {
@@ -104,12 +125,14 @@
 	/** Exam practice reads as study, whichever kind carries it. */
 	const pursuitIcon = (p: Pursuit): typeof Sparkles => (p.exam ? GraduationCap : KIND_ICON[p.kind]);
 
-	const lastDoneLine = (daysSince: number | undefined): string => {
-		if (daysSince == null) return 'Ready when you are';
-		if (daysSince === 0) return 'Done today';
-		if (daysSince === 1) return 'Last done yesterday';
-		if (daysSince < 14) return `Last done ${daysSince} days ago`;
-		return `Last done ${Math.round(daysSince / 7)} weeks ago`;
+	// The engine's `reason` is the canonical warm line (fact + category CTA,
+	// months tier included), but it leads with the label the card title
+	// already shows, joined by an em dash the interface never renders; keep
+	// only the sentence after it.
+	const rhythmSubline = (reason: string): string => {
+		const i = reason.indexOf(' — ');
+		const rest = i >= 0 ? reason.slice(i + 3) : reason;
+		return rest.charAt(0).toUpperCase() + rest.slice(1);
 	};
 
 	// One in-flight write per card, so a double-tap can't record twice.
@@ -206,7 +229,9 @@
 		<div class="flex min-w-0 flex-1 flex-col gap-2 p-2">
 			<div class="min-w-0">
 				<p class="line-clamp-1 text-xs leading-tight font-medium" {title}>{title}</p>
-				<p class="mt-0.5 truncate text-[10px] text-muted-foreground">{subline}</p>
+				<p class="mt-0.5 line-clamp-2 text-[10px] text-muted-foreground" title={subline}>
+					{subline}
+				</p>
 			</div>
 			<Button
 				type="button"
@@ -235,7 +260,7 @@
 			{#each rhythmCards as s (s.rhythmId)}
 				{@render card(
 					s.label,
-					lastDoneLine(s.daysSince),
+					rhythmSubline(s.reason),
 					'Did it',
 					`Mark ${s.label} done today`,
 					busy.has(s.rhythmId ?? ''),
@@ -268,9 +293,21 @@
 					busy.has(item.t.id),
 					() => void markNextEpisode(item.t, next),
 					item.t.imageUrl,
-					Clapperboard
+					unit === 'Ch' ? BookOpen : Clapperboard
 				)}
 			{/each}
+			{#if mediaOverflow > 0 && onMoreMedia}
+				<button
+					type="button"
+					class="flex w-40 shrink-0 snap-start flex-col items-center justify-center gap-1 rounded-xl border border-dashed bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+					aria-label={`Show ${mediaOverflow} more in your playlist`}
+					onclick={onMoreMedia}
+				>
+					<Plus class="size-5" />
+					<span class="text-xs font-medium">{mediaOverflow} more</span>
+					<span class="text-[10px]">In your playlist</span>
+				</button>
+			{/if}
 		</div>
 	</div>
 {/if}
