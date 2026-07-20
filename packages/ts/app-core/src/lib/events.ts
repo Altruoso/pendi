@@ -27,6 +27,11 @@ export interface EventFields {
 	 *  social+obligation; a watch party adds leisure). */
 	natures?: NatureTag[];
 	appeal?: TaskAppeal;
+	/** Ask for a quiet nudge shortly before this one starts. Per-block opt-in on
+	 *  top of the (off-by-default) Plan blocks notification category. */
+	notifyAtStart?: boolean;
+	/** Minutes of head start for that nudge. */
+	notifyLeadMin?: number;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -56,7 +61,9 @@ export function fieldsOf(block: PlanBlock): EventFields {
 		goal: block.interest,
 		category: block.category,
 		natures: block.natures,
-		appeal: block.appeal
+		appeal: block.appeal,
+		notifyAtStart: block.notifyAtStart,
+		notifyLeadMin: block.notifyLeadMin
 	};
 }
 
@@ -69,7 +76,11 @@ const patchOf = (f: EventFields) => ({
 	goal: f.goal,
 	category: f.category,
 	natures: f.natures,
-	appeal: f.appeal ?? null
+	appeal: f.appeal ?? null,
+	// Always sent, never left undefined: a `modify` patch merges, so omitting
+	// this on an un-tick would leave the old `true` standing and keep nudging.
+	notifyAtStart: f.notifyAtStart ?? false,
+	notifyLeadMin: f.notifyLeadMin
 });
 
 // ── Add ──────────────────────────────────────────────────────────────────────
@@ -90,6 +101,8 @@ export async function addRecurring(date: string, f: EventFields, days: Weekday[]
 		activityType: f.activityType,
 		natures: f.natures,
 		appeal: f.appeal,
+		notifyAtStart: f.notifyAtStart ?? false,
+		notifyLeadMin: f.notifyLeadMin,
 		rrule: rruleFor(days),
 		startLocal: f.start,
 		durationMin: f.durationMin,
@@ -135,6 +148,8 @@ export async function editAll(
 					activityType: f.activityType,
 					natures: f.natures,
 					appeal: f.appeal,
+					notifyAtStart: f.notifyAtStart ?? false,
+					notifyLeadMin: f.notifyLeadMin,
 					startLocal: f.start,
 					durationMin: f.durationMin,
 					goal: f.goal,

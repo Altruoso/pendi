@@ -4,6 +4,7 @@
 		TimeKind,
 		ActivityType,
 		ClockTime,
+		DEFAULT_NOTIFY_LEAD_MIN,
 		type NatureTag,
 		type PlanBlock,
 		type TaskAppeal
@@ -21,6 +22,7 @@
 	import TimeRangeReadout, { formatClockRange } from '@pendi/ui/time-range-readout';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Label } from '@pendi/ui/label';
+	import { Switch } from '@pendi/ui/switch';
 	import { Button } from '@pendi/ui/button';
 	import { ChevronDown } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
@@ -114,6 +116,26 @@
 	function toggleAppeal(v: TaskAppeal) {
 		appeal = appeal === v ? undefined : v;
 	}
+	// A nudge shortly before this one starts. Per-block on purpose: the
+	// notification category is off by default AND every block starts unmarked,
+	// so Pendi only ever speaks up about the handful of things the person
+	// actually asked it to hold for them. Never a default, never all of them.
+	const LEADS = [
+		{ v: 5, l: '5 min' },
+		{ v: 10, l: '10 min' },
+		{ v: 15, l: '15 min' },
+		{ v: 30, l: '30 min' },
+		{ v: 60, l: '1 hour' }
+	];
+	let notifyAtStart = $state(false);
+	let notifyLeadMin = $state(DEFAULT_NOTIFY_LEAD_MIN);
+	// Select speaks strings; the wire wants minutes. An unparseable value falls
+	// back to the default rather than writing NaN into the plan.
+	function setLead(v: string) {
+		const n = Number(v);
+		notifyLeadMin = Number.isFinite(n) ? n : DEFAULT_NOTIFY_LEAD_MIN;
+	}
+
 	const WEEKDAYS: { v: Weekday; l: string }[] = [
 		{ v: 'MO', l: 'Mon' },
 		{ v: 'TU', l: 'Tue' },
@@ -142,6 +164,7 @@
 		if (natures.length) parts.push(`+${natures.length} tag${natures.length > 1 ? 's' : ''}`);
 		if (appeal) parts.push(APPEALS.find((a) => a.v === appeal)?.l ?? '');
 		if ($formData.goal) parts.push('goal');
+		if (notifyAtStart) parts.push('nudge');
 		return parts.join(' · ');
 	});
 
@@ -195,7 +218,9 @@
 				durationMin: Number(f.data.durationMin),
 				goal: f.data.goal || undefined,
 				natures: natures.length ? natures : undefined,
-				appeal
+				appeal,
+				notifyAtStart,
+				notifyLeadMin: notifyAtStart ? notifyLeadMin : undefined
 			};
 			busy = true;
 			try {
@@ -241,6 +266,8 @@
 		$formData.goal = f.goal ?? '';
 		natures = f.natures ?? [];
 		appeal = f.appeal;
+		notifyAtStart = f.notifyAtStart ?? false;
+		notifyLeadMin = f.notifyLeadMin ?? DEFAULT_NOTIFY_LEAD_MIN;
 		repeat = 'once';
 		scope = 'day';
 		days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
@@ -473,6 +500,38 @@
 				<div class="space-y-1">
 					<Label>Goal (optional)</Label>
 					<Input bind:value={$formData.goal} placeholder="e.g. piano, games" />
+				</div>
+
+				<div class="space-y-2 border-t pt-3">
+					<div class="flex items-start justify-between gap-3">
+						<div class="min-w-0 space-y-0.5">
+							<Label for="notify-at-start">Nudge me before it starts</Label>
+							<p class="text-xs text-muted-foreground">
+								Just this one. Nothing else on your day sends a nudge unless you ask it to.
+							</p>
+						</div>
+						<Switch id="notify-at-start" bind:checked={notifyAtStart} />
+					</div>
+					{#if notifyAtStart}
+						<div class="space-y-1">
+							<Label for="notify-lead">How much of a head start?</Label>
+							<Select.Root type="single" value={String(notifyLeadMin)} onValueChange={setLead}>
+								<Select.Trigger id="notify-lead" class="w-full min-w-0">
+									<span class="truncate">
+										{LEADS.find((l) => l.v === notifyLeadMin)?.l ?? `${notifyLeadMin} min`}
+									</span>
+								</Select.Trigger>
+								<Select.Content>
+									{#each LEADS as l (l.v)}
+										<Select.Item value={String(l.v)} label={l.l} />
+									{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
+						<p class="text-xs text-muted-foreground">
+							Turn on Plan blocks in notification settings for this to reach you.
+						</p>
+					{/if}
 				</div>
 			</Collapsible.Content>
 		</Collapsible.Root>
