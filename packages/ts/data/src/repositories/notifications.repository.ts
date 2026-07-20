@@ -236,4 +236,37 @@ export class NotificationRepository extends BaseRepository {
       uid: userId,
     });
   }
+
+  // ── Quiet hours (its own `notification_quiet_hours:⟨userId⟩` record for the
+  //    same reason the prefs blob has one: setPrefs writes CONTENT, which
+  //    REPLACES the record, so a field sharing it would vanish on the next
+  //    category toggle) ─────────────────────────────────────────────────────
+
+  async getQuietHours(userId: string): Promise<Record<string, unknown> | null> {
+    const [rows] = await this.db.query<[{ quietHours?: unknown }[]]>(
+      `SELECT quietHours FROM type::record('notification_quiet_hours', $uid);`,
+      { uid: userId },
+    );
+    const quietHours = rows?.[0]?.quietHours;
+    return quietHours && typeof quietHours === "object"
+      ? (quietHours as Record<string, unknown>)
+      : null;
+  }
+
+  async setQuietHours(
+    userId: string,
+    quietHours: Record<string, unknown>,
+  ): Promise<void> {
+    await this.db.query(
+      `UPSERT type::record('notification_quiet_hours', $uid) CONTENT $data;`,
+      { uid: userId, data: { quietHours } },
+    );
+  }
+
+  async purgeQuietHoursForUser(userId: string): Promise<void> {
+    await this.db.query(
+      `DELETE type::record('notification_quiet_hours', $uid);`,
+      { uid: userId },
+    );
+  }
 }

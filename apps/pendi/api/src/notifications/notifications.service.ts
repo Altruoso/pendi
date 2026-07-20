@@ -6,6 +6,9 @@ import {
 } from '@pendi/data';
 import {
   NotificationPrefs,
+  NotificationQuietHours,
+  isQuietHoursExempt,
+  isWithinQuietHours,
   resolveNotificationPrefs,
   type InAppNotification,
   type NotificationCategory,
@@ -98,6 +101,19 @@ export class NotificationsService {
     return prefs;
   }
 
+  async getQuietHours(userId: string): Promise<NotificationQuietHours> {
+    const raw = await this.notifications.getQuietHours(userId);
+    return NotificationQuietHours.parse(raw ?? {});
+  }
+
+  async setQuietHours(
+    userId: string,
+    quietHours: NotificationQuietHours,
+  ): Promise<NotificationQuietHours> {
+    await this.notifications.setQuietHours(userId, quietHours);
+    return quietHours;
+  }
+
   inbox(userId: string, limit = 50): Promise<InAppNotification[]> {
     return this.notifications.listForUser(userId, limit) as Promise<
       InAppNotification[]
@@ -120,12 +136,18 @@ export class NotificationsService {
 
   /**
    * Broadcast a notification to many users across all their devices. Per-user
-   * preference is honored; a best-effort inbox record is written; permanently
-   * failed tokens are pruned. Never throws into the caller's request path —
-   * which is exactly why it reports a {@link DeliveryOutcome}: a caller that
-   * records "told them" (the release queue) must be able to tell a real
-   * delivery from "no devices" or "every transport failed", neither of which
-   * would ever surface as an exception.
+   * preference and quiet hours are honored; a best-effort inbox record is
+   * written; permanently failed tokens are pruned. Never throws into the
+   * caller's request path — which is exactly why it reports a
+   * {@link DeliveryOutcome}: a caller that records "told them" (the release
+   * queue) must be able to tell a real delivery from "no devices" or "every
+   * transport failed", neither of which would ever surface as an exception.
+   *
+   * Quiet hours holds the BUZZ, not the record: a held user still gets the
+   * inbox row (so it's waiting for them in the morning) but no push, and counts
+   * as `suppressed`. Senders that retry on `delivered === 0` will therefore
+   * re-attempt after the window closes — correct for delivery, but they must
+   * dedupe their own inbox writes if they retry within the same night.
    */
   async notifyUsers(
     userIds: string[],
@@ -134,6 +156,14 @@ export class NotificationsService {
   ): Promise<DeliveryOutcome> {
     const recipients = [...new Set(userIds)];
     if (!recipients.length) return { delivered: 0, suppressed: 0, failed: 0 };
+
+    // Only pay for the zone lookup when the category is actually quietable.
+    const quietable = !isQuietHoursExempt(category);
+    const zones = quietable
+      ? await this.deviceTokens
+          .timezonesForUsers(recipients)
+          .catch(() => new Map<string, string>())
+      : new Map<string, string>();
 
     const allowed: string[] = [];
     let suppressed = 0;
@@ -144,7 +174,9 @@ export class NotificationsService {
         suppressed += 1;
         continue;
       }
-      allowed.push(userId);
+      const held = quietable && (await this.isQuietNow(userId, zones));
+      if (!held) allowed.push(userId);
+      else suppressed += 1;
       void this.notifications
         .append({
           user: userId,
@@ -183,6 +215,51 @@ export class NotificationsService {
       }),
     );
     return { delivered, suppressed, failed };
+  }
+
+  /**
+   * Whether this user is inside their quiet window right now.
+   *
+   * Fails OPEN at every step — unreadable prefs, an unknown zone, a bad zone id
+   * all mean "send". Swallowing someone's notifications because we couldn't
+   * work out what time it was for them is a much worse failure than a push that
+   * arrives during their evening.
+   */
+  private async isQuietNow(
+    userId: string,
+    zones: Map<string, string>,
+  ): Promise<boolean> {
+    // Zone first: it's already in memory from the batched lookup, and no zone
+    // means the answer is "send" regardless of what the window says — so this
+    // spares a per-recipient read for every user without a registered device.
+    const zone = zones.get(userId);
+    if (!zone) return false;
+    const minutes = localMinutes(zone, Date.now());
+    if (minutes === null) return false;
+    const quiet = await this.getQuietHours(userId).catch(() => null);
+    if (!quiet?.enabled) return false;
+    return isWithinQuietHours(quiet, minutes);
+  }
+}
+
+/** Minutes since local midnight in an IANA zone, or null when the zone id is
+ *  unusable (so the caller can fail open rather than guess). */
+function localMinutes(timeZone: string, now: number): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(now));
+    const at = (type: string) => parts.find((p) => p.type === type)?.value;
+    const h = Number(at('hour'));
+    const m = Number(at('minute'));
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+    // `en-GB` renders midnight as 24 in some runtimes; normalize to 0.
+    return (h % 24) * 60 + m;
+  } catch {
+    return null;
   }
 }
 
