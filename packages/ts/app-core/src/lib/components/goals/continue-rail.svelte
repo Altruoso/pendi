@@ -2,19 +2,24 @@
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
-	import type { Pursuit, Rhythm, RhythmCategory, TrackedMedia } from '@pendi/types';
+	import type { Pursuit, PursuitKind, Rhythm, RhythmCategory, TrackedMedia } from '@pendi/types';
 	import { rankRhythms } from '@pendi/engine';
 	import { Button } from '@pendi/ui/button';
 	import {
+		BookOpen,
 		Check,
+		CircleCheck,
 		Clapperboard,
 		Footprints,
 		Gamepad2,
+		GraduationCap,
 		Heart,
 		Home,
+		Infinity as InfinityIcon,
 		Palette,
 		Plus,
 		Sparkles,
+		Target,
 		TreePine,
 		Users
 	} from '@lucide/svelte';
@@ -24,15 +29,16 @@
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { computeBacklog, unitOf } from './media-backlog.js';
 
-	// The "Pick back up" rail: the open threads of a whole life, one small card
-	// each — a rhythm that has room today, a pursuit mid-way, the next episode
-	// of a show. Life first, media last and capped, so the top of the You tab
-	// reads as a day-and-wellbeing companion rather than a watchlist. Renders
-	// nothing at all when there's nothing to pick up (no empty chrome).
+	// The "Pick back up" rail: every open thread of a whole life, one small
+	// card each — each due rhythm, every pursuit that's underway (games and
+	// books included), the next episode of every tracked series. Life first,
+	// media last, so the top of the You tab reads as a day-and-wellbeing
+	// companion rather than a watchlist. Renders nothing at all when there's
+	// nothing to pick up (no empty chrome).
 
-	const RHYTHM_LIMIT = 2;
-	const PURSUIT_LIMIT = 2;
-	const MEDIA_LIMIT = 4;
+	// The backlog is complete in practice; the cap only keeps a pathological
+	// watchlist from flooding the DOM.
+	const MEDIA_LIMIT = 24;
 
 	let rhythms = $state<Rhythm[]>([]);
 	let pursuits = $state<Pursuit[]>([]);
@@ -52,26 +58,27 @@
 			.catch(() => {});
 	});
 
-	// Rhythms: the engine's canonical staleness ranking (due and near-due only);
-	// seeded suggestions carry no id and belong to the Rhythms section, not here.
-	const rhythmCards = $derived(
-		rankRhythms(rhythms, localDateStr(), { limit: RHYTHM_LIMIT + 2 })
-			.filter((s) => s.rhythmId)
-			.slice(0, RHYTHM_LIMIT)
-	);
-
-	// Pursuits: active, mid-way, standalone. Media-linked ones are excluded
-	// (their next step is the episode card) and exams have their own cadence.
-	const pursuitCards = $derived(
-		pursuits
-			.filter((p) => p.status === 'active' && !p.mediaId && !p.exam && p.progress.current > 0)
-			.slice(0, PURSUIT_LIMIT)
-	);
+	// Rhythms: the engine's canonical staleness ranking (due and near-due
+	// only, at its natural limit); seeded suggestions carry no id and belong
+	// to the Rhythms section, not here.
+	const rhythmCards = $derived(rankRhythms(rhythms, localDateStr()).filter((s) => s.rhythmId));
 
 	const mediaCards = $derived(
 		media.unavailable
 			? []
 			: computeBacklog(media.tracked, media.releases, media.pastReleases).slice(0, MEDIA_LIMIT)
+	);
+
+	// Pursuits: every active one that's underway — standalone, media-linked
+	// (games, books), and exam practice alike. A media-linked pursuit steps
+	// aside only when its series already has an episode card in this rail:
+	// that's the one true duplicate.
+	const backlogIds = $derived(new Set(mediaCards.map((c) => c.t.id)));
+	const pursuitCards = $derived(
+		pursuits.filter(
+			(p) =>
+				p.status === 'active' && p.progress.current > 0 && !(p.mediaId && backlogIds.has(p.mediaId))
+		)
 	);
 
 	const CATEGORY_ICON: Record<RhythmCategory, typeof Sparkles> = {
@@ -84,6 +91,18 @@
 		outdoor: TreePine,
 		other: Sparkles
 	};
+
+	const KIND_ICON: Record<PursuitKind, typeof Sparkles> = {
+		'finish-game': Gamepad2,
+		'finish-show': Clapperboard,
+		'finish-book': BookOpen,
+		milestone: Target,
+		'one-off': CircleCheck,
+		eternal: InfinityIcon
+	};
+
+	/** Exam practice reads as study, whichever kind carries it. */
+	const pursuitIcon = (p: Pursuit): typeof Sparkles => (p.exam ? GraduationCap : KIND_ICON[p.kind]);
 
 	const lastDoneLine = (daysSince: number | undefined): string => {
 		if (daysSince == null) return 'Ready when you are';
@@ -174,39 +193,34 @@
 	imageUrl: string | undefined,
 	Icon: typeof Sparkles
 )}
-	<div class="flex w-44 shrink-0 snap-start flex-col rounded-xl border bg-card p-2">
-		<div class="flex min-w-0 items-center gap-2">
-			{#if imageUrl}
-				<img
-					src={imageUrl}
-					alt=""
-					loading="lazy"
-					class="size-9 shrink-0 rounded-md border object-cover"
-				/>
-			{:else}
-				<div
-					class="flex size-9 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground"
-				>
-					<Icon class="size-4" />
-				</div>
-			{/if}
+	<div class="flex w-40 shrink-0 snap-start flex-col overflow-hidden rounded-xl border bg-card">
+		{#if imageUrl}
+			<img src={imageUrl} alt="" loading="lazy" class="h-24 w-full border-b object-cover" />
+		{:else}
+			<div
+				class="flex h-24 w-full items-center justify-center border-b bg-muted text-muted-foreground"
+			>
+				<Icon class="size-8" strokeWidth={1.5} />
+			</div>
+		{/if}
+		<div class="flex min-w-0 flex-1 flex-col gap-2 p-2">
 			<div class="min-w-0">
 				<p class="line-clamp-1 text-xs leading-tight font-medium" {title}>{title}</p>
 				<p class="mt-0.5 truncate text-[10px] text-muted-foreground">{subline}</p>
 			</div>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				class="mt-auto h-10 w-full gap-1 text-xs"
+				{disabled}
+				aria-label={actionLabel}
+				{onclick}
+			>
+				{#if action === '+1'}<Plus class="size-3.5" />{:else}<Check class="size-3.5" />{/if}
+				{action}
+			</Button>
 		</div>
-		<Button
-			type="button"
-			variant="outline"
-			size="sm"
-			class="mt-2 h-9 w-full gap-1 text-xs"
-			{disabled}
-			aria-label={actionLabel}
-			{onclick}
-		>
-			{#if action === '+1'}<Plus class="size-3.5" />{:else}<Check class="size-3.5" />{/if}
-			{action}
-		</Button>
 	</div>
 {/snippet}
 
@@ -239,7 +253,7 @@
 					busy.has(p.id),
 					() => void logPursuitUnit(p),
 					p.imageUrl,
-					Sparkles
+					pursuitIcon(p)
 				)}
 			{/each}
 			{#each mediaCards as item (item.t.id)}
