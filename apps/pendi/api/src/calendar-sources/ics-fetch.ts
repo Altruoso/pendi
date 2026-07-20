@@ -177,6 +177,41 @@ interface HopResult {
   body?: string;
 }
 
+/** What a `net.connect` lookup hook may be handed back. */
+type LookupCb = (
+  err: NodeJS.ErrnoException | null,
+  address: string | { address: string; family: number }[],
+  family?: number,
+) => void;
+
+/**
+ * The connect-time resolver stub that pins us to an already-vetted address.
+ *
+ * It MUST honour `options.all`. Node >= 20 turns on `autoSelectFamily` (Happy
+ * Eyeballs) by default, and that path calls a custom `lookup` with
+ * `{ all: true }` and expects an ARRAY of `{address, family}` back. Answering
+ * with the `(address, family)` scalar form makes Node reject the connection
+ * with `ERR_INVALID_IP_ADDRESS` before a single packet leaves — which silently
+ * broke EVERY subscription-URL fetch while the SSRF tests stayed green, because
+ * those exercise the reject paths and throw before they ever connect.
+ *
+ * Exported so a test can pin the contract directly; the socket-level behaviour
+ * it guards is otherwise only observable against a real remote host.
+ */
+export function pinnedLookup(pinned: { address: string; family: number }) {
+  return (_hostname: string, options: unknown, cb: LookupCb): void => {
+    const all =
+      typeof options === 'object' &&
+      options !== null &&
+      (options as { all?: boolean }).all === true;
+    if (all) {
+      cb(null, [{ address: pinned.address, family: pinned.family }]);
+      return;
+    }
+    cb(null, pinned.address, pinned.family);
+  };
+}
+
 /** One HTTP hop, pinned to a pre-validated address, size- and time-bounded. */
 function hop(
   url: URL,
@@ -223,15 +258,7 @@ function hop(
         // THE rebinding defence: bypass the resolver at connect time and dial
         // the exact address we already vetted. Without this, the check above is
         // advisory only.
-        lookup: (
-          _hostname: string,
-          _options: unknown,
-          cb: (
-            err: NodeJS.ErrnoException | null,
-            address: string,
-            family: number,
-          ) => void,
-        ) => cb(null, pinned.address, pinned.family),
+        lookup: pinnedLookup(pinned),
       },
       (res: IncomingMessage) => {
         const status = res.statusCode ?? 0;

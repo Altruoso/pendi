@@ -189,7 +189,10 @@ export class CalendarSourcesService {
     try {
       text = await fetchIcsText(source.url);
     } catch (err) {
-      return this.stampFailure(userId, source, this.userMessage(err));
+      // Pass the cause: the user-facing string is deliberately vague (it must
+      // not become a blind-SSRF oracle), so without the log a genuine transport
+      // failure is undiagnosable from either side.
+      return this.stampFailure(userId, source, this.userMessage(err), err);
     }
     return this.ingest(userId, source, text);
   }
