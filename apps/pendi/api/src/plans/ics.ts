@@ -1,4 +1,5 @@
 import ICAL from 'ical.js';
+import { EXTERNAL_EVENT_UID_PREFIX, isExternalEventUid } from '@pendi/engine';
 import type {
   ScheduleVersion,
   DayOverride,
@@ -27,11 +28,15 @@ const PRODID = '-//Pendi//Day Plan//EN';
  * feed only ever publishes what Pendi itself owns. The inbound importer owns
  * the other half of this contract (it stamps the prefix).
  */
-export const EXTERNAL_BLOCK_UID_PREFIX = 'extcal-';
+export const EXTERNAL_BLOCK_UID_PREFIX = EXTERNAL_EVENT_UID_PREFIX;
 
-/** True for anything that came in from someone else's calendar. */
+/**
+ * True for anything that came in from someone else's calendar. Tolerates
+ * `undefined` because an override row's uid is optional at this boundary;
+ * otherwise this is the engine's predicate, not a second copy of it.
+ */
 export const isExternalBlockUid = (uid: string | undefined): boolean =>
-  !!uid?.startsWith(EXTERNAL_BLOCK_UID_PREFIX);
+  !!uid && isExternalEventUid(uid);
 
 const uidOf = (blockUid: string) => `${blockUid}@pendi.io`;
 const localTime = (iso: string) =>

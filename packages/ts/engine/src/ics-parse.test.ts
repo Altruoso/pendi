@@ -309,7 +309,11 @@ describe("parseIcs", () => {
 
     // 100x the series must not cost meaningfully more than the budget itself.
     expect(largeMs).toBeLessThan(Math.max(smallMs * 4, 15_000));
-  });
+    // Deliberately hostile input (2k MINUTELY series running since 2010), so
+    // this legitimately takes seconds. The assertion above is the real guard;
+    // the harness timeout must sit above its 15s budget or the harness fails
+    // first and the bound is never actually asserted.
+  }, 30_000);
 
   it("still expands an old low-frequency series into the window", () => {
     // The pre-window prune that makes the budget affordable must not skip
