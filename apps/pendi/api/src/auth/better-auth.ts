@@ -12,6 +12,12 @@ export interface AuthSecondaryStorage {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string, ttl?: number) => Promise<void>;
   delete: (key: string) => Promise<void>;
+  /**
+   * Atomic read-and-remove (`GETDEL`). Optional in Better Auth's contract, but
+   * supply it: without it, single-use credentials are consumed under a lock
+   * that is only in-process, so two API replicas can each redeem the same one.
+   */
+  getAndDelete?: (key: string) => Promise<string | null>;
 }
 
 export interface AuthDeps {
@@ -67,6 +73,13 @@ export interface AuthDeps {
    * email is sent on the blocked attempt). Enabled in production.
    */
   requireEmailVerification?: boolean;
+  /**
+   * Force Better Auth's rate limiter on outside production (`AUTH_RATE_LIMIT`).
+   * Production enables it anyway. Only meaningful behind a proxy that sets
+   * `x-real-ip`; without one every client shares one bucket. See the `rateLimit`
+   * block in `createAuth` for why this is opt-in rather than implied.
+   */
+  rateLimitEnabled?: boolean;
   /** Erase a user's app data just before Better Auth deletes the account. */
   onDeleteUser?: (userId: string) => Promise<void>;
   /**
@@ -253,12 +266,40 @@ export function createAuth(deps: AuthDeps) {
     ...(deps.secondaryStorage
       ? { secondaryStorage: deps.secondaryStorage }
       : {}),
-    // Better Auth rate-limits only in production by default. Email verification
-    // is also production-only by default, but REQUIRE_EMAIL_VERIFICATION can
-    // turn it on anywhere — and the verification-claim redeem endpoint is a
-    // polled, credential-bearing route, so wherever verification is required
-    // its rate limit must actually be enforced.
-    ...(deps.requireEmailVerification ? { rateLimit: { enabled: true } } : {}),
+    advanced: {
+      ipAddress: {
+        // Better Auth's getIp reads `x-forwarded-for` by default. Pendi's proxy
+        // does not set it, so getIp returned null, resolveRateLimitConfig
+        // returned null, and EVERY rate limit — including this file's own
+        // verification-claim rule — was skipped outright. Where an XFF did
+        // exist it was passed through from the client untouched, i.e.
+        // attacker-controlled and rotatable per request, which is worse than
+        // nothing: it defeats a limit while looking like one.
+        //
+        // `x-real-ip` is the trustworthy header here: nginx overwrites it from
+        // `$remote_addr` on every hop, so a client cannot forge it. Anything
+        // fronting this API in production MUST set it (docker/dev/nginx.conf is
+        // the reference); without it there is no client IP and limiting is off.
+        ipAddressHeaders: ['x-real-ip'],
+      },
+    },
+    // Rate limiting. Better Auth enables it in production and nowhere else, and
+    // that default is kept deliberately.
+    //
+    // An earlier revision forced it on whenever email verification was required,
+    // to cover REQUIRE_EMAIL_VERIFICATION=true outside production. That is a bad
+    // trade for self-hosters: outside production `getIp` returns LOCALHOST_IP
+    // for every caller, so all users share one bucket, and Better Auth's default
+    // special rule caps `/sign-in*` and `/sign-up*` at 3 requests per 10s — a
+    // staging box or a small self-hosted instance with a handful of concurrent
+    // users would start 429-ing sign-ins that worked before, and the e2e suite
+    // would flake for the same reason. Protecting a poll endpoint is not worth
+    // breaking sign-in.
+    //
+    // `AUTH_RATE_LIMIT=true` is the explicit opt-in for a non-production
+    // deployment that is genuinely public. Only turn it on behind a proxy that
+    // sets `x-real-ip`, or it lumps every client into one bucket.
+    ...(deps.rateLimitEnabled ? { rateLimit: { enabled: true } } : {}),
     user: {
       // Account deletion: the user confirms with their password, then Better
       // Auth removes the account/sessions. `beforeDelete` first erases all of
@@ -351,8 +392,12 @@ export function createAuth(deps: AuthDeps) {
             // Land on the sign-in page: the web client authenticates with a
             // bearer token (not the cookie this redirect would set), so after
             // verifying the user signs in there to get their token.
+            // `?verified=1` lets the login page say "if you were setting up on
+            // another device, go back to it" — this link is very often opened on
+            // a phone while the setup being built sits on a laptop, which is now
+            // finishing on its own via the verification claim.
             {
-              url: redirectTo(url, `${deps.webURL}/login`),
+              url: redirectTo(url, `${deps.webURL}/login?verified=1`),
               label: 'Verify email',
             },
           ),
