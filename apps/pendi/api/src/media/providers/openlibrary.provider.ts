@@ -16,4 +16,8 @@ export class OpenLibraryProvider {
   search(query: string): Promise<MediaSearchResult[]> {
     return this.client.search(query);
   }
+
+  coverOptions(externalId: string): Promise<string[]> {
+    return this.client.coverOptions(externalId);
+  }
 }

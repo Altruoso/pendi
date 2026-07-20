@@ -28,6 +28,10 @@ export class AnilistProvider {
     return this.client.detail(externalId, kind);
   }
 
+  coverOptions(externalId: string): Promise<string[]> {
+    return this.client.coverOptions(externalId);
+  }
+
   search(query: string, kind: 'anime' | 'manga'): Promise<MediaSearchResult[]> {
     return this.client.search(query, kind);
   }

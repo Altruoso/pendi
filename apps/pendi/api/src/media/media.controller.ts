@@ -12,15 +12,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  FinalizeUploadRequest,
   MediaKind,
-  PresignUploadRequest,
+  SetCoverRequest,
   TrackMediaRequest,
   UpdateTrackedRequest,
+  type CoverOptionsResponse,
   type MediaDetail,
   type MediaRelease,
   type MediaSearchResponse,
-  type PresignedUpload,
   type TrackedMedia,
 } from '@pendi/types';
 import {
@@ -36,7 +35,7 @@ import {
 } from './media.repository';
 import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
-import { CoverArtService } from '../storage/cover-art.service';
+import { LibraryService } from '../library/library.service';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (iso: string, n: number) =>
@@ -53,7 +52,7 @@ export class MediaController {
     private readonly releasesRepo: MediaReleaseRepository,
     private readonly releaseSync: ReleaseSyncService,
     private readonly pursuitRepo: PursuitRepository,
-    private readonly covers: CoverArtService,
+    private readonly library: LibraryService,
   ) {}
 
   /**
@@ -79,7 +78,7 @@ export class MediaController {
         // Art rides the probe that already happened: a row missing its cover
         // (search results sometimes omit the poster only detail carries)
         // adopts the provider's — never a probe of its own, and never over a
-        // custom cover (display precedence lives in the imageKey override).
+        // custom cover (display precedence lives in the coverItemId link).
         persistImage: (row, imageUrl) =>
           this.trackedRepo.setImage(userId, row.id, imageUrl),
         // The run settled while the user was already caught up: the heal
@@ -160,7 +159,7 @@ export class MediaController {
     // Await the first sync so "Coming up" is populated by the time the client
     // refreshes — best-effort, a provider hiccup must not fail the track.
     await this.releaseSync.syncFor([healed]).catch(() => undefined);
-    return this.covers.withCover(healed);
+    return this.library.withCover(userId, healed);
   }
 
   /** Patch watch progress; full coverage auto-completes, explicit flag wins. */
@@ -183,7 +182,11 @@ export class MediaController {
     // just in the UI: a row with art keeps it — a client round-tripping the
     // wire row it just read must never replace stored provider art (or a
     // custom cover's underlay) with a derived, expiring url.
-    if (parsed.data.imageUrl && row.imageKey == null && row.imageUrl == null) {
+    if (
+      parsed.data.imageUrl &&
+      row.coverItemId == null &&
+      row.imageUrl == null
+    ) {
       await this.trackedRepo.setImage(userId, id, parsed.data.imageUrl);
     }
     const updated = await this.trackedRepo.updateProgress(
@@ -202,7 +205,7 @@ export class MediaController {
         !!row.completedAt &&
         !updated.completedAt,
     });
-    return this.covers.withCover(updated);
+    return this.library.withCover(userId, updated);
   }
 
   /** Rich title detail (description, genres, episode count) for the dialog. */
@@ -243,10 +246,9 @@ export class MediaController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
-    // An untracked row takes its custom cover object with it.
-    const row = await this.trackedRepo.byId(userId, id);
+    // A linked cover is the user's own library item — untracking drops only
+    // the row (and with it the link); the image stays in their library.
     await this.trackedRepo.untrack(userId, id);
-    await this.covers.discard(row?.imageKey);
     return { ok: true };
   }
 
@@ -254,7 +256,8 @@ export class MediaController {
   async tracked(@CurrentUserId() userId: string): Promise<TrackedMedia[]> {
     // Heal any show still missing its episode count (older TMDB-tracked rows),
     // so the backlog + pursuit caps work for non-anime shows too.
-    return this.covers.withCovers(
+    return this.library.withCovers(
+      userId,
       await this.healEpisodeCounts(
         userId,
         await this.trackedRepo.listByUser(userId),
@@ -262,43 +265,79 @@ export class MediaController {
     );
   }
 
-  // ── Custom cover art: presign → direct PUT → finalize; DELETE reverts to
-  //    the provider's art ("Use source art"). Mirrors the circle photo. ────
+  // ── Covers: alternatives from the source + a library-linked custom one.
+  //    POST picks (provider url or owned library item); DELETE unlinks the
+  //    custom cover only — the library item is the user's asset and stays. ──
 
-  @Post('track/:id/cover/presign')
-  async presignCover(
-    @Param('id') id: string,
-    @Body() body: unknown,
-    @CurrentUserId() userId: string,
-  ): Promise<PresignedUpload> {
-    const parsed = PresignUploadRequest.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    const row = await this.trackedRepo.byId(userId, id);
-    if (!row) throw new NotFoundException('Not tracking that');
-    return this.covers.presign(userId, parsed.data);
+  /** Light per-title memo for the provider fan-out — a picker reopening
+   *  within a few minutes must not re-hit the provider. */
+  private readonly coverOptionsCache = new Map<
+    string,
+    { options: string[]; at: number }
+  >();
+  private static readonly COVER_OPTIONS_TTL_MS = 10 * 60 * 1000;
+
+  private async optionsFor(row: TrackedMedia): Promise<string[]> {
+    const key = `${row.provider}:${row.externalId}:${row.kind}`;
+    const hit = this.coverOptionsCache.get(key);
+    if (hit && Date.now() - hit.at < MediaController.COVER_OPTIONS_TTL_MS) {
+      return hit.options;
+    }
+    const options = await this.media.coverOptions(
+      row.provider,
+      row.externalId,
+      row.kind,
+    );
+    this.coverOptionsCache.set(key, { options, at: Date.now() });
+    return options;
   }
 
-  @Post('track/:id/cover/finalize')
-  async finalizeCover(
+  /** Alternative covers the item's own source offers (posters, banners,
+   *  artworks). Empty when the provider has nothing — the picker hides the
+   *  section rather than showing empty chrome. */
+  @Get('track/:id/covers')
+  async coverOptions(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<CoverOptionsResponse> {
+    const row = await this.trackedRepo.byId(userId, id);
+    if (!row) throw new NotFoundException('Not tracking that');
+    return { options: await this.optionsFor(row) };
+  }
+
+  /** Point the cover somewhere: a provider alternative (replaces the default
+   *  art in the provider slot, https-only) or an owned image library item
+   *  (linked as the custom cover; the asset itself is untouched). */
+  @Post('track/:id/cover')
+  async setCover(
     @Param('id') id: string,
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<TrackedMedia> {
-    const parsed = FinalizeUploadRequest.safeParse(body);
+    const parsed = SetCoverRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const row = await this.trackedRepo.byId(userId, id);
     if (!row) throw new NotFoundException('Not tracking that');
-    await this.covers.finalize(userId, parsed.data.key);
-    await this.trackedRepo.setImageKey(userId, id, parsed.data.key);
-    if (row.imageKey && row.imageKey !== parsed.data.key) {
-      await this.covers.discard(row.imageKey);
+    if (parsed.data.source === 'provider') {
+      if (!parsed.data.url.startsWith('https://')) {
+        throw new BadRequestException('Cover urls must be https');
+      }
+      await this.trackedRepo.setImage(userId, id, parsed.data.url);
+    } else {
+      if (!(await this.library.canLinkAsCover(userId, parsed.data.itemId))) {
+        throw new BadRequestException(
+          'That library item is not an image of yours',
+        );
+      }
+      await this.trackedRepo.setCoverItemId(userId, id, parsed.data.itemId);
     }
     const fresh = await this.trackedRepo.byId(userId, id);
     if (!fresh) throw new NotFoundException('Not tracking that');
-    return this.covers.withCover(fresh);
+    return this.library.withCover(userId, fresh);
   }
 
-  /** "Use source art" — drop the custom cover; provider art shows again. */
+  /** "Use source art" — unlink the custom cover; provider art shows again.
+   *  Unlink only: the image stays in the user's library. */
   @Delete('track/:id/cover')
   async removeCover(
     @Param('id') id: string,
@@ -306,9 +345,8 @@ export class MediaController {
   ): Promise<TrackedMedia> {
     const row = await this.trackedRepo.byId(userId, id);
     if (!row) throw new NotFoundException('Not tracking that');
-    if (row.imageKey) {
-      await this.trackedRepo.setImageKey(userId, id, null);
-      await this.covers.discard(row.imageKey);
+    if (row.coverItemId) {
+      await this.trackedRepo.setCoverItemId(userId, id, null);
     }
     const fresh = await this.trackedRepo.byId(userId, id);
     if (!fresh) throw new NotFoundException('Not tracking that');

@@ -12,16 +12,15 @@ import {
 import {
   ClassifyGameRequest,
   CreatePursuitRequest,
-  FinalizeUploadRequest,
   FinishPushRequest,
   LogPursuitProgressRequest,
-  PresignUploadRequest,
   PromotePursuitRequest,
+  SetCoverRequest,
   ReorderPursuitsRequest,
   UpdatePursuitRequest,
   type ClassifyGameResponse,
+  type CoverOptionsResponse,
   type FinishPushResponse,
-  type PresignedUpload,
   type Pursuit,
   type PursuitSuggestionsResponse,
 } from '@pendi/types';
@@ -97,29 +96,27 @@ export class PursuitsController {
     return this.pursuits.logProgress(userId, id, parsed.data);
   }
 
-  // ── Custom cover art: presign → direct PUT → finalize; DELETE reverts to
-  //    any provider art. Mirrors the circle-photo lifecycle. ───────────────
+  // ── Covers: alternatives from the linked media's source + a
+  //    library-linked custom one. DELETE unlinks only — the image stays in
+  //    the user's library. ────────────────────────────────────────────────
 
-  @Post(':id/cover/presign')
-  async presignCover(
+  @Get(':id/covers')
+  async coverOptions(
     @Param('id') id: string,
-    @Body() body: unknown,
     @CurrentUserId() userId: string,
-  ): Promise<PresignedUpload> {
-    const parsed = PresignUploadRequest.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.pursuits.presignCover(userId, id, parsed.data);
+  ): Promise<CoverOptionsResponse> {
+    return { options: await this.pursuits.coverOptions(userId, id) };
   }
 
-  @Post(':id/cover/finalize')
-  async finalizeCover(
+  @Post(':id/cover')
+  async setCover(
     @Param('id') id: string,
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<Pursuit> {
-    const parsed = FinalizeUploadRequest.safeParse(body);
+    const parsed = SetCoverRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.pursuits.finalizeCover(userId, id, parsed.data.key);
+    return this.pursuits.setCover(userId, id, parsed.data);
   }
 
   @Delete(':id/cover')

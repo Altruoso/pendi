@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { MediaDetail, MediaKind, MediaSearchResponse } from '@pendi/types';
 import {
+  coverOptions,
   keyedOnlyLineup,
   keylessOnlyLineup,
   mediaDetail,
@@ -57,6 +58,16 @@ export class MediaService {
 
   search(query: string, kind?: MediaKind): Promise<MediaSearchResponse> {
     return searchMedia(this.providers, query, kind);
+  }
+
+  /** Alternative cover images for one item, from its own source (deduped
+   *  https urls, capped). [] when the provider has nothing to offer. */
+  coverOptions(
+    provider: string,
+    externalId: string,
+    kind: MediaKind,
+  ): Promise<string[]> {
+    return coverOptions(this.providers, provider, externalId, kind);
   }
 
   /** The two halves of the hosted hybrid search: the browser runs the keyless
