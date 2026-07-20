@@ -1,15 +1,8 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
-	import {
-		COVER_ART_MAX_BYTES,
-		COVER_ART_MIME,
-		type MediaDetail,
-		type MediaKind,
-		type TrackedMedia
-	} from '@pendi/types';
+	import type { MediaDetail, MediaKind, TrackedMedia } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
-	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
@@ -26,6 +19,7 @@
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { media } from '$lib/media-store.svelte.js';
+	import CoverPicker, { type CoverSelection } from './cover-picker.svelte';
 
 	// The watchlist's metadata + per-episode progress dialog (moved here with
 	// the tracker from the Reader page). Reads/writes through the media store
@@ -98,45 +92,31 @@
 		}
 	}
 
-	// ── Cover art: a custom upload sits OVER the provider's art; "Use source
-	//    art" brings it back, and "Fetch cover" adopts provider art onto a row
-	//    that has none (so shelves show it too, not just this dialog). ────────
-	let coverInput = $state<HTMLInputElement | null>(null);
+	// ── Cover art: "Change cover" opens the shared picker (source
+	//    alternatives + the user's library + upload); "Use source art"
+	//    UNLINKS the custom cover - the image stays in the user's library -
+	//    and "Fetch cover" adopts source art onto a row that has none. ──────
+	let pickerOpen = $state(false);
 	let coverBusy = $state(false);
 
-	async function onCoverPicked(e: Event) {
-		const file = (e.target as HTMLInputElement).files?.[0];
-		if (coverInput) coverInput.value = '';
-		if (!file || !t || coverBusy) return;
-		const mime = file.type.split(';')[0].trim().toLowerCase();
-		if (!(COVER_ART_MIME as readonly string[]).includes(mime)) {
-			toast.error('A cover needs to be a PNG, JPG, WebP or GIF image.');
-			return;
-		}
-		if (file.size > COVER_ART_MAX_BYTES) {
-			toast.error('That image is over 5 MB. A smaller one will do nicely.');
-			return;
-		}
-		coverBusy = true;
-		try {
-			media.adopt(await api.uploadMediaCover(t.id, file));
-			toast.success('Cover updated.');
-		} catch {
-			toast.error("Couldn't set that cover.");
-		} finally {
-			coverBusy = false;
-		}
+	async function applyPick(choice: CoverSelection) {
+		if (!t) return;
+		media.adopt(
+			await api.setMediaCover(
+				t.id,
+				choice.source === 'provider'
+					? { source: 'provider', url: choice.url }
+					: { source: 'library', itemId: choice.item.id }
+			)
+		);
 	}
-
-	// Reverting deletes the uploaded object for good, so it asks first.
-	let confirmRevertOpen = $state(false);
 
 	async function useSourceArt() {
 		if (!t || coverBusy) return;
 		coverBusy = true;
 		try {
-			media.adopt(await api.removeMediaCover(t.id));
-			toast.success('Back to the source art.');
+			media.adopt(await api.clearMediaCover(t.id));
+			toast.success('Back to the source art. Your image stays in your library.');
 		} catch {
 			toast.error("Couldn't switch back.");
 		} finally {
@@ -270,8 +250,10 @@
 				</Dialog.Description>
 			</Dialog.Header>
 
-			<!-- The user's own cover wins; provider detail art fills in otherwise. -->
-			{@const cover = t.imageKey ? t.imageUrl : (rich?.imageUrl ?? t.imageUrl)}
+			<!-- The row's art wins - it carries the user's pick (a linked cover or
+			     a chosen alternative); the detail probe's default only fills a
+			     genuinely art-less row. -->
+			{@const cover = t.imageUrl ?? rich?.imageUrl}
 			<div class="flex gap-4">
 				{#if cover}
 					<img src={cover} alt="" class="h-36 w-24 shrink-0 rounded-lg object-cover" />
@@ -300,24 +282,17 @@
 				</div>
 			</div>
 
-			<!-- Cover controls, kept to one quiet row: upload a custom cover any
-			     time; revert shows only while one is set; fetch only when the row
-			     itself has no art to give the shelves. -->
+			<!-- Cover controls, kept to one quiet row: the picker holds the real
+			     choices; revert shows only while a custom cover is linked; fetch
+			     only when the row itself has no art to give the shelves. -->
 			<div class="flex flex-wrap items-center gap-2">
-				<input
-					bind:this={coverInput}
-					type="file"
-					accept="image/png,image/jpeg,image/webp,image/gif"
-					class="hidden"
-					onchange={onCoverPicked}
-				/>
 				<Button
 					type="button"
 					variant="ghost"
 					size="sm"
 					class="h-10 gap-1.5 text-muted-foreground"
 					disabled={coverBusy}
-					onclick={() => coverInput?.click()}
+					onclick={() => (pickerOpen = true)}
 				>
 					{#if coverBusy}
 						<LoaderCircle class="size-3.5 animate-spin" />
@@ -326,14 +301,14 @@
 					{/if}
 					{cover ? 'Change cover' : 'Add a cover'}
 				</Button>
-				{#if t.imageKey}
+				{#if t.coverItemId}
 					<Button
 						type="button"
 						variant="ghost"
 						size="sm"
 						class="h-10 gap-1.5 text-muted-foreground"
 						disabled={coverBusy}
-						onclick={() => (confirmRevertOpen = true)}
+						onclick={useSourceArt}
 					>
 						<Undo2 class="size-3.5" /> Use source art
 					</Button>
@@ -565,12 +540,12 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<ConfirmDialog
-	bind:open={confirmRevertOpen}
-	title="Use the source art again?"
-	description="This deletes the cover you uploaded. The original art comes back."
-	confirmLabel="Use source art"
-	cancelLabel="Keep my cover"
-	destructive
-	onConfirm={useSourceArt}
-/>
+{#if t}
+	<CoverPicker
+		bind:open={pickerOpen}
+		currentUrl={t.imageUrl ?? rich?.imageUrl ?? null}
+		currentItemId={t.coverItemId ?? null}
+		loadOptions={() => api.getMediaCoverOptions(t.id).then((r) => r.options)}
+		onPick={applyPick}
+	/>
+{/if}

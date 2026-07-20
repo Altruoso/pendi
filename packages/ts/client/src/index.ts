@@ -109,6 +109,8 @@ import {
   GenerateMotivationResponse,
   Todo,
   TrackedMedia,
+  CoverOptionsResponse,
+  type SetCoverRequest,
   type ConfirmExamPlanRequest,
   type ConnectivityMode,
   type CreateExamPlanRequest,
@@ -972,37 +974,32 @@ export class PendiClient {
     await this.del(`/media/track/${encodeURIComponent(id)}`);
   }
 
-  /** Set/replace a tracked item's custom cover: presign → direct PUT →
-   *  finalize. Overrides the provider's art without destroying it (revert
-   *  with {@link removeMediaCover}). The on-device adapter stores the image
-   *  inline instead (no S3). */
-  async uploadMediaCover(id: string, file: Blob): Promise<TrackedMedia> {
-    const base = `/media/track/${encodeURIComponent(id)}/cover`;
-    const presigned = PresignedUpload.parse(
-      await this.post(`${base}/presign`, {
-        contentType: file.type,
-        size: file.size,
-      }),
-    );
-    const put = await this.fetchImpl(presigned.uploadUrl, {
-      method: "PUT",
-      headers: presigned.requiredHeaders,
-      body: file,
-    });
-    if (!put.ok) throw new Error(`Cover upload failed (${put.status})`);
-    return TrackedMedia.parse(
-      await this.post(`${base}/finalize`, { key: presigned.key }),
+  /** Alternative covers the item's source offers (posters, banners…). */
+  async getMediaCoverOptions(id: string): Promise<CoverOptionsResponse> {
+    return CoverOptionsResponse.parse(
+      await this.json(`/media/track/${encodeURIComponent(id)}/covers`),
     );
   }
 
-  /** "Use source art" — drop the custom cover; provider art shows again. */
-  async removeMediaCover(id: string): Promise<TrackedMedia> {
+  /** Point the cover somewhere: a provider alternative (replaces the default
+   *  art) or an owned image library item (linked as the custom cover). */
+  async setMediaCover(
+    id: string,
+    input: SetCoverRequest,
+  ): Promise<TrackedMedia> {
+    return TrackedMedia.parse(
+      await this.post(`/media/track/${encodeURIComponent(id)}/cover`, input),
+    );
+  }
+
+  /** "Use source art" — unlink the custom cover (the library item stays). */
+  async clearMediaCover(id: string): Promise<TrackedMedia> {
     const res = await this.request(
       `/media/track/${encodeURIComponent(id)}/cover`,
       { method: "DELETE" },
     );
     if (!res.ok)
-      throw new Error(`Pendi API ${res.status} for remove media cover`);
+      throw new Error(`Pendi API ${res.status} for clear media cover`);
     return TrackedMedia.parse(await res.json());
   }
 
@@ -1221,31 +1218,23 @@ export class PendiClient {
     await this.del(`/pursuits/${encodeURIComponent(id)}`);
   }
 
-  /** Set/replace a pursuit's custom cover: presign → direct PUT → finalize.
-   *  The bytes never proxy through the API. Overrides any provider art
-   *  without destroying it; returns the pursuit with the cover applied.
-   *  The on-device adapter stores the image inline instead (no S3). */
-  async uploadPursuitCover(id: string, file: Blob): Promise<Pursuit> {
-    const base = `/pursuits/${encodeURIComponent(id)}/cover`;
-    const presigned = PresignedUpload.parse(
-      await this.post(`${base}/presign`, {
-        contentType: file.type,
-        size: file.size,
-      }),
-    );
-    const put = await this.fetchImpl(presigned.uploadUrl, {
-      method: "PUT",
-      headers: presigned.requiredHeaders,
-      body: file,
-    });
-    if (!put.ok) throw new Error(`Cover upload failed (${put.status})`);
-    return Pursuit.parse(
-      await this.post(`${base}/finalize`, { key: presigned.key }),
+  /** Alternative covers for a pursuit (from its linked media's source). */
+  async getPursuitCoverOptions(id: string): Promise<CoverOptionsResponse> {
+    return CoverOptionsResponse.parse(
+      await this.json(`/pursuits/${encodeURIComponent(id)}/covers`),
     );
   }
 
-  /** Remove the custom cover — the pursuit falls back to any provider art. */
-  async removePursuitCover(id: string): Promise<Pursuit> {
+  /** Point the cover somewhere: a provider alternative or an owned image
+   *  library item (linked as the custom cover; the asset is untouched). */
+  async setPursuitCover(id: string, input: SetCoverRequest): Promise<Pursuit> {
+    return Pursuit.parse(
+      await this.post(`/pursuits/${encodeURIComponent(id)}/cover`, input),
+    );
+  }
+
+  /** Unlink the custom cover (the library item stays in the library). */
+  async clearPursuitCover(id: string): Promise<Pursuit> {
     const res = await this.request(
       `/pursuits/${encodeURIComponent(id)}/cover`,
       {
@@ -1253,7 +1242,7 @@ export class PendiClient {
       },
     );
     if (!res.ok)
-      throw new Error(`Pendi API ${res.status} for remove pursuit cover`);
+      throw new Error(`Pendi API ${res.status} for clear pursuit cover`);
     return Pursuit.parse(await res.json());
   }
 

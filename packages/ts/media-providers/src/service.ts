@@ -125,6 +125,74 @@ export async function mediaDetail(
   return null; // igdb/openlibrary/rss items fall back to the tracked row
 }
 
+/** How many alternative covers the pick sheet offers at most. */
+export const COVER_OPTIONS_MAX = 12;
+
+/**
+ * Alternative cover images for one item, from its own source — poster
+ * variants, banners, artworks — normalized to a deduped list of bare https
+ * urls (capped at {@link COVER_OPTIONS_MAX}). Every provider with imagery
+ * participates; a provider without the capability (or a dark/keyless port)
+ * answers [] and the pick sheet simply skips its section.
+ */
+export async function coverOptions(
+  providers: MediaProviders,
+  provider: string,
+  externalId: string,
+  kind: MediaKind,
+): Promise<string[]> {
+  const fetchOptions = async (): Promise<string[]> => {
+    if (provider === "anilist" && (kind === "anime" || kind === "manga")) {
+      return providers.anilist.coverOptions(externalId);
+    }
+    if (provider === "tmdb" && (kind === "movie" || kind === "tv")) {
+      return providers.tmdb.coverOptions(externalId, kind);
+    }
+    if (provider === "igdb" && kind === "game") {
+      return providers.igdb.coverOptions(externalId);
+    }
+    if (provider === "openlibrary" && kind === "book") {
+      return providers.openLibrary.coverOptions(externalId);
+    }
+    if (provider === "tvmaze" && kind === "tv") {
+      return providers.tvmaze.coverOptions(externalId);
+    }
+    return [];
+  };
+  // The way back to the source's CURRENT DEFAULT rides along as the first
+  // option: once an alternative is picked, `imageUrl` is occupied, so the
+  // heal / "Fetch cover" doors can never restore the default — the grid must
+  // always contain it. detail() answers null for providers without that API;
+  // their own option lists already lead with the primary art.
+  const [defaultArt, urls] = await Promise.all([
+    mediaDetail(providers, provider, externalId, kind)
+      .then((d) => d?.imageUrl ?? undefined)
+      .catch(() => undefined),
+    fetchOptions().catch(() => [] as string[]),
+  ]);
+  // Dedupe by the image itself (the canonical trailing file name), not the
+  // full url — the same poster at two CDN sizes is one choice, and the ring
+  // in the picker compares the same way.
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const u of [...(defaultArt ? [defaultArt] : []), ...urls]) {
+    if (!u.startsWith("https://")) continue;
+    const c = coverImageKey(u);
+    if (seen.has(c)) continue;
+    seen.add(c);
+    out.push(u);
+  }
+  return out.slice(0, COVER_OPTIONS_MAX);
+}
+
+/** The canonical identity of a cover url — its trailing file name, so the
+ *  same image at different CDN sizes (TMDB w342/w500, AniList large/xl)
+ *  compares equal. Shared with the picker's current-selection ring. */
+export function coverImageKey(url: string): string {
+  const path = url.split("?")[0];
+  return path.split("/").pop() || path;
+}
+
 /**
  * Fetch upcoming releases for a set of tracked media: AniList airing
  * schedules (anime), TMDB next-episodes & movie dates, IGDB game release

@@ -24,17 +24,20 @@ const DARK_ANILIST: AnilistPort = {
   search: async () => [],
   detail: async () => null,
   upcomingEpisodes: async () => [],
+  coverOptions: async () => [],
 };
 const DARK_TVMAZE: TvmazePort = {
   id: "tvmaze",
   available: false,
   search: async () => [],
   upcomingFor: async () => [],
+  coverOptions: async () => [],
 };
 const DARK_OPENLIBRARY: OpenLibraryPort = {
   id: "openlibrary",
   available: false,
   search: async () => [],
+  coverOptions: async () => [],
 };
 const DARK_TMDB: TmdbPort = {
   id: "tmdb",
@@ -42,12 +45,14 @@ const DARK_TMDB: TmdbPort = {
   search: async () => [],
   detail: async () => null,
   upcomingFor: async () => [],
+  coverOptions: async () => [],
 };
 const DARK_IGDB: IgdbPort = {
   id: "igdb",
   available: false,
   searchGames: async () => [],
   upcomingFor: async () => [],
+  coverOptions: async () => [],
 };
 
 /** The zero-key slice a BROWSER can run: AniList, TVmaze, Open Library — all

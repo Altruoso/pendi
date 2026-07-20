@@ -32,6 +32,10 @@ export class IgdbProvider {
     return this.client.searchGames(query, limit);
   }
 
+  coverOptions(externalId: string): Promise<string[]> {
+    return this.client.coverOptions(externalId);
+  }
+
   upcomingFor(externalIds: string[]): Promise<MediaRelease[]> {
     return this.client.upcomingFor(externalIds);
   }

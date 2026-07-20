@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { LibraryModule } from '../library/library.module';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
@@ -10,6 +11,7 @@ import { OpenLibraryProvider } from './providers/openlibrary.provider';
 import { TvmazeProvider } from './providers/tvmaze.provider';
 
 @Module({
+  imports: [LibraryModule],
   controllers: [MediaController],
   providers: [
     MediaService,

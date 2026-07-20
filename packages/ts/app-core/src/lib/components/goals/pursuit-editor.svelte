@@ -1,14 +1,12 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
-		COVER_ART_MAX_BYTES,
-		COVER_ART_MIME,
 		CreatePursuitRequest,
 		type Goal,
 		type NatureTag,
 		type Pursuit,
 		type PursuitKind,
+		type LibraryItem,
 		type PursuitUnit,
 		type TaskAppeal
 	} from '@pendi/types';
@@ -16,7 +14,6 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
-	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -27,7 +24,8 @@
 	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import { Button } from '@pendi/ui/button';
 	import { Label } from '@pendi/ui/label';
-	import { Image as ImageIcon, LoaderCircle, Trash2, Upload } from '@lucide/svelte';
+	import { Image as ImageIcon, ImagePlus, LoaderCircle, Trash2 } from '@lucide/svelte';
+	import CoverPicker, { type CoverSelection } from './cover-picker.svelte';
 	import { api } from '$lib/api.js';
 
 	// Create/edit a pursuit. Endowed progress is a first-class field — "Where
@@ -95,63 +93,55 @@
 		appeal: pursuit?.appeal
 	});
 
-	// ── Cover image (custom art over any provider art) ─────────────────────
-	// A picked file is staged and uploaded AFTER the save (create needs an id
-	// first), so Cancel discards it; removing an existing custom cover acts
-	// immediately, like the circle photo. The wire `imageUrl` shows whatever
-	// wins today: the custom cover when one is set, else provider art.
-	let coverInput = $state<HTMLInputElement | null>(null);
+	// ── Cover (a LINK to an image library item, over any provider art) ─────
+	// "Change" opens the shared picker (source alternatives + library +
+	// upload). On an existing pursuit a choice commits immediately - it is
+	// just a link. A NEW pursuit has no id yet, so the picked library item is
+	// staged and linked right after the save creates it; the upload itself
+	// already lives in the library either way, so Cancel loses nothing.
+	let pickerOpen = $state(false);
 	let coverUrl = $state<string | null>(null);
 	let hasCustomCover = $state(false);
-	let pendingCover = $state<File | null>(null);
-	let pendingPreview = $state<string | null>(null);
+	let pendingItem = $state<LibraryItem | null>(null);
 	let coverBusy = $state(false);
 
-	const revokePending = () => {
-		if (pendingPreview) URL.revokeObjectURL(pendingPreview);
-		pendingPreview = null;
-	};
-	onDestroy(revokePending);
+	const optionsLoader = $derived.by(() => {
+		const p = pursuit;
+		return p?.mediaId ? () => api.getPursuitCoverOptions(p.id).then((r) => r.options) : null;
+	});
 
-	function onCoverPicked(e: Event) {
-		const file = (e.target as HTMLInputElement).files?.[0];
-		if (coverInput) coverInput.value = '';
-		if (!file) return;
-		const mime = file.type.split(';')[0].trim().toLowerCase();
-		if (!(COVER_ART_MIME as readonly string[]).includes(mime)) {
-			toast.error('A cover needs to be a PNG, JPG, WebP or GIF image.');
-			return;
+	async function applyPick(choice: CoverSelection) {
+		if (pursuit) {
+			const updated = await api.setPursuitCover(
+				pursuit.id,
+				choice.source === 'provider'
+					? { source: 'provider', url: choice.url }
+					: { source: 'library', itemId: choice.item.id }
+			);
+			coverUrl = updated.imageUrl ?? null;
+			hasCustomCover = Boolean(updated.coverItemId);
+			onSaved(updated);
+		} else if (choice.source === 'library') {
+			pendingItem = choice.item;
+			coverUrl = choice.item.url;
 		}
-		if (file.size > COVER_ART_MAX_BYTES) {
-			toast.error('That image is over 5 MB. A smaller one will do nicely.');
-			return;
-		}
-		revokePending();
-		pendingCover = file;
-		pendingPreview = URL.createObjectURL(file);
 	}
 
 	function clearPendingCover() {
-		pendingCover = null;
-		revokePending();
+		pendingItem = null;
+		coverUrl = pursuit?.imageUrl ?? prefill?.imageUrl ?? null;
 	}
 
-	// Removing deletes the uploaded object for good, so it asks first — and it
-	// acts right away (unlike the staged upload), which the confirm discloses.
-	let confirmRemoveOpen = $state(false);
-
+	/** Unlink only - the image stays in the library, so nothing to confirm. */
 	async function removeCustomCover() {
 		if (!pursuit || coverBusy) return;
 		coverBusy = true;
 		try {
-			const updated = await api.removePursuitCover(pursuit.id);
+			const updated = await api.clearPursuitCover(pursuit.id);
 			coverUrl = updated.imageUrl ?? null;
 			hasCustomCover = false;
-			// Belt-and-braces: the form never seeds or sends imageUrl, but make
-			// sure no stale value can linger either.
-			$formData.imageUrl = undefined;
 			onSaved(updated);
-			toast.success('Back to the original art.');
+			toast.success('Back to the original art. The image stays in your library.');
 		} catch {
 			toast.error("Couldn't remove that cover.");
 		} finally {
@@ -184,11 +174,14 @@
 				let saved = pursuit
 					? await api.updatePursuit(pursuit.id, data)
 					: await api.createPursuit(data);
-				if (pendingCover) {
+				if (pendingItem) {
 					try {
-						saved = await api.uploadPursuitCover(saved.id, pendingCover);
+						saved = await api.setPursuitCover(saved.id, {
+							source: 'library',
+							itemId: pendingItem.id
+						});
 					} catch {
-						toast.error("Saved, but the cover didn't stick. Try it again from Edit.");
+						toast.error("Saved, but the cover didn't link. Try it again from Edit.");
 					}
 				}
 				open = false;
@@ -205,14 +198,11 @@
 	$effect(() => {
 		if (open) {
 			reset({ data: seed() });
-			pendingCover = null;
-			revokePending();
+			pendingItem = null;
 			coverUrl = pursuit?.imageUrl ?? prefill?.imageUrl ?? null;
-			hasCustomCover = Boolean(pursuit?.imageKey);
+			hasCustomCover = Boolean(pursuit?.coverItemId);
 		}
 	});
-
-	const coverShown = $derived(pendingPreview ?? coverUrl);
 
 	const pct = $derived(
 		$formData.progress.total
@@ -246,13 +236,13 @@
 			<Form.FieldErrors />
 		</Form.Field>
 
-		<!-- Cover image: a custom upload sits OVER any provider art (removing it
-		     brings the original back). Uploaded on save; Cancel discards. -->
+		<!-- Cover: a link to an image in the user's library, over any provider
+		     art. Choosing opens the shared picker; unlinking keeps the image. -->
 		<div class="space-y-2">
-			<Label for="pursuit-cover">Cover <span class="text-muted-foreground">(optional)</span></Label>
+			<Label>Cover <span class="text-muted-foreground">(optional)</span></Label>
 			<div class="flex items-center gap-3">
-				{#if coverShown}
-					<img src={coverShown} alt="" class="h-20 w-14 shrink-0 rounded-lg border object-cover" />
+				{#if coverUrl}
+					<img src={coverUrl} alt="" class="h-20 w-14 shrink-0 rounded-lg border object-cover" />
 				{:else}
 					<span
 						class="flex h-20 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed text-muted-foreground"
@@ -261,30 +251,22 @@
 					</span>
 				{/if}
 				<div class="min-w-0 space-y-1.5">
-					<input
-						bind:this={coverInput}
-						id="pursuit-cover"
-						type="file"
-						accept="image/png,image/jpeg,image/webp,image/gif"
-						class="hidden"
-						onchange={onCoverPicked}
-					/>
 					<div class="flex flex-wrap gap-2">
 						<Button
 							type="button"
 							variant="outline"
 							size="sm"
 							disabled={coverBusy || $submitting}
-							onclick={() => coverInput?.click()}
+							onclick={() => (pickerOpen = true)}
 						>
 							{#if coverBusy}
 								<LoaderCircle class="size-4 animate-spin" />
 							{:else}
-								<Upload class="size-4" />
+								<ImagePlus class="size-4" />
 							{/if}
-							{coverShown ? 'Change' : 'Add a cover'}
+							{coverUrl ? 'Change' : 'Add a cover'}
 						</Button>
-						{#if pendingCover}
+						{#if pendingItem}
 							<Button
 								type="button"
 								variant="ghost"
@@ -301,19 +283,19 @@
 								size="sm"
 								class="text-destructive"
 								disabled={coverBusy || $submitting}
-								onclick={() => (confirmRemoveOpen = true)}
+								onclick={removeCustomCover}
 							>
 								<Trash2 class="size-4" /> Remove
 							</Button>
 						{/if}
 					</div>
 					<p class="text-xs text-muted-foreground">
-						{#if pendingCover}
-							Lands with the save.
+						{#if pendingItem}
+							Links with the save. The image is already in your library.
 						{:else if hasCustomCover}
-							Your own cover. Removing it acts right away, save or not.
+							Your own cover, from your library. Removing it only unlinks the image.
 						{:else}
-							PNG, JPG, WebP or GIF, up to 5 MB.
+							Art from the source, your library, or a fresh upload.
 						{/if}
 					</p>
 				</div>
@@ -570,12 +552,10 @@
 	</form>
 </ResponsiveModal>
 
-<ConfirmDialog
-	bind:open={confirmRemoveOpen}
-	title="Remove this cover?"
-	description="This deletes the uploaded image right away, save or not. Whatever art it was covering comes back."
-	confirmLabel="Remove cover"
-	cancelLabel="Keep it"
-	destructive
-	onConfirm={removeCustomCover}
+<CoverPicker
+	bind:open={pickerOpen}
+	currentUrl={coverUrl}
+	currentItemId={pendingItem?.id ?? pursuit?.coverItemId ?? null}
+	loadOptions={optionsLoader}
+	onPick={applyPick}
 />

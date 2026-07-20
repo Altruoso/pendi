@@ -8,6 +8,8 @@ import type { ProviderClientOptions, TmdbPort } from "./ports.js";
 
 const BASE = "https://api.themoviedb.org/3";
 const IMG = "https://image.tmdb.org/t/p/w342";
+/** Poster size for the alternative-covers sheet (crisper than the list art). */
+const IMG_POSTER = "https://image.tmdb.org/t/p/w500";
 
 /** TMDB's dialect (already lowercased) → the normalized run state. A
  *  "returning series" is the open run; pre-air phases read as upcoming. */
@@ -147,6 +149,21 @@ export class TmdbClient implements TmdbPort {
   }
 
   /** Upcoming releases: a movie's release date / a show's next episode. */
+  /** Alternative posters for one title via the /images endpoint (w500).
+   *  English + language-neutral art only, so the sheet stays coherent. */
+  async coverOptions(
+    externalId: string,
+    kind: "movie" | "tv",
+  ): Promise<string[]> {
+    const d = await this.get<{ posters?: { file_path?: string }[] }>(
+      `/${kind}/${externalId}/images`,
+      { include_image_language: "en,null" },
+    );
+    return (d?.posters ?? [])
+      .map((x) => (x.file_path ? `${IMG_POSTER}${x.file_path}` : undefined))
+      .filter((u): u is string => !!u);
+  }
+
   async upcomingFor(
     items: { externalId: string; kind: "movie" | "tv" }[],
   ): Promise<MediaRelease[]> {

@@ -8,8 +8,7 @@ import type {
   FinishPushRequest,
   FinishPushResponse,
   LogPursuitProgressRequest,
-  PresignUploadRequest,
-  PresignedUpload,
+  SetCoverRequest,
   PromotePursuitRequest,
   Pursuit,
   PursuitLogEntry,
@@ -35,10 +34,11 @@ import {
 import { PursuitRepository } from './pursuits.repository';
 import { TrackedMediaRepository } from '../media/media.repository';
 import { HltbProvider } from '../media/providers/hltb.provider';
+import { MediaService } from '../media/media.service';
 import { ScheduleRepository } from '../plans/plans.repository';
 import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
-import { CoverArtService } from '../storage/cover-art.service';
+import { LibraryService } from '../library/library.service';
 
 /**
  * Pursuits — the one mutation path for the Goals tab (REST and the chat tools
@@ -55,7 +55,8 @@ export class PursuitsService {
     private readonly profiles: ProfileRepository,
     private readonly plans: PlansService,
     private readonly hltb: HltbProvider,
-    private readonly covers: CoverArtService,
+    private readonly library: LibraryService,
+    private readonly media: MediaService,
   ) {}
 
   /**
@@ -88,7 +89,10 @@ export class PursuitsService {
   }
 
   async list(userId: string): Promise<Pursuit[]> {
-    return this.covers.withCovers(await this.pursuits.listByUser(userId));
+    return this.library.withCovers(
+      userId,
+      await this.pursuits.listByUser(userId),
+    );
   }
 
   async create(userId: string, req: CreatePursuitRequest): Promise<Pursuit> {
@@ -158,7 +162,7 @@ export class PursuitsService {
     // derived (presigned) url — an edit round-tripping the form must not
     // overwrite the stored provider art with it. Covers change only through
     // the dedicated cover endpoints.
-    if (existing.imageKey != null) delete data.imageUrl;
+    if (existing.coverItemId != null) delete data.imageUrl;
     if (patch.status === 'done' && existing.status !== 'done') {
       data.completedAt = new Date().toISOString();
     }
@@ -166,57 +170,81 @@ export class PursuitsService {
     if (!updated) throw new NotFoundException('No such pursuit');
     if (patch.status && patch.status !== 'done' && existing.completedAt) {
       await this.pursuits.clearCompletion(userId, id);
-      return this.covers.withCover({ ...updated, completedAt: undefined });
+      return this.library.withCover(userId, {
+        ...updated,
+        completedAt: undefined,
+      });
     }
-    return this.covers.withCover(updated);
+    return this.library.withCover(userId, updated);
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    // A deleted pursuit takes its custom cover object with it.
-    const existing = await this.pursuits.get(userId, id);
+    // A linked cover is the user's own library item — deleting the pursuit
+    // drops only the link; the image stays in their library.
     await this.pursuits.remove(userId, id);
-    await this.covers.discard(existing?.imageKey);
   }
 
-  // ── Custom cover art (docs/GOALS.md — especially standalone pursuits,
-  //    which have no provider art at all) ──────────────────────────────────
+  // ── Covers (docs/GOALS.md — especially standalone pursuits, which have
+  //    no provider art at all). A custom cover is a LINK to an owned image
+  //    library item; provider alternatives come from the linked media. ─────
 
-  /** Step 1 of a cover upload: validate + mint the presigned PUT. */
-  async presignCover(
-    userId: string,
-    id: string,
-    req: PresignUploadRequest,
-  ): Promise<PresignedUpload> {
-    const existing = await this.pursuits.get(userId, id);
-    if (!existing) throw new NotFoundException('No such pursuit');
-    return this.covers.presign(userId, req);
+  /** Alternative covers for a pursuit: its linked media's source offers
+   *  them (posters, banners, artworks); a standalone pursuit has none. */
+  async coverOptions(userId: string, id: string): Promise<string[]> {
+    const pursuit = await this.pursuits.get(userId, id);
+    if (!pursuit) throw new NotFoundException('No such pursuit');
+    if (!pursuit.mediaId) return [];
+    const media = (await this.trackedMedia.listByUser(userId)).find(
+      (m) => m.id === pursuit.mediaId,
+    );
+    if (!media) return [];
+    return this.media.coverOptions(
+      media.provider,
+      media.externalId,
+      media.kind,
+    );
   }
 
-  /** Step 2: confirm the bytes landed, point the pursuit at the new key and
-   *  drop the replaced object. Returns the pursuit with the cover applied. */
-  async finalizeCover(
+  /** Point the cover somewhere: a provider alternative (replaces the art
+   *  copied from the linked media, https-only) or an owned image library
+   *  item (linked as the custom cover; the asset itself is untouched). */
+  async setCover(
     userId: string,
     id: string,
-    key: string,
+    req: SetCoverRequest,
   ): Promise<Pursuit> {
     const existing = await this.pursuits.get(userId, id);
     if (!existing) throw new NotFoundException('No such pursuit');
-    await this.covers.finalize(userId, key);
-    const prevKey = existing.imageKey;
-    await this.pursuits.setImageKey(userId, id, key);
-    if (prevKey && prevKey !== key) await this.covers.discard(prevKey);
+    if (req.source === 'provider') {
+      if (!req.url.startsWith('https://')) {
+        throw new BadRequestException('Cover urls must be https');
+      }
+      await this.pursuits.patch(userId, id, { imageUrl: req.url });
+      // An explicit source pick means "show THIS": it also unlinks any
+      // library cover, or the write above would hide behind it invisibly.
+      if (existing.coverItemId) {
+        await this.pursuits.setCoverItemId(userId, id, null);
+      }
+    } else {
+      if (!(await this.library.canLinkAsCover(userId, req.itemId))) {
+        throw new BadRequestException(
+          'That library item is not an image of yours',
+        );
+      }
+      await this.pursuits.setCoverItemId(userId, id, req.itemId);
+    }
     const fresh = await this.pursuits.get(userId, id);
     if (!fresh) throw new NotFoundException('No such pursuit');
-    return this.covers.withCover(fresh);
+    return this.library.withCover(userId, fresh);
   }
 
-  /** Remove the custom cover — the pursuit falls back to any provider art. */
+  /** Unlink the custom cover — the pursuit falls back to any provider art.
+   *  Unlink only: the image stays in the user's library. */
   async removeCover(userId: string, id: string): Promise<Pursuit> {
     const existing = await this.pursuits.get(userId, id);
     if (!existing) throw new NotFoundException('No such pursuit');
-    if (existing.imageKey) {
-      await this.pursuits.setImageKey(userId, id, null);
-      await this.covers.discard(existing.imageKey);
+    if (existing.coverItemId) {
+      await this.pursuits.setCoverItemId(userId, id, null);
     }
     const fresh = await this.pursuits.get(userId, id);
     if (!fresh) throw new NotFoundException('No such pursuit');
@@ -272,9 +300,12 @@ export class PursuitsService {
     // A correction re-opened a done pursuit → unset the stamp explicitly.
     if (pursuit.completedAt && !next.completedAt) {
       await this.pursuits.clearCompletion(userId, id);
-      return this.covers.withCover({ ...updated, completedAt: undefined });
+      return this.library.withCover(userId, {
+        ...updated,
+        completedAt: undefined,
+      });
     }
-    return this.covers.withCover(updated);
+    return this.library.withCover(userId, updated);
   }
 
   /** Persist a drag-to-reorder: each owned id's position becomes its
@@ -289,7 +320,10 @@ export class PursuitsService {
         .filter((id) => owned.has(id))
         .map((id, i) => this.pursuits.patch(userId, id, { sortOrder: i })),
     );
-    return this.covers.withCovers(await this.pursuits.listByUser(userId));
+    return this.library.withCovers(
+      userId,
+      await this.pursuits.listByUser(userId),
+    );
   }
 
   /** Promote a tracked media item — kind/unit/total derived from its
