@@ -46,10 +46,16 @@ import * as z from 'zod';
  *
  * ## Why this doesn't weaken anything
  *
- * - **No session without a real verification click.** The endpoint gates on the
- *   user row's `emailVerified`, which only Better Auth's own `/verify-email`
- *   sets, and only by consuming the token that was emailed. This plugin never
- *   writes that flag. `sendOnSignIn` and `requireEmailVerification` are untouched.
+ * - **No session without a proof of address ownership.** The endpoint gates on
+ *   the user row's `emailVerified`. This plugin never writes that flag, and
+ *   `sendOnSignIn` / `requireEmailVerification` are untouched. Two things in
+ *   Better Auth set it, and both are a proof of ownership: `/verify-email`,
+ *   consuming the emailed token, and OAuth account linking, when a social
+ *   provider reports an already-verified matching address (Pendi enables linking
+ *   for Google/GitHub/Discord/Apple). The second is not a weakening — a claim
+ *   holder already knows the password, so the claim is strictly weaker than the
+ *   sign-in they could perform anyway — but state it accurately rather than
+ *   leaving future readers to build on a false invariant.
  * - **No email enumeration.** The redeem endpoint takes an opaque claim and
  *   nothing else — no address is ever an input, so no answer can be *about* an
  *   address. Crucially, the mint hook binds the claim to the user id **in the
@@ -57,9 +63,19 @@ import * as z from 'zod';
  *   address that already exists, Better Auth deliberately returns a *synthetic*
  *   user with a freshly generated id (its own anti-enumeration defense); a claim
  *   minted against that id therefore matches no row and answers `pending`
- *   forever, then `expired` — indistinguishable from a real signup whose owner
- *   never clicked. Binding by email lookup instead would have handed the caller
- *   a claim on somebody else's account: an outright takeover.
+ *   forever, then `expired` — the same answers, in the same shape, as a real
+ *   signup whose owner never clicked. Binding by email lookup instead would have
+ *   handed the caller a claim on somebody else's account: an outright takeover.
+ *
+ *   One honest caveat on that indistinguishability: it is in the RESPONSES, not
+ *   in the timing. A real claim's `findUserById` hits and a decoy's misses, and
+ *   a hit and a miss are not identical work. Both paths make exactly one lookup
+ *   of the same shape, so the gap is a sub-millisecond storage-level difference
+ *   swamped by network jitter, and reaching it at all costs an attacker a signup
+ *   against an address they must already know. It is not zero, so it is not
+ *   claimed as zero. Closing it properly needs a constant-time access pattern
+ *   this storage layer does not offer; a dummy second lookup would only make the
+ *   miss path cost MORE, which is the wrong direction.
  * - **Unguessable and unreusable.** 48 chars of `a-zA-Z0-9` is ~285 bits;
  *   redemption goes through `consumeVerificationValue`, which is atomic and
  *   single-use, so exactly one caller can ever trade a claim for a session.
@@ -87,6 +103,23 @@ const IDENTIFIER_PREFIX = 'verification-claim:';
  * at roughly 3 requests a minute, so this leaves room for several people
  * signing up behind one NAT while still bounding abuse. Brute force is already
  * hopeless against a 285-bit claim; this is depth, plus a cap on noise.
+ *
+ * Two things this depends on, both wired in better-auth.ts — a rule alone
+ * enforces nothing:
+ *
+ * 1. Better Auth's limiter must be ENABLED (it is off outside production unless
+ *    `AUTH_RATE_LIMIT=true`).
+ * 2. `getIp` must be able to read a client IP. It reads `x-forwarded-for` by
+ *    default, which Pendi's reverse proxy did not set — so it returned null and
+ *    limiting was skipped ENTIRELY. Worse, an inbound `x-forwarded-for` is
+ *    passed straight through, making it attacker-controlled and rotatable per
+ *    request. `advanced.ipAddress.ipAddressHeaders` is now pinned to
+ *    `x-real-ip`, which nginx overwrites from `$remote_addr` on every hop and a
+ *    client therefore cannot forge.
+ *
+ * Because the ceiling is per-IP and a shared exit (office NAT, CGNAT) puts many
+ * honest clients in one bucket, hitting it must never be terminal for the
+ * client: the poll treats 429 as "back off and keep waiting", not "give up".
  */
 export const REDEEM_RATE_LIMIT = { window: 60, max: 30 } as const;
 
@@ -96,6 +129,49 @@ export const REDEEM_PATH = '/verification-claim/redeem';
 /** Claims are stored hashed, so a leaked verification table yields nothing. */
 function hashClaim(claim: string): string {
   return createHash('sha256').update(claim).digest('hex');
+}
+
+/**
+ * Whether a stored verification row has lapsed.
+ *
+ * `expiresAt` is NOT reliably a Date. With a secondary storage configured (Pendi
+ * wires Valkey) and `verification.storeInDatabase` unset, `findVerificationValue`
+ * returns a bare `safeJSONParse` of the cached JSON, so `expiresAt` arrives as an
+ * ISO **string**. A naive `row.expiresAt < new Date()` then coerces the string
+ * with ToNumber, gets NaN, and is ALWAYS false — a check that silently does
+ * nothing. (Better Auth's own `consumeVerificationValue` re-hydrates the date
+ * explicitly, precisely because the read path doesn't.)
+ *
+ * Today the Valkey key's own EX still expires the claim, so the effect is hidden;
+ * the moment `storeInDatabase` is turned on, or a cache is swapped for one that
+ * doesn't carry the TTL, expiry would vanish with nothing failing. Normalize.
+ */
+function hasLapsed(expiresAt: unknown): boolean {
+  const ms = new Date(expiresAt as string | number | Date).getTime();
+  // An unparseable expiry is treated as lapsed: fail closed, never open.
+  return !Number.isFinite(ms) || ms < Date.now();
+}
+
+/**
+ * Trim an internal user row down to what the client needs. Every other Better
+ * Auth route pipes its user through `parseUserOutput`; the Surreal adapter is
+ * schemaless and selects `*`, so without this any field an admin tool writes
+ * (today `banned`, tomorrow anything) would silently ride along in the response.
+ */
+function publicUser(user: Record<string, unknown>): {
+  id: string;
+  email: string;
+  name: string;
+  image: string | null;
+  emailVerified: boolean;
+} {
+  return {
+    id: String(user.id),
+    email: String(user.email ?? ''),
+    name: String(user.name ?? ''),
+    image: typeof user.image === 'string' ? user.image : null,
+    emailVerified: user.emailVerified === true,
+  };
 }
 
 function identifierFor(claim: string): string {
@@ -135,13 +211,13 @@ export function verificationClaim() {
           // the user gets to their inbox, and consuming on the first poll would
           // destroy the claim. Only the verified branch below consumes.
           const row = await adapter.findVerificationValue(identifier);
-          if (!row || row.expiresAt < new Date()) {
+          if (!row || hasLapsed(row.expiresAt)) {
             return ctx.json({ status: 'expired' as const });
           }
 
           // A decoy claim (minted for the synthetic user of a duplicate-email
-          // signup) resolves to no row at all. Treat a lookup failure the same
-          // as "not verified yet" so the two are indistinguishable.
+          // signup) resolves to no row at all. Answer exactly as we would for a
+          // real claim whose owner hasn't clicked yet.
           const user = await adapter.findUserById(row.value).catch(() => null);
           if (!user?.emailVerified) {
             return ctx.json({ status: 'pending' as const });
@@ -158,11 +234,12 @@ export function verificationClaim() {
           if (!session) return ctx.json({ status: 'expired' as const });
 
           // Same shape the one-time-token handoff returns, so the client adopts
-          // the bearer through the path it already has.
+          // the bearer through the path it already has. The user is trimmed to
+          // public fields — see publicUser().
           return ctx.json({
             status: 'verified' as const,
-            session,
-            user,
+            session: { token: session.token, expiresAt: session.expiresAt },
+            user: publicUser(user as unknown as Record<string, unknown>),
           });
         },
       ),

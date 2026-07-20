@@ -50,6 +50,10 @@ function makeAuth(
     ...(opts.rateLimit
       ? { rateLimit: { enabled: true, storage: 'memory' as const } }
       : {}),
+    // Mirrors AuthModule: the deployment's trustworthy client-IP header is
+    // x-real-ip (nginx overwrites it from $remote_addr), NOT the spoofable
+    // x-forwarded-for Better Auth reads by default.
+    advanced: { ipAddress: { ipAddressHeaders: ['x-real-ip'] } },
     plugins: [bearer(), verificationClaim()],
   });
   return { auth, db, sent };
@@ -314,7 +318,13 @@ describe('verification-claim plugin', () => {
       const { auth } = makeAuth({ rateLimit: true });
       const { claim } = await signUp(auth, 'floody@example.com');
 
-      const call = () =>
+      // x-real-ip, NOT x-forwarded-for. An earlier version of this test sent
+      // x-forwarded-for and passed, while the deployment set only x-real-ip --
+      // so getIp returned null, the rate limit was skipped ENTIRELY, and the
+      // test was green against a header nginx never sets (and which a client
+      // can forge and rotate per request anyway). Assert the header the
+      // deployment actually sets, or this proves nothing.
+      const call = (ip = '203.0.113.7') =>
         auth.handler(
           new Request(
             'http://localhost:3000/api/auth/verification-claim/redeem',
@@ -322,7 +332,7 @@ describe('verification-claim plugin', () => {
               method: 'POST',
               headers: {
                 'content-type': 'application/json',
-                'x-forwarded-for': '203.0.113.7',
+                'x-real-ip': ip,
               },
               body: JSON.stringify({ claim }),
             },
@@ -337,6 +347,103 @@ describe('verification-claim plugin', () => {
       expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(
         REDEEM_RATE_LIMIT.max,
       );
+    });
+
+    it('does not let a client-supplied x-forwarded-for buy a fresh bucket', async () => {
+      // The whole point of pinning ipAddressHeaders to x-real-ip: an attacker
+      // rotating x-forwarded-for per request must NOT reset the counter.
+      const { auth } = makeAuth({ rateLimit: true });
+      const { claim } = await signUp(auth, 'spoofy@example.com');
+
+      const statuses: number[] = [];
+      for (let i = 0; i < REDEEM_RATE_LIMIT.max + 5; i++) {
+        const res = await auth.handler(
+          new Request(
+            'http://localhost:3000/api/auth/verification-claim/redeem',
+            {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'x-real-ip': '203.0.113.9',
+                // Rotating, attacker-controlled, and ignored.
+                'x-forwarded-for': `198.51.100.${i}`,
+              },
+              body: JSON.stringify({ claim }),
+            },
+          ),
+        );
+        statuses.push(res.status);
+      }
+      expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('expiry is checked, not merely written', () => {
+    it('rejects a claim whose stored expiresAt is an ISO STRING', async () => {
+      // The production read path returns this shape. With a secondary storage
+      // configured and verification.storeInDatabase unset, findVerificationValue
+      // returns a bare safeJSONParse of cached JSON, so expiresAt is a string --
+      // and `string < new Date()` coerces to NaN, making the comparison ALWAYS
+      // false. The memory adapter stores a real Date, so a test that only ever
+      // sees a Date passes whether the check works or not.
+      const { auth, db, sent } = makeAuth();
+      const { claim } = await signUp(auth, 'stringly@example.com');
+      await auth.api.verifyEmail({ query: { token: sent[0].token } });
+
+      const rows = db.verification as {
+        identifier: string;
+        expiresAt: unknown;
+      }[];
+      const row = rows.find((r) =>
+        r.identifier.startsWith('verification-claim:'),
+      );
+      expect(row).toBeDefined();
+      // Long lapsed, expressed the way the cache would express it.
+      row!.expiresAt = new Date(Date.now() - 60_000).toISOString();
+
+      expect((await redeem(auth, claim!)).status).toBe('expired');
+    });
+
+    it('rejects a claim whose stored expiresAt is unparseable', async () => {
+      // Fail closed: a corrupt row must not become an immortal credential.
+      const { auth, db, sent } = makeAuth();
+      const { claim } = await signUp(auth, 'corrupt@example.com');
+      await auth.api.verifyEmail({ query: { token: sent[0].token } });
+
+      const rows = db.verification as {
+        identifier: string;
+        expiresAt: unknown;
+      }[];
+      const row = rows.find((r) =>
+        r.identifier.startsWith('verification-claim:'),
+      );
+      row!.expiresAt = 'not a date at all';
+
+      expect((await redeem(auth, claim!)).status).toBe('expired');
+    });
+  });
+
+  describe('response shape', () => {
+    it('does not leak internal user fields', async () => {
+      // The Surreal adapter is schemaless and selects *, so anything an admin
+      // tool writes onto the row would otherwise ride along in this response.
+      const { auth, db, sent } = makeAuth();
+      const { claim } = await signUp(auth, 'tidy@example.com');
+      await auth.api.verifyEmail({ query: { token: sent[0].token } });
+
+      const users = db.user as Record<string, unknown>[];
+      users[0].banned = false;
+      users[0].internalRiskScore = 42;
+
+      const result = await redeem(auth, claim!);
+      expect(result.status).toBe('verified');
+      expect(Object.keys(result.user!).sort()).toEqual([
+        'email',
+        'emailVerified',
+        'id',
+        'image',
+        'name',
+      ]);
     });
   });
 });
