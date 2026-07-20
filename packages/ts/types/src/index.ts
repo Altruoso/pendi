@@ -1462,13 +1462,14 @@ export const TrackedMedia = z.object({
   externalId: z.string(),
   title: z.string(),
   imageUrl: z.string().optional(),
-  /** A user-uploaded custom cover, overriding `imageUrl` at display without
-   *  destroying it (clearing the override reverts to the provider's art).
-   *  Hosted rows store a private object-store key the wire layer presigns
-   *  INTO `imageUrl` at read; on-device rows store an inline `data:` image
-   *  the local adapter serves the same way. Set only via the dedicated cover
-   *  endpoints, never through track/update requests. */
-  imageKey: z.string().optional(),
+  /** The user's custom cover: the id of an image `media` library item they
+   *  own, linked here (their asset — unlinking never deletes it). Overrides
+   *  `imageUrl` at display without destroying it: the wire layer resolves the
+   *  item's cacheable url INTO `imageUrl` at read (hosted presigned GET,
+   *  on-device inline data url), falling back to provider art if the item is
+   *  gone. Set only via the dedicated cover endpoints, never through
+   *  track/update requests. */
+  coverItemId: z.string().optional(),
   url: z.string().optional(),
   /** Provider metadata captured at track time (episode counts, runtime…). */
   meta: MediaMeta.optional(),
@@ -1486,13 +1487,33 @@ export const UpdateTrackedRequest = z.object({
   completed: z.boolean().optional(),
   /** Adopt provider art onto a row that has none (the manual "Fetch cover"
    *  door; the automatic heal rides the detail probe). https-only at the
-   *  write choke; never touches a custom cover (`imageKey`). */
+   *  write choke; never touches a custom cover (`coverItemId`). An explicit
+   *  alternative-art pick goes through the cover endpoint instead. */
   imageUrl: z.string().optional(),
   /** The client's LOCAL day for the "episodes watched/day" ambient capture (the
    *  counter buckets locally). Supplied by the client layer; see {@link localDayISO}. */
   captureDay: z.iso.date().optional(),
 });
 export type UpdateTrackedRequest = z.infer<typeof UpdateTrackedRequest>;
+
+/** Point an item's cover somewhere (tracked media + pursuits share this).
+ *  `provider` adopts one of the source's alternative images (https-only)
+ *  into the provider-art slot — an explicit pick REPLACES the default art.
+ *  `library` links an image `media` library item the user owns into the
+ *  custom-cover slot (`coverItemId`); DELETE on the same route unlinks it
+ *  (the library item itself is never touched). */
+export const SetCoverRequest = z.discriminatedUnion("source", [
+  z.object({ source: z.literal("provider"), url: z.string().min(1) }),
+  z.object({ source: z.literal("library"), itemId: z.string().min(1) }),
+]);
+export type SetCoverRequest = z.infer<typeof SetCoverRequest>;
+
+/** Alternative cover images the item's source can offer (poster variants,
+ *  banners, artworks…). Empty when the provider has nothing to offer. */
+export const CoverOptionsResponse = z.object({
+  options: z.array(z.string()).default([]),
+});
+export type CoverOptionsResponse = z.infer<typeof CoverOptionsResponse>;
 
 /** Rich per-title detail for the watchlist dialog (provider-backed). */
 export const MediaDetail = z.object({
@@ -1627,12 +1648,13 @@ export const Pursuit = z.object({
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
   mediaId: z.string().optional(),
   imageUrl: z.string().optional(),
-  /** A user-uploaded custom cover, overriding `imageUrl` at display without
-   *  destroying it (removing the cover reverts to any provider art). Hosted
-   *  rows store a private object-store key presigned into `imageUrl` at
-   *  read; on-device rows store an inline `data:` image. Set only via the
-   *  dedicated cover endpoints — create/update requests never carry it. */
-  imageKey: z.string().optional(),
+  /** The user's custom cover: the id of an image `media` library item they
+   *  own, linked here (their asset — unlinking never deletes it). Overrides
+   *  `imageUrl` at display without destroying it; the wire layer resolves
+   *  the item's cacheable url into `imageUrl` at read, falling back to any
+   *  provider art if the item is gone. Set only via the dedicated cover
+   *  endpoints — create/update requests never carry it. */
+  coverItemId: z.string().optional(),
   progress: PursuitProgress,
   targetDate: z.iso.date().optional(),
   /** Set when this pursuit is an exam: its sitting windows + cadence drive
@@ -3268,6 +3290,19 @@ export const LIBRARY_MEDIA_UPLOAD_MIME = new Set([
 /** `media` is full-fidelity (incl. video), so it gets the larger message cap. */
 export const LIBRARY_MEDIA_MAX_BYTES = 25 * 1024 * 1024; // 25 MB, stored as-is
 
+/** Cover art (pursuits + tracked media) uploads ride the library `media`
+ *  flow — same storage, same size cap — restricted to its image types (a
+ *  cover is a poster, never a video). The upload lands in the user's library
+ *  and is LINKED to the item (`coverItemId`); unlinking keeps the asset. */
+export const COVER_IMAGE_MIME = [
+  "image/png",
+  "image/apng",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const;
+export const COVER_IMAGE_MAX_BYTES = LIBRARY_MEDIA_MAX_BYTES;
+
 /** A `tree` library item is a baked-geometry blob (all growth stages) + a PNG
  *  thumbnail, both stored as-is under `library/{userId}/tree/`. */
 export const LIBRARY_TREE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB baked bundle
@@ -4793,12 +4828,6 @@ export const AVATAR_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
  *  (emoji/color remain the zero-upload fallback). */
 export const CIRCLE_ICON_MIME = AVATAR_MIME;
 export const CIRCLE_ICON_MAX_BYTES = AVATAR_MAX_BYTES;
-
-/** Cover art (pursuits + tracked media): the same small web image types as
- *  avatars, with a little more room for full-resolution poster scans. The
- *  custom cover overrides provider art at display and is fully reversible. */
-export const COVER_ART_MIME = AVATAR_MIME;
-export const COVER_ART_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /** Ask the API for a presigned upload. `size` is the exact byte length; `sha256`
  *  (lowercase hex) is optional — when present it's bound into the signature and

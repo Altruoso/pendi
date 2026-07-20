@@ -125,6 +125,47 @@ export async function mediaDetail(
   return null; // igdb/openlibrary/rss items fall back to the tracked row
 }
 
+/** How many alternative covers the pick sheet offers at most. */
+export const COVER_OPTIONS_MAX = 12;
+
+/**
+ * Alternative cover images for one item, from its own source — poster
+ * variants, banners, artworks — normalized to a deduped list of bare https
+ * urls (capped at {@link COVER_OPTIONS_MAX}). Every provider with imagery
+ * participates; a provider without the capability (or a dark/keyless port)
+ * answers [] and the pick sheet simply skips its section.
+ */
+export async function coverOptions(
+  providers: MediaProviders,
+  provider: string,
+  externalId: string,
+  kind: MediaKind,
+): Promise<string[]> {
+  const fetchOptions = async (): Promise<string[]> => {
+    if (provider === "anilist" && (kind === "anime" || kind === "manga")) {
+      return providers.anilist.coverOptions(externalId);
+    }
+    if (provider === "tmdb" && (kind === "movie" || kind === "tv")) {
+      return providers.tmdb.coverOptions(externalId, kind);
+    }
+    if (provider === "igdb" && kind === "game") {
+      return providers.igdb.coverOptions(externalId);
+    }
+    if (provider === "openlibrary" && kind === "book") {
+      return providers.openLibrary.coverOptions(externalId);
+    }
+    if (provider === "tvmaze" && kind === "tv") {
+      return providers.tvmaze.coverOptions(externalId);
+    }
+    return [];
+  };
+  const urls = await fetchOptions().catch(() => [] as string[]);
+  return [...new Set(urls.filter((u) => u.startsWith("https://")))].slice(
+    0,
+    COVER_OPTIONS_MAX,
+  );
+}
+
 /**
  * Fetch upcoming releases for a set of tracked media: AniList airing
  * schedules (anime), TMDB next-episodes & movie dates, IGDB game release

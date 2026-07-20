@@ -109,7 +109,7 @@ export interface HealTrackedOptions {
    * a bare tile on every shelf. Strictly a piggyback — the heal never probes
    * FOR art, so rows with settled counts keep their quiet reads (the manual
    * "Fetch cover" door covers them). https URLs only; a custom cover
-   * (`imageKey`) is display-precedent and untouched either way. The caller
+   * (`coverItemId`) is display-precedent and untouched either way. The caller
    * persists the url (best-effort, like `persist`).
    */
   persistImage?: (row: TrackedMedia, imageUrl: string) => Promise<unknown>;

@@ -57,25 +57,25 @@ export class PursuitRepository extends BaseRepository {
       .flatMap((p) => (p.success ? [p.data] : []));
   }
 
-  /** Point a pursuit at a custom cover (or clear it — MERGE can't unset, so
-   *  the clear is an explicit SET NONE). The key's meaning belongs to the
-   *  caller: an object-store key on hosted servers, an inline data: image
-   *  on-device. */
-  async setImageKey(
+  /** Link a pursuit's custom cover to a library item the user owns (or clear
+   *  the link — MERGE can't unset, so the clear is an explicit SET NONE).
+   *  Only the LINK lives here; the library item is the user's asset and is
+   *  never touched. Ownership/image checks belong to the caller. */
+  async setCoverItemId(
     userId: string,
     id: string,
-    key: string | null,
+    itemId: string | null,
   ): Promise<void> {
-    if (key == null) {
+    if (itemId == null) {
       await this.db.query(
-        `UPDATE pursuit SET imageKey = NONE WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+        `UPDATE pursuit SET coverItemId = NONE WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
         { tid: id, uid: userId },
       );
       return;
     }
     await this.db.query(
-      `UPDATE pursuit MERGE { imageKey: $key } WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
-      { tid: id, uid: userId, key },
+      `UPDATE pursuit MERGE { coverItemId: $itemId } WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, itemId },
     );
   }
 

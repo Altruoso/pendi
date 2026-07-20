@@ -113,6 +113,28 @@ export class AnilistClient implements AnilistPort {
     };
   }
 
+  /** Alternative cover art for one title: both cover sizes + the banner —
+   *  AniList serves fully-qualified https CDN urls, so no assembly needed. */
+  async coverOptions(externalId: string): Promise<string[]> {
+    const data = await this.gql<{
+      Media: {
+        coverImage?: { large?: string; extraLarge?: string };
+        bannerImage?: string;
+      };
+    }>(
+      `query ($id: Int) {
+        Media(id: $id) { coverImage { large extraLarge } bannerImage }
+      }`,
+      { id: Number(externalId) },
+    );
+    const m = data?.Media;
+    return [
+      m?.coverImage?.extraLarge,
+      m?.coverImage?.large,
+      m?.bannerImage,
+    ].filter((u): u is string => !!u);
+  }
+
   async search(
     query: string,
     kind: "anime" | "manga",

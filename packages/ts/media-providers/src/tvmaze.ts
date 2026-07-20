@@ -95,6 +95,16 @@ export class TvmazeClient implements TvmazePort {
 
   /** Next scheduled episode per tracked show — TVmaze embeds it on the show
    *  record, so this is one request per show (rate-limit friendly). */
+  /** Alternative art for one show — TVmaze offers original + medium sizes. */
+  async coverOptions(externalId: string): Promise<string[]> {
+    const show = await this.get<{
+      image?: { medium?: string; original?: string } | null;
+    }>(`/shows/${encodeURIComponent(externalId)}`);
+    return [show?.image?.original, show?.image?.medium].filter(
+      (u): u is string => !!u,
+    );
+  }
+
   async upcomingFor(externalIds: string[]): Promise<MediaRelease[]> {
     const releases = await Promise.all(
       externalIds.map(async (id): Promise<MediaRelease | null> => {

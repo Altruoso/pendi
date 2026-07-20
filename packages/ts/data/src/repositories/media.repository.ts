@@ -4,7 +4,7 @@ import type { DbHandle } from "../db-handle";
 import { ActivityCounterRepository } from "./activity-counter.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
-const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, imageKey, url, meta, watchedEpisodes, completedAt, addedAt`;
+const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, coverItemId, url, meta, watchedEpisodes, completedAt, addedAt`;
 
 /** Media the user tracks for releases. Normal surreal record ids. */
 export class TrackedMediaRepository extends BaseRepository {
@@ -142,26 +142,27 @@ export class TrackedMediaRepository extends BaseRepository {
     );
   }
 
-  /** Point a row at a custom cover (or clear it — MERGE can't unset, so the
-   *  clear is an explicit SET NONE). The key's meaning belongs to the caller:
-   *  an object-store key on hosted servers, an inline data: image on-device. */
-  async setImageKey(
+  /** Link a row's custom cover to a library item the user owns (or clear the
+   *  link — MERGE can't unset, so the clear is an explicit SET NONE). Only
+   *  the LINK lives here; the library item is the user's asset and is never
+   *  touched. Ownership/image checks belong to the caller. */
+  async setCoverItemId(
     userId: string,
     id: string,
-    key: string | null,
+    itemId: string | null,
   ): Promise<void> {
-    if (key == null) {
+    if (itemId == null) {
       await this.db.query(
-        `UPDATE tracked_media SET imageKey = NONE
+        `UPDATE tracked_media SET coverItemId = NONE
           WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
         { tid: id, uid: userId },
       );
       return;
     }
     await this.db.query(
-      `UPDATE tracked_media MERGE { imageKey: $key }
+      `UPDATE tracked_media MERGE { coverItemId: $itemId }
         WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
-      { tid: id, uid: userId, key },
+      { tid: id, uid: userId, itemId },
     );
   }
 
