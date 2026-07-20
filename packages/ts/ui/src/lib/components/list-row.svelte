@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import type { HTMLAnchorAttributes } from 'svelte/elements';
 	import { cn } from '$lib/utils.js';
 
 	// The one shared list-row anatomy used across the app: a leading
@@ -15,7 +16,9 @@
 		onclick,
 		leading,
 		trailing,
-		class: className
+		wrap = false,
+		class: className,
+		...rest
 	}: {
 		title: string;
 		subtitle?: string;
@@ -27,14 +30,22 @@
 		leading?: Snippet;
 		/** Trailing actions snippet. */
 		trailing?: Snippet;
+		/**
+		 * Let the title and subtitle wrap instead of truncating. Dense lists
+		 * (conversations, members) want the default truncation; a descriptive row
+		 * whose subtitle is a whole sentence wants to keep the sentence.
+		 */
+		wrap?: boolean;
 		class?: string;
-	} = $props();
+	} & Omit<HTMLAnchorAttributes, 'href' | 'onclick' | 'class' | 'title'> = $props();
 
 	const interactive = $derived(!!href || !!onclick);
+	const clamp = $derived(wrap ? '' : 'truncate');
 </script>
 
 <svelte:element
 	this={href ? 'a' : onclick ? 'button' : 'div'}
+	{...rest}
 	{href}
 	type={!href && onclick ? 'button' : undefined}
 	{onclick}
@@ -46,15 +57,17 @@
 	)}
 >
 	{#if leading}
-		<div class="shrink-0">{@render leading()}</div>
+		<span class="shrink-0">{@render leading()}</span>
 	{/if}
-	<div class="min-w-0 flex-1">
-		<p class="truncate text-sm font-medium">{title}</p>
+	<!-- `span`, not `p`: the row renders as a `button`/`a` when interactive, and
+	     those only accept phrasing content. `block` keeps it looking like a `p`. -->
+	<span class="min-w-0 flex-1">
+		<span class={cn('block text-sm font-medium', clamp)}>{title}</span>
 		{#if subtitle}
-			<p class="truncate text-xs text-muted-foreground">{subtitle}</p>
+			<span class={cn('block text-xs text-muted-foreground', clamp)}>{subtitle}</span>
 		{/if}
-	</div>
+	</span>
 	{#if trailing}
-		<div class="flex shrink-0 items-center gap-1">{@render trailing()}</div>
+		<span class="flex shrink-0 items-center gap-1">{@render trailing()}</span>
 	{/if}
 </svelte:element>

@@ -31,6 +31,7 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
 	import { Button } from '@pendi/ui/button';
+	import ListRow from '@pendi/ui/list-row';
 	import { Input } from '@pendi/ui/input';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
@@ -1111,22 +1112,21 @@
 					</div>
 					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						{#each recommendations as r (r.id)}
-							<button
-								type="button"
-								class="group flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+							<ListRow
 								onclick={() => subscribe(r.url)}
+								title={r.title}
+								subtitle={r.blurb}
+								class="group gap-2.5 p-2.5 hover:border-primary/40 hover:bg-muted/40"
 							>
-								<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-									<Rss class="size-4" />
-								</span>
-								<span class="min-w-0 flex-1">
-									<span class="block truncate text-sm font-medium">{r.title}</span>
-									{#if r.blurb}<span class="block truncate text-xs text-muted-foreground"
-											>{r.blurb}</span
-										>{/if}
-								</span>
-								<Plus class="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-							</button>
+								{#snippet leading()}
+									<span class="flex size-9 items-center justify-center rounded-lg bg-muted">
+										<Rss class="size-4" />
+									</span>
+								{/snippet}
+								{#snippet trailing()}
+									<Plus class="size-4 text-muted-foreground group-hover:text-primary" />
+								{/snippet}
+							</ListRow>
 						{/each}
 					</div>
 					<Button variant="outline" size="sm" class="gap-1.5" onclick={() => (addOpen = true)}>
