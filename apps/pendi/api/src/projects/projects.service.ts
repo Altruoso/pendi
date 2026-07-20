@@ -162,33 +162,99 @@ export class ProjectsService {
     this.realtime.emitToUsers(ids, event);
   }
 
-  /** Warm best-effort push to the member a step was just handed to. */
-  private async pushAssigned(
+  /**
+   * Warm best-effort push about a shared project. Every project notice rides
+   * the `projects` category with the `project` kind and carries `projectId`, so
+   * a tap lands on the project itself, and collapses per project so a busy
+   * board leaves one notice rather than a stack.
+   */
+  private async pushProject(
     recipientId: string,
     actorId: string,
     project: Project,
-    step: ProjectStep,
+    title: string,
+    body: string,
   ): Promise<void> {
-    if (!this.notifications) return;
+    if (!this.notifications || recipientId === actorId) return;
     try {
       await this.notifications.notifyUsers(
         [recipientId],
         {
-          title: 'A step landed with you',
-          body: `"${step.title}" on ${project.title} is yours now.`,
-          // @pendi/types has no project push kind/category yet, so this rides
-          // the general messages channel; tapping it simply opens the app.
+          title,
+          body,
           data: {
-            kind: 'message',
+            kind: 'project',
             actorId,
+            projectId: project.id,
             collapseKey: `project-${project.id}`,
           },
         },
-        'messages',
+        'projects',
       );
     } catch {
       /* best-effort */
     }
+  }
+
+  /** The name to put in a project notice, without leaking an id when the
+   *  account lookup fails. */
+  private async actorName(actorId: string): Promise<string> {
+    const users = await this.resolveUsers([actorId]).catch(() => null);
+    return users?.get(actorId)?.name || 'Someone';
+  }
+
+  /** Tell someone they have been invited onto a project. The row carries no
+   *  access until they accept, so this is the only thing that surfaces it. */
+  private async pushInvited(
+    recipientId: string,
+    actorId: string,
+    project: Project,
+  ): Promise<void> {
+    const who = await this.actorName(actorId);
+    await this.pushProject(
+      recipientId,
+      actorId,
+      project,
+      `${who} invited you to a project`,
+      `Have a look at ${project.title} whenever suits you.`,
+    );
+  }
+
+  /** Close the loop for whoever offered a step: their hand-off was answered. */
+  private async pushHandoffAnswered(
+    recipientId: string,
+    actorId: string,
+    project: Project,
+    step: ProjectStep,
+    accepted: boolean,
+  ): Promise<void> {
+    const who = await this.actorName(actorId);
+    await this.pushProject(
+      recipientId,
+      actorId,
+      project,
+      accepted ? `${who} took a step on` : `${who} passed on a step`,
+      accepted
+        ? `"${step.title}" on ${project.title} is theirs now.`
+        : `"${step.title}" is back in the pool on ${project.title}.`,
+    );
+  }
+
+  /** Someone picked a step up themselves — the owner is keeping the board. */
+  private async pushPickedUp(
+    actorId: string,
+    ownerId: string,
+    project: Project,
+    step: ProjectStep,
+  ): Promise<void> {
+    const who = await this.actorName(actorId);
+    await this.pushProject(
+      ownerId,
+      actorId,
+      project,
+      `${who} picked up a step`,
+      `"${step.title}" on ${project.title} is in their hands.`,
+    );
   }
 
   private async ownedStep(
@@ -689,6 +755,7 @@ export class ProjectsService {
         joinedAt: now,
       });
     }
+    const invited: string[] = [];
     for (const id of candidates) {
       // Re-adding someone keeps their tuned row (capacity, skills, time off).
       if (await this.members.get(projectId, id)) continue;
@@ -704,6 +771,12 @@ export class ProjectsService {
         skills: [],
         joinedAt: now,
       });
+      invited.push(id);
+    }
+    // Only the FRESHLY invited hear about it: a re-add of an existing member
+    // changed nothing they need to answer.
+    for (const id of invited) {
+      void this.pushInvited(id, userId, project).catch(() => undefined);
     }
     await this.notifyProject(projectId, {
       type: 'project.changed',
@@ -822,6 +895,9 @@ export class ProjectsService {
       projectId,
       stepId: sid,
     });
+    void this.answerHandoff(userId, ownerId, projectId, step, true).catch(
+      () => undefined,
+    );
   }
 
   /** Decline a hand-off: the step returns to the shared pool, no hard feelings. */
@@ -844,6 +920,29 @@ export class ProjectsService {
       projectId,
       stepId: sid,
     });
+    void this.answerHandoff(userId, ownerId, projectId, step, false).catch(
+      () => undefined,
+    );
+  }
+
+  /**
+   * Tell whoever offered a step that it was answered. A step records its
+   * assignee but not who proposed it, so the notice goes to the project OWNER,
+   * the person keeping the board. (When steps grow an `assignedBy`, send it to
+   * them instead and fall back to the owner.)
+   */
+  private async answerHandoff(
+    actorId: string,
+    ownerId: string,
+    projectId: string,
+    step: ProjectStep,
+    accepted: boolean,
+  ): Promise<void> {
+    const project = await this.projects
+      .get(ownerId, projectId)
+      .catch(() => null);
+    if (!project) return;
+    await this.pushHandoffAnswered(ownerId, actorId, project, step, accepted);
   }
 
   /** Patch capacity/working days/time off/skills on a member row. Members
@@ -973,7 +1072,17 @@ export class ProjectsService {
       ...(req.assignee ? { assigneeId: req.assignee } : {}),
     });
     if (req.assignee && req.assignee !== userId) {
-      void this.pushAssigned(req.assignee, userId, project, updated).catch(
+      void this.pushProject(
+        req.assignee,
+        userId,
+        project,
+        'A step landed with you',
+        `"${updated.title}" on ${project.title} is yours when you are ready.`,
+      ).catch(() => undefined);
+    } else if (req.assignee === userId) {
+      // Someone picked work up themselves. The owner is the person tracking the
+      // board, so they hear it; picking up your own step tells nobody twice.
+      void this.pushPickedUp(userId, ownerId, project, updated).catch(
         () => undefined,
       );
     }
