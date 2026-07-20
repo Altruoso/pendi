@@ -212,7 +212,10 @@
 			)}
 		>
 			{#if headed}
-				<Dialog.Header>
+				<!-- pr-8 clears the absolutely-positioned close button, so a long title
+				     wraps beside it instead of running underneath. The sheet variant
+				     hides that button, so it needs no such gutter. -->
+				<Dialog.Header class="pr-8">
 					<Dialog.Title>{title}</Dialog.Title>
 					{#if description}<Dialog.Description>{description}</Dialog.Description>{/if}
 				</Dialog.Header>
