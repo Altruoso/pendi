@@ -202,6 +202,50 @@ export class TrackedMediaRepository extends BaseRepository {
     }
     return [...seen.values()];
   }
+
+  /**
+   * Reverse lookup for the release-notification sweep: which users track each
+   * of these titles, with just enough progress state to skip people who are
+   * done with one. Batched — one query covers a whole sweep window. Keyed by
+   * the same `provider:externalId` composite the sync work-list uses.
+   */
+  async usersTracking(
+    keys: Array<{ provider: string; externalId: string }>,
+  ): Promise<Map<string, TrackerOfMedia[]>> {
+    if (!keys.length) return new Map();
+    const [rows] = await this.db.query<[unknown[]]>(
+      `SELECT user, provider, externalId, watchedEpisodes, completedAt
+         FROM tracked_media
+        WHERE string::concat(provider, ":", externalId) INSIDE $keys;`,
+      { keys: keys.map((k) => `${k.provider}:${k.externalId}`) },
+    );
+    const out = new Map<string, TrackerOfMedia[]>();
+    for (const raw of rows ?? []) {
+      const p = this.plain(raw);
+      if (!p || typeof p.user !== "string") continue;
+      const key = `${String(p.provider)}:${String(p.externalId)}`;
+      const entry: TrackerOfMedia = {
+        userId: p.user,
+        watchedEpisodes: Array.isArray(p.watchedEpisodes)
+          ? p.watchedEpisodes.filter((n): n is number => typeof n === "number")
+          : [],
+        ...(typeof p.completedAt === "string"
+          ? { completedAt: p.completedAt }
+          : {}),
+      };
+      const list = out.get(key);
+      if (list) list.push(entry);
+      else out.set(key, [entry]);
+    }
+    return out;
+  }
+}
+
+/** One user's stake in a tracked title, as the release sweep needs it. */
+export interface TrackerOfMedia {
+  userId: string;
+  watchedEpisodes: number[];
+  completedAt?: string;
 }
 
 /** Upcoming releases; composite NATURAL id [provider, externalId, label]. */

@@ -29,6 +29,7 @@ export {
 export {
   TrackedMediaRepository,
   MediaReleaseRepository,
+  type TrackerOfMedia,
 } from "./repositories/media.repository";
 export {
   TodoRepository,
