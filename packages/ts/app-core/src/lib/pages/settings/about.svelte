@@ -381,7 +381,6 @@
 					title="Join us on Discord"
 					subtitle="Questions, feedback, and a friendly community. Come say hi."
 					wrap
-					class="px-4 py-3 hover:bg-muted"
 				>
 					{#snippet leading()}
 						<MessageCircle class="size-5 text-primary" />

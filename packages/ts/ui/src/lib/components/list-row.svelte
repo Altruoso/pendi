@@ -37,7 +37,7 @@
 		 */
 		wrap?: boolean;
 		class?: string;
-	} & Omit<HTMLAnchorAttributes, 'href' | 'onclick' | 'class' | 'title'> = $props();
+	} & Omit<HTMLAnchorAttributes, 'href' | 'onclick' | 'class' | 'title' | 'children'> = $props();
 
 	const interactive = $derived(!!href || !!onclick);
 	const clamp = $derived(wrap ? '' : 'truncate');
@@ -51,16 +51,19 @@
 	{onclick}
 	class={cn(
 		'flex w-full items-center gap-3 rounded-xl border p-3 text-left',
+		// `border-color` is in the transition list because call sites tint the
+		// border on hover; without it the border snaps while the background fades.
 		interactive &&
-			'cursor-pointer transition-[background-color,transform] hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.99]',
+			'cursor-pointer transition-[background-color,border-color,transform] hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100',
 		className
 	)}
 >
 	{#if leading}
 		<span class="shrink-0">{@render leading()}</span>
 	{/if}
-	<!-- `span`, not `p`: the row renders as a `button`/`a` when interactive, and
-	     those only accept phrasing content. `block` keeps it looking like a `p`. -->
+	<!-- `span`, not `p`: the row renders as a `button`/`a` when interactive, so the
+	     text it owns stays phrasing content. `block` keeps it looking like a `p`.
+	     (What a call site puts in `leading`/`trailing` is its own business.) -->
 	<span class="min-w-0 flex-1">
 		<span class={cn('block text-sm font-medium', clamp)}>{title}</span>
 		{#if subtitle}
