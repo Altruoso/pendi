@@ -11,7 +11,7 @@
 	import NavPill from './nav-pill.svelte';
 	import AppSidebar from './app-sidebar.svelte';
 	import ThemeBackdrop from './theme-backdrop.svelte';
-	import VerifyEmailBanner from './verify-email-banner.svelte';
+	import AppChromeTop from './app-chrome-top.svelte';
 	import { overlay } from '@pendi/ui/overlay';
 
 	let {
@@ -96,9 +96,11 @@
 	{/if}
 	<div class={sidebar ? 'min-w-0 flex-1' : 'contents'}>
 		<!-- Inside the content column (not above the flex row) so it never offsets
-		     the sticky h-svh sidebar's footer or add a spurious page scrollbar. -->
+		     the sticky h-svh sidebar's footer or add a spurious page scrollbar.
+		     It publishes its measured height as --app-chrome-top, which the
+		     viewport-fit pages subtract so they stay exactly one viewport tall. -->
 		{#if showNav}
-			<VerifyEmailBanner />
+			<AppChromeTop />
 		{/if}
 		{@render children()}
 	</div>

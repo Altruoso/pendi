@@ -273,7 +273,10 @@
 <!-- Chat sub-tab active → fixed-height flex pane (the chat owns its scroll and
      its composer clears the bottom chrome), with the page header collapsed to a
      compact row so the conversation keeps the height; form sub-tabs keep the
-     page flow and the full header. -->
+     page flow and the full header. The height also subtracts --app-chrome-top,
+     the height of whatever the shell renders in flow above the page (the verify
+     banner), so the pane stays exactly one viewport tall and the composer keeps
+     clearing the nav pill. It is 0 or unset when no chrome shows. -->
 {#snippet tabTriggers()}
 	<Tabs.Trigger value="pendi" class="gap-1.5">
 		<Sparkles class="size-3.5" /> Pendi
@@ -284,7 +287,7 @@
 
 <main
 	class={tab.value === 'pendi' && view === 'ready'
-		? 'mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col overflow-hidden px-5 pt-[max(0.75rem,env(safe-area-inset-top))]'
+		? 'mx-auto flex h-[calc(100dvh-1rem-var(--app-chrome-top,0px)-env(safe-area-inset-top))] max-w-2xl flex-col overflow-hidden px-5 pt-[max(0.75rem,env(safe-area-inset-top))]'
 		: 'mx-auto max-w-2xl px-5 py-10 pb-28'}
 >
 	{#if view === 'guest'}

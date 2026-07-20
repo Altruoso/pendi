@@ -61,9 +61,13 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <!-- Fixed-height pane: the composer clears the bottom system bar via its own
      safe-area padding (--safe-area-inset-bottom), so NO pb-28 here — that
-     double-counted the inset and pushed the input ~7rem too high. -->
+     double-counted the inset and pushed the input ~7rem too high. It subtracts
+     --app-chrome-top like every other viewport-fit surface. Today both shells
+     hide their chrome on these immersive thread routes, so the var is unset and
+     the fallback keeps the height identical; sharing the formula means the pane
+     stays correct if the chrome ever rides above a thread. -->
 <main
-	class="mx-auto flex h-[calc(100dvh-1rem-env(safe-area-inset-top))] max-w-2xl flex-col px-4 pt-6"
+	class="mx-auto flex h-[calc(100dvh-1rem-var(--app-chrome-top,0px)-env(safe-area-inset-top))] max-w-2xl flex-col px-4 pt-6"
 >
 	<header class="mb-2 flex items-center gap-2 border-b pb-2">
 		<!-- Real back: pops history when we arrived in-app (so hardware back
