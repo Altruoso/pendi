@@ -270,7 +270,6 @@ const tracker = (over: Record<string, unknown> = {}) => ({
 });
 
 const notice = (over: Partial<ReleaseNoticeRow> = {}): ReleaseNoticeRow => ({
-  id: 'n1',
   user: 'u1',
   provider: 'anilist',
   externalId: '1',
@@ -283,9 +282,85 @@ const notice = (over: Partial<ReleaseNoticeRow> = {}): ReleaseNoticeRow => ({
   ...over,
 });
 
+/** A row's identity, exactly as the real composite record id is built. */
+const keyOf = (r: {
+  user: string;
+  provider: string;
+  externalId: string;
+  releaseKey: string;
+}) => `${r.user}|${r.provider}|${r.externalId}|${r.releaseKey}`;
+
+/**
+ * A STATEFUL in-memory stand-in for ReleaseNoticeRepository. An earlier fake
+ * returned static arrays and only recorded the ids handed to markSent, so the
+ * suite stayed green while the real markSent matched zero rows and the same
+ * roll-up re-sent every sweep. This one actually flips status, and listPending /
+ * lastSentAtForUsers read back from that same state, so "marked sent" has to be
+ * true for the cap and the dedupe to hold. Rows are addressed by their identity
+ * columns, mirroring the reconstructed-RecordId contract.
+ */
+function makeQueue(seed: ReleaseNoticeRow[]) {
+  const rows = new Map(seed.map((r) => [keyOf(r), { ...r }]));
+  return {
+    rows,
+    enqueueMany: jest.fn(async (inputs: ReleaseNoticeInput[]) => {
+      for (const n of inputs) {
+        if (rows.has(keyOf(n))) continue; // existing row of ANY status wins
+        rows.set(keyOf(n), {
+          ...n,
+          status: 'pending',
+          createdAt: '2026-07-20T10:05:00Z',
+          attempts: 0,
+        });
+      }
+    }),
+    listPending: jest.fn(async (limit = 5000, at: Date = new Date()) =>
+      [...rows.values()]
+        .filter(
+          (r) =>
+            r.status === 'pending' &&
+            (!r.nextAttemptAt || r.nextAttemptAt <= at.toISOString()),
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .slice(0, limit)
+        .map((r) => ({ ...r })),
+    ),
+    markSent: jest.fn(async (keys: ReleaseNoticeRow[], sentAt: string) => {
+      for (const k of keys) {
+        const row = rows.get(keyOf(k));
+        if (!row) throw new Error(`markSent addressed a row that is not there`);
+        row.status = 'sent';
+        row.sentAt = sentAt;
+        row.nextAttemptAt = undefined;
+      }
+    }),
+    deferMany: jest.fn(
+      async (keys: ReleaseNoticeRow[], next: string, bump: boolean) => {
+        for (const k of keys) {
+          const row = rows.get(keyOf(k));
+          if (!row) continue;
+          row.nextAttemptAt = next;
+          if (bump) row.attempts = (row.attempts ?? 0) + 1;
+        }
+      },
+    ),
+    deleteMany: jest.fn(async (keys: ReleaseNoticeRow[]) => {
+      for (const k of keys) rows.delete(keyOf(k));
+    }),
+    lastSentAtForUsers: jest.fn(async (ids: string[]) => {
+      const out = new Map<string, string>();
+      for (const r of rows.values()) {
+        if (r.status !== 'sent' || !r.sentAt || !ids.includes(r.user)) continue;
+        const prev = out.get(r.user);
+        if (!prev || r.sentAt > prev) out.set(r.user, r.sentAt);
+      }
+      return out;
+    }),
+    prune: jest.fn(async () => 0),
+  };
+}
+
 function build(opts: Harness) {
-  const enqueued: ReleaseNoticeInput[][] = [];
-  const marked: string[][] = [];
   const notifies: Array<{
     userId: string;
     payload: { title: string; body: string; data: Record<string, string> };
@@ -300,17 +375,24 @@ function build(opts: Harness) {
       return opts.trackers ?? new Map();
     }),
   };
-  const notices = {
-    enqueueMany: jest.fn(async (rows: ReleaseNoticeInput[]) => {
-      enqueued.push(rows);
-    }),
-    listPending: jest.fn(async () => opts.pending ?? []),
-    markSent: jest.fn(async (ids: string[]) => {
-      marked.push(ids);
-    }),
-    lastSentAt: jest.fn(async () => opts.lastSentAt ?? null),
-    prune: jest.fn(async () => undefined),
-  };
+  const seed = (opts.pending ?? []).map((r) =>
+    opts.lastSentAt ? r : r,
+  ) as ReleaseNoticeRow[];
+  const notices = makeQueue([
+    ...seed,
+    // A prior delivery for this user, when the case needs one — stored as a
+    // real `sent` row so the cap reads it the way production does.
+    ...(opts.lastSentAt
+      ? [
+          notice({
+            releaseKey: 'ep:0',
+            status: 'sent',
+            sentAt: opts.lastSentAt,
+            createdAt: '2026-07-18T00:00:00Z',
+          }),
+        ]
+      : []),
+  ]);
   const profiles = {
     get: jest.fn(async (userId: string) =>
       opts.profileFor ? opts.profileFor(userId) : null,
@@ -360,8 +442,15 @@ function build(opts: Harness) {
     notifications as never,
     cache as never,
   );
-  return { svc, enqueued, marked, notifies, cacheOps, releases };
+  return { svc, notices, notifies, cacheOps, releases };
 }
+
+/** Rows the fake queue has actually flipped to `sent`. */
+const sentRows = (q: ReturnType<typeof makeQueue>) =>
+  [...q.rows.values()].filter((r) => r.status === 'sent');
+/** Rows still owed. */
+const pendingRows = (q: ReturnType<typeof makeQueue>) =>
+  [...q.rows.values()].filter((r) => r.status === 'pending');
 
 const AWAKE = {
   wake: '07:00',
@@ -388,12 +477,13 @@ describe('ReleaseNotificationsService: enqueue pass', () => {
       trackers: new Map([['anilist:1', [tracker()]]]),
     });
     await h.svc.sweep(NOON_UTC);
-    expect(h.enqueued[0]).toEqual([
+    expect([...h.notices.rows.values()]).toEqual([
       expect.objectContaining({
         user: 'u1',
         provider: 'anilist',
         externalId: '1',
         releaseKey: 'ep:5',
+        status: 'pending',
       }),
     ]);
   });
@@ -410,7 +500,7 @@ describe('ReleaseNotificationsService: enqueue pass', () => {
       ]),
     });
     await h.svc.sweep(NOON_UTC);
-    expect(h.enqueued).toHaveLength(0);
+    expect(h.notices.rows.size).toBe(0);
   });
 
   it('never backfills a release that predates the user tracking it', async () => {
@@ -421,7 +511,7 @@ describe('ReleaseNotificationsService: enqueue pass', () => {
       ]),
     });
     await h.svc.sweep(NOON_UTC);
-    expect(h.enqueued).toHaveLength(0);
+    expect(h.notices.rows.size).toBe(0);
   });
 
   it('never queues for a user who has the category switched off', async () => {
@@ -431,7 +521,7 @@ describe('ReleaseNotificationsService: enqueue pass', () => {
       optedIn: false,
     });
     await h.svc.sweep(NOON_UTC);
-    expect(h.enqueued).toHaveLength(0);
+    expect(h.notices.rows.size).toBe(0);
   });
 
   it('drops imprecise provider placeholder dates', async () => {
@@ -440,20 +530,20 @@ describe('ReleaseNotificationsService: enqueue pass', () => {
       trackers: new Map([['anilist:1', [tracker()]]]),
     });
     await h.svc.sweep(NOON_UTC);
-    expect(h.enqueued).toHaveLength(0);
+    expect(h.notices.rows.size).toBe(0);
   });
 
   it('does not queue (and does not crash) when the reverse lookup fails', async () => {
     const h = build({ releases: [rel()], trackersThrow: true });
     await expect(h.svc.sweep(NOON_UTC)).resolves.toBeUndefined();
-    expect(h.enqueued).toHaveLength(0);
+    expect(h.notices.rows.size).toBe(0);
   });
 });
 
 describe('ReleaseNotificationsService: delivery pass', () => {
   it('delivers one batched roll-up and marks the rows sent', async () => {
     const h = build({
-      pending: [notice({ id: 'n1' }), notice({ id: 'n2', title: 'Dune' })],
+      pending: [notice(), notice({ releaseKey: 'ep:6', title: 'Dune' })],
       profileFor: () => AWAKE,
     });
     await h.svc.sweep(NOON_UTC);
@@ -462,7 +552,12 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     expect(h.notifies[0].payload.title).toBe(
       "2 things you're following have something new",
     );
-    expect(h.marked).toEqual([['n1', 'n2']]);
+    expect(
+      sentRows(h.notices)
+        .map((r) => r.releaseKey)
+        .sort(),
+    ).toEqual(['ep:5', 'ep:6']);
+    expect(pendingRows(h.notices)).toHaveLength(0);
   });
 
   it('uses a per-delivery collapse key so a later push cannot erase an unread one', async () => {
@@ -478,9 +573,10 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     const h = build({ pending: [notice()], profileFor: () => AWAKE });
     await h.svc.sweep(night);
     expect(h.notifies).toHaveLength(0);
-    // Nothing marked: the queue row survives, so an overnight hold can never
+    // Nothing sent: the queue row survives, so an overnight hold can never
     // drop a release the way a lookback re-scan did.
-    expect(h.marked).toHaveLength(0);
+    expect(sentRows(h.notices)).toHaveLength(0);
+    expect(pendingRows(h.notices)).toHaveLength(1);
   });
 
   it('holds a zone-less user indefinitely, keeping the rows pending', async () => {
@@ -490,7 +586,8 @@ describe('ReleaseNotificationsService: delivery pass', () => {
       const h = build({ pending: [notice()], profileFor: () => null });
       await h.svc.sweep(Date.parse(`2026-07-20T${hour}:00Z`));
       expect(h.notifies).toHaveLength(0);
-      expect(h.marked).toHaveLength(0);
+      expect(sentRows(h.notices)).toHaveLength(0);
+      expect(pendingRows(h.notices)).toHaveLength(1);
     }
   });
 
@@ -526,7 +623,7 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     });
     await h.svc.sweep(NOON_UTC);
     expect(h.notifies).toHaveLength(0);
-    expect(h.marked).toHaveLength(0);
+    expect(pendingRows(h.notices)).toHaveLength(1);
   });
 
   it('sends again once the local day has rolled over', async () => {
@@ -549,7 +646,106 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     });
     await h.svc.sweep(NOON_UTC);
     expect(h.notifies).toHaveLength(1);
-    expect(h.marked).toHaveLength(0);
+    expect(sentRows(h.notices)).toHaveLength(0);
+    expect(pendingRows(h.notices)).toHaveLength(1);
+  });
+
+  it('delivers a roll-up exactly ONCE across repeated sweeps in the same waking period', async () => {
+    // The headline regression: markSent used to match zero rows against the
+    // composite id, so nothing left `pending`, the cap read nothing back, and
+    // this same roll-up re-sent on EVERY sweep inside the band (~12 a day).
+    const h = build({ pending: [notice()], profileFor: () => AWAKE });
+    for (const hour of ['08:00', '09:00', '10:00', '11:00', '12:00']) {
+      await h.svc.sweep(Date.parse(`2026-07-20T${hour}:00Z`));
+    }
+    expect(h.notifies).toHaveLength(1);
+    expect(sentRows(h.notices)).toHaveLength(1);
+    expect(pendingRows(h.notices)).toHaveLength(0);
+  });
+
+  it('caps per WAKING PERIOD, so a past-midnight bedtime is not two roll-ups', async () => {
+    // wake 22:00, sleep 06:00: the local date rolls at midnight in the MIDDLE of
+    // the band, so a calendar-date cap would reset and fire again the same night.
+    const nightOwl = {
+      wake: '22:00',
+      sleep: '06:00',
+      location: { label: 'x', timezone: 'UTC' },
+    } as unknown as OnboardingProfile;
+    const h = build({ pending: [notice()], profileFor: () => nightOwl });
+    await h.svc.sweep(Date.parse('2026-07-20T23:00:00Z')); // before midnight
+    // A second release lands, then we sweep again AFTER midnight, same night.
+    h.notices.rows.set('u1|anilist|2|ep:6', {
+      ...notice({ externalId: '2', releaseKey: 'ep:6', title: 'Other' }),
+    });
+    await h.svc.sweep(Date.parse('2026-07-21T01:00:00Z'));
+    expect(h.notifies).toHaveLength(1);
+
+    // The next waking period (the following night) does deliver.
+    await h.svc.sweep(Date.parse('2026-07-21T23:00:00Z'));
+    expect(h.notifies).toHaveLength(2);
+  });
+
+  it('parks an undeliverable row with a backoff instead of letting it squat', async () => {
+    // No devices reachable: the row must step out of the work-list's head so it
+    // cannot starve newer users once thousands accumulate.
+    const h = build({
+      pending: [notice()],
+      profileFor: () => AWAKE,
+      delivered: 0,
+    });
+    await h.svc.sweep(NOON_UTC);
+    const [row] = pendingRows(h.notices);
+    expect(row.attempts).toBe(1);
+    expect(row.nextAttemptAt).toBeDefined();
+    // Parked for the backoff window, then eligible again — so a stuck row is
+    // retried on a widening interval instead of every single sweep.
+    expect(
+      await h.notices.listPending(5000, new Date(NOON_UTC + 30 * 60 * 1000)),
+    ).toHaveLength(0);
+    expect(
+      await h.notices.listPending(5000, new Date(NOON_UTC + 60 * 60 * 1000)),
+    ).toHaveLength(1);
+
+    // A second failure widens the window (1h -> 2h).
+    await h.svc.sweep(NOON_UTC + 60 * 60 * 1000);
+    const [again] = pendingRows(h.notices);
+    expect(again.attempts).toBe(2);
+    expect(Date.parse(again.nextAttemptAt as string)).toBe(
+      NOON_UTC + 3 * 60 * 60 * 1000,
+    );
+  });
+
+  it('parks a zone-less user rather than re-profiling them every sweep', async () => {
+    const h = build({ pending: [notice()], profileFor: () => null });
+    await h.svc.sweep(NOON_UTC);
+    const [row] = pendingRows(h.notices);
+    expect(row.attempts).toBe(1);
+    expect(row.nextAttemptAt).toBeDefined();
+  });
+
+  it('drops rows for a user who opted out AFTER they were queued', async () => {
+    const h = build({
+      pending: [notice()],
+      profileFor: () => AWAKE,
+      optedIn: false,
+    });
+    await h.svc.sweep(NOON_UTC);
+    expect(h.notifies).toHaveLength(0);
+    // Deleted, not parked: nobody is owed these, so they must not linger a week.
+    expect(h.notices.rows.size).toBe(0);
+  });
+
+  it('widens a band too narrow for an on-the-hour cron to ever land in', async () => {
+    // wake 09:10 / sleep 09:50 contains no :00 sweep at all, so rows would hold
+    // until they were silently pruned.
+    const sliver = {
+      wake: '09:10',
+      sleep: '09:50',
+      location: { label: 'x', timezone: 'UTC' },
+    } as unknown as OnboardingProfile;
+    const h = build({ pending: [notice()], profileFor: () => sliver });
+    await h.svc.sweep(Date.parse('2026-07-20T10:00:00Z'));
+    expect(h.notifies).toHaveLength(1);
   });
 
   it('keeps no delivery state in the cache: a total cache outage still delivers exactly once', async () => {
@@ -558,7 +754,7 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     const h = build({ pending: [notice()], profileFor: () => AWAKE });
     await h.svc.sweep(NOON_UTC);
     expect(h.notifies).toHaveLength(1);
-    expect(h.marked).toEqual([['n1']]);
+    expect(sentRows(h.notices)).toHaveLength(1);
     // Only the tick lock may touch the cache.
     expect(h.cacheOps.filter((o) => o.startsWith('get:'))).toHaveLength(0);
     expect(h.cacheOps.filter((o) => o.startsWith('set:'))).toHaveLength(0);

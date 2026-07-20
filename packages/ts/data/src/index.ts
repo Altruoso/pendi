@@ -33,6 +33,7 @@ export {
   type TrackerOfMedia,
   type ReleaseNoticeRow,
   type ReleaseNoticeInput,
+  type ReleaseNoticeKey,
 } from "./repositories/media.repository";
 export {
   TodoRepository,

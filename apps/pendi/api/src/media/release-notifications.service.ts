@@ -34,6 +34,23 @@ const TICK_KEY = 'media:release:sweep:tick';
 const DEFAULT_WAKE_MIN = 9 * 60;
 const DEFAULT_SLEEP_MIN = 21 * 60;
 
+/** The cron fires on the hour, so a band narrower than this could contain no
+ *  sweep at all and hold forever. Widen a hair-thin band instead of silently
+ *  never delivering. */
+const MIN_BAND_MIN = 90;
+
+/** How many pending notices one sweep will look at. */
+const PENDING_PAGE = 5000;
+
+/** Parking horizon for a healthy wait (wrong time of day) — back on the
+ *  work-list in time for the next sweep. */
+const RETRY_SOON_MS = 45 * 60 * 1000;
+
+/** Backoff for rows that could not be delivered at all (no device, no zone):
+ *  1h, 2h, 4h … capped, so they stop crowding the head of the queue. */
+const RETRY_BACKOFF_BASE_MS = 60 * 60 * 1000;
+const RETRY_BACKOFF_MAX_MS = 12 * 60 * 60 * 1000;
+
 /**
  * New-release notifications for media the user explicitly tracks. Opt-IN (the
  * `mediaReleases` pref defaults false and is invited in context from the
@@ -92,7 +109,13 @@ export class ReleaseNotificationsService {
     try {
       await this.enqueue(now);
       await this.deliver(now);
-      await this.notices.prune().catch(() => undefined);
+      // Pruning throws away news nobody could be told. Never silently.
+      const dropped = await this.notices.prune().catch(() => 0);
+      if (dropped) {
+        this.log.warn(
+          `Release sweep: pruned ${dropped} undelivered notice(s) older than a week.`,
+        );
+      }
     } finally {
       this.running = false;
       // Release the lock instead of leaning on the TTL, so a sweep that runs
@@ -180,12 +203,18 @@ export class ReleaseNotificationsService {
   private async deliver(now: number): Promise<void> {
     let pending: ReleaseNoticeRow[];
     try {
-      pending = await this.notices.listPending();
+      pending = await this.notices.listPending(PENDING_PAGE, new Date(now));
     } catch (err) {
       this.log.warn(`Release queue read failed: ${(err as Error).message}`);
       return;
     }
     if (!pending.length) return;
+    if (pending.length >= PENDING_PAGE) {
+      // The page is full, so somebody behind it is not being read at all.
+      this.log.warn(
+        `Release queue page saturated (${PENDING_PAGE}); some notices deferred to a later sweep.`,
+      );
+    }
 
     const perUser = new Map<string, ReleaseNoticeRow[]>();
     for (const row of pending) {
@@ -194,32 +223,60 @@ export class ReleaseNotificationsService {
       else perUser.set(row.user, [row]);
     }
 
-    // Device zones for exactly these users, in one query.
-    const deviceZones = await this.deviceTokens
-      .timezonesForUsers([...perUser.keys()])
-      .catch(() => new Map<string, string>());
+    const userIds = [...perUser.keys()];
+    // Batched: one query each, never per user.
+    const [deviceZones, lastSentByUser] = await Promise.all([
+      this.deviceTokens
+        .timezonesForUsers(userIds)
+        .catch(() => new Map<string, string>()),
+      this.notices
+        .lastSentAtForUsers(userIds)
+        .catch(() => new Map<string, string>()),
+    ]);
 
+    // Rows that could not go out this sweep get parked rather than left at the
+    // head of the ordering: `soon` for healthy waits (wrong time of day),
+    // backoff for genuinely stuck ones (no device, no resolvable zone).
+    const parkSoon: ReleaseNoticeRow[] = [];
+    const parkStuck: ReleaseNoticeRow[] = [];
+    const drop: ReleaseNoticeRow[] = [];
     let sent = 0;
-    for (const [userId, rows] of perUser) {
+    let zonelessUsers = 0;
+
+    for (const userId of userIds) {
+      const rows = perUser.get(userId) as ReleaseNoticeRow[];
       // One profile read per user per sweep (never per release).
       const profile = await this.profiles.get(userId).catch(() => null);
       const zone = resolveZone(profile, deviceZones.get(userId));
       const clock = localClock(zone, now);
 
       // Fail CLOSED on timing: send only inside the user's waking band, and
-      // never at all until we actually know their zone. Held rows stay pending,
-      // so waiting costs a delay rather than a lost release.
-      if (!isSendableNow(clock, profile)) continue;
-
-      // Daily cap, read from the durable queue rather than a cache marker: if
-      // their last delivery already falls on this local day, the rest rides
-      // tomorrow's roll-up.
-      const lastSent = await this.notices.lastSentAt(userId).catch(() => null);
-      if (
-        lastSent &&
-        localClock(zone, Date.parse(lastSent)).date === clock.date
-      )
+      // never at all until we actually know their zone.
+      if (!clock.known) {
+        zonelessUsers += 1;
+        parkStuck.push(...rows);
         continue;
+      }
+      if (!isSendableNow(clock, profile)) {
+        parkSoon.push(...rows);
+        continue;
+      }
+
+      // Cap: one roll-up per WAKING PERIOD, not per calendar date. A
+      // past-midnight bedtime (wake 22:00) crosses the date line mid-band, so a
+      // date comparison would reset the cap and deliver twice in one evening.
+      const last = lastSentByUser.get(userId);
+      if (last && !isNewWakingPeriod(zone, clock, profile, Date.parse(last))) {
+        parkSoon.push(...rows);
+        continue;
+      }
+
+      // The opt-in can be revoked after enqueue; those rows are owed to nobody.
+      const prefs = await this.notifications.getPrefs(userId).catch(() => null);
+      if (prefs && !prefs.mediaReleases) {
+        drop.push(...rows);
+        continue;
+      }
 
       const { title, body } = buildReleasePush(rows);
       const outcome = await this.notifications
@@ -242,21 +299,52 @@ export class ReleaseNotificationsService {
 
       // notifyUser resolves even when nobody was reachable, so the OUTCOME is
       // the only honest signal. Mark told only when a transport actually took
-      // it; otherwise leave the rows pending for a later sweep.
-      if (!outcome || outcome.delivered === 0) continue;
-      await this.notices
-        .markSent(
-          rows.map((r) => r.id),
-          new Date(now).toISOString(),
-        )
-        .catch((err) =>
-          this.log.warn(
-            `Release markSent for ${userId} failed (will retry): ${(err as Error).message}`,
-          ),
+      // it; otherwise back the rows off so a device-less account cannot squat at
+      // the head of the work-list forever.
+      if (!outcome || outcome.delivered === 0) {
+        parkStuck.push(...rows);
+        continue;
+      }
+      try {
+        await this.notices.markSent(rows, new Date(now).toISOString());
+        sent += 1;
+      } catch (err) {
+        this.log.warn(
+          `Release markSent for ${userId} failed (will retry): ${(err as Error).message}`,
         );
-      sent += 1;
+      }
     }
+
+    await Promise.all([
+      parkSoon.length
+        ? this.notices
+            .deferMany(
+              parkSoon,
+              new Date(now + RETRY_SOON_MS).toISOString(),
+              false,
+            )
+            .catch(() => undefined)
+        : undefined,
+      parkStuck.length
+        ? this.notices
+            .deferMany(parkStuck, backoffFrom(now, parkStuck), true)
+            .catch(() => undefined)
+        : undefined,
+      drop.length
+        ? this.notices.deleteMany(drop).catch(() => undefined)
+        : undefined,
+    ]);
+
     if (sent) this.log.log(`Release sweep: notified ${sent} user(s).`);
+    if (zonelessUsers) {
+      // These will be pruned as stale in a week if no device ever reports a
+      // zone, so it must be visible rather than a silent loss. Devices
+      // registered before the timezone field shipped carry none until their
+      // next app launch, which re-registers.
+      this.log.warn(
+        `Release sweep: ${zonelessUsers} user(s) held with no resolvable timezone.`,
+      );
+    }
   }
 }
 
@@ -399,11 +487,71 @@ export function isSendableNow(
   profile: OnboardingProfile | null,
 ): boolean {
   if (!clock.known) return false;
+  const { wake, sleep } = bandOf(profile);
+  return isInWakingBand(clock.minutes, wake, sleep);
+}
+
+/** The user's effective waking band, widened so an on-the-hour cron can always
+ *  land inside it (a 09:10-09:50 band contains no sweep and would hold rows
+ *  until they were pruned). */
+export function bandOf(profile: OnboardingProfile | null): {
+  wake: number;
+  sleep: number;
+} {
   const wake = profile?.wake ? clockToMinutes(profile.wake) : DEFAULT_WAKE_MIN;
-  const sleep = profile?.sleep
+  const rawSleep = profile?.sleep
     ? clockToMinutes(profile.sleep)
     : DEFAULT_SLEEP_MIN;
-  return isInWakingBand(clock.minutes, wake, sleep);
+  const width = (rawSleep - wake + 1440) % 1440;
+  if (width !== 0 && width < MIN_BAND_MIN) {
+    return { wake, sleep: (wake + MIN_BAND_MIN) % 1440 };
+  }
+  return { wake, sleep: rawSleep };
+}
+
+/** A local clock as one comparable number: minutes since the epoch IN THE
+ *  USER'S ZONE. Lets two instants be compared on the user's own calendar. */
+function localMinutesSinceEpoch(c: LocalClock): number {
+  return Date.parse(`${c.date}T00:00:00Z`) / 60_000 + c.minutes;
+}
+
+/**
+ * Is `now` in a LATER waking period than the last delivery? The cap is
+ * "one roll-up per waking period", deliberately not "per calendar date": with a
+ * past-midnight bedtime (wake 22:00, sleep 06:00) the date rolls in the MIDDLE
+ * of the band, so a date comparison would reset the cap at midnight and deliver
+ * twice in a single evening.
+ *
+ * Caveat: for a longitude-derived (DST-naive) zone the boundary can sit up to an
+ * hour off, which at a DST edge may let a second roll-up through or delay one by
+ * a day. Bounded and rare, and it resolves the moment a real IANA zone arrives.
+ */
+export function isNewWakingPeriod(
+  zone: Zone,
+  clock: LocalClock,
+  profile: OnboardingProfile | null,
+  lastSentMs: number,
+): boolean {
+  const { wake } = bandOf(profile);
+  const nowLocal = localMinutesSinceEpoch(clock);
+  // Start of the waking period we are currently in.
+  const midnight = nowLocal - clock.minutes;
+  const start =
+    clock.minutes >= wake ? midnight + wake : midnight - 1440 + wake;
+  const lastClock = localClock(zone, lastSentMs);
+  if (!lastClock.known) return true; // cannot place it; don't block forever
+  return localMinutesSinceEpoch(lastClock) < start;
+}
+
+/** Backoff parking instant for rows that could not be delivered, from the
+ *  highest attempt count in the batch. */
+function backoffFrom(now: number, rows: ReleaseNoticeRow[]): string {
+  const attempts = Math.max(0, ...rows.map((r) => r.attempts ?? 0));
+  const delay = Math.min(
+    RETRY_BACKOFF_BASE_MS * 2 ** attempts,
+    RETRY_BACKOFF_MAX_MS,
+  );
+  return new Date(now + delay).toISOString();
 }
 
 // ── Release identity + copy (unit-tested directly) ───────────────────────────
