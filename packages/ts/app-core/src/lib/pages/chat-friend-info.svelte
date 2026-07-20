@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { onLive } from '$lib/live.js';
 	import { toast } from 'svelte-sonner';
-	import { dmConversationId, type FriendEdge, type MutualFreeWindow } from '@pendi/types';
+	import { dmConversationId, type FriendEdge } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Button } from '@pendi/ui/button';
@@ -13,38 +13,46 @@
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
 	import { Separator } from '@pendi/ui/separator';
-	import {
-		ChevronLeft,
-		Clock,
-		CalendarHeart,
-		MessageCircle,
-		UserMinus,
-		Flag,
-		Ban
-	} from '@lucide/svelte';
+	import { CalendarHeart, MessageCircle, UserMinus, Flag, Ban } from '@lucide/svelte';
+	import { parseDate } from '@internationalized/date';
+	import DuoLineChart from '@pendi/ui/duo-line-chart';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { localDateStr } from '$lib/local-date.js';
-	import { formatClock } from '$lib/time-format.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import AvailabilityGantt from '$lib/components/circles/availability-gantt.svelte';
+	import BackButton from '$lib/components/back-button.svelte';
 	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
-	import TrackerMiniView from '$lib/components/tracker-mini-view.svelte';
+	import { trackerState } from '$lib/tracker-state.svelte.js';
 
 	let { id }: { id: string } = $props();
 
 	// The DM conversation id is DERIVED (dm:<sorted ids>), so the ambient "messages
-	// sent to this person" signal needs no setup — it reads the same message history
+	// with this person" signals need no setup — they read the same message history
 	// the thread already holds.
 	const convId = $derived(auth.user ? dmConversationId(auth.user.id, id) : null);
 
+	// Both directions of the thread, per local day over the last 30 days: what I
+	// sent, and layered over it, what they sent me (the `received` metric of the
+	// same signal system). Same signal-keyed store cache the tracker widget uses.
+	const CHART_DAYS = 30;
+	const chartEnd = localDateStr();
+	const chartFrom = parseDate(chartEnd)
+		.subtract({ days: CHART_DAYS - 1 })
+		.toString();
+	const sentCounts = $derived(
+		(convId
+			? trackerState.signalSeries('messages', 'sent', convId, chartFrom, chartEnd)
+			: undefined) ?? {}
+	);
+	const receivedCounts = $derived(
+		(convId
+			? trackerState.signalSeries('messages', 'received', convId, chartFrom, chartEnd)
+			: undefined) ?? {}
+	);
+
 	let view = $state<'auth' | 'guest' | 'missing' | 'ready'>('auth');
 	let friend = $state<FriendEdge | null>(null);
-
-	// Mutual free windows ("Free together").
-	let windows = $state<MutualFreeWindow[]>([]);
-	let windowsLoaded = $state(false);
-	let windowsLoading = $state(false);
-	let windowsError = $state<string | null>(null);
 
 	// Propose-a-meetup dialog.
 	let planOpen = $state(false);
@@ -55,14 +63,6 @@
 	let planning = $state(false);
 
 	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
-	const dayLabel = (date: string) => {
-		if (date === localDateStr()) return 'Today';
-		return new Date(`${date}T00:00:00`).toLocaleDateString('en', {
-			weekday: 'short',
-			month: 'short',
-			day: 'numeric'
-		});
-	};
 
 	async function load() {
 		const edge = (await api.getFriends().catch(() => [])).find((f) => f.user.id === id);
@@ -94,30 +94,10 @@
 		}
 	}
 
-	async function findTimes() {
+	function openPlan() {
 		if (!friend) return;
-		windowsLoaded = true;
-		windowsLoading = true;
-		windowsError = null;
-		windows = [];
-		try {
-			windows = await api.getMutualAvailability(id);
-			if (!windows.length) {
-				windowsError = 'No overlapping free time this week — next week might be kinder.';
-			}
-		} catch {
-			windowsError = friend.theyShare
-				? "Couldn't compute shared free time (you both need a profile)."
-				: `${firstName(friend.user.name)} has sharing paused right now.`;
-		} finally {
-			windowsLoading = false;
-		}
-	}
-
-	function openPlan(w?: MutualFreeWindow) {
-		if (!friend) return;
-		planDate = w?.date ?? localDateStr();
-		planStart = w?.start ?? '17:00';
+		planDate = localDateStr();
+		planStart = '17:00';
 		planDuration = 90;
 		planTitle = `Catch up with ${firstName(friend.user.name)}`;
 		planOpen = true;
@@ -143,6 +123,9 @@
 		}
 	}
 
+	// The hand-drawn availability graph refetches when either of us redraws.
+	let ganttVersion = $state(0);
+
 	// Removing a friend is one tap from irreversible — confirm it first.
 	let removeOpen = $state(false);
 
@@ -150,7 +133,10 @@
 		try {
 			await api.removeFriend(id);
 			toast.success('Removed.');
-			void goto(resolve('/social'));
+			// Replace, don't push: this page (and the thread under it) belong to a
+			// friendship that no longer exists — stacking /social on top would leave
+			// back leading straight back into them.
+			void goto(resolve('/social'), { replaceState: true });
 		} catch {
 			toast.error("Couldn't remove that.");
 		}
@@ -168,7 +154,7 @@
 			await api.blockUser(id);
 			blockOpen = false;
 			toast.success('Blocked. You can manage blocked accounts in Settings.');
-			void goto(resolve('/social'));
+			void goto(resolve('/social'), { replaceState: true });
 		} catch {
 			toast.error("Couldn't block that person.");
 		} finally {
@@ -177,19 +163,18 @@
 	}
 
 	// Live: if this friendship changes — including the other side toggling whether
-	// they share their free time with me — refetch so theyShare/iShare, the "find a
-	// time" button, and its reason update without a manual refresh.
+	// they share their free time with me — refetch so iShare and the availability
+	// graph stay current without a manual refresh.
 	const liveUnsubs = [
 		onLive('friends.changed', () => {
 			if (!auth.isLoggedIn) return;
 			void load();
-			windowsLoaded = false;
-			windows = [];
 		}),
-		// The friend I'm viewing moved their open hours / schedule — recompute the
-		// shared free-time in place if it's currently shown.
+		// The friend I'm viewing redrew their marks — refetch the hand-drawn
+		// availability graph.
 		onLive('availability.changed', (ev) => {
-			if (ev.userId === id && windowsLoaded) void findTimes();
+			if (ev.userId !== id) return;
+			ganttVersion++;
 		})
 	];
 	onDestroy(() => liveUnsubs.forEach((u) => u()));
@@ -200,13 +185,13 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
-		<a
-			href={`/social/f/${id}`}
-			aria-label="Back to conversation"
-			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
-		>
-			<ChevronLeft class="size-5" />
-		</a>
+		<!-- Real back semantics (pop, not push): a forward link here re-stacks the
+		     thread on every bounce and back can never climb out to /social. -->
+		<BackButton
+			fallback={`/social/f/${id}`}
+			label="Back to conversation"
+			class="size-9 min-h-9 min-w-9"
+		/>
 		<h1 class="font-display text-lg font-semibold tracking-tight">Contact info</h1>
 	</header>
 
@@ -238,26 +223,30 @@
 		</section>
 
 		{#if convId}
-			<!-- Ambient social signal: messages you've sent to this person, per day.
-			     Derived from the existing thread — no tracker to set up. -->
+			<!-- Ambient social signal: both directions of the thread per day — what
+			     you sent (area) with what they sent layered over it (dashed).
+			     Derived from the existing message history; no tracker to set up. -->
 			<section class="mt-5 rounded-xl border p-3">
 				<p class="mb-1.5 text-xs font-medium text-muted-foreground">
-					Messages you've sent · last 30 days
+					Messages · last {CHART_DAYS} days
 				</p>
-				<TrackerMiniView
-					system="messages"
-					metric="sent"
-					signalRef={convId}
-					colorKey="connection"
+				<DuoLineChart
+					primary={{ label: 'You', color: 'var(--kind-connection)', counts: sentCounts }}
+					overlay={{
+						label: firstName(friend.user.name),
+						color: 'var(--primary)',
+						counts: receivedCounts
+					}}
+					end={chartEnd}
+					windowDays={CHART_DAYS}
 					unit="messages"
-					windowDays={30}
 				/>
 			</section>
 		{/if}
 
 		<Separator class="my-6" />
 
-		<!-- Sharing + free together -->
+		<!-- Sharing -->
 		<section class="space-y-3">
 			<div class="flex items-center gap-2">
 				<Switch id="share-{id}" checked={friend.iShare} onCheckedChange={(v) => setSharing(v)} />
@@ -265,51 +254,27 @@
 					>Share my free time with {firstName(friend.user.name)}</Label
 				>
 			</div>
-			<Button
-				size="sm"
-				variant="outline"
-				class="gap-1.5"
-				onclick={findTimes}
-				disabled={!friend.theyShare}
-			>
-				<Clock class="size-4" /> Find a time you're both free
-			</Button>
-			{#if !friend.theyShare}
-				<p class="text-xs text-muted-foreground">
-					{firstName(friend.user.name)} hasn't shared their free time with you, so there's nothing to
-					compare yet — they'd need to turn on sharing with you from their side.
-				</p>
-			{:else if !friend.iShare}
-				<p class="text-xs text-muted-foreground">
-					You can compare times. Turn on sharing above so {firstName(friend.user.name)} can plan around
-					you too.
-				</p>
-			{/if}
-			{#if windowsLoaded}
-				<div class="space-y-1.5 rounded-xl border p-3">
-					{#if windowsLoading}
-						<p class="text-xs text-muted-foreground">Comparing calendars…</p>
-					{:else if windowsError}
-						<p class="text-xs text-muted-foreground">{windowsError}</p>
-					{:else}
-						{#each windows.slice(0, 8) as w (w.date + w.start)}
-							<div class="flex items-center gap-2 text-sm">
-								<span class="w-24 shrink-0 text-xs text-muted-foreground">{dayLabel(w.date)}</span>
-								<span class="flex-1 tabular-nums">{formatClock(w.start)}–{formatClock(w.end)}</span>
-								<Button
-									size="sm"
-									variant="ghost"
-									class="h-7 gap-1 px-2 text-xs"
-									onclick={() => openPlan(w)}
-								>
-									<CalendarHeart class="size-3.5" /> Plan it
-								</Button>
-							</div>
-						{/each}
-					{/if}
-				</div>
-			{/if}
 		</section>
+
+		{#if auth.user}
+			<Separator class="my-6" />
+
+			<!-- The hand-drawn availability graph: purely manual marks, both of you. -->
+			<section class="space-y-3">
+				<h2 class="text-sm font-medium">When you're free</h2>
+				<AvailabilityGantt
+					me={auth.user}
+					others={[friend.user]}
+					version={ganttVersion}
+					load={(from, days) => api.getAvailabilityMarks({ friend: id }, from, days)}
+					save={(m) => api.saveAvailabilityMark(m)}
+					clear={(date) => api.deleteAvailabilityMark(date)}
+				/>
+				<Button size="sm" variant="outline" class="gap-1.5" onclick={openPlan}>
+					<CalendarHeart class="size-4" /> Plan time together
+				</Button>
+			</section>
+		{/if}
 
 		<Separator class="my-6" />
 

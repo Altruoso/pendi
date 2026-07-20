@@ -1336,6 +1336,10 @@ export const GenerateDayPlanRequest = z.object({
   /** Compact device-health summary (native mobile) — shapes the energy
    *  curve for this request only; never persisted server-side. */
   health: HealthSnapshot.optional(),
+  /** Minutes since the user's local midnight, sent ONLY when `date` is their
+   *  current day — floors engine-suggested placements so a regeneration never
+   *  plants a suggestion before now (engine `ExpandOptions.nowMin`). */
+  nowMin: z.number().int().min(0).max(1439).optional(),
 });
 export type GenerateDayPlanRequest = z.infer<typeof GenerateDayPlanRequest>;
 
@@ -2014,6 +2018,26 @@ export const ProjectStep = z
   .extend(pertEffortOptional);
 export type ProjectStep = z.infer<typeof ProjectStep>;
 
+/** WHEN a paired project's sessions run relative to the commitment that holds
+ *  them. `during` carves them out of the commitment's own span — the report
+ *  written at work belongs to work's hours, not the evening. `around` keeps the
+ *  pairing as context and calendar only, placing sessions in free time — the lab
+ *  writeup for a 9am lecture is the class's work, but it cannot happen in class.
+ *  Absent → derived from the commitment's type (see `defaultPairTiming`), never
+ *  assumed here; the user's explicit pick always wins. */
+export const ProjectPairTiming = z.enum(["during", "around"]);
+export type ProjectPairTiming = z.infer<typeof ProjectPairTiming>;
+
+/** A project's pairing to one of the user's commitments. Keyed by the
+ *  commitment's own `id`, so renaming or reordering commitments never breaks
+ *  the link, and a DELETED commitment simply degrades the project to unpaired
+ *  (the engine resolves leniently) rather than erroring. */
+export const ProjectCommitmentPairing = z.object({
+  id: z.string(),
+  timing: ProjectPairTiming.optional(),
+});
+export type ProjectCommitmentPairing = z.infer<typeof ProjectCommitmentPairing>;
+
 export const Project = z.object({
   id: z.string(),
   title: z.string().min(1).max(120),
@@ -2022,6 +2046,12 @@ export const Project = z.object({
   /** The deadline the schedule works back from. Absent → paced, not deadlined. */
   targetDate: z.iso.date().optional(),
   status: ProjectStatus.default("active"),
+  /** The commitment this project belongs to (the work project that is part of
+   *  the job, the coursework that is part of the class). Absent → a personal
+   *  project, drawing on free time exactly as before. Drives BOTH the capacity
+   *  calendar (the days the commitment actually runs) and, for `during`
+   *  pairings, the window its sessions are placed into. */
+  commitment: ProjectCommitmentPairing.optional(),
   /** WHOSE time sessions draw from. Default obligation — deadline-driven work
    *  under the obligated ceiling; a passion project can re-tag itself. */
   nature: NatureTags.default(["obligation"]),
@@ -2059,6 +2089,9 @@ export const CreateProjectRequest = z
     nature: NatureTags.optional(),
     dailyBudgetMin: z.number().int().min(15).max(480).optional(),
     workingDays: z.array(Weekday).optional(),
+    /** Pair to a commitment. The id is validated against the user's own
+     *  commitments server-side; an unknown id is rejected at the door. */
+    commitment: ProjectCommitmentPairing.optional(),
     /** Steps created with the project (the decomposition form / WBS prefill). */
     steps: z.array(CreateProjectStepInline).max(50).default([]),
   })
@@ -2076,6 +2109,8 @@ export const UpdateProjectRequest = z
     nature: NatureTags,
     dailyBudgetMin: z.number().int().min(15).max(480).nullable(),
     workingDays: z.array(Weekday).nullable(),
+    /** `null` unpairs — the project goes back to drawing on free time. */
+    commitment: ProjectCommitmentPairing.nullable(),
     status: ProjectStatus,
   })
   .partial();
@@ -2742,6 +2777,33 @@ export const MutualFreeWindow = z.object({
   end: ClockTime,
 });
 export type MutualFreeWindow = z.infer<typeof MutualFreeWindow>;
+
+/** A hand-marked "I'm free here" window — the availability graph's one shape.
+ *  Purely manual (the whole point: no computed free/busy behind it), one per
+ *  user per date, shown to the friends/circle-mates the surface already
+ *  connects you to. `user` is the id; the surfaces showing marks already hold
+ *  the PublicUsers (the friend edge, the circle's members). */
+export const AvailabilityMark = z.object({
+  user: z.string(),
+  date: z.iso.date(),
+  start: ClockTime,
+  end: ClockTime,
+});
+export type AvailabilityMark = z.infer<typeof AvailabilityMark>;
+
+/** Upsert my mark for one date (drag on the graph); end must be after start. */
+export const SaveAvailabilityMarkRequest = z
+  .object({
+    date: z.iso.date(),
+    start: ClockTime,
+    end: ClockTime,
+  })
+  .refine((m) => m.start < m.end, {
+    message: "end must be after start",
+  });
+export type SaveAvailabilityMarkRequest = z.infer<
+  typeof SaveAvailabilityMarkRequest
+>;
 
 /** A circle free window annotated with WHICH members are free in it — powers the
  *  group view's avatars and the "at least N free" subset slider. */

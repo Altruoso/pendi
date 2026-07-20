@@ -82,6 +82,10 @@ export {
   type MessageReplyRow,
 } from "./repositories/messages.repository";
 export { HealthSnapshotRepository } from "./repositories/health.repository";
+export {
+  AvailabilityMarksRepository,
+  type AvailabilityMarkRow,
+} from "./repositories/availability-marks.repository";
 export { PursuitRepository } from "./repositories/pursuits.repository";
 export {
   ProjectRepository,

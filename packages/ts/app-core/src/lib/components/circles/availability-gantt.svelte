@@ -1,0 +1,675 @@
+<script lang="ts">
+	// The availability heatmap: days as columns (x axis on top, three at a view,
+	// arrows to page), the day's 24 hours running down as a matrix of 15-minute
+	// cells. A cell's tint strengthens with how many people marked themselves
+	// free across it; planned hangouts wash their cells in the accent color
+	// underneath. My own mark still draws as one thin bar (avatar at its end, ×
+	// at its start) — drag empty space to draw it, drag the bar to move the
+	// whole window, tap a cell to pin who's free there. Keyboard works too:
+	// Enter/Space on a day plants a default evening mark, arrows nudge the bar,
+	// Delete clears it. Purely manual by contract: nothing here is computed
+	// from calendars, and nothing recomputes it — a mark exists exactly
+	// because someone drew it.
+	import type { AvailabilityMark, PublicUser } from '@pendi/types';
+	import { getLocalTimeZone, parseDate } from '@internationalized/date';
+	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import { Button } from '@pendi/ui/button';
+	import InfoHint from '@pendi/ui/info-hint';
+	import AvatarChip from './avatar-chip.svelte';
+	import { localDateStr } from '$lib/local-date.js';
+	import { formatClock } from '$lib/time-format.js';
+
+	let {
+		me,
+		others,
+		load,
+		save,
+		clear,
+		version = 0,
+		events = []
+	}: {
+		/** The signed-in user — the one lane that can be drawn, moved and cleared. */
+		me: PublicUser;
+		/** Everyone else on this surface (the friend, or the circle's members). */
+		others: PublicUser[];
+		/** Fetch marks for [from, from+days) — the page owns the api + scope. */
+		load: (from: string, days: number) => Promise<AvailabilityMark[]>;
+		save: (mark: { date: string; start: string; end: string }) => Promise<void>;
+		clear: (date: string) => Promise<void>;
+		/** Bump to refetch (the page's availability.changed live handler). */
+		version?: number;
+		/** Planned hangouts/meetups — an accent wash under the heat cells. */
+		events?: { date: string; start: string; end: string; label: string }[];
+	} = $props();
+
+	const DAYS = 3;
+	const SNAP = 15; // the interaction grid: 15-minute cells
+	const CELLS = 1440 / SNAP; // 96 rows per day
+	const ROW_PX = 8; // 96 cells × 8px = a 768px day column
+	const DAY_PX = CELLS * ROW_PX;
+	const ALPHA_MAX = 30; // a full house mixes ~30% foreground into the cell
+	const BAR_X = 14; // where my bar sits inside its day column
+
+	// ── The visible window ────────────────────────────────────────────────────
+	const pad = (n: number) => String(n).padStart(2, '0');
+	const shiftDay = (iso: string, n: number) => parseDate(iso).add({ days: n }).toString();
+	const today = localDateStr();
+	let anchor = $state(localDateStr());
+	const dates = $derived(Array.from({ length: DAYS }, (_, i) => shiftDay(anchor, i)));
+	const dayLabel = (iso: string) => {
+		const dt = parseDate(iso).toDate(getLocalTimeZone());
+		return {
+			weekday: dt.toLocaleDateString('en', { weekday: 'short' }),
+			day: dt.toLocaleDateString('en', { month: 'short', day: 'numeric' })
+		};
+	};
+	function page(n: number) {
+		anchor = shiftDay(anchor, n);
+		hover = null;
+		pinned = null;
+	}
+
+	// ── Marks (fetch on window/version change; optimistic on my edits) ────────
+	let marks = $state<AvailabilityMark[]>([]);
+	let loadSeq = 0;
+	$effect(() => {
+		const from = anchor;
+		void version; // live pokes refetch the same window
+		const mine = ++loadSeq;
+		void load(from, DAYS).then(
+			(rows) => {
+				if (mine === loadSeq) marks = rows;
+			},
+			() => {
+				/* a failed page keeps the last good view */
+			}
+		);
+	});
+
+	const people = $derived([me, ...others.filter((p) => p.id !== me.id)]);
+	const markOf = (userId: string, date: string) =>
+		marks.find((m) => m.user === userId && m.date === date);
+
+	const toMin = (v: string) => {
+		const [h, m] = v.split(':').map(Number);
+		return h * 60 + m;
+	};
+	const toHHMM = (n: number) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
+	const yOf = (min: number) => (min / SNAP) * ROW_PX;
+	const snapMin = (min: number) => Math.max(0, Math.min(1440, Math.round(min / SNAP) * SNAP));
+	const cellOf = (min: number) => Math.max(0, Math.min(CELLS - 1, Math.floor(min / SNAP)));
+
+	// ── The heatmap: per day, 96 cell alphas folded into contiguous runs ──────
+	// Free tint is a foreground mix (never literal white) so every theme reads:
+	// alpha scales with freeCount / people.length; a friend DM is binary — the
+	// friend's free cells get the full tint, my own window is already my bar.
+	type HeatRun = { top: number; height: number; alpha: number };
+	const heat = $derived.by(() => {
+		const byDate = new Map<string, HeatRun[]>();
+		const binary = others.length === 1;
+		for (const date of dates) {
+			const alphas = new Array<number>(CELLS).fill(0);
+			if (binary) {
+				const friend = others[0].id;
+				for (const m of marks) {
+					if (m.date !== date || m.user !== friend) continue;
+					const s = cellOf(toMin(m.start));
+					const e = Math.min(CELLS, Math.ceil(toMin(m.end) / SNAP));
+					for (let c = s; c < e; c++) alphas[c] = ALPHA_MAX;
+				}
+			} else {
+				const counts = new Array<number>(CELLS).fill(0);
+				for (const m of marks) {
+					if (m.date !== date) continue;
+					const s = cellOf(toMin(m.start));
+					const e = Math.min(CELLS, Math.ceil(toMin(m.end) / SNAP));
+					for (let c = s; c < e; c++) counts[c] += 1;
+				}
+				for (let c = 0; c < CELLS; c++)
+					if (counts[c] > 0) alphas[c] = Math.round((counts[c] / people.length) * ALPHA_MAX);
+			}
+			const runs: HeatRun[] = [];
+			for (let i = 0; i < CELLS; ) {
+				const a = alphas[i];
+				let j = i + 1;
+				while (j < CELLS && alphas[j] === a) j++;
+				if (a > 0) runs.push({ top: i * ROW_PX, height: (j - i) * ROW_PX, alpha: a });
+				i = j;
+			}
+			byDate.set(date, runs);
+		}
+		return byDate;
+	});
+
+	// ── Touch model: long-press to arm, so the page still scrolls ─────────────
+	// Mouse/pen gestures begin on pointerdown, as ever. Touch must NOT steal
+	// the page scroll (the columns are deliberately not `touch-none`), so a
+	// touch only ARMS after a ~300ms long-press held within an ~8px slop: until
+	// then nothing is captured or prevented and the browser scrolls normally —
+	// the scroll's pointercancel, or a finger drifting past the slop, just
+	// clears the timer. When the timer fires (finger still down, still within
+	// slop) we capture the pointer and run the exact same draft/move as mouse.
+	// `touch-action` can't change mid-gesture, so the non-passive touchmove
+	// listener below is what actually suppresses scrolling once armed.
+	const LONG_PRESS_MS = 300;
+	const SLOP_PX = 8;
+	let press: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+	function cancelPress() {
+		if (press) {
+			clearTimeout(press.timer);
+			press = null;
+		}
+	}
+	function armLater(e: PointerEvent, arm: () => void) {
+		cancelPress();
+		press = {
+			x: e.clientX,
+			y: e.clientY,
+			timer: setTimeout(() => {
+				press = null;
+				arm();
+			}, LONG_PRESS_MS)
+		};
+	}
+	/** While a long-press is pending: cancel it once the finger drifts. */
+	function pressSlop(e: PointerEvent): boolean {
+		if (!press) return false;
+		if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLOP_PX) cancelPress();
+		return true;
+	}
+	/** Svelte action: a non-passive touchmove listener that eats scrolling
+	 * only while a draft/move gesture is live. */
+	function gestureScrollLock(node: HTMLElement) {
+		const eat = (ev: TouchEvent) => {
+			if (draft || move) ev.preventDefault();
+		};
+		node.addEventListener('touchmove', eat, { passive: false });
+		return { destroy: () => node.removeEventListener('touchmove', eat) };
+	}
+
+	// ── Drawing (a vertical drag on empty space; Enter/Space plants a mark) ───
+	let draft = $state<{ date: string; a: number; b: number; cell: number } | null>(null);
+	function armDraw(el: HTMLElement, pointerId: number, clientY: number, date: string) {
+		flushPending();
+		const rect = el.getBoundingClientRect();
+		const raw = ((clientY - rect.top) / rect.height) * 1440;
+		draft = { date, a: snapMin(raw), b: snapMin(raw), cell: cellOf(raw) };
+		try {
+			el.setPointerCapture(pointerId);
+		} catch {
+			/* the pointer is already gone */
+		}
+	}
+	function colPointerDown(e: PointerEvent, date: string) {
+		const el = e.currentTarget as HTMLElement;
+		if (e.pointerType === 'touch') {
+			armLater(e, () => armDraw(el, e.pointerId, e.clientY, date));
+			return;
+		}
+		e.preventDefault();
+		armDraw(el, e.pointerId, e.clientY, date);
+	}
+	function colPointerMove(e: PointerEvent, date: string) {
+		if (pressSlop(e)) return;
+		moveDraw(e);
+		trackHover(e, date);
+	}
+	function moveDraw(e: PointerEvent) {
+		if (!draft) return;
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		draft = { ...draft, b: snapMin(((e.clientY - rect.top) / rect.height) * 1440) };
+	}
+	function colPointerUp(e: PointerEvent, date: string) {
+		if (press) {
+			// A quick touch tap (lifted before the long-press armed): pin here.
+			cancelPress();
+			const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+			togglePin(date, cellOf(((e.clientY - rect.top) / rect.height) * 1440));
+			return;
+		}
+		void endDraw();
+	}
+	async function endDraw() {
+		if (!draft) return;
+		const start = Math.min(draft.a, draft.b);
+		const end = Math.max(draft.a, draft.b);
+		const { date, cell } = draft;
+		draft = null;
+		if (end - start < SNAP) {
+			// A tap, not a drawing: pin (or unpin) the who's-free chip here.
+			togglePin(date, cell);
+			return;
+		}
+		await commitMark({ date, start: toHHMM(start), end: toHHMM(Math.min(end, 1439)) });
+	}
+	// Optimistic write + save with a full rollback: the pre-existing mark (if
+	// any) is captured BEFORE the write and restored on failure. Invalidate any
+	// in-flight fetch first — a slow page-load GET resolving after this would
+	// otherwise clobber the freshly drawn bar with stale rows.
+	async function commitMark(mark: { date: string; start: string; end: string }) {
+		const prev = markOf(me.id, mark.date);
+		loadSeq++;
+		marks = [
+			...marks.filter((m) => !(m.user === me.id && m.date === mark.date)),
+			{ user: me.id, ...mark }
+		];
+		try {
+			await save(mark);
+		} catch {
+			marks = marks.filter((m) => !(m.user === me.id && m.date === mark.date));
+			if (prev) marks = [...marks, prev];
+			toast.error("Couldn't save that availability.");
+		}
+	}
+	// The non-drag way in: Enter/Space on an unmarked day plants a default
+	// evening mark, which the arrow keys can then nudge from the bar.
+	function colKeydown(e: KeyboardEvent, date: string) {
+		if ((e.key !== 'Enter' && e.key !== ' ') || markOf(me.id, date)) return;
+		e.preventDefault();
+		void commitMark({ date, start: '18:00', end: '19:00' });
+	}
+	async function cancelMark(date: string) {
+		dropPending(); // a clear supersedes any queued nudge
+		loadSeq++; // same stale-read guard as commitMark
+		const prev = markOf(me.id, date);
+		marks = marks.filter((m) => !(m.user === me.id && m.date === date));
+		try {
+			await clear(date);
+		} catch {
+			if (prev) marks = [...marks, prev];
+			toast.error("Couldn't clear that.");
+		}
+	}
+
+	// ── Moving (a drag on MY bar slides the whole window, duration kept) ──────
+	let move = $state<{
+		date: string;
+		dur: number;
+		origStart: number;
+		curStart: number;
+		fromY: number;
+	} | null>(null);
+	function armMove(
+		el: HTMLElement,
+		pointerId: number,
+		clientY: number,
+		date: string,
+		m: AvailabilityMark
+	) {
+		flushPending();
+		const s = toMin(m.start);
+		const eMin = toMin(m.end) >= 1439 ? 1440 : toMin(m.end); // 23:59 is a full-day cap
+		move = { date, dur: Math.max(eMin - s, SNAP), origStart: s, curStart: s, fromY: clientY };
+		try {
+			el.setPointerCapture(pointerId);
+		} catch {
+			/* the pointer is already gone */
+		}
+	}
+	function barPointerDown(e: PointerEvent, date: string, m: AvailabilityMark) {
+		e.stopPropagation(); // never also start a draw underneath
+		const el = e.currentTarget as HTMLElement;
+		if (e.pointerType === 'touch') {
+			armLater(e, () => armMove(el, e.pointerId, e.clientY, date, m));
+			return;
+		}
+		e.preventDefault();
+		armMove(el, e.pointerId, e.clientY, date, m);
+	}
+	function barPointerMove(e: PointerEvent) {
+		if (pressSlop(e)) return;
+		moveMove(e);
+	}
+	function moveMove(e: PointerEvent) {
+		if (!move) return;
+		const delta = Math.round((((e.clientY - move.fromY) / DAY_PX) * 1440) / SNAP) * SNAP;
+		move = { ...move, curStart: Math.max(0, Math.min(1440 - move.dur, move.origStart + delta)) };
+	}
+	function barPointerUp() {
+		if (press) {
+			cancelPress(); // a touch tap on the bar is a no-op, as a mouse tap is
+			return;
+		}
+		void endMove();
+	}
+	async function endMove() {
+		if (!move) return;
+		const { date, dur, origStart, curStart } = move;
+		move = null;
+		if (curStart === origStart) return;
+		const prev = markOf(me.id, date);
+		const mark = { date, start: toHHMM(curStart), end: toHHMM(Math.min(curStart + dur, 1439)) };
+		loadSeq++; // the stale-read guard covers moves too
+		marks = [
+			...marks.filter((m) => !(m.user === me.id && m.date === date)),
+			{ user: me.id, ...mark }
+		];
+		try {
+			await save(mark);
+		} catch {
+			marks = marks.filter((m) => !(m.user === me.id && m.date === date));
+			if (prev) marks = [...marks, prev];
+			toast.error("Couldn't move that.");
+		}
+	}
+
+	// ── Keyboard nudges on the bar, folded into one debounced save ────────────
+	// Each arrow press moves the mark optimistically; the save flushes ~600ms
+	// after the last one (and on blur, unmount, or the start of any pointer
+	// gesture) so a held key doesn't fire a request per repeat. `prev` is
+	// captured before the FIRST write of a burst so a failed save rolls the
+	// whole burst back.
+	const NUDGE_SAVE_MS = 600;
+	let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
+	let pending: {
+		mark: { date: string; start: string; end: string };
+		prev: AvailabilityMark | undefined;
+	} | null = null;
+	function queueSave(mark: { date: string; start: string; end: string }) {
+		if (pending && pending.mark.date !== mark.date) flushPending();
+		const prev = pending ? pending.prev : markOf(me.id, mark.date);
+		loadSeq++; // the same stale-read guard as pointer edits
+		marks = [
+			...marks.filter((m) => !(m.user === me.id && m.date === mark.date)),
+			{ user: me.id, ...mark }
+		];
+		pending = { mark, prev };
+		if (nudgeTimer !== undefined) clearTimeout(nudgeTimer);
+		nudgeTimer = setTimeout(flushPending, NUDGE_SAVE_MS);
+	}
+	function flushPending() {
+		if (nudgeTimer !== undefined) {
+			clearTimeout(nudgeTimer);
+			nudgeTimer = undefined;
+		}
+		const p = pending;
+		if (!p) return;
+		pending = null;
+		void save(p.mark).catch(() => {
+			marks = marks.filter((m) => !(m.user === me.id && m.date === p.mark.date));
+			if (p.prev) marks = [...marks, p.prev];
+			toast.error("Couldn't save that availability.");
+		});
+	}
+	function dropPending() {
+		if (nudgeTimer !== undefined) {
+			clearTimeout(nudgeTimer);
+			nudgeTimer = undefined;
+		}
+		pending = null;
+	}
+	$effect(() => () => flushPending()); // never lose a queued nudge on unmount
+	function barKeydown(e: KeyboardEvent, date: string, m: AvailabilityMark) {
+		if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+			e.preventDefault();
+			const step = (e.shiftKey ? 60 : SNAP) * (e.key === 'ArrowUp' ? -1 : 1);
+			const s = toMin(m.start);
+			const eMin = toMin(m.end) >= 1439 ? 1440 : toMin(m.end);
+			const dur = Math.max(eMin - s, SNAP);
+			const start = Math.max(0, Math.min(1440 - dur, s + step));
+			if (start !== s)
+				queueSave({ date, start: toHHMM(start), end: toHHMM(Math.min(start + dur, 1439)) });
+		} else if (e.key === 'Delete' || e.key === 'Backspace') {
+			e.preventDefault();
+			void cancelMark(date);
+		}
+	}
+
+	// ── The who's-free chip (hover shows it, a tap pins it) ───────────────────
+	let hover = $state<{ date: string; cell: number } | null>(null);
+	let pinned = $state<{ date: string; cell: number } | null>(null);
+	function togglePin(date: string, cell: number) {
+		pinned = pinned?.date === date && pinned.cell === cell ? null : { date, cell };
+	}
+	// A pinned chip dismisses on the next tap anywhere OUTSIDE the matrix
+	// (taps inside the columns already toggle or move the pin themselves).
+	let matrixEl = $state<HTMLElement | null>(null);
+	function dismissPinned(e: PointerEvent) {
+		if (pinned && matrixEl && !matrixEl.contains(e.target as Node)) pinned = null;
+	}
+	function trackHover(e: PointerEvent, date: string) {
+		if (draft || move) return;
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const cell = cellOf(((e.clientY - rect.top) / rect.height) * 1440);
+		if (hover?.date !== date || hover.cell !== cell) hover = { date, cell };
+	}
+	const activeCell = $derived(draft || move ? null : (pinned ?? hover));
+	const chip = $derived.by(() => {
+		if (!activeCell) return null;
+		const di = dates.indexOf(activeCell.date);
+		if (di === -1) return null;
+		const s = activeCell.cell * SNAP;
+		const e = s + SNAP;
+		const names = people
+			.filter((p) =>
+				marks.some(
+					(m) =>
+						m.user === p.id && m.date === activeCell.date && toMin(m.start) < e && toMin(m.end) > s
+				)
+			)
+			.map((p) => (p.id === me.id ? 'You' : p.name));
+		const ev = events.find(
+			(x) => x.date === activeCell.date && toMin(x.start) < e && toMin(x.end) > s
+		);
+		return {
+			di,
+			top: Math.max(4, Math.min(activeCell.cell * ROW_PX + 10, DAY_PX - 36)),
+			text:
+				`${formatClock(toHHMM(s))}–${formatClock(toHHMM(Math.min(e, 1439)))} · ` +
+				(names.length ? names.join(', ') : "Nobody's marked free") +
+				(ev ? ` · ${ev.label}` : '')
+		};
+	});
+	const chipX = (di: number) =>
+		di === 0 ? 'left:6px' : di === DAYS - 1 ? 'right:6px' : 'left:50%;transform:translateX(-50%)';
+
+	const HOURS = [0, 3, 6, 9, 12, 15, 18, 21];
+	const HOUR_LINES = Array.from({ length: 23 }, (_, i) => i + 1);
+</script>
+
+<svelte:window onpointerdowncapture={dismissPinned} />
+
+<div class="select-none">
+	<!-- X axis on top: the visible days, with paging arrows and the how-to ⓘ. -->
+	<div class="mb-1 flex items-center gap-1">
+		<Button
+			variant="ghost"
+			size="icon"
+			aria-label="Earlier days"
+			class="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+			onclick={() => page(-DAYS)}
+		>
+			<ChevronLeft class="size-4" />
+		</Button>
+		<div class="grid flex-1 grid-cols-3 gap-px pl-10">
+			{#each dates as date (date)}
+				{@const l = dayLabel(date)}
+				<div class="text-center">
+					<p class="text-xs font-medium {date === today ? 'text-primary' : ''}">{l.weekday}</p>
+					<p class="text-[11px] text-muted-foreground">{l.day}</p>
+				</div>
+			{/each}
+		</div>
+		<Button
+			variant="ghost"
+			size="icon"
+			aria-label="Later days"
+			class="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+			onclick={() => page(DAYS)}
+		>
+			<ChevronRight class="size-4" />
+		</Button>
+		<InfoHint side="bottom" align="end" label="How the availability graph works">
+			<ul class="list-disc space-y-1 pl-4">
+				<li>Drag on a day to draw when you're free; on touch, press and hold first.</li>
+				<li>Drag your bar to move it.</li>
+				<li>× clears the day.</li>
+				<li>With a keyboard: Enter plants a mark, arrows nudge it, Delete clears.</li>
+				<li>A stronger tint means more people are free.</li>
+				<li>Nothing is read from calendars, only what people draw.</li>
+			</ul>
+		</InfoHint>
+	</div>
+
+	<div class="flex">
+		<!-- Hour gutter -->
+		<div class="relative w-10 shrink-0" style="height:{DAY_PX}px">
+			{#each HOURS as h (h)}
+				<span
+					class="absolute right-1.5 -translate-y-1/2 text-[10px] tabular-nums text-muted-foreground"
+					style="top:{yOf(h * 60)}px"
+				>
+					{formatClock(`${pad(h)}:00`)}
+				</span>
+			{/each}
+		</div>
+
+		<!-- Day columns -->
+		<div
+			bind:this={matrixEl}
+			use:gestureScrollLock
+			class="relative grid flex-1 grid-cols-3 overflow-hidden rounded-xl border"
+		>
+			{#each dates as date, di (date)}
+				{@const runs = heat.get(date) ?? []}
+				{@const dayEvents = events.filter((x) => x.date === date)}
+				{@const myM = markOf(me.id, date)}
+				{@const mv = move?.date === date ? move : null}
+				<div
+					role="button"
+					tabindex="0"
+					aria-label="Drag to mark when you're free on {date}"
+					class="relative focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary focus-visible:outline-none {di >
+					0
+						? 'border-l'
+						: ''} {date === today ? 'bg-primary/[0.03]' : ''}"
+					style="height:{DAY_PX}px; cursor: crosshair"
+					onpointerdown={(e) => colPointerDown(e, date)}
+					onpointermove={(e) => colPointerMove(e, date)}
+					onpointerup={(e) => colPointerUp(e, date)}
+					onpointercancel={() => {
+						cancelPress();
+						draft = null;
+					}}
+					onpointerleave={() => (hover = null)}
+					onkeydown={(e) => colKeydown(e, date)}
+				>
+					<!-- Hour gridlines: firmer every 3h, faint every hour -->
+					{#each HOUR_LINES as h (h)}
+						<div
+							class="pointer-events-none absolute inset-x-0 border-t {h % 3 === 0
+								? 'border-border/50'
+								: 'border-border/20'}"
+							style="top:{yOf(h * 60)}px"
+						></div>
+					{/each}
+
+					<!-- Planned hangouts: the accent wash UNDER the free tint -->
+					{#each dayEvents as ev, i (i)}
+						{@const top = yOf(Math.max(0, toMin(ev.start)))}
+						{@const h = yOf(Math.min(1440, toMin(ev.end))) - top}
+						{#if h > 0}
+							<div
+								class="pointer-events-none absolute inset-x-0"
+								style="top:{top}px; height:{h}px; background:color-mix(in oklch, var(--primary) 22%, transparent)"
+							></div>
+						{/if}
+					{/each}
+
+					<!-- The heatmap: contiguous same-count runs, not 96 nodes -->
+					{#each runs as run (run.top)}
+						<div
+							class="pointer-events-none absolute inset-x-0"
+							style="top:{run.top}px; height:{run.height}px; background:color-mix(in oklch, var(--foreground) {run.alpha}%, transparent)"
+						></div>
+					{/each}
+
+					<!-- My bar: dragging it moves the whole window; arrows nudge it. The
+					     × and avatar sit at its ends but render as SIBLINGS so no
+					     interactive element nests inside the bar's button. -->
+					{#if myM && draft?.date !== date}
+						{@const sMin = mv ? mv.curStart : toMin(myM.start)}
+						{@const eMin = mv ? mv.curStart + mv.dur : toMin(myM.end)}
+						{@const top = yOf(sMin)}
+						{@const h = Math.max(yOf(eMin) - top, 8)}
+						<div
+							role="button"
+							tabindex="0"
+							aria-label="Move your availability on {date}"
+							class="absolute z-10 w-4 -translate-x-1/2 cursor-grab rounded-full focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none active:cursor-grabbing"
+							style="left:{BAR_X}px; top:{top}px; height:{h}px"
+							onpointerdown={(e) => barPointerDown(e, date, myM)}
+							onpointermove={barPointerMove}
+							onpointerup={barPointerUp}
+							onpointercancel={() => {
+								cancelPress();
+								move = null;
+							}}
+							onkeydown={(e) => barKeydown(e, date, myM)}
+							onblur={flushPending}
+						>
+							<div
+								class="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-primary"
+							></div>
+						</div>
+						<button
+							type="button"
+							aria-label="Clear your availability on {date}"
+							class="absolute z-10 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors before:absolute before:-inset-1.5 hover:text-destructive focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+							style="left:{BAR_X}px; top:{top}px"
+							onpointerdown={(e) => e.stopPropagation()}
+							onclick={() => void cancelMark(date)}
+						>
+							<X class="size-3.5" />
+						</button>
+						<span
+							role="presentation"
+							class="absolute z-10 -translate-x-1/2 -translate-y-1/2"
+							style="left:{BAR_X}px; top:{top + h}px"
+							onpointerdown={(e) => e.stopPropagation()}
+						>
+							<AvatarChip user={me} class="size-5 ring-2 ring-background" />
+						</span>
+						{#if mv}
+							<p
+								class="pointer-events-none absolute inset-x-0 z-10 -translate-y-full text-center text-[10px] font-medium text-primary"
+								style="top:{top}px"
+							>
+								{formatClock(toHHMM(sMin))}–{formatClock(toHHMM(Math.min(eMin, 1439)))}
+							</p>
+						{/if}
+					{/if}
+
+					<!-- The in-progress drawing. -->
+					{#if draft && draft.date === date}
+						{@const top = yOf(Math.min(draft.a, draft.b))}
+						{@const h = Math.max(yOf(Math.abs(draft.b - draft.a)), 4)}
+						<div
+							class="pointer-events-none absolute z-10 w-1 -translate-x-1/2 rounded-full bg-primary/60"
+							style="left:{BAR_X}px; top:{top}px; height:{h}px"
+						></div>
+						<p
+							class="pointer-events-none absolute inset-x-0 -translate-y-full text-center text-[10px] font-medium text-primary"
+							style="top:{top}px"
+						>
+							{formatClock(toHHMM(Math.min(draft.a, draft.b)))}–{formatClock(
+								toHHMM(Math.max(draft.a, draft.b))
+							)}
+						</p>
+					{/if}
+				</div>
+			{/each}
+
+			<!-- The who's-free chip: hover shows it, a tap pins it, clamped inside. -->
+			{#if chip}
+				<div
+					class="pointer-events-none absolute z-20 max-w-[70%] rounded-md border bg-popover px-2 py-1 text-[11px] leading-snug text-popover-foreground shadow-md"
+					style="top:{chip.top}px;{chipX(chip.di)}"
+				>
+					{chip.text}
+				</div>
+			{/if}
+		</div>
+	</div>
+</div>

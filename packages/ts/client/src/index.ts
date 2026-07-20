@@ -69,6 +69,8 @@ import {
   CircleAvailability,
   Meetup,
   MutualFreeWindow,
+  AvailabilityMark,
+  SaveAvailabilityMarkRequest,
   Circle,
   IncomingInvite,
   InviteResults,
@@ -814,7 +816,14 @@ export class PendiClient {
   async generateDayPlan(
     profile: OnboardingProfile,
     date: string,
-    opts?: { refresh?: boolean; refine?: boolean; health?: HealthSnapshot },
+    opts?: {
+      refresh?: boolean;
+      refine?: boolean;
+      health?: HealthSnapshot;
+      /** Minutes since local midnight — pass ONLY when `date` is the user's
+       *  current day, so regenerated suggestions never land before now. */
+      nowMin?: number;
+    },
   ): Promise<GeneratedDayPlan> {
     return GeneratedDayPlan.parse(
       await this.post(`/plans/generate`, {
@@ -823,6 +832,7 @@ export class PendiClient {
         refresh: opts?.refresh ?? false,
         refine: opts?.refine ?? true,
         ...(opts?.health ? { health: opts.health } : {}),
+        ...(opts?.nowMin != null ? { nowMin: opts.nowMin } : {}),
       }),
     );
   }
@@ -1817,6 +1827,41 @@ export class PendiClient {
           `/social/availability/${encodeURIComponent(userId)}?days=${days}`,
         ),
       );
+  }
+
+  /** The hand-drawn availability graph's marks for a friend pair or a circle.
+   *  Manual only — every row exists because someone drew it. */
+  async getAvailabilityMarks(
+    scope: { friend?: string; circle?: string },
+    from: string,
+    days = 3,
+  ): Promise<AvailabilityMark[]> {
+    const who = scope.friend
+      ? `friend=${encodeURIComponent(scope.friend)}`
+      : `circle=${encodeURIComponent(scope.circle ?? "")}`;
+    return z
+      .array(AvailabilityMark)
+      .parse(
+        await this.json(
+          `/social/availability-marks?${who}&from=${from}&days=${days}`,
+        ),
+      );
+  }
+
+  /** Mark (or re-draw) when I'm free on one date. */
+  async saveAvailabilityMark(req: SaveAvailabilityMarkRequest): Promise<void> {
+    await this.json(`/social/availability-marks`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(req),
+    });
+  }
+
+  /** Clear my mark for one date (the × on my bar). */
+  async deleteAvailabilityMark(date: string): Promise<void> {
+    await this.json(`/social/availability-marks/${encodeURIComponent(date)}`, {
+      method: "DELETE",
+    });
   }
 
   async getMeetups(): Promise<Meetup[]> {

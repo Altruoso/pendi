@@ -65,6 +65,7 @@ const STATEMENTS: readonly string[] = [
   `DELETE item_read WHERE ${USER_WHERE};`,
   `DELETE availability_window WHERE ${USER_WHERE};`,
   `DELETE availability_grant WHERE ${USER_WHERE};`,
+  `DELETE availability_mark WHERE ${USER_WHERE};`,
   `LET $delHangoutUids = (SELECT VALUE string::concat('hangout-', string::slice(meta::id(id), 0, 12))
      FROM hangout WHERE organizer = $uid
        OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid));`,
@@ -134,6 +135,7 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "item_read",
   "availability_window",
   "availability_grant",
+  "availability_mark",
   "hangout",
   "invite",
   "circle_member",
