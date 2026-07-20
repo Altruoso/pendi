@@ -5035,6 +5035,10 @@ export const NotificationCategory = z.enum([
   "friendRequests",
   "circleInvites",
   "stories",
+  // New-release roll-ups for media the user explicitly tracks. Tracking a
+  // title IS the wish to hear when something new lands, so this defaults on
+  // (and stays fully suppressible below).
+  "mediaReleases",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
   // a subscription charge reminder is legally required, so it is never
   // user-suppressible (the sender treats a missing pref key as "always on").
@@ -5047,6 +5051,7 @@ export const NotificationPrefs = z.object({
   friendRequests: z.boolean().default(true),
   circleInvites: z.boolean().default(true),
   stories: z.boolean().default(true),
+  mediaReleases: z.boolean().default(true),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 
@@ -5640,6 +5645,7 @@ export const PushNotificationData = z.object({
     "friendAccepted",
     "circleInvite",
     "story",
+    "mediaRelease",
     "billing",
   ]),
   conversationId: z.string().optional(),
