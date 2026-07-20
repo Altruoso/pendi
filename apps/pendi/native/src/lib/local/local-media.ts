@@ -228,9 +228,13 @@ export function makeLocalMedia(
 		updateTrackedMedia: async (id: string, input: UpdateTrackedRequest): Promise<TrackedMedia> => {
 			const row = (await repos.trackedMedia.listByUser(LOCAL_USER)).find((t) => t.id === id);
 			if (!row) throw new Error('Not tracking that');
-			// The manual "Fetch cover" door: adopt provider art onto the row (the
-			// repo enforces https-only), before the re-read below returns it.
-			if (input.imageUrl) await repos.trackedMedia.setImage(LOCAL_USER, id, input.imageUrl);
+			// The manual "Fetch cover" door: adopt provider art onto a row that
+			// has NONE (the repo enforces https-only), before the re-read below
+			// returns it. Enforced here like hosted: a row with art keeps it — a
+			// round-tripped wire imageUrl must never replace stored art.
+			if (input.imageUrl && row.imageKey == null && row.imageUrl == null) {
+				await repos.trackedMedia.setImage(LOCAL_USER, id, input.imageUrl);
+			}
 			const updated = await repos.trackedMedia.updateProgress(
 				LOCAL_USER,
 				id,

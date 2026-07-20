@@ -177,10 +177,13 @@ export class MediaController {
     );
     if (!row) throw new NotFoundException('Not tracking that');
 
-    // The manual "Fetch cover" door: adopt provider art onto the row (the
-    // repo enforces https-only). Written before the progress patch so the
-    // re-read below returns it. Never touches a custom cover (imageKey).
-    if (parsed.data.imageUrl) {
+    // The manual "Fetch cover" door: adopt provider art onto a row that has
+    // NONE (the repo enforces https-only), written before the progress patch
+    // so the re-read below returns it. The contract is enforced here, not
+    // just in the UI: a row with art keeps it — a client round-tripping the
+    // wire row it just read must never replace stored provider art (or a
+    // custom cover's underlay) with a derived, expiring url.
+    if (parsed.data.imageUrl && row.imageKey == null && row.imageUrl == null) {
       await this.trackedRepo.setImage(userId, id, parsed.data.imageUrl);
     }
     const updated = await this.trackedRepo.updateProgress(

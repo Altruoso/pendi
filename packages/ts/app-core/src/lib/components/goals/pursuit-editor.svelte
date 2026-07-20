@@ -16,6 +16,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -77,6 +78,11 @@
 	];
 
 	const kindSeed = (): PursuitKind => pursuit?.kind ?? prefill?.kind ?? 'finish-game';
+	// NOTE: `imageUrl` is deliberately NOT seeded or sent. On edit the wire
+	// value is derived (a presigned custom cover while one is set, a dead url
+	// right after removing one), and round-tripping it would poison the stored
+	// provider art. The cover preview reads it separately (coverUrl below);
+	// covers change only through the dedicated cover endpoints.
 	const seed = (): CreatePursuitRequest => ({
 		title: pursuit?.title ?? prefill?.title ?? '',
 		kind: kindSeed(),
@@ -84,7 +90,6 @@
 		progress: pursuit?.progress ??
 			prefill?.progress ?? { unit: 'hours', current: 0, minPerUnit: 60 },
 		mediaId: pursuit?.mediaId ?? prefill?.mediaId,
-		imageUrl: pursuit?.imageUrl ?? prefill?.imageUrl,
 		targetDate: pursuit?.targetDate ?? prefill?.targetDate,
 		linkedGoalLabel: pursuit?.linkedGoalLabel ?? prefill?.linkedGoalLabel,
 		appeal: pursuit?.appeal
@@ -131,6 +136,10 @@
 		revokePending();
 	}
 
+	// Removing deletes the uploaded object for good, so it asks first — and it
+	// acts right away (unlike the staged upload), which the confirm discloses.
+	let confirmRemoveOpen = $state(false);
+
 	async function removeCustomCover() {
 		if (!pursuit || coverBusy) return;
 		coverBusy = true;
@@ -138,6 +147,9 @@
 			const updated = await api.removePursuitCover(pursuit.id);
 			coverUrl = updated.imageUrl ?? null;
 			hasCustomCover = false;
+			// Belt-and-braces: the form never seeds or sends imageUrl, but make
+			// sure no stale value can linger either.
+			$formData.imageUrl = undefined;
 			onSaved(updated);
 			toast.success('Back to the original art.');
 		} catch {
@@ -155,15 +167,19 @@
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			// An eternal practice carries no finish line or target date — strip
-			// anything left over from a kind switch mid-edit.
-			const data =
-				f.data.kind === 'eternal'
+			// anything left over from a kind switch mid-edit. imageUrl is
+			// stripped belt-and-braces with the seed above: this editor never
+			// writes provider art (covers go through the cover endpoints).
+			const data = {
+				...(f.data.kind === 'eternal'
 					? {
 							...f.data,
 							progress: { ...f.data.progress, total: undefined },
 							targetDate: undefined
 						}
-					: f.data;
+					: f.data),
+				imageUrl: undefined
+			};
 			try {
 				let saved = pursuit
 					? await api.updatePursuit(pursuit.id, data)
@@ -285,7 +301,7 @@
 								size="sm"
 								class="text-destructive"
 								disabled={coverBusy || $submitting}
-								onclick={removeCustomCover}
+								onclick={() => (confirmRemoveOpen = true)}
 							>
 								<Trash2 class="size-4" /> Remove
 							</Button>
@@ -295,7 +311,7 @@
 						{#if pendingCover}
 							Lands with the save.
 						{:else if hasCustomCover}
-							Your own cover. Remove it to show the original art again.
+							Your own cover. Removing it acts right away, save or not.
 						{:else}
 							PNG, JPG, WebP or GIF, up to 5 MB.
 						{/if}
@@ -553,3 +569,13 @@
 		</div>
 	</form>
 </ResponsiveModal>
+
+<ConfirmDialog
+	bind:open={confirmRemoveOpen}
+	title="Remove this cover?"
+	description="This deletes the uploaded image right away, save or not. Whatever art it was covering comes back."
+	confirmLabel="Remove cover"
+	cancelLabel="Keep it"
+	destructive
+	onConfirm={removeCustomCover}
+/>

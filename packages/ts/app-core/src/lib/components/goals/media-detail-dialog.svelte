@@ -9,6 +9,7 @@
 		type TrackedMedia
 	} from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
@@ -126,6 +127,9 @@
 			coverBusy = false;
 		}
 	}
+
+	// Reverting deletes the uploaded object for good, so it asks first.
+	let confirmRevertOpen = $state(false);
 
 	async function useSourceArt() {
 		if (!t || coverBusy) return;
@@ -311,7 +315,7 @@
 					type="button"
 					variant="ghost"
 					size="sm"
-					class="gap-1.5 text-muted-foreground"
+					class="h-10 gap-1.5 text-muted-foreground"
 					disabled={coverBusy}
 					onclick={() => coverInput?.click()}
 				>
@@ -327,9 +331,9 @@
 						type="button"
 						variant="ghost"
 						size="sm"
-						class="gap-1.5 text-muted-foreground"
+						class="h-10 gap-1.5 text-muted-foreground"
 						disabled={coverBusy}
-						onclick={useSourceArt}
+						onclick={() => (confirmRevertOpen = true)}
 					>
 						<Undo2 class="size-3.5" /> Use source art
 					</Button>
@@ -338,7 +342,7 @@
 						type="button"
 						variant="ghost"
 						size="sm"
-						class="gap-1.5 text-muted-foreground"
+						class="h-10 gap-1.5 text-muted-foreground"
 						disabled={coverBusy}
 						onclick={fetchCover}
 					>
@@ -560,3 +564,13 @@
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog
+	bind:open={confirmRevertOpen}
+	title="Use the source art again?"
+	description="This deletes the cover you uploaded. The original art comes back."
+	confirmLabel="Use source art"
+	cancelLabel="Keep my cover"
+	destructive
+	onConfirm={useSourceArt}
+/>
