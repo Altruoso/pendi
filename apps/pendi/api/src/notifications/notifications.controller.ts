@@ -57,7 +57,10 @@ export class NotificationsController {
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<NotificationPrefs> {
-    const parsed = NotificationPrefs.safeParse(body);
+    // PARTIAL parse: a full parse fills every absent key with its schema
+    // default, which would hand `setPrefs` a complete blob and defeat the merge
+    // that stops a partial payload clobbering categories it never mentioned.
+    const parsed = NotificationPrefs.partial().safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.notifications.setPrefs(userId, parsed.data);
   }

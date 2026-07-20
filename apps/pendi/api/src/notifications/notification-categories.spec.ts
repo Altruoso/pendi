@@ -1,4 +1,4 @@
-import { resolveNotificationPrefs } from '@pendi/types';
+import { NotificationPrefs, resolveNotificationPrefs } from '@pendi/types';
 import { NotificationsService } from './notifications.service';
 import { notifyFriendChange } from './friend-notice';
 
@@ -156,6 +156,62 @@ describe('notification categories', () => {
       );
       expect(sent).toEqual(['tok-ok']);
       expect(out.suppressed).toBe(1);
+    });
+  });
+
+  describe('setPrefs merge (no client can clobber what it omits)', () => {
+    function build(stored: Record<string, unknown>) {
+      const saved: Record<string, unknown>[] = [];
+      const notifications = {
+        getPrefs: jest.fn(async () => stored),
+        setPrefs: jest.fn(async (_u: string, p: Record<string, unknown>) => {
+          saved.push(p);
+        }),
+        append: jest.fn(),
+      };
+      const svc = new NotificationsService(
+        { listForUsers: jest.fn(), deleteByToken: jest.fn() } as never,
+        notifications as never,
+        { transport: 'fcm', enabled: false, send: jest.fn() } as never,
+        { transport: 'apns', enabled: false, send: jest.fn() } as never,
+        { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+      );
+      return { svc, saved };
+    }
+
+    it('keeps a pre-split opt-out when a partial payload omits it', async () => {
+      // The permanent-unmute bug: a client that PUTs only the keys it knows
+      // about would otherwise reset the rest to schema defaults, turning a
+      // muted category back on with an EXPLICIT true that
+      // resolveNotificationPrefs can never undo.
+      const { svc, saved } = build({ messages: false });
+      const out = await svc.setPrefs('u1', { stories: false });
+      expect(out.messages).toBe(false);
+      expect(out.circleMessages).toBe(false);
+      expect(out.stories).toBe(false);
+      expect(saved[0].messages).toBe(false);
+    });
+
+    it('applies the keys the caller did send', async () => {
+      const { svc } = build({ messages: false });
+      const out = await svc.setPrefs('u1', { messages: true });
+      expect(out.messages).toBe(true);
+    });
+
+    it('does not let a non-boolean value overwrite a stored answer', async () => {
+      const { svc } = build({ projects: false });
+      const out = await svc.setPrefs('u1', {
+        projects: undefined,
+      } as Partial<NotificationPrefs>);
+      expect(out.projects).toBe(false);
+    });
+
+    it('persists a complete blob even from a one-key write', async () => {
+      const { svc, saved } = build({});
+      await svc.setPrefs('u1', { dayBrief: true });
+      expect(Object.keys(saved[0]).sort()).toEqual(
+        Object.keys(NotificationPrefs.parse({})).sort(),
+      );
     });
   });
 
