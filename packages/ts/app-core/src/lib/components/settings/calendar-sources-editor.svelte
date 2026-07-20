@@ -59,6 +59,18 @@
 	const mode: ConnectivityMode = runtime.mode();
 	const serverBacked = mode === 'hosted' || mode === 'self-hosted';
 
+	// Offered kinds, and the default: the FIRST offered one. A new
+	// `CalendarSourceKind` becomes available by gaining a row here (a label is
+	// data); nothing below branches on a literal kind, it all keys off
+	// `isPollableCalendarSource`.
+	const KIND_ITEMS = serverBacked
+		? [
+				{ value: 'ics_url', label: 'Paste a link', icon: Link2 },
+				{ value: 'ics_file', label: 'Upload a file', icon: FileUp }
+			]
+		: [{ value: 'ics_file', label: 'Upload a file', icon: FileUp }];
+	const defaultKind = KIND_ITEMS[0].value as CalendarSourceKind;
+
 	let sources = $state<CalendarSource[]>([]);
 	let loading = $state(true);
 	/** Some backends have no calendar surface at all — render nothing, not an error. */
@@ -68,20 +80,17 @@
 	let open = $state(false);
 	let editing = $state<CalendarSource | null>(null);
 	let draftName = $state('');
-	let draftKind = $state<CalendarSourceKind>(serverBacked ? 'ics_url' : 'ics_file');
+	let draftKind = $state<CalendarSourceKind>(defaultKind);
+	/** The one axis the form actually branches on: can this kind be polled (so
+	 *  it needs a link) or not (so it needs a file)? Never `kind === 'ics_url'`
+	 *  — a future pollable kind must be a data change, never a code change. */
+	const draftPollable = $derived(isPollableCalendarSource(draftKind));
 	let draftUrl = $state('');
 	let draftEnabled = $state(true);
 	let pickedFile = $state<File | null>(null);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let busy = $state(false);
 	let refreshing = $state<string | null>(null);
-
-	const KIND_ITEMS = serverBacked
-		? [
-				{ value: 'ics_url', label: 'Paste a link', icon: Link2 },
-				{ value: 'ics_file', label: 'Upload a file', icon: FileUp }
-			]
-		: [{ value: 'ics_file', label: 'Upload a file', icon: FileUp }];
 
 	async function load() {
 		loading = true;
@@ -99,7 +108,7 @@
 	function openAdd() {
 		editing = null;
 		draftName = '';
-		draftKind = serverBacked ? 'ics_url' : 'ics_file';
+		draftKind = defaultKind;
 		draftUrl = '';
 		draftEnabled = true;
 		pickedFile = null;
@@ -166,7 +175,7 @@
 						await api.importCalendarFile({ sourceId: editing.id, ics: await pickedFile.text() })
 					);
 				}
-			} else if (draftKind === 'ics_file') {
+			} else if (!draftPollable) {
 				if (!pickedFile) return;
 				applyResult(await api.importCalendarFile({ name, ics: await pickedFile.text() }));
 			} else {
@@ -294,8 +303,7 @@
 
 	const canSave = $derived(
 		!!draftName.trim() &&
-			(editing != null ||
-				(draftKind === 'ics_file' ? pickedFile != null : draftUrl.trim().length > 0))
+			(editing != null || (draftPollable ? draftUrl.trim().length > 0 : pickedFile != null))
 	);
 </script>
 
@@ -430,7 +438,7 @@
 				<Label>How would you like to add it?</Label>
 				<SegmentedControl
 					value={draftKind}
-					onValueChange={(v) => (draftKind = (v || 'ics_file') as CalendarSourceKind)}
+					onValueChange={(v) => (draftKind = (v as CalendarSourceKind) || defaultKind)}
 					items={KIND_ITEMS}
 					aria-label="How would you like to add it"
 				/>
@@ -443,7 +451,7 @@
 			<p class="text-xs text-muted-foreground">Yours to recognise it by — anything you like.</p>
 		</div>
 
-		{#if !editing && draftKind === 'ics_url'}
+		{#if !editing && draftPollable}
 			<div class="space-y-1">
 				<Label for="cal-url">Subscription link</Label>
 				<Input
@@ -465,7 +473,7 @@
 			</div>
 		{/if}
 
-		{#if editing == null ? draftKind === 'ics_file' : !isPollableCalendarSource(editing.kind)}
+		{#if !isPollableCalendarSource(editing?.kind ?? draftKind)}
 			<div class="space-y-1">
 				<Label>{editing ? 'Replace the file' : 'Calendar file'}</Label>
 				<input

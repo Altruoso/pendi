@@ -71,9 +71,18 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		// shape the day here too, or on-device import would be a read-only museum.
 		const externalOverrides = await repos.externalEvents
 			.byUserAndDate(LOCAL_USER, date)
-			.then((events) =>
+			.then(async (events) =>
 				engine.externalEventOverrides(events, {
-					excludedUids: new Set(own.filter((o) => o.op === 'exclude').map((o) => o.uid))
+					excludedUids: new Set(own.filter((o) => o.op === 'exclude').map((o) => o.uid)),
+					// A calendar the user switched off keeps its rows (re-enabling
+					// costs no re-import) but stops shaping days — the per-day event
+					// query keys only on (user, date), so the gate belongs here, the
+					// same way PlansService does it on the server.
+					enabledSourceIds: new Set(
+						(await repos.calendarSources.listByUser(LOCAL_USER))
+							.filter((s) => s.enabled !== false)
+							.map((s) => s.id)
+					)
 				})
 			)
 			.catch(() => [] as DayOverride[]);

@@ -2,6 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   BalanceDay,
+  CalendarSource,
   CycleActuals,
   GeneratedDayPlan,
   HealthSnapshot,
@@ -33,6 +34,7 @@ import { ProfileRepository } from '../profile/profile.repository';
 import {
   CycleLogRepository,
   DayCopyRepository,
+  CalendarSourceRepository,
   ExternalEventRepository,
   HealthSnapshotRepository,
   ProjectRepository,
@@ -92,6 +94,7 @@ export class PlansService {
     private readonly projectMembers: ProjectMemberRepository,
     private readonly cycleLogs: CycleLogRepository,
     private readonly externalEvents: ExternalEventRepository,
+    private readonly calendarSources: CalendarSourceRepository,
     private readonly cache: CacheService,
     private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly planChanges: PlanChangeNotifier,
@@ -167,6 +170,22 @@ export class PlansService {
   }
 
   /**
+   * Ids of the calendars the user has switched ON. Events from a disabled
+   * source stay stored (re-enabling is instant and costs no re-sync) but must
+   * stop shaping the day — the Life-tab toggle promises exactly that, and the
+   * per-day event query keys only on `(user, date)`, so the filter has to
+   * happen here. A read failure yields an empty set, i.e. no imported anchors:
+   * a broken calendar read may quietly cost the day its meetings, never
+   * quietly reinstate a calendar the user turned off.
+   */
+  private async enabledCalendarSourceIds(userId: string): Promise<Set<string>> {
+    const sources = await this.calendarSources
+      .listByUser(userId)
+      .catch(() => [] as CalendarSource[]);
+    return new Set(sources.filter((s) => s.enabled !== false).map((s) => s.id));
+  }
+
+  /**
    * Resolve + expand one day (schedule + overrides → blocks + energy curve).
    * `refine` runs the copy generator (Claude when configured); skip it for
    * internal consumers (chat tools, free/busy intersection) that only need
@@ -216,11 +235,12 @@ export class PlansService {
     // calendar read must never be able to break the day.
     const externalOverrides = await this.externalEvents
       .byUserAndDate(userId, date)
-      .then((events) =>
+      .then(async (events) =>
         externalEventOverrides(events, {
           excludedUids: new Set(
             overrides.filter((o) => o.op === 'exclude').map((o) => o.uid),
           ),
+          enabledSourceIds: await this.enabledCalendarSourceIds(userId),
         }),
       )
       .catch(() => [] as DayOverride[]);
@@ -505,6 +525,10 @@ export class PlansService {
       .catch(() => [] as ExternalEvent[])) {
       externalByDate.set(e.date, [...(externalByDate.get(e.date) ?? []), e]);
     }
+    // Same enabled-source gate as the single-day path: a calendar the user
+    // switched off must not shape the balance lens either, or the history
+    // would disagree with the days it summarizes.
+    const enabledSourceIds = await this.enabledCalendarSourceIds(userId);
     const overridesFor = (date: string): DayOverride[] => {
       const own = byDate.get(date) ?? [];
       const ext = externalByDate.get(date);
@@ -515,6 +539,7 @@ export class PlansService {
           excludedUids: new Set(
             own.filter((o) => o.op === 'exclude').map((o) => o.uid),
           ),
+          enabledSourceIds,
         }),
       ];
     };

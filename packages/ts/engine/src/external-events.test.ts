@@ -57,14 +57,36 @@ describe("externalEventOverrides", () => {
     expect(o.date).toBe(DATE);
     expect(o.patch?.startLocal).toBe("14:00");
     expect(o.patch?.durationMin).toBe(60);
-    // `work` + non-recurring is what makes it immovable on BOTH of
-    // resolve-day.ts's fixed-ness paths.
-    expect(o.patch?.kind).toBe("work");
+    // Non-recurring (which every `add` is) is what makes it immovable via
+    // resolve-day.ts's `isFixedBlock`. It is deliberately NOT stamped
+    // `kind: "work"`: that adds nothing to fixedness and would bill an
+    // imported personal calendar to the balance's obligated share.
+    expect(o.patch?.kind).not.toBe("work");
+    expect(o.patch?.natures).toEqual(["obligation"]);
     expect(o.patch?.title).toBe("Dentist");
   });
 
+  it("drops events from a calendar the user switched off", () => {
+    const events = [
+      event(),
+      event({ id: "src-2:e2", sourceId: "src-2", uid: "e2" }),
+    ];
+    const only = externalEventOverrides(events, {
+      enabledSourceIds: new Set(["src-2"]),
+    });
+    expect(only).toHaveLength(1);
+    expect(only[0]?.uid).toBe(
+      externalEventUid({ sourceId: "src-2", uid: "e2" }),
+    );
+    // Every source off = a day free of imported anchors, which is the whole
+    // promise of the toggle.
+    expect(
+      externalEventOverrides(events, { enabledSourceIds: new Set<string>() }),
+    ).toEqual([]);
+  });
+
   it("skips all-day events — they own no clock time", () => {
-    // A 24-hour `work` block would wipe the entire day's plan, which is the
+    // A 24-hour fixed block would wipe the entire day's plan, which is the
     // opposite of what "Bob's birthday" means.
     expect(
       externalEventOverrides([
@@ -161,6 +183,31 @@ describe("imported events are the day's fixed anchors", () => {
   it("leaves the day untouched when the imported event is disabled/absent", () => {
     const plan = expandSchedule(schedule, withGoals, DATE, undefined, []);
     expect(plan.blocks.some((b) => isExternalEventUid(b.uid))).toBe(false);
+  });
+
+  it("keeps a user edit to an imported anchor (move, resize, outcome)", () => {
+    // An imported anchor's `add` is in-memory only, so there is no stored add
+    // row for the edit to fold into — the user's drag lands as its OWN
+    // `modify` row on the same uid. If the add loop ignored it, every edit to
+    // an imported block would be silently discarded on the next fetch.
+    const injected = externalEventOverrides([event({ title: "Team sync" })]);
+    const uid = injected[0].uid;
+    const plan = expandSchedule(schedule, withGoals, DATE, undefined, [
+      ...injected,
+      {
+        id: "ov-1",
+        date: DATE,
+        uid,
+        op: "modify",
+        source: "user",
+        createdAt: new Date(0).toISOString(),
+        patch: { startLocal: "15:00", durationMin: 30, outcome: "success" },
+      },
+    ]);
+    const moved = plan.blocks.find((b) => b.uid === uid);
+    expect(moved).toBeDefined();
+    expect(spanOf(moved!)).toEqual([15 * 60, 15 * 60 + 30]);
+    expect(moved!.outcome).toBe("success");
   });
 
   it("pushes wind-down after a late imported event", () => {
