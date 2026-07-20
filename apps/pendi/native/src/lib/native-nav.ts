@@ -56,22 +56,35 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 
 		const compose = (config: Parameters<NativeNavBridge['configure']>[0]) => {
 			profileTapId = config.accessory?.id;
-			// The account avatar is the LAST tab item (a circular bitmap) so it lives
-			// INSIDE the glass bar, not as a separate floating button. It isn't a real
-			// page: onNativeSelect opens the account sheet and re-selects the current
-			// tab, so the bar's selection never actually lands on it.
-			const items = config.accessory
-				? [
-						...config.items,
-						{
-							id: config.accessory.id,
-							title: config.accessory.title ?? '',
-							image: config.accessory.image,
-							sfSymbol: config.accessory.sfSymbol,
-							circular: true
-						}
-					]
-				: config.items;
+			// The page tabs, then the quick-capture action, then the account avatar
+			// (a circular bitmap) — all INSIDE the glass bar rather than separate
+			// floating buttons, in the same order as the HTML pill. Neither trailing
+			// element is a real page: onNativeSelect opens its surface and re-selects
+			// the current tab, so the bar's selection never actually lands on them.
+			const items = [
+				...config.items,
+				...(config.action
+					? [
+							{
+								id: config.action.id,
+								title: config.action.title ?? '',
+								image: config.action.image,
+								sfSymbol: config.action.sfSymbol
+							}
+						]
+					: []),
+				...(config.accessory
+					? [
+							{
+								id: config.accessory.id,
+								title: config.accessory.title ?? '',
+								image: config.accessory.image,
+								sfSymbol: config.accessory.sfSymbol,
+								circular: true
+							}
+						]
+					: [])
+			];
 			const children: CreateComponentOptions[] = [
 				{
 					id: TABS_ID,
