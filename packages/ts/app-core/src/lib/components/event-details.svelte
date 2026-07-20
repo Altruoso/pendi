@@ -3,10 +3,11 @@
 	// the whole recommendation — nothing clipped like on the timeline), and
 	// editing is an explicit second step.
 	import { toast } from 'svelte-sonner';
-	import type { PlanBlock, Pursuit } from '@pendi/types';
+	import { DEFAULT_NOTIFY_LEAD_MIN, type PlanBlock, type Pursuit } from '@pendi/types';
 	import { minPerUnitOf } from '@pendi/engine';
 	import {
 		CalendarClock,
+		Bell,
 		Flag,
 		FolderKanban,
 		Guitar,
@@ -195,6 +196,18 @@
 		block ? (block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]) : null
 	);
 
+	// The per-block nudge, read back in the user's own terms. An offering, not a
+	// countdown: it says what will happen and when, and nothing about being late.
+	const nudgeLabel = $derived.by(() => {
+		if (!block?.notifyAtStart) return '';
+		const lead = block.notifyLeadMin ?? DEFAULT_NOTIFY_LEAD_MIN;
+		if (lead <= 0) return 'Pendi will say hello as this starts.';
+		const hours = lead / 60;
+		const span =
+			lead >= 60 && lead % 60 === 0 ? `${hours} hour${hours === 1 ? '' : 's'}` : `${lead} min`;
+		return `Pendi will say hello ${span} before this starts.`;
+	});
+
 	// ── Native sheet rows (iOS) — mirror the web body below ──────────────────
 	const metaDetail = $derived.by(() => {
 		if (!block) return '';
@@ -229,6 +242,8 @@
 			});
 		if (block.interest)
 			rows.push({ id: 'interest', kind: 'text', label: `Featuring ${block.interest}` });
+		if (block.notifyAtStart)
+			rows.push({ id: 'nudge', kind: 'text', label: nudgeLabel, sfSymbol: 'bell' });
 		if (block.notes) rows.push({ id: 'notes', kind: 'text', label: block.notes });
 		if (pursuit && sessionDelta != null && !logged)
 			rows.push({
@@ -348,6 +363,14 @@
 			<p class="rounded-lg border border-dashed p-2.5 text-sm text-muted-foreground">
 				Waits on <span class="font-medium text-foreground">{block.blockedBy}</span>. It holds this
 				slot so the day's shape stays honest; it starts the moment that lands.
+			</p>
+		{/if}
+		{#if block.notifyAtStart}
+			<!-- The per-block opt-in, shown back so it is never a surprise and stays one
+			     tap from being turned off (Edit). -->
+			<p class="flex items-center gap-1.5 text-sm text-muted-foreground">
+				<Bell class="size-3.5 shrink-0" />
+				{nudgeLabel}
 			</p>
 		{/if}
 		{#if sourceLink(block)}

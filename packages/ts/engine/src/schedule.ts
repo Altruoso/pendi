@@ -726,6 +726,12 @@ function toPlanBlock(
     value: rb.value,
     ...(rb.natures?.length ? { natures: rb.natures } : {}),
     ...(rb.appeal ? { appeal: rb.appeal } : {}),
+    // Only ride along when actually asked for: the notification queue reads a
+    // resolved day, and an explicit `false` on every block would be noise.
+    ...(rb.notifyAtStart ? { notifyAtStart: true } : {}),
+    ...(rb.notifyAtStart && rb.notifyLeadMin != null
+      ? { notifyLeadMin: rb.notifyLeadMin }
+      : {}),
   };
 }
 
@@ -1649,6 +1655,10 @@ export function expandSchedule(
             category: mod.category ?? rb.category,
             natures: mod.natures ?? rb.natures,
             appeal: mod.appeal === null ? undefined : (mod.appeal ?? rb.appeal),
+            // A per-day `modify` can mark (or unmark) just today's instance
+            // without touching the recurring master.
+            notifyAtStart: mod.notifyAtStart ?? rb.notifyAtStart,
+            notifyLeadMin: mod.notifyLeadMin ?? rb.notifyLeadMin,
           }
         : rb;
       const block = toPlanBlock(merged, date, baseline, true);
@@ -1690,6 +1700,8 @@ export function expandSchedule(
         category: o.patch.category,
         natures: o.patch.natures,
         appeal: o.patch.appeal ?? undefined,
+        notifyAtStart: o.patch.notifyAtStart,
+        notifyLeadMin: o.patch.notifyLeadMin,
         energyRequirement: 0.3,
         value: 0.5,
         recommendation: o.patch.recommendation ?? "",

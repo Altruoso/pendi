@@ -6,8 +6,17 @@ import {
   type ReleaseNoticeInput,
   type ReleaseNoticeRow,
 } from '@pendi/data';
-import type { MediaRelease, OnboardingProfile } from '@pendi/types';
+import type { MediaRelease } from '@pendi/types';
 import { CacheService } from '../cache/cache.service';
+import {
+  bandOf,
+  isNewWakingPeriod,
+  isSendableNow,
+  localClock,
+  resolveZone,
+  type LocalClock,
+  type Zone,
+} from '../notifications/local-time';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   MediaReleaseRepository,
@@ -28,16 +37,6 @@ const LOOKBACK_MS = 12 * 60 * 60 * 1000;
  *  only the crash backstop, not the normal path. */
 const TICK_TTL_SEC = 55 * 60;
 const TICK_KEY = 'media:release:sweep:tick';
-
-/** Waking band used when a profile carries no wake/sleep (or none at all).
- *  Conservative on both ends: better late than 6am. */
-const DEFAULT_WAKE_MIN = 9 * 60;
-const DEFAULT_SLEEP_MIN = 21 * 60;
-
-/** The cron fires on the hour, so a band narrower than this could contain no
- *  sweep at all and hold forever. Widen a hair-thin band instead of silently
- *  never delivering. */
-const MIN_BAND_MIN = 90;
 
 /** How many pending notices one sweep will look at. */
 const PENDING_PAGE = 5000;
@@ -360,188 +359,22 @@ interface TrackerLike {
  *  notice) — the copy builders work off either. */
 type ReleaseLike = { title: string; label: string };
 
-// ── Time resolution (unit-tested directly) ───────────────────────────────────
+// ── Time resolution ─────────────────────────────────────────────────────────
 
-/** A resolved wall clock source: a real IANA zone, a coarse fixed offset
- *  derived from longitude, or nothing at all. */
-export type Zone =
-  | { kind: 'iana'; id: string }
-  | { kind: 'offset'; minutes: number }
-  | null;
-
-/** A user's local calendar date + minutes-of-day. `known: false` means we could
- *  not place them in time and the values are plain UTC. */
-export interface LocalClock {
-  known: boolean;
-  date: string;
-  minutes: number;
-}
-
-/**
- * Where a user's wall clock comes from, best source first:
- *  1. the profile location's IANA `timezone` — only populated on the Open-Meteo
- *     geocoding path, so absent for most users on a Google-Places deployment;
- *  2. the most recent device's IANA zone, captured at push registration — the
- *     reliable source, and the reason that field exists;
- *  3. a coarse offset from the location's longitude (Google DOES return
- *     coordinates). DST-naive and up to about an hour off, which is fine for a
- *     question as coarse as "is it the middle of their night".
- */
-export function resolveZone(
-  profile: OnboardingProfile | null,
-  deviceZone?: string,
-): Zone {
-  const tz = profile?.location?.timezone;
-  if (tz) return { kind: 'iana', id: tz };
-  if (deviceZone) return { kind: 'iana', id: deviceZone };
-  const lon = profile?.location?.lon;
-  if (typeof lon === 'number' && Number.isFinite(lon)) {
-    const hours = Math.max(-12, Math.min(14, Math.round(lon / 15)));
-    return { kind: 'offset', minutes: hours * 60 };
-  }
-  return null;
-}
-
-/** The user's local date + minutes-of-day. With no usable zone we return UTC
- *  flagged `known: false`, so the caller applies the fail-closed band. */
-export function localClock(zone: Zone, now: number): LocalClock {
-  if (zone?.kind === 'iana') {
-    const parts = intlParts(zone.id, now);
-    // An unusable zone id must not silently become "send now".
-    return parts
-      ? { known: true, ...parts }
-      : { known: false, ...utcParts(now) };
-  }
-  if (zone?.kind === 'offset') {
-    return { known: true, ...utcParts(now + zone.minutes * 60_000) };
-  }
-  return { known: false, ...utcParts(now) };
-}
-
-function utcParts(ms: number): { date: string; minutes: number } {
-  const d = new Date(ms);
-  return {
-    date: d.toISOString().slice(0, 10),
-    minutes: d.getUTCHours() * 60 + d.getUTCMinutes(),
-  };
-}
-
-function intlParts(
-  timeZone: string,
-  now: number,
-): { date: string; minutes: number } | null {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).formatToParts(new Date(now));
-    const at = (type: string) => parts.find((p) => p.type === type)?.value;
-    const [y, mo, d, h, mi] = [
-      at('year'),
-      at('month'),
-      at('day'),
-      at('hour'),
-      at('minute'),
-    ];
-    if (!y || !mo || !d || h == null || mi == null) return null;
-    // Some ICU versions render midnight as "24" under hour12:false.
-    const hour = Number(h) % 24;
-    const minute = Number(mi);
-    if (Number.isNaN(hour) || Number.isNaN(minute)) return null;
-    return { date: `${y}-${mo}-${d}`, minutes: hour * 60 + minute };
-  } catch {
-    return null;
-  }
-}
-
-/** Is `nowMin` inside the waking band `[wakeMin, sleepMin)` (wrapping midnight
- *  when sleep is earlier than wake, i.e. a past-midnight bedtime)? */
-export function isInWakingBand(
-  nowMin: number,
-  wakeMin: number,
-  sleepMin: number,
-): boolean {
-  if (wakeMin === sleepMin) return true; // no meaningful band; never hold forever
-  return wakeMin < sleepMin
-    ? nowMin >= wakeMin && nowMin < sleepMin
-    : nowMin >= wakeMin || nowMin < sleepMin;
-}
-
-/**
- * May we deliver to this user right now? Known zone → only inside their waking
- * band, so the daily roll-up lands on the first sweep after they wake.
- *
- * Unknown zone → NEVER. There is no UTC window that is daytime everywhere
- * (zones span the full 24h), so any "safe band" is somebody's small hours: a
- * 13:00-17:00 UTC band, for instance, is 01:00-05:00 in New Zealand. Since the
- * queue is durable and the app re-registers its zone on every launch, holding
- * costs a delay and nothing else, while guessing costs a 3am wake-up. Hold.
- */
-export function isSendableNow(
-  clock: LocalClock,
-  profile: OnboardingProfile | null,
-): boolean {
-  if (!clock.known) return false;
-  const { wake, sleep } = bandOf(profile);
-  return isInWakingBand(clock.minutes, wake, sleep);
-}
-
-/** The user's effective waking band, widened so an on-the-hour cron can always
- *  land inside it (a 09:10-09:50 band contains no sweep and would hold rows
- *  until they were pruned). */
-export function bandOf(profile: OnboardingProfile | null): {
-  wake: number;
-  sleep: number;
-} {
-  const wake = profile?.wake ? clockToMinutes(profile.wake) : DEFAULT_WAKE_MIN;
-  const rawSleep = profile?.sleep
-    ? clockToMinutes(profile.sleep)
-    : DEFAULT_SLEEP_MIN;
-  const width = (rawSleep - wake + 1440) % 1440;
-  if (width !== 0 && width < MIN_BAND_MIN) {
-    return { wake, sleep: (wake + MIN_BAND_MIN) % 1440 };
-  }
-  return { wake, sleep: rawSleep };
-}
-
-/** A local clock as one comparable number: minutes since the epoch IN THE
- *  USER'S ZONE. Lets two instants be compared on the user's own calendar. */
-function localMinutesSinceEpoch(c: LocalClock): number {
-  return Date.parse(`${c.date}T00:00:00Z`) / 60_000 + c.minutes;
-}
-
-/**
- * Is `now` in a LATER waking period than the last delivery? The cap is
- * "one roll-up per waking period", deliberately not "per calendar date": with a
- * past-midnight bedtime (wake 22:00, sleep 06:00) the date rolls in the MIDDLE
- * of the band, so a date comparison would reset the cap at midnight and deliver
- * twice in a single evening.
- *
- * Caveat: for a longitude-derived (DST-naive) zone the boundary can sit up to an
- * hour off, which at a DST edge may let a second roll-up through or delay one by
- * a day. Bounded and rare, and it resolves the moment a real IANA zone arrives.
- */
-export function isNewWakingPeriod(
-  zone: Zone,
-  clock: LocalClock,
-  profile: OnboardingProfile | null,
-  lastSentMs: number,
-): boolean {
-  const { wake } = bandOf(profile);
-  const nowLocal = localMinutesSinceEpoch(clock);
-  // Start of the waking period we are currently in.
-  const midnight = nowLocal - clock.minutes;
-  const start =
-    clock.minutes >= wake ? midnight + wake : midnight - 1440 + wake;
-  const lastClock = localClock(zone, lastSentMs);
-  if (!lastClock.known) return true; // cannot place it; don't block forever
-  return localMinutesSinceEpoch(lastClock) < start;
-}
+// Lives in `notifications/local-time.ts` so every scheduled sender answers
+// "is it the middle of their night?" identically. Re-exported here because this
+// module was its original home and its spec still addresses it by this path.
+export {
+  bandOf,
+  clockToMinutes,
+  isInWakingBand,
+  isNewWakingPeriod,
+  isSendableNow,
+  localClock,
+  resolveZone,
+  type LocalClock,
+  type Zone,
+} from '../notifications/local-time';
 
 /** Backoff parking instant for rows that could not be delivered, from the
  *  highest attempt count in the batch. */
@@ -565,12 +398,6 @@ export function sweepWindow(
     fromIso: new Date(now - lookbackMs).toISOString(),
     toIso: new Date(now).toISOString(),
   };
-}
-
-/** "HH:MM" → minutes of day. */
-export function clockToMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return h * 60 + m;
 }
 
 /**

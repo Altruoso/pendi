@@ -288,6 +288,22 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
+ * `/?d=<date>&w=your-day&focus=<uid>` — the day surface, opened on the block.
+ * Degrades a step at a time: no uid → just the day, no date → today's day.
+ *
+ * Built by hand rather than with URLSearchParams: this is a pure string helper
+ * outside any reactive graph, and the lint rule that would push it to
+ * SvelteURLSearchParams is about reactivity it does not need.
+ */
+function planBlockPath(data: Record<string, string>): string {
+	const parts: string[] = [];
+	if (/^\d{4}-\d{2}-\d{2}$/.test(data.date ?? '')) parts.push(`d=${data.date}`);
+	parts.push('w=your-day');
+	if (data.entityId) parts.push(`focus=${encodeURIComponent(data.entityId)}`);
+	return `/?${parts.join('&')}`;
+}
+
+/**
  * Map a native push's data bag to an in-app route to open on tap. This is the
  * native mirror of the web service worker's `deepLinkPath`
  * (`apps/pendi/web/static/service-worker.js`) — keep the two in sync. Message
@@ -313,6 +329,10 @@ function deepLinkForPush(data?: Record<string, string>): string | null {
 		case 'mediaRelease':
 			// Land on Life › You, where the Playlist + Continue rail live.
 			return '/life?tab=you';
+		case 'planBlock':
+			// Land ON the block: the Your-day surface for its date, scrolled and
+			// pulsed to the block itself. Mirrors the projects tab's deep link.
+			return planBlockPath(data);
 		default:
 			return null;
 	}

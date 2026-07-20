@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { WeatherModule } from '../weather/weather.module';
 import { PlansController } from './plans.controller';
 import { PlansService } from './plans.service';
@@ -7,6 +8,8 @@ import { AvailabilityService } from './availability.service';
 import { AvailabilityVisibilityService } from './availability-visibility.service';
 import { AvailabilityNotifierService } from './availability-notifier.service';
 import { ReflectionService } from './reflection.service';
+import { PlanBlockNotificationsService } from './plan-block-notifications.service';
+import { PlanChangeNotifier } from './plan-change.notifier';
 import {
   HeuristicGenerator,
   PLAN_GENERATOR,
@@ -15,7 +18,7 @@ import {
 import { ClaudeGenerator } from './claude.generator';
 
 @Module({
-  imports: [WeatherModule],
+  imports: [WeatherModule, NotificationsModule],
   controllers: [PlansController],
   providers: [
     PlansService,
@@ -23,6 +26,8 @@ import { ClaudeGenerator } from './claude.generator';
     AvailabilityVisibilityService,
     AvailabilityNotifierService,
     ReflectionService,
+    PlanChangeNotifier,
+    PlanBlockNotificationsService,
     {
       provide: PLAN_GENERATOR,
       inject: [ConfigService],
@@ -37,6 +42,8 @@ import { ClaudeGenerator } from './claude.generator';
     AvailabilityService,
     AvailabilityVisibilityService,
     AvailabilityNotifierService,
+    PlanBlockNotificationsService,
+    PlanChangeNotifier,
   ],
 })
 export class PlansModule {}
