@@ -121,13 +121,24 @@
 	let releaseNudgeOpen = $state(false);
 	let releaseNudgeBusy = $state(false);
 
+	const nudgeAnswered = $derived(
+		!!auth.user && prefs.current.releaseNudgeAnsweredFor.includes(auth.user.id)
+	);
+
+	function markNudgeAnswered() {
+		const id = auth.user?.id;
+		if (!id) return;
+		const seen = prefs.current.releaseNudgeAnsweredFor;
+		if (!seen.includes(id)) prefs.set('releaseNudgeAnsweredFor', [...seen, id]);
+	}
+
 	$effect(() => {
-		if (!hasEpisodic || prefs.current.releaseNudgeAnswered || !serverBacked()) return;
+		if (!hasEpisodic || nudgeAnswered || !serverBacked() || !auth.user) return;
 		// Someone who already switched this on in Settings should never be asked.
 		void (async () => {
 			try {
 				const p = await api.getNotificationPrefs();
-				if (p.mediaReleases) prefs.set('releaseNudgeAnswered', true);
+				if (p.mediaReleases) markNudgeAnswered();
 				else releaseNudgeOpen = true;
 			} catch {
 				/* offline or not signed in: just don't ask */
@@ -138,18 +149,37 @@
 	async function answerReleaseNudge(enable: boolean) {
 		releaseNudgeBusy = true;
 		try {
-			if (enable) {
-				const current = await api.getNotificationPrefs();
-				await api.setNotificationPrefs({ ...current, mediaReleases: true });
-				// A pref with no push permission would be a silent no-op, so ask for
-				// the permission in the same breath.
-				if (runtime.notifications()) await notifications.enableNativePush();
-				else if (notifications.webPushSupported() && !notifications.webEnabled)
-					await notifications.enableWebPush();
-				toast.success("You'll get a heads-up when something new lands.");
+			if (!enable) {
+				markNudgeAnswered();
+				releaseNudgeOpen = false;
+				return;
 			}
-			prefs.set('releaseNudgeAnswered', true);
-			releaseNudgeOpen = false;
+			const current = await api.getNotificationPrefs();
+			await api.setNotificationPrefs({ ...current, mediaReleases: true });
+			// The pref is saved from here on, so nothing below may claim the SAVE
+			// failed. A pref with no OS permission is a silent no-op, though, so ask
+			// for permission too and report what actually happened.
+			let granted = true;
+			try {
+				if (runtime.notifications()) {
+					granted = (await notifications.enableNativePush()) === 'registered';
+				} else if (notifications.webPushSupported() && !notifications.webEnabled) {
+					granted = await notifications.enableWebPush();
+				}
+			} catch {
+				granted = false;
+			}
+			if (granted) {
+				toast.success("You'll get a heads-up when something new lands.");
+				markNudgeAnswered();
+				releaseNudgeOpen = false;
+				return;
+			}
+			// Permission was declined or unavailable. Say so plainly, and leave the
+			// invitation UNANSWERED so it is still here once they allow it.
+			toast.info(
+				"Saved. Notifications are off in your device's system settings, so turn them on there to get it."
+			);
 		} catch {
 			toast.error("Couldn't save that. Try again.");
 		} finally {
@@ -644,22 +674,22 @@
 						<div class="min-w-0">
 							<p class="font-medium">Want a heads-up when something new lands?</p>
 							<p class="text-sm text-muted-foreground">
-								One quiet daily note for titles you track. Nothing else changes.
+								At most one note a day for titles you track. Nothing else changes.
 							</p>
 						</div>
 						<div class="flex shrink-0 gap-2">
 							<Button
 								type="button"
 								variant="ghost"
-								size="sm"
+								class="h-10"
 								disabled={releaseNudgeBusy}
 								onclick={() => answerReleaseNudge(false)}
 							>
-								Not now
+								No thanks
 							</Button>
 							<Button
 								type="button"
-								size="sm"
+								class="h-10"
 								disabled={releaseNudgeBusy}
 								onclick={() => answerReleaseNudge(true)}
 							>

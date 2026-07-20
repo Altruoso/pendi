@@ -34,17 +34,6 @@ const TICK_KEY = 'media:release:sweep:tick';
 const DEFAULT_WAKE_MIN = 9 * 60;
 const DEFAULT_SLEEP_MIN = 21 * 60;
 
-/** Fail-closed band for users whose zone we genuinely cannot resolve: deliver
- *  only in this UTC window. No single UTC band is daytime everywhere (zones
- *  span the full 24h), so this is a bounded compromise, not a guarantee — it is
- *  daytime or early evening across the Americas, Europe, Africa and India, and
- *  its worst case (UTC+9) is late evening rather than the small hours. It is
- *  also transitional: the app re-registers its device (and its real zone) on
- *  every launch and login, so a user sits here only until their next app open.
- *  Queue rows simply wait, so nothing is lost meanwhile. */
-const UNKNOWN_ZONE_UTC_FROM_MIN = 13 * 60;
-const UNKNOWN_ZONE_UTC_TO_MIN = 17 * 60;
-
 /**
  * New-release notifications for media the user explicitly tracks. Opt-IN (the
  * `mediaReleases` pref defaults false and is invited in context from the
@@ -217,9 +206,9 @@ export class ReleaseNotificationsService {
       const zone = resolveZone(profile, deviceZones.get(userId));
       const clock = localClock(zone, now);
 
-      // Fail CLOSED on timing: hold unless we are inside the user's waking band
-      // (or, with no zone at all, the conservative UTC band). Held rows stay
-      // pending, so nothing is lost by waiting.
+      // Fail CLOSED on timing: send only inside the user's waking band, and
+      // never at all until we actually know their zone. Held rows stay pending,
+      // so waiting costs a delay rather than a lost release.
       if (!isSendableNow(clock, profile)) continue;
 
       // Daily cap, read from the durable queue rather than a cache marker: if
@@ -397,19 +386,19 @@ export function isInWakingBand(
 
 /**
  * May we deliver to this user right now? Known zone → only inside their waking
- * band, so the daily roll-up lands on the first sweep after they wake. Unknown
- * zone → the conservative UTC band (fail closed, never a blind 3am push).
+ * band, so the daily roll-up lands on the first sweep after they wake.
+ *
+ * Unknown zone → NEVER. There is no UTC window that is daytime everywhere
+ * (zones span the full 24h), so any "safe band" is somebody's small hours: a
+ * 13:00-17:00 UTC band, for instance, is 01:00-05:00 in New Zealand. Since the
+ * queue is durable and the app re-registers its zone on every launch, holding
+ * costs a delay and nothing else, while guessing costs a 3am wake-up. Hold.
  */
 export function isSendableNow(
   clock: LocalClock,
   profile: OnboardingProfile | null,
 ): boolean {
-  if (!clock.known) {
-    return (
-      clock.minutes >= UNKNOWN_ZONE_UTC_FROM_MIN &&
-      clock.minutes < UNKNOWN_ZONE_UTC_TO_MIN
-    );
-  }
+  if (!clock.known) return false;
   const wake = profile?.wake ? clockToMinutes(profile.wake) : DEFAULT_WAKE_MIN;
   const sleep = profile?.sleep
     ? clockToMinutes(profile.sleep)

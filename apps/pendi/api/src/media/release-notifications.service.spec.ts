@@ -166,14 +166,15 @@ describe('isSendableNow', () => {
     );
   });
 
-  it('FAILS CLOSED with no zone: only the conservative UTC band', () => {
-    // The old behaviour sent blind here, which is how a JST airing landed at 3am.
-    expect(
-      isSendableNow({ known: false, date: 'd', minutes: 3 * 60 }, awake),
-    ).toBe(false);
-    expect(
-      isSendableNow({ known: false, date: 'd', minutes: 14 * 60 }, awake),
-    ).toBe(true);
+  it('FAILS CLOSED with no zone: holds at EVERY hour, never guesses a band', () => {
+    // There is no UTC window that is daytime everywhere, so any "safe band" is
+    // somebody's small hours (13:00-17:00 UTC is 01:00-05:00 in New Zealand).
+    // The queue is durable, so holding costs a delay; guessing costs a 3am push.
+    for (let h = 0; h < 24; h++) {
+      expect(
+        isSendableNow({ known: false, date: 'd', minutes: h * 60 }, awake),
+      ).toBe(false);
+    }
   });
 
   it('uses a conservative default band when the profile has no times', () => {
@@ -482,10 +483,15 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     expect(h.marked).toHaveLength(0);
   });
 
-  it('holds a zone-less user outside the conservative UTC band', async () => {
-    const h = build({ pending: [notice()], profileFor: () => null });
-    await h.svc.sweep(Date.parse('2026-07-20T03:00:00Z'));
-    expect(h.notifies).toHaveLength(0);
+  it('holds a zone-less user indefinitely, keeping the rows pending', async () => {
+    // No device zone, no profile: we cannot place them in time, so we never
+    // send. The rows wait for a zone (the app re-registers one every launch).
+    for (const hour of ['03:00', '09:00', '15:00', '21:00']) {
+      const h = build({ pending: [notice()], profileFor: () => null });
+      await h.svc.sweep(Date.parse(`2026-07-20T${hour}:00Z`));
+      expect(h.notifies).toHaveLength(0);
+      expect(h.marked).toHaveLength(0);
+    }
   });
 
   it('resolves the clock from the DEVICE zone when the profile has none', async () => {
