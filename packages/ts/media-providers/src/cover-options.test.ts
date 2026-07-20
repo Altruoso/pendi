@@ -10,7 +10,10 @@ import type { MediaProviders } from "./ports.js";
 // client a fake fetch and assert on the normalized https urls that come out.
 
 const jsonFetch = (payload: unknown) =>
-  vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 }));
+  vi.fn(
+    async (..._args: Parameters<typeof globalThis.fetch>) =>
+      new Response(JSON.stringify(payload), { status: 200 }),
+  );
 
 const stubProviders = (over: Partial<MediaProviders> = {}): MediaProviders => ({
   anilist: {
