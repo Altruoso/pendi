@@ -446,18 +446,32 @@ export function parseIcs(
     const comp = masters[i];
     try {
       const rawUid = comp.getFirstPropertyValue("uid");
-      const baseUid =
-        typeof rawUid === "string" && rawUid.trim()
-          ? clip(rawUid.trim(), MAX_UID_LEN)
-          : `_i${i}`;
+      // `overridesByUid` is keyed by the untruncated UID, so look up with that
+      // and only clip for the uid we emit — otherwise a UID longer than
+      // MAX_UID_LEN would never find its own overrides.
+      const uidKey =
+        typeof rawUid === "string" && rawUid.trim() ? rawUid.trim() : null;
+      const baseUid = uidKey ? clip(uidKey, MAX_UID_LEN) : `_i${i}`;
+      const seriesOverrides = uidKey ? (overridesByUid.get(uidKey) ?? []) : [];
 
-      const event: IcalEvent = new ICAL.Event(comp);
-      const seriesOverrides = overridesByUid.get(baseUid) ?? [];
+      // `exceptions` MUST be passed explicitly (even when empty). Left to its
+      // own devices the constructor relates EVERY RECURRENCE-ID component in
+      // the document to this master regardless of UID, and `exceptions` is
+      // keyed by recurrence-id timestamp alone — so two unrelated daily series
+      // at the same time of day would overwrite each other's occurrences.
+      // `strictExceptions` additionally makes a UID mismatch throw rather than
+      // silently corrupt.
+      const event: IcalEvent = new ICAL.Event(comp, {
+        strictExceptions: true,
+        exceptions: [],
+      });
+      // Related one at a time so a single malformed override (bad
+      // RECURRENCE-ID, mismatched UID) drops only itself, not the series.
       for (const ov of seriesOverrides) {
         try {
           event.relateException(ov);
         } catch {
-          // Mismatched/duplicate exception — the master still expands fine.
+          // Unrelatable exception — the master still expands fine.
         }
       }
 

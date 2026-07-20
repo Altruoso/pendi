@@ -228,8 +228,25 @@ export class CalendarSourcesService {
       );
     }
 
-    await this.events.deleteBySource(userId, source.id);
-    await this.events.upsertMany(userId, parsed);
+    // The replace is not atomic — `upsertMany` issues one UPSERT per occurrence
+    // — so a DB error partway through leaves the stored occurrences deleted or
+    // half-written. If we let that throw past here, `stampSync` below never runs
+    // and the row keeps advertising the LAST round's `ok`/`eventCount` over data
+    // that is now empty: the settings surface would insist everything is fine
+    // while the user's calendar is blank. Stamp the failure instead, with an
+    // event count that matches what actually survived (nothing we can vouch for).
+    try {
+      await this.events.deleteBySource(userId, source.id);
+      await this.events.upsertMany(userId, parsed);
+    } catch (err) {
+      return this.stampFailure(
+        userId,
+        source,
+        'We read that calendar, but couldn’t save it just now — we’ll try again shortly.',
+        err,
+        0,
+      );
+    }
 
     const stamped = await this.sources.stampSync(userId, source.id, {
       lastSyncedAt: new Date().toISOString(),
@@ -253,6 +270,10 @@ export class CalendarSourcesService {
     source: CalendarSource,
     message: string,
     cause?: unknown,
+    /** Pass 0 when the failure happened DURING the write, so the row stops
+     *  claiming a count for occurrences that are no longer there. Omit when the
+     *  failure was upstream (fetch/parse) and the previous import is intact. */
+    eventCount?: number,
   ): Promise<CalendarSyncResult> {
     if (cause) {
       this.logger.warn(
@@ -264,12 +285,13 @@ export class CalendarSourcesService {
       lastSyncedAt: new Date().toISOString(),
       lastSyncStatus: 'error',
       lastSyncError: error,
+      ...(eventCount === undefined ? {} : { eventCount }),
     });
     return {
       source: stamped ?? { ...source, lastSyncStatus: 'error' },
-      // The previous import stays in place — a failed refresh should not empty
-      // the user's day.
-      eventCount: stamped?.eventCount ?? source.eventCount ?? 0,
+      // A failure upstream of the write leaves the previous import in place — a
+      // failed refresh should not empty the user's day.
+      eventCount: eventCount ?? stamped?.eventCount ?? source.eventCount ?? 0,
       status: 'error',
       error,
     };

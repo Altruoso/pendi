@@ -377,4 +377,50 @@ describe("parseIcs", () => {
     expect(victim[0].start).toBe("2026-03-10T09:00:00");
     expect(victim[0].date).toBe("2026-03-10");
   });
+
+  it("keeps a RECURRENCE-ID override inside its own series", () => {
+    // Two unrelated daily series at the SAME time of day, one of which has a
+    // single moved instance. ical.js will happily relate that override to both
+    // masters unless the exception set is passed explicitly, because its
+    // exception table is keyed by recurrence-id timestamp alone.
+    const out = parseIcs(
+      cal(
+        vevent(
+          "UID:standup@a",
+          "DTSTART:20260803T090000Z",
+          "DTEND:20260803T091500Z",
+          "RRULE:FREQ=DAILY",
+          "SUMMARY:Standup",
+        ),
+        vevent(
+          "UID:yoga@b",
+          "DTSTART:20260803T090000Z",
+          "DTEND:20260803T100000Z",
+          "RRULE:FREQ=DAILY",
+          "SUMMARY:Yoga",
+        ),
+        vevent(
+          "UID:yoga@b",
+          "RECURRENCE-ID:20260805T090000Z",
+          "DTSTART:20260805T180000Z",
+          "DTEND:20260805T190000Z",
+          "SUMMARY:Yoga MOVED",
+        ),
+      ),
+      { ...OPTS, from: "2026-08-05", to: "2026-08-05" },
+    );
+
+    const standup = out.filter((e) => e.uid.startsWith("standup@a"));
+    const yoga = out.filter((e) => e.uid.startsWith("yoga@b"));
+
+    // The standup must survive untouched at its own time.
+    expect(standup).toHaveLength(1);
+    expect(standup[0].title).toBe("Standup");
+    expect(standup[0].start).toBe("2026-08-05T09:00:00");
+
+    // Only yoga is moved.
+    expect(yoga).toHaveLength(1);
+    expect(yoga[0].title).toBe("Yoga MOVED");
+    expect(yoga[0].start).toBe("2026-08-05T18:00:00");
+  });
 });

@@ -17,7 +17,10 @@ const POLL_CRON = process.env.CALENDAR_POLL_CRON || '17 * * * *';
 const LOCK_KEY = 'calendar:poll:lock';
 const LOCK_TTL_SEC = 55 * 60;
 
-/** Keep one slow/hostile calendar from starving the rest of the round. */
+/** Bound the work one round can do, so a few thousand calendars cannot make a
+ *  single round run past the next tick. This is a cap on work per round, NOT a
+ *  cap on which sources are ever eligible — see the staleness ordering in
+ *  `tick`, which is what keeps the cap from becoming permanent exclusion. */
 const MAX_SOURCES_PER_ROUND = 500;
 
 @Injectable()
@@ -50,8 +53,17 @@ export class CalendarPollerService implements OnApplicationBootstrap {
       const all = await this.sources.listEnabled();
       // Branch on the KIND predicate, never on a vendor: a future pollable kind
       // joins this round with no change here.
+      // Stalest first. `listEnabled()` has no ORDER BY, so it hands back rows in
+      // table order — truncating THAT to the cap would poll the same head every
+      // hour and permanently starve everything past it. Sorting by
+      // `lastSyncedAt` ascending (never-synced first) makes the cap self-
+      // rotating: whatever we refresh now gets a fresh stamp and falls to the
+      // back, so the tail is first in line next round.
       const due = all
         .filter((s) => isPollableCalendarSource(s.kind) && s.url)
+        .sort((a, b) =>
+          (a.lastSyncedAt ?? '').localeCompare(b.lastSyncedAt ?? ''),
+        )
         .slice(0, MAX_SOURCES_PER_ROUND);
       if (!due.length) return;
 
