@@ -335,6 +335,7 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
     if (keep.some((k) => k.blockUid?.startsWith(`project-${p.id}-`))) continue;
     const health = projectHealthFor(p, (input.projectSteps ?? {})[p.id] ?? [], {
       refDate: date,
+      commitments: profile.commitments,
     });
     if (health !== "at-risk" && health !== "behind") continue;
     const targetDay = p.targetDate.slice(0, 10);

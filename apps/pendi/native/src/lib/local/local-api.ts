@@ -180,6 +180,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	const trackerPorts: TrackerDerivePorts = {
 		planBalanceHistory: (from, to) => localBalanceHistory(from, to),
 		messagesSent: async () => [],
+		messagesReceived: async () => [],
 		reactionsGiven: async () => [],
 		storiesPosted: async () => [],
 		readsBetween: (fromTs, toTs) => repos.itemReads.readBetween(LOCAL_USER, fromTs, toTs),
@@ -309,6 +310,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		removeFriend: () => serverOnly('Circle'),
 		setFriendSharing: () => serverOnly('Circle'),
 		getMutualAvailability: () => serverOnly('Circle'),
+		getAvailabilityMarks: async () => [],
+		saveAvailabilityMark: () => serverOnly('Circle'),
+		deleteAvailabilityMark: () => serverOnly('Circle'),
 		proposeMeetup: () => serverOnly('Circle'),
 		respondMeetup: () => serverOnly('Circle'),
 		// Circles are a hosted, multi-user feature — empty lists on standalone
@@ -581,8 +585,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		generateDayPlan: async (
 			profile: OnboardingProfile,
 			date: string,
-			opts?: { refresh?: boolean; refine?: boolean; health?: HealthSnapshot }
-		) => planFor(profile, date, opts?.health),
+			opts?: { refresh?: boolean; refine?: boolean; health?: HealthSnapshot; nowMin?: number }
+		) => planFor(profile, date, opts?.health, opts?.nowMin),
 
 		getSchedule: (date?: string) => core.getSchedule(date),
 

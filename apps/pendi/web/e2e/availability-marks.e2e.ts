@@ -1,0 +1,166 @@
+import { expect, test, type APIRequestContext } from '@playwright/test';
+import {
+	API_URL,
+	expectDayView,
+	formLogin,
+	MOCK_PASSWORD,
+	mintSession,
+	seedProfile,
+	type MintedSession
+} from './helpers';
+
+// The hand-drawn availability graph on the friend info page: a vertical drag
+// on a day column draws my mark, the × on the bar's start clears it, and the
+// other side of the friendship reads the same rows. Manual only by contract —
+// nothing here is computed, so the API's answers must be exactly what was
+// drawn.
+
+const auth = (s: MintedSession) => ({ Authorization: `Bearer ${s.token}` });
+
+function localToday(): string {
+	const d = new Date();
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+async function makeFriends(
+	request: APIRequestContext,
+	a: MintedSession,
+	b: MintedSession
+): Promise<void> {
+	// A asks by email; B accepts by A's id.
+	await request.post(`${API_URL}/social/requests`, {
+		headers: { 'Content-Type': 'application/json', ...auth(a) },
+		data: { email: b.email }
+	});
+	const res = await request.post(`${API_URL}/social/friends/${a.user.id}/accept`, {
+		headers: auth(b)
+	});
+	expect(res.ok()).toBe(true);
+}
+
+test('drawing on the graph saves my mark, both sides read it, × clears it', async ({
+	page,
+	request
+}) => {
+	const a = await mintSession(request, { name: 'Avail Artist' });
+	const b = await mintSession(request, { name: 'Avail Friend' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+
+	const date = localToday();
+	const column = page.getByRole('button', {
+		name: `Drag to mark when you're free on ${date}`
+	});
+	await column.scrollIntoViewIfNeeded();
+	const box = await column.boundingBox();
+	expect(box).not.toBeNull();
+
+	// Draw 12:00 → 18:00: a vertical drag over the middle of today's column.
+	const saved = page.waitForResponse(
+		(r) => r.url().includes('/social/availability-marks') && r.request().method() === 'PUT'
+	);
+	const x = box!.x + box!.width / 2;
+	await page.mouse.move(x, box!.y + box!.height * 0.5);
+	await page.mouse.down();
+	await page.mouse.move(x, box!.y + box!.height * 0.75, { steps: 8 });
+	await page.mouse.up();
+	expect((await saved).status(), 'the drag PUT must succeed').toBe(200);
+
+	// The bar exists: its × (on the start of MY bar) is the proof.
+	const clearBtn = page.getByRole('button', {
+		name: `Clear your availability on ${date}`
+	});
+	await expect(clearBtn).toBeVisible();
+
+	// The API holds exactly what was drawn…
+	const mine = await request.get(
+		`${API_URL}/social/availability-marks?friend=${b.user.id}&from=${date}&days=1`,
+		{ headers: auth(a) }
+	);
+	expect(await mine.json()).toEqual([{ user: a.user.id, date, start: '12:00', end: '18:00' }]);
+	// …and the friend reads the same rows from their side of the pair.
+	const theirs = await request.get(
+		`${API_URL}/social/availability-marks?friend=${a.user.id}&from=${date}&days=1`,
+		{ headers: auth(b) }
+	);
+	expect(await theirs.json()).toEqual([{ user: a.user.id, date, start: '12:00', end: '18:00' }]);
+
+	// Drag the whole interval around: grab my bar and shift it down two hours.
+	// 15-min rows at 8px each → one hour is 32px, so 64px = +02:00 exactly.
+	const bar = page.getByRole('button', { name: `Move your availability on ${date}` });
+	await expect(bar).toBeVisible();
+	const barBox = await bar.boundingBox();
+	expect(barBox).not.toBeNull();
+	const moved = page.waitForResponse(
+		(r) => r.url().includes('/social/availability-marks') && r.request().method() === 'PUT'
+	);
+	const bx = barBox!.x + barBox!.width / 2;
+	const by = barBox!.y + barBox!.height / 2;
+	await page.mouse.move(bx, by);
+	await page.mouse.down();
+	await page.mouse.move(bx, by + 64, { steps: 6 });
+	await page.mouse.up();
+	expect((await moved).status(), 'the move PUT must succeed').toBe(200);
+	await expect
+		.poll(async () => {
+			const res = await request.get(
+				`${API_URL}/social/availability-marks?friend=${b.user.id}&from=${date}&days=1`,
+				{ headers: auth(a) }
+			);
+			return (await res.json()) as unknown[];
+		})
+		.toEqual([{ user: a.user.id, date, start: '14:00', end: '20:00' }]);
+
+	// × cancels the day — gone from the graph and from the API.
+	await clearBtn.click();
+	await expect(clearBtn).toHaveCount(0);
+	await expect
+		.poll(async () => {
+			const res = await request.get(
+				`${API_URL}/social/availability-marks?friend=${b.user.id}&from=${date}&days=1`,
+				{ headers: auth(a) }
+			);
+			return ((await res.json()) as unknown[]).length;
+		})
+		.toBe(0);
+});
+
+test('a stranger cannot read the pair, and a redraw replaces (never stacks)', async ({
+	request
+}) => {
+	const a = await mintSession(request, { name: 'Avail A' });
+	const b = await mintSession(request, { name: 'Avail B' });
+	const stranger = await mintSession(request, { name: 'Avail Stranger' });
+	await makeFriends(request, a, b);
+
+	const date = localToday();
+	// Draw once, then redraw — one row per day, the newest wins.
+	for (const [start, end] of [
+		['09:00', '11:00'],
+		['19:00', '21:30']
+	]) {
+		const res = await request.put(`${API_URL}/social/availability-marks`, {
+			headers: { 'Content-Type': 'application/json', ...auth(a) },
+			data: { date, start, end }
+		});
+		expect(res.ok()).toBe(true);
+	}
+	const rows = await request.get(
+		`${API_URL}/social/availability-marks?friend=${a.user.id}&from=${date}&days=1`,
+		{ headers: auth(b) }
+	);
+	expect(await rows.json()).toEqual([{ user: a.user.id, date, start: '19:00', end: '21:30' }]);
+
+	// No friendship → no marks; the surface defines who may look.
+	const denied = await request.get(
+		`${API_URL}/social/availability-marks?friend=${a.user.id}&from=${date}&days=1`,
+		{ headers: auth(stranger) }
+	);
+	expect(denied.status()).toBe(404);
+});

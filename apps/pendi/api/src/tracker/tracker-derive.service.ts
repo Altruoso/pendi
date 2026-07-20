@@ -65,6 +65,8 @@ export class TrackerDeriveService {
         this.plans.balanceHistory(userId, from, to),
       messagesSent: (fromTs, toTs, conv) =>
         this.messages.sentBetween(userId, fromTs, toTs, conv),
+      messagesReceived: (fromTs, toTs, conv) =>
+        this.messages.receivedBetween(userId, fromTs, toTs, conv),
       reactionsGiven: (fromTs, toTs) =>
         this.reactions.givenBetween(userId, fromTs, toTs),
       storiesPosted: (fromTs, toTs) =>

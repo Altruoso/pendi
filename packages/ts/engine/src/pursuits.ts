@@ -738,6 +738,7 @@ export function placePursuitBlock(
   excluded: ReadonlySet<string>,
   balance?: DayBalance,
   actuals?: CycleActuals,
+  nowMin?: number,
 ): PlanBlock | null {
   if (!pursuits?.length) return null;
   if (blocks.some((b) => b.uid.startsWith("pursuit-push-"))) return null;
@@ -837,8 +838,11 @@ export function placePursuitBlock(
   const { wake, sleep } = awakeWindow(profile);
   const L = sleep - wake;
   // Leisure sessions live in the evening; obligation sessions take the
-  // daytime (focus work at waking-day energy, leisure left intact).
-  const from = wake + Math.round(L * (obligation ? 0.2 : 0.55));
+  // daytime (focus work at waking-day energy, leisure left intact). On the
+  // current day the window floors at now — a suggestion never lands in the
+  // past (pre-wake nowMin means the day hasn't started; no floor).
+  let from = wake + Math.round(L * (obligation ? 0.2 : 0.55));
+  if (nowMin != null && nowMin >= wake) from = Math.max(from, nowMin);
   const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // wind-down rim
   const unfold = (m: number) => (m < wake ? m + 1440 : m);
   const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 45);

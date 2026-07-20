@@ -58,8 +58,10 @@ test.describe('Chat is now Social, and Pendi lives in the Life tab', () => {
 		await page.goto('/social');
 		await expect(page).toHaveURL(/\/social$/);
 		await expect(page.getByRole('heading', { name: 'Social' })).toBeVisible();
-		// The AI companion is no longer a conversation in this list.
-		await expect(page.getByRole('link', { name: /Pendi/ })).toHaveCount(0);
+		// The AI companion is no longer a conversation in this list. Scoped to the
+		// page content: the desktop sidebar's "Pendi" wordmark is a home link now,
+		// and it isn't a conversation row.
+		await expect(page.getByRole('main').getByRole('link', { name: /Pendi/ })).toHaveCount(0);
 	});
 
 	test('Life opens on the Pendi chat, with the manual tabs alongside it', async ({

@@ -186,26 +186,28 @@ test.describe('the How you focus section (Life > You) persists dials', () => {
 		// Focus dials moved out of Settings into the You tab's collapsed section.
 		await page.goto('/life?tab=you');
 		await page.getByRole('button', { name: 'How you focus' }).click();
-		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toBeVisible();
+		// Each dial is a single-select SegmentedControl (a toggle group), so the
+		// options expose radio semantics: role=radio + aria-checked.
+		await expect(page.getByRole('radio', { name: 'Starting is the hard part' })).toBeVisible();
 
 		// Pick a side; the shared quiet autosave persists it.
-		await page.getByRole('button', { name: 'Starting is the hard part' }).click();
+		await page.getByRole('radio', { name: 'Starting is the hard part' }).click();
 		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 
 		await page.reload();
 		await page.getByRole('button', { name: 'How you focus' }).click();
-		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toHaveAttribute(
-			'aria-pressed',
+		await expect(page.getByRole('radio', { name: 'Starting is the hard part' })).toHaveAttribute(
+			'aria-checked',
 			'true'
 		);
 
 		// Tap again to clear — unset must mean exactly the usual planning.
-		await page.getByRole('button', { name: 'Starting is the hard part' }).click();
+		await page.getByRole('radio', { name: 'Starting is the hard part' }).click();
 		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 		await page.reload();
 		await page.getByRole('button', { name: 'How you focus' }).click();
-		await expect(page.getByRole('button', { name: 'Starting is the hard part' })).toHaveAttribute(
-			'aria-pressed',
+		await expect(page.getByRole('radio', { name: 'Starting is the hard part' })).toHaveAttribute(
+			'aria-checked',
 			'false'
 		);
 	});

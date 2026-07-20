@@ -317,11 +317,25 @@ async function fillCommitmentDialog(page: Page, c: CommitmentInput): Promise<voi
 		await page.getByRole('option', { name: c.type, exact: true }).click();
 	}
 	await dialog.getByLabel('Label', { exact: true }).fill(c.label);
+	// The WeekdayPicker cells SHOW "Mon" but are NAMED by their full day
+	// (aria-label="Monday") — the visible three letters live in `title`d text.
+	const DAY_FULL: Record<string, string> = {
+		Mon: 'Monday',
+		Tue: 'Tuesday',
+		Wed: 'Wednesday',
+		Thu: 'Thursday',
+		Fri: 'Friday',
+		Sat: 'Saturday',
+		Sun: 'Sunday'
+	};
 	for (const day of c.days ?? []) {
-		await dialog.getByRole('button', { name: day, exact: true }).click();
+		await dialog.getByRole('button', { name: DAY_FULL[day] ?? day, exact: true }).click();
 	}
-	if (c.start) await fillTimeField(page, dialog.getByLabel('Start', { exact: true }), c.start);
-	if (c.end) await fillTimeField(page, dialog.getByLabel('End', { exact: true }), c.end);
+	// The editor's times are one TimeRangeField whose triggers are buttons
+	// named "Starts at" / "Ends at" (not bare Start/End inputs).
+	if (c.start)
+		await fillTimeField(page, dialog.getByRole('button', { name: 'Starts at' }), c.start);
+	if (c.end) await fillTimeField(page, dialog.getByRole('button', { name: 'Ends at' }), c.end);
 	if (c.location) await dialog.getByLabel('Location (optional)').fill(c.location);
 }
 

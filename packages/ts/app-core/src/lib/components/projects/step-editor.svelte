@@ -141,7 +141,6 @@
 							max={4800}
 							step={5}
 							suffix="min"
-							aria-label="Likely effort in minutes"
 							bind:value={
 								() => $formData.estimateMin,
 								(v) =>
@@ -208,7 +207,6 @@
 									max={4800}
 									step={5}
 									suffix="min"
-									aria-label="Optimistic effort in minutes"
 									bind:value={
 										() => $formData.optimisticMin,
 										(v) =>
@@ -231,7 +229,6 @@
 									max={9600}
 									step={5}
 									suffix="min"
-									aria-label="Pessimistic effort in minutes"
 									bind:value={
 										() => $formData.pessimisticMin,
 										(v) =>

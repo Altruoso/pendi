@@ -39,6 +39,13 @@ const DATE = '2026-07-20';
 /** 13:00 UTC on the test day. */
 const NOW = Date.parse(`${DATE}T13:00:00Z`);
 
+// Paths that default `now` (dayChanged → materializeUserDay) must see the
+// test day's frozen clock, not the machine's — with the real Date.now the
+// whole suite silently rots the moment the wall clock passes the fixture
+// blocks' start times. Explicit-`now` calls are unaffected.
+beforeAll(() => jest.spyOn(Date, 'now').mockReturnValue(NOW));
+afterAll(() => jest.restoreAllMocks());
+
 const profile = (over: Partial<OnboardingProfile> = {}): OnboardingProfile =>
   ({
     wake: '07:00',

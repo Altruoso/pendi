@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ProjectsService } from './projects.service';
 import type { Project, ProjectStep } from '@pendi/types';
 
@@ -392,5 +396,95 @@ describe('ProjectsService hand-offs', () => {
       status: 'in-progress',
     });
     expect(out.status).toBe('in-progress');
+  });
+});
+
+/**
+ * Pairing a project to a commitment is a door-checked write: the id must name
+ * one of the USER'S OWN commitments. An unknown id has to be rejected rather
+ * than stored and quietly degraded to "unpaired" by the engine later — a
+ * project that silently schedules somewhere the user never asked for is worse
+ * than an error at the point of the mistake.
+ */
+describe('ProjectsService commitment pairing validation', () => {
+  const OWNER = 'owner-1';
+  const PID = 'proj-1';
+
+  const project: Project = {
+    id: PID,
+    title: 'Q3 report',
+    status: 'active',
+    nature: ['obligation'],
+    log: [],
+    createdAt: '2026-01-01T00:00:00Z',
+  } as unknown as Project;
+
+  function build(commitments: { id: string }[]) {
+    const created: Record<string, unknown>[] = [];
+    const patched: Record<string, unknown>[] = [];
+    const projects = {
+      get: jest.fn(async (userId: string, id: string) =>
+        userId === OWNER && id === PID ? project : null,
+      ),
+      createFor: jest.fn(async (_u: string, data: Record<string, unknown>) => {
+        created.push(data);
+        return { ...project, ...data };
+      }),
+      patch: jest.fn(async (_u: string, _id: string, data: unknown) => {
+        patched.push(data as Record<string, unknown>);
+        return { ...project, ...(data as object) };
+      }),
+      clearCompletion: jest.fn(async () => undefined),
+    };
+    const steps = {
+      createFor: jest.fn(async () => undefined),
+      listByProject: jest.fn(async () => []),
+    };
+    const profiles = { get: jest.fn(async () => ({ commitments })) };
+    const svc = new ProjectsService(
+      projects as never,
+      steps as never,
+      { listByProject: jest.fn(async () => []) } as never,
+      profiles as never,
+      {} as never, // friendships
+      {} as never, // userResolver
+      undefined,
+      undefined,
+    );
+    return { svc, created, patched };
+  }
+
+  it('accepts a pairing that names one of the user’s own commitments', async () => {
+    const { svc, created } = build([{ id: 'c-work' }]);
+    await svc.create(OWNER, {
+      title: 'Q3 report',
+      commitment: { id: 'c-work', timing: 'during' },
+      steps: [],
+    } as never);
+    expect(created[0].commitment).toEqual({ id: 'c-work', timing: 'during' });
+  });
+
+  it('rejects a pairing to a commitment the user does not have', async () => {
+    const { svc } = build([{ id: 'c-work' }]);
+    await expect(
+      svc.create(OWNER, {
+        title: 'Q3 report',
+        commitment: { id: 'c-someone-elses' },
+        steps: [],
+      } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects pairing an EXISTING project to an unknown commitment', async () => {
+    const { svc } = build([{ id: 'c-work' }]);
+    await expect(
+      svc.update(OWNER, PID, { commitment: { id: 'nope' } } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('lets null through to unpair (there is nothing to validate)', async () => {
+    const { svc, patched } = build([{ id: 'c-work' }]);
+    await svc.update(OWNER, PID, { commitment: null } as never);
+    expect(patched[0].commitment).toBeNull();
   });
 });

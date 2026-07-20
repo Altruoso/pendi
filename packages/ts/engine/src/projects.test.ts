@@ -1606,3 +1606,505 @@ describe("projectContextFor", () => {
     expect(projectContextFor([shelved], { S: [step("s1")] }, DATE)).toEqual([]);
   });
 });
+
+// ── Commitment pairing: work that belongs to a commitment lands INSIDE it ────
+//
+// A project can be a COMMITMENT project (the report that is part of the job,
+// the coursework that is part of the class) or a personal one. Unpaired, every
+// project's sessions sweep the generic free window, which put work-project time
+// in the evening — the user is already at work 09:00–17:00, and the work
+// belongs there. Pairing keys off the commitment's own id and carries a
+// `timing`: `during` carves sessions out of the commitment's span, `around`
+// keeps it as calendar + context and places in free time (you cannot write the
+// lab report during the lecture).
+
+describe("placeProjectBlocks — projects paired to a commitment", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+
+  /** The profile, plus whichever commitments a case needs. */
+  const withCommitments = (...cs: Commitment[]): OnboardingProfile => ({
+    ...profile,
+    commitments: cs,
+  });
+
+  const placeFor = (
+    prof: OnboardingProfile,
+    blocks: PlanBlock[],
+    projects: Project[],
+    steps: Record<string, ProjectStep[]>,
+  ) =>
+    placeProjectBlocks(
+      blocks,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      projects,
+      steps,
+      undefined,
+      { refDate: DATE },
+    );
+
+  /** The commitment as the day plan actually carries it (schedule.ts shape). */
+  const commitBlock = (start = "09:00", end = "17:00") => ({
+    ...block("commit-work-0", "Work", start, end),
+    kind: "work" as const,
+  });
+
+  it("places a `during` session INSIDE the commitment, not after it", () => {
+    // Unpaired, this same setup sweeps to 17:00 (the suite above pins that).
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { blocks: placed } = placeFor(
+      withCommitments(workCommitment),
+      [commitBlock()],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T09:00:00Z`);
+    expect(placed[0].end).toBe(`${DATE}T10:00:00Z`);
+  });
+
+  it("stacks sessions down the commitment instead of overlapping them", () => {
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 180,
+    });
+    const { blocks: placed } = placeFor(
+      withCommitments(workCommitment),
+      [commitBlock()],
+      [paired],
+      { P: [step("a", { order: 0 }), step("b", { order: 1 })] },
+    );
+    expect(placed).toHaveLength(2);
+    // Sequential, inside the span — never two blocks on the same minutes.
+    expect(placed[0].start).toBe(`${DATE}T09:00:00Z`);
+    expect(placed[1].start).toBe(placed[0].end);
+    for (const b of placed) {
+      expect(b.start >= `${DATE}T09:00:00Z`).toBe(true);
+      expect(b.end <= `${DATE}T17:00:00Z`).toBe(true);
+    }
+  });
+
+  it("respects other blocks sitting inside the commitment (lunch, meetings)", () => {
+    // Only the commitment ITSELF stops being an obstacle to its own work.
+    // Everything else inside the span still is: schedule.ts splits a
+    // commitment around lunch into two segments, and a morning full of
+    // meetings is genuinely occupied. With 09:00–12:00 booked and lunch
+    // running to 12:45, the session's first real opening is 12:45.
+    const meeting = { ...block("meeting", "Standups", "09:00", "12:00") };
+    const lunch = { ...block("lunch", "Lunch", "12:00", "12:45") };
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { blocks: placed } = placeFor(
+      withCommitments(workCommitment),
+      [
+        { ...commitBlock("09:00", "12:00") },
+        { ...commitBlock("12:45", "17:00"), uid: "commit-work-0-1" },
+        meeting,
+        lunch,
+      ],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T12:45:00Z`);
+    // Still inside the commitment, never spilling past its end.
+    expect(placed[0].end <= `${DATE}T17:00:00Z`).toBe(true);
+  });
+
+  it("gives a paired project no session on a day its commitment is off", () => {
+    // DATE is a Monday; this commitment only runs Tuesdays.
+    const tuesdayOnly: Commitment = { ...workCommitment, days: ["TU"] };
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { blocks: placed } = placeFor(
+      withCommitments(tuesdayOnly),
+      [],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toEqual([]);
+  });
+
+  it("caps the daily budget at what the commitment can actually hold", () => {
+    // A one-hour class cannot host the 3 hours the project asks for.
+    const shortClass: Commitment = {
+      ...workCommitment,
+      id: "c-class",
+      type: "class",
+      label: "Chem 201",
+      start: "09:00",
+      end: "10:00",
+    };
+    const paired = project({
+      commitment: { id: "c-class", timing: "during" },
+      dailyBudgetMin: 180,
+    });
+    const { blocks: placed } = placeFor(
+      withCommitments(shortClass),
+      [{ ...commitBlock("09:00", "10:00") }],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T09:00:00Z`);
+    expect(placed[0].end).toBe(`${DATE}T10:00:00Z`); // clipped to the span
+  });
+
+  it("places `around` work in free time, never inside the commitment", () => {
+    const lecture: Commitment = {
+      ...workCommitment,
+      id: "c-class",
+      type: "class",
+      label: "Chem 201",
+      start: "09:00",
+      end: "10:00",
+    };
+    const paired = project({ commitment: { id: "c-class", timing: "around" } });
+    const { blocks: placed } = placeFor(
+      withCommitments(lecture),
+      [{ ...commitBlock("09:00", "10:00") }],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    // Outside the lecture — the ordinary free sweep, which starts at wake+0.2L
+    // (10:12) and here clears the 10:00 end.
+    expect(placed[0].start >= `${DATE}T10:00:00Z`).toBe(true);
+  });
+
+  it("defaults timing from the commitment's type when the user hasn't picked", () => {
+    // work → during (you are there for hours; the work belongs in them)…
+    const atWork = project({ commitment: { id: "c-work" } });
+    const { blocks: during } = placeFor(
+      withCommitments(workCommitment),
+      [commitBlock()],
+      [atWork],
+      { P: [step("a")] },
+    );
+    expect(during[0].start).toBe(`${DATE}T09:00:00Z`);
+
+    // …class → around (the lecture IS the hour; its work cannot be inside it).
+    const lecture: Commitment = {
+      ...workCommitment,
+      id: "c-class",
+      type: "class",
+      start: "09:00",
+      end: "10:00",
+    };
+    const forClass = project({ commitment: { id: "c-class" } });
+    const { blocks: around } = placeFor(
+      withCommitments(lecture),
+      [{ ...commitBlock("09:00", "10:00") }],
+      [forClass],
+      { P: [step("a")] },
+    );
+    expect(around[0].start >= `${DATE}T10:00:00Z`).toBe(true);
+  });
+
+  it("degrades to a personal project when the commitment is gone", () => {
+    // Deleting a commitment must never strand the project's work.
+    const orphaned = project({ commitment: { id: "c-deleted" } });
+    const { blocks: placed } = placeFor(withCommitments(), [], [orphaned], {
+      P: [step("a")],
+    });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T10:12:00Z`); // the free-window sweep
+  });
+
+  it("does not bill `during` minutes twice against the obligated ceiling", () => {
+    // The commitment block already contributes its 8 hours. A session carved
+    // out of it spends the SAME minutes, so counting both would invent
+    // obligated hours the user never works and fire the note on a normal day.
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { notes } = placeFor(
+      withCommitments(workCommitment),
+      [commitBlock()],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(notes.filter((n) => n.includes("obligated work"))).toEqual([]);
+  });
+
+  it("reads the session's copy as time you are already there for", () => {
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { blocks: placed } = placeFor(
+      withCommitments(workCommitment),
+      [commitBlock()],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed[0].recommendation).toContain("Work");
+    NO_EM_DASH(placed[0].recommendation);
+  });
+});
+
+// ── expandSchedule integration: pairing through the REAL day pipeline ────────
+//
+// The unit suite above drives placeProjectBlocks directly. This one runs the
+// whole builder — commitments laid down as base-schedule anchors, meals, wind
+// down, then projects — because that ordering is exactly what used to push a
+// work project's session into the evening: the commitment block was already
+// BUSY by the time projects placed.
+
+describe("expandSchedule — a project paired to a commitment", () => {
+  const busyProfile: OnboardingProfile = {
+    ...profile,
+    commitments: [workCommitment],
+  };
+  const min = (iso: string) => {
+    const m = /T(\d{2}):(\d{2})/.exec(iso)!;
+    return Number(m[1]) * 60 + Number(m[2]);
+  };
+
+  it("puts the session inside work hours, where an unpaired one lands after", () => {
+    const steps = { P: [step("a")] };
+
+    // Unpaired: the old behavior. The 09:00-17:00 block is busy, so deadline
+    // work is swept to the far side of the working day.
+    const personal = expandSchedule(
+      buildBaseSchedule(busyProfile),
+      busyProfile,
+      DATE,
+      undefined,
+      [],
+      { projects: [project()], projectSteps: steps },
+    );
+    const before = personal.blocks.find((b) => b.uid === projectUid("P", "a"))!;
+    expect(min(before.start)).toBeGreaterThanOrEqual(17 * 60);
+
+    // Paired `during`: the same work, now inside the hours it belongs to.
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const plan = expandSchedule(
+      buildBaseSchedule(busyProfile),
+      busyProfile,
+      DATE,
+      undefined,
+      [],
+      { projects: [paired], projectSteps: steps },
+    );
+    expect(() => GeneratedDayPlan.parse(plan)).not.toThrow();
+    const after = plan.blocks.find((b) => b.uid === projectUid("P", "a"))!;
+    expect(after).toBeDefined();
+    expect(min(after.start)).toBeGreaterThanOrEqual(9 * 60);
+    expect(min(after.end)).toBeLessThanOrEqual(17 * 60);
+  });
+
+  it("never lands on the lunch the commitment is split around", () => {
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 90,
+    });
+    const plan = expandSchedule(
+      buildBaseSchedule(busyProfile),
+      busyProfile,
+      DATE,
+      undefined,
+      [],
+      { projects: [paired], projectSteps: { P: fourSteps() } },
+    );
+    const lunch = plan.blocks.find((b) => b.uid === "lunch");
+    expect(lunch).toBeDefined();
+    for (const b of plan.blocks.filter((x) => x.uid?.startsWith("project-"))) {
+      const overlaps =
+        min(b.start) < min(lunch!.end) && min(lunch!.start) < min(b.end);
+      expect(overlaps).toBe(false);
+    }
+  });
+
+  it("keeps the day valid and the sessions non-overlapping with each other", () => {
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 240,
+    });
+    const plan = expandSchedule(
+      buildBaseSchedule(busyProfile),
+      busyProfile,
+      DATE,
+      undefined,
+      [],
+      { projects: [paired], projectSteps: { P: fourSteps() } },
+    );
+    expect(() => GeneratedDayPlan.parse(plan)).not.toThrow();
+    const sessions = plan.blocks
+      .filter((b) => b.uid?.startsWith("project-"))
+      .sort((a, b) => min(a.start) - min(b.start));
+    expect(sessions.length).toBeGreaterThan(1);
+    for (let i = 1; i < sessions.length; i++) {
+      expect(min(sessions[i].start)).toBeGreaterThanOrEqual(
+        min(sessions[i - 1].end),
+      );
+    }
+  });
+});
+
+// ── Pairing hazards found in adversarial review ─────────────────────────────
+//
+// Each of these was a real, reachable failure before the fix. They live
+// together because they share one root: a paired project's calendar and its
+// placement window are derived from a commitment, and "derived" opened three
+// doors that the unpaired path never had.
+
+describe("placeProjectBlocks — pairing edge cases that used to break", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+  const withCommitments = (...cs: Commitment[]): OnboardingProfile => ({
+    ...profile,
+    commitments: cs,
+  });
+  const placeFor = (
+    prof: OnboardingProfile,
+    blocks: PlanBlock[],
+    projects: Project[],
+    steps: Record<string, ProjectStep[]>,
+  ) =>
+    placeProjectBlocks(
+      blocks,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      projects,
+      steps,
+      undefined,
+      { refDate: DATE },
+    );
+  const commitBlock = (
+    uid: string,
+    title: string,
+    start: string,
+    end: string,
+  ) => ({ ...block(uid, title, start, end), kind: "work" as const });
+
+  // The project's own working days intersected with the commitment's could
+  // come out EMPTY, which no unpaired project could ever produce. capacityFill
+  // then walked the calendar looking for a working day that would never come:
+  // `worked` stayed 0, the horizon guard never tripped, and the date marched
+  // until it left the representable range and THREW, taking the whole day plan
+  // down with it. One such project used to break the user's entire day.
+  it("survives working days that don't overlap the commitment at all", () => {
+    const weekendOnly = project({
+      commitment: { id: "c-work", timing: "during" },
+      workingDays: ["SA", "SU"], // the commitment runs MO-FR
+    });
+    const prof = withCommitments(workCommitment);
+
+    expect(() =>
+      placeFor(
+        prof,
+        [commitBlock("commit-work-0", "Work", "09:00", "17:00")],
+        [weekendOnly],
+        {
+          P: [step("a")],
+        },
+      ),
+    ).not.toThrow();
+    expect(() =>
+      computeProjectSchedule(weekendOnly, [step("a")], {
+        refDate: DATE,
+        commitments: [workCommitment],
+      }),
+    ).not.toThrow();
+  });
+
+  it("says WHY a non-overlapping pairing has nowhere to go", () => {
+    const weekendOnly = project({
+      commitment: { id: "c-work", timing: "during" },
+      workingDays: ["SA", "SU"],
+    });
+    const prof = withCommitments(workCommitment);
+    const { blocks: placed, notes } = placeFor(
+      prof,
+      [commitBlock("commit-work-0", "Work", "09:00", "17:00")],
+      [weekendOnly],
+      { P: [step("a")] },
+    );
+    expect(placed).toEqual([]);
+    // Silent starvation is the thing the honesty doctrine forbids.
+    expect(notes.some((n) => n.includes("doesn't run"))).toBe(true);
+    for (const n of notes) NO_EM_DASH(n);
+
+    // The project's own timeline says the same thing, not just the day.
+    const sched = computeProjectSchedule(weekendOnly, [step("a")], {
+      refDate: DATE,
+      commitments: [workCommitment],
+    });
+    expect(sched.notes.some((n) => n.includes("doesn't run"))).toBe(true);
+  });
+
+  // The busy-set carve-out keyed on "a commit- block inside the paired span",
+  // which cannot tell a SEGMENT OF THE CONTAINER from a DIFFERENT commitment
+  // that merely nests inside it. A session was placed straight on top of a real
+  // standup the user is actually required to attend.
+  it("never lands on a DIFFERENT commitment nested inside the paired one", () => {
+    const standup: Commitment = {
+      ...workCommitment,
+      id: "c-standup",
+      label: "Standup",
+      start: "09:00",
+      end: "10:00",
+    };
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { blocks: placed } = placeFor(
+      withCommitments(workCommitment, standup),
+      [
+        commitBlock("commit-work-0", "Work", "09:00", "17:00"),
+        commitBlock("commit-standup-1", "Standup", "09:00", "10:00"),
+      ],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    // Clear of the standup, still inside the workday.
+    expect(placed[0].start).toBe(`${DATE}T10:00:00Z`);
+  });
+
+  // The mirror of the above: pairing TO the nested commitment. The enclosing
+  // workday block used to saturate the standup's span, so the session was
+  // dropped every single day with "the day was too full".
+  it("places work paired to a commitment nested inside a bigger one", () => {
+    const standup: Commitment = {
+      ...workCommitment,
+      id: "c-standup",
+      label: "Standup",
+      start: "09:00",
+      end: "10:00",
+    };
+    const paired = project({
+      commitment: { id: "c-standup", timing: "during" },
+    });
+    const { blocks: placed, notes } = placeFor(
+      withCommitments(workCommitment, standup),
+      [
+        commitBlock("commit-work-0", "Work", "09:00", "17:00"),
+        commitBlock("commit-standup-1", "Standup", "09:00", "10:00"),
+      ],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T09:00:00Z`);
+    expect(notes.some((n) => n.includes("too full"))).toBe(false);
+  });
+
+  // Moving a `during` session does not change whose minutes it spends. The
+  // ceiling note used to fire purely because the user nudged a block.
+  it("keeps a DRAGGED during-session single-billed against the ceiling", () => {
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { notes } = placeProjectBlocks(
+      [commitBlock("commit-work-0", "Work", "09:00", "17:00")],
+      withCommitments(workCommitment),
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      {
+        refDate: DATE,
+        patches: new Map([[projectUid("P", "a"), { startLocal: "14:00" }]]),
+      },
+    );
+    expect(notes.filter((n) => n.includes("obligated work"))).toEqual([]);
+  });
+});

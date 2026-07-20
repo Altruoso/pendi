@@ -1,4 +1,10 @@
-import { projectRefOfUid } from "@pendi/engine";
+import { defaultPairTiming, projectRefOfUid } from "@pendi/engine";
+import type {
+  Commitment,
+  ProjectCommitmentPairing,
+  ProjectPairTiming,
+} from "@pendi/types";
+import { freshProfile } from "./life-profile";
 import type { ToolCtx } from "./types";
 
 /**
@@ -40,4 +46,44 @@ export async function pinProjectDay(
   await ctx.projects.updateStep(ctx.userId, ref.projectId, ref.stepId, {
     dayBudgets: next,
   });
+}
+
+// ── Commitment pairing (docs/PROJECTS.md) ────────────────────────────────────
+
+/** A pairing resolved against a commitment the user really has, carrying the
+ *  timing that will actually apply (the engine's default for that commitment's
+ *  type when the user hasn't picked one). */
+export interface ResolvedPairing {
+  commitment: Commitment;
+  timing: ProjectPairTiming;
+}
+
+/** Resolve a pairing's id to the user's own commitment. Reads the LIVE profile,
+ *  so a commitment created earlier in the same turn resolves; undefined when the
+ *  id names nothing, which the caller treats as "ask which one" for a fresh
+ *  pairing and as unpaired for a stored one (a deleted commitment degrades a
+ *  project rather than breaking it, exactly as the engine does). */
+export async function resolvePairing(
+  ctx: ToolCtx,
+  pairing: ProjectCommitmentPairing,
+): Promise<ResolvedPairing | undefined> {
+  const profile = await freshProfile(ctx);
+  const commitment = profile.commitments.find((c) => c.id === pairing.id);
+  if (!commitment) return undefined;
+  return {
+    commitment,
+    // The model only picks WHICH commitment; the timing default, and every
+    // minute that follows from it, stay the engine's call.
+    timing: pairing.timing ?? defaultPairTiming(commitment.type),
+  };
+}
+
+/** The pairing as a card row reads it: the commitment the user named, plus
+ *  where its sessions land. */
+export function pairingLabel(
+  resolved: ResolvedPairing | undefined,
+): string | undefined {
+  if (!resolved) return undefined;
+  const where = resolved.timing === "during" ? "during its hours" : "around it";
+  return `${resolved.commitment.label} (${where})`;
 }

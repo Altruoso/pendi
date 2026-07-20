@@ -480,7 +480,9 @@
 		profile = loaded;
 		try {
 			const result = await api.generateDayPlan(loaded, dateStr, {
-				health: health.snapshotForPlanning()
+				health: health.snapshotForPlanning(),
+				// Today only: suggestions never (re)place before the current time.
+				...(isToday ? { nowMin } : {})
 			});
 			if (mine !== reqId) return;
 			plan = result;
@@ -499,7 +501,9 @@
 			const result = await api.generateDayPlan(profile, dateStr, {
 				refine,
 				refresh: force,
-				health: health.snapshotForPlanning()
+				health: health.snapshotForPlanning(),
+				// Today only: suggestions never (re)place before the current time.
+				...(isToday ? { nowMin } : {})
 			});
 			if (mine !== reqId) return;
 			plan = result;
@@ -814,12 +818,16 @@
 			}
 			return;
 		}
-		// Engine suggestions (nap/release) are dismissed via an exclude
-		// override, so undo = delete that override — same as recurring.
+		// Engine suggestions (nap/release/pursuit/practice) are dismissed via an
+		// exclude override, so undo = delete that override — same as recurring.
 		const wasRecurring = block.recurring || ENGINE_SUGGESTED.test(block.uid);
 		try {
 			await removeThisDay(date, block);
-			await refreshQuiet(false);
+			// Drop the block in place instead of re-expanding: removal is not a
+			// retune, so nothing else on the timeline may move. The exclude is
+			// persisted; the next natural regeneration reflows (and, on today,
+			// never places a suggestion before now).
+			if (plan) plan = { ...plan, blocks: plan.blocks.filter((b) => b.uid !== block.uid) };
 			assessInBackground(`Removed "${block.title}" from the day`);
 			toast.success(`Removed "${block.title}" from this day`, {
 				action: {

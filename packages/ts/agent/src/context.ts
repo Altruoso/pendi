@@ -137,10 +137,20 @@ export async function buildContextBlock(
         (g) =>
           `${g.label} (${g.category}${g.appeal ? `, ${g.appeal === "love" ? "loves it" : "not their thing"}` : ""})`,
       ),
-      commitments: profile.commitments.map(
-        (c) =>
-          `${c.label} ${c.days.join(",")} ${c.start}-${c.end}${c.appeal ? ` (${c.appeal === "love" ? "loves it" : "not their thing"})` : ""}`,
-      ),
+      // Ids ride along so a project can be PAIRED to a real commitment
+      // (create_project / update_project `commitment`) without a same-turn
+      // lookup; `type` is what the pairing's default timing keys off.
+      commitments: profile.commitments.map((c) => ({
+        id: c.id,
+        type: c.type,
+        label: c.label,
+        when: `${c.days.join(",")} ${c.start}-${c.end}`,
+        appeal: c.appeal
+          ? c.appeal === "love"
+            ? "loves it"
+            : "not their thing"
+          : undefined,
+      })),
       // Attention style (docs/ATTENTION_STYLE.md): the dials gate machinery;
       // per-task appeal decides which blocks it touches. Set via
       // set_focus_style / set_task_appeal — only ever from their own words.

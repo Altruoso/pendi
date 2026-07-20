@@ -12,6 +12,7 @@ import type {
   CreateProjectStepRequest,
   LogProjectStepRequest,
   Project,
+  ProjectCommitmentPairing,
   ProjectDetail,
   ProjectListItem,
   ProjectLogEntry,
@@ -27,6 +28,7 @@ import type {
   UpdateProjectRequest,
   UpdateProjectStepRequest,
 } from '@pendi/types';
+import type { ProjectCapacityCtx } from '@pendi/engine';
 import {
   applyStepLog,
   computeProjectAllocation,
@@ -284,6 +286,34 @@ export class ProjectsService {
     return todayInTz(profile?.location?.timezone);
   }
 
+  /** The capacity frame every schedule read shares: the user's local today plus
+   *  their commitments, so a project paired to one is paced on the days that
+   *  commitment actually runs. Without the commitments the engine would read
+   *  every paired project as personal and quietly disagree with the day plan. */
+  private async capacityCtxFor(userId: string): Promise<ProjectCapacityCtx> {
+    const profile = await this.profiles.get(userId).catch(() => null);
+    return {
+      refDate: todayInTz(profile?.location?.timezone),
+      commitments: profile?.commitments ?? [],
+    };
+  }
+
+  /** A pairing may only name one of the USER'S OWN commitments. An unknown id
+   *  is rejected at the door rather than silently degrading to unpaired later:
+   *  the project would schedule somewhere the user never asked for. */
+  private async assertPairable(
+    userId: string,
+    pairing: ProjectCommitmentPairing | null | undefined,
+  ): Promise<void> {
+    if (!pairing) return;
+    const profile = await this.profiles.get(userId).catch(() => null);
+    if (!(profile?.commitments ?? []).some((c) => c.id === pairing.id)) {
+      throw new BadRequestException(
+        'That commitment does not exist on your profile.',
+      );
+    }
+  }
+
   /** The detail payload: entity + topologically sorted steps + a schedule
    *  recomputed on every read, like a day plan (never persisted). */
   private async buildDetail(
@@ -295,12 +325,15 @@ export class ProjectsService {
     const profile = await this.profiles.get(userId).catch(() => null);
     const optimistic = profile?.focusStyle?.timeSense === 'optimistic';
     const refDate = todayInTz(profile?.location?.timezone);
-    const schedule = computeProjectSchedule(
-      project,
-      ordered,
-      { refDate },
-      { optimistic },
-    );
+    // Commitments ride the frame so a paired project's timeline is paced on the
+    // days its commitment runs — the same calendar the day plan places into.
+    const ctx: ProjectCapacityCtx = {
+      refDate,
+      commitments: profile?.commitments ?? [],
+    };
+    const schedule = computeProjectSchedule(project, ordered, ctx, {
+      optimistic,
+    });
     // Group projects run member-PARALLEL: with two or more accepted hands the
     // single-resource fill overstates the calendar (independent steps with
     // different people overlap), so per-step dates prefer the allocation's
@@ -388,7 +421,7 @@ export class ProjectsService {
       const shared = await this.sharedEntry(m.project);
       if (shared) entries.push(shared);
     }
-    const ctx = { refDate: await this.refDateFor(userId) };
+    const ctx = await this.capacityCtxFor(userId);
     return entries
       .sort((a, b) => shelfOrder(a.project, b.project))
       .map((e) => computeProjectListItem(e.project, e.steps, ctx));
@@ -413,12 +446,14 @@ export class ProjectsService {
     userId: string,
     req: CreateProjectRequest,
   ): Promise<ProjectDetail> {
+    await this.assertPairable(userId, req.commitment);
     const now = new Date().toISOString();
     const project = await this.projects.createFor(userId, {
       title: req.title,
       description: req.description,
       targetDate: req.targetDate,
       status: 'active',
+      commitment: req.commitment,
       // Deadline work defaults to the obligated budget (docs/PROJECTS.md);
       // the user's tags win when given.
       nature: req.nature ?? ['obligation'],
@@ -465,6 +500,7 @@ export class ProjectsService {
     patch: UpdateProjectRequest,
   ): Promise<Project> {
     const existing = await this.requireOwner(userId, id);
+    await this.assertPairable(userId, patch.commitment);
     const data: Parameters<ProjectRepository['patch']>[2] = { ...patch };
     if (patch.status === 'done' && existing.status !== 'done') {
       data.completedAt = new Date().toISOString();
