@@ -6,6 +6,10 @@
 	// refresh ('enter', from: null) leaves it false, and the button falls back
 	// to a forward goto instead of backing out of the app.
 	let hasInAppHistory = false;
+	// The page we arrived FROM (client-side), so a hierarchical back can pop
+	// history when that page already IS the parent (native/browser back agrees,
+	// no history growth) and otherwise navigate straight to the parent.
+	let prevPath: string | null = null;
 </script>
 
 <script lang="ts">
@@ -25,6 +29,7 @@
 		fallback = '/',
 		label = 'Back',
 		text,
+		hierarchical = false,
 		class: className
 	}: {
 		/** Where to go when there is no in-app page behind this one. */
@@ -33,14 +38,36 @@
 		label?: string;
 		/** Optional visible text beside the chevron (icon-only when omitted). */
 		text?: string;
+		/**
+		 * Deterministic hierarchical back: ALWAYS land on `fallback` (the route's
+		 * parent), regardless of how the user got here. Pops history when the
+		 * previous page already is the parent — so browser/Android back agrees and
+		 * history doesn't grow — and navigates straight there otherwise. Use for
+		 * fixed parent/child chrome (a detail page whose back is always its list)
+		 * so back can never bounce or get stuck on a sibling.
+		 */
+		hierarchical?: boolean;
 		class?: string;
 	} = $props();
 
 	afterNavigate((nav) => {
-		if (nav.from && nav.type !== 'enter') hasInAppHistory = true;
+		if (nav.from && nav.type !== 'enter') {
+			hasInAppHistory = true;
+			prevPath = nav.from.url.pathname;
+		}
 	});
 
 	function back() {
+		const target = resolvePath(fallback);
+		if (hierarchical) {
+			// Prefer a real pop when the page behind us already IS the parent
+			// (keeps native back in sync, no forward-stack litter); otherwise go
+			// straight to the parent so back is deterministic, never a bounce.
+			if (hasInAppHistory && prevPath === target) history.back();
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
+			else void goto(target);
+			return;
+		}
 		if (hasInAppHistory) {
 			history.back();
 			return;
@@ -49,7 +76,7 @@
 		// abandoned screen doesn't stay stacked under the fallback — a push here
 		// pins it at the bottom of history and every later back returns to it.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
-		void goto(resolvePath(fallback), { replaceState: true });
+		void goto(target, { replaceState: true });
 	}
 </script>
 

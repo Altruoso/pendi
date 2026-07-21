@@ -72,7 +72,8 @@
 	<header class="mb-2 flex items-center gap-2 border-b pb-2">
 		<!-- Real back: pops history when we arrived in-app (so hardware back
 		     agrees), forward to the chat list only on a cold entry. -->
-		<BackButton fallback="/social" label="Back to chats" class="-ml-1" />
+		<!-- A conversation always steps back to the social list, never a sibling. -->
+		<BackButton fallback="/social" label="Back to chats" hierarchical class="-ml-1" />
 		{#if view === 'ready'}
 			<a
 				href={infoHref}

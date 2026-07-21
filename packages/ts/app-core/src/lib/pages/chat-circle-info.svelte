@@ -2,12 +2,12 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { ChevronLeft } from '@lucide/svelte';
 	import type { Circle } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { conversations } from '$lib/conversations.svelte.js';
+	import BackButton from '$lib/components/back-button.svelte';
 	import CircleDetail from '$lib/components/circles/circle-detail.svelte';
 	import CircleAvatar from '$lib/components/circles/circle-avatar.svelte';
 
@@ -45,13 +45,13 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
-		<a
-			href={`/social/c/${id}`}
-			aria-label="Back to conversation"
-			class="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted"
-		>
-			<ChevronLeft class="size-5" />
-		</a>
+		<!-- Info always steps back to its conversation, whatever the history. -->
+		<BackButton
+			fallback={`/social/c/${id}`}
+			label="Back to conversation"
+			hierarchical
+			class="size-9 min-h-9 min-w-9"
+		/>
 		<h1 class="flex min-w-0 items-center gap-2 font-display text-lg font-semibold tracking-tight">
 			<CircleAvatar
 				iconUrl={circle?.iconUrl}
