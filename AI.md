@@ -220,7 +220,7 @@ later problem:
   contradict. Shipping a gate whose docs disagree with its types hands five branches
   a false spec.
 
-Rules that make a gate safe:
+Rules that make a foundation wave safe:
 
 - **Additive by default.** Existing rows must parse unchanged. Adding a
   `.default()` to a NEW field on an EXISTING entity makes it required on the

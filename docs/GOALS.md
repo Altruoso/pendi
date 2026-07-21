@@ -10,14 +10,15 @@ itemized in [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.m
 
 ## The leisure trichotomy (Stebbins, serious leisure perspective)
 
-Three different shapes of leisure, three different data shapes — completion
-semantics belong to exactly one of them:
+Three different shapes of leisure, three different data shapes. Completion
+semantics belong to exactly one of them **as a whole** — and, since a practice
+may hold dated sub-goals, to the deliverables inside another:
 
-| SLP form                                                                   | Pendi entity                                             | Shape                                                              | Completion?                   |
-| -------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------- |
-| **Serious leisure** — systematic practice with a skill "career"            | recurring `Goal` on the profile (settings → **Hobbies**) | cadence/week, duration, preferred window — schedule seeds          | never — practices recur       |
-| **Casual leisure** — immediately rewarding, no training, no terminal state | `Amenity` (sim rig + Gran Turismo, VR headset, park)     | label + capability tags; sessions are repeatable need-satisfaction | never — no finish line exists |
-| **Project-based leisure** — short-term, moderately complicated, finite     | **`Pursuit`** (Goals tab)                                | progress toward a total, optional target date                      | yes — that's the point        |
+| SLP form                                                                   | Pendi entity                                             | Shape                                                              | Completion?                                                                         |
+| -------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| **Serious leisure** — systematic practice with a skill "career"            | recurring `Goal` on the profile (settings → **Hobbies**) | cadence/week, duration, preferred window — schedule seeds          | the practice never completes, but it may CONTAIN dated deliverables that do (below) |
+| **Casual leisure** — immediately rewarding, no training, no terminal state | `Amenity` (sim rig + Gran Turismo, VR headset, park)     | label + capability tags; sessions are repeatable need-satisfaction | never — no finish line exists                                                       |
+| **Project-based leisure** — short-term, moderately complicated, finite     | **`Pursuit`** (Goals tab)                                | progress toward a total, optional target date                      | yes — that's the point                                                              |
 
 The game test (Przybylski 2010): an _open-ended_ game (racing sim, sandbox,
 live-service) is a repeatable need-satisfaction engine → amenity; a _narrative_
@@ -162,7 +163,7 @@ wellbeing. Two literatures agree and the old model could express neither:
   thin. The modern field test is far more sober: sub-goals raised the target
   behaviour 8.4–9.2%, i.e. **d = 0.03–0.05** — commercially meaningful,
   psychologically trivial (Rai et al. 2022, preregistered, N = 9,108).
-- Progress is what carries the wellbeing (ρ = .43), and a practice that never
+- Progress is what carries the wellbeing (ρ = .43, Klug & Maier 2015), and a practice that never
   completes anything generates no progress events at all. That is the
   argument — not that decomposition is transformative.
 

@@ -7,6 +7,7 @@ import {
   RecordProgressRequest,
   UpdateProjectCadenceRequest,
   Commitment,
+  CreatePursuitRequest,
   PlanBlock,
   ProgressEvent,
   ProgressUnit,
@@ -111,18 +112,72 @@ describe("pursuitShapeOf — the decomposition of PursuitKind", () => {
     expect(new Set(shapes).size).toBe(PursuitKind.options.length);
   });
 
-  it("lets an explicit shape override the kind — the pianist case", () => {
-    // A lifelong practice that has grown a dated deliverable. INERT today:
-    // engine/src/pursuits.ts still returns null goal-distance for `eternal`,
-    // and the API strips total/targetDate on write. This asserts the contract
-    // the engine and API tracks have to honour, so the DoD item has an
-    // executable statement rather than only a docstring.
+  it("lets an explicit shape override the kind, where the kind is genuinely wrong", () => {
+    // The legitimate divergence: a tracked show whose total the person set
+    // themselves rather than taking from the catalog.
     const shape = pursuitShapeOf({
-      kind: "eternal",
-      shape: { terminal: true, totalSource: "elicited", medium: "none" },
+      kind: "finish-show",
+      shape: { terminal: true, totalSource: "elicited", medium: "screen" },
     });
-    expect(shape.terminal).toBe(true);
     expect(shape.totalSource).toBe("elicited");
+    expect(shape.medium).toBe("screen");
+  });
+});
+
+describe("the pianist case — a practice that holds a dated deliverable", () => {
+  // The DoD item, as an executable statement rather than only a docstring.
+  // INERT today: engine/src/pursuits.ts still returns null goal-distance for
+  // `eternal`, and the API strips total/targetDate on write. This is the shape
+  // the engine and API tracks have to honour.
+  const practice = {
+    id: "piano",
+    title: "Perfect the piano",
+    kind: "eternal" as const,
+    progress: { unit: "hours" as const, current: 240 },
+    createdAt: iso,
+  };
+  const deliverable = {
+    id: "moonlight-3",
+    title: "Moonlight Sonata, 3rd movement",
+    kind: "milestone" as const,
+    parentPursuitId: "piano",
+    progress: { unit: "sessions" as const, current: 6, total: 10 },
+    targetDate: "2026-07-24",
+    createdAt: iso,
+  };
+
+  it("keeps the practice non-terminal, so its ledger can never say 'remaining'", () => {
+    // The whole hazard in one assertion. `progress.current` on a practice IS
+    // the lifetime ledger (240 hours), so if the practice were ever terminal,
+    // goal distance would be computed against the ledger and a lifelong
+    // pursuit would render "almost done".
+    const parent = Pursuit.parse(practice);
+    expect(pursuitShapeOf(parent).terminal).toBe(false);
+    expect(parent.progress.total).toBeUndefined();
+  });
+
+  it("carries the finish line on the child, with its own separate progress", () => {
+    const child = Pursuit.parse(deliverable);
+    expect(pursuitShapeOf(child).terminal).toBe(true);
+    expect(child.parentPursuitId).toBe("piano");
+    expect(child.progress.total).toBe(10);
+    // Distinct progress objects: the deliverable's 6-of-10 says nothing about
+    // the practice's 240 hours, which is exactly why it is a separate row.
+    expect(child.progress.current).not.toBe(practice.progress.current);
+  });
+
+  it("is reachable through the create request, not just the entity", () => {
+    const req = CreatePursuitRequest.parse({
+      title: deliverable.title,
+      kind: "milestone",
+      progress: { unit: "sessions", current: 0, total: 10 },
+      parentPursuitId: "piano",
+    });
+    expect(req.parentPursuitId).toBe("piano");
+  });
+
+  it("stays optional, so every existing pursuit still parses", () => {
+    expect(Pursuit.parse(practice).parentPursuitId).toBeUndefined();
   });
 
   it("degrades instead of throwing on a kind written by an older build", () => {

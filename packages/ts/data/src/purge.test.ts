@@ -25,7 +25,6 @@ const NOT_USER_OWNED = new Set([
   // Webhook idempotency ledger, keyed by the provider's event id rather than
   // by a user; retained for money-safety like the other billing tables.
   "billing_event",
-  "plan_notice_run",
   "deleted_user",
   // Money-safety: these deliberately SURVIVE deletion (see purge.ts header).
   "trial_ledger",
@@ -85,7 +84,16 @@ describe("user purge — completeness", () => {
 
   it("has a delete statement for every table it claims to purge", () => {
     const withoutStatement = [...USER_PURGE_TABLES].filter(
-      (t) => !STATEMENTS.some((s) => s.includes(t)),
+      // Anchored, not a substring match: `DELETE story_view …` contains
+      // "story", so `includes` would still pass after `DELETE story` was
+      // removed. Two legal forms — by predicate, and by record id for the
+      // tables keyed on the user id itself.
+      (t) =>
+        !STATEMENTS.some(
+          (s) =>
+            s.startsWith(`DELETE ${t} `) ||
+            s.startsWith(`DELETE type::record('${t}',`),
+        ),
     );
     expect(withoutStatement).toEqual([]);
   });

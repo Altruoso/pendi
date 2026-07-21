@@ -121,13 +121,13 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS project_user ON project FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_step_project ON project_step FIELDS projectId;
     DEFINE INDEX IF NOT EXISTS time_slice_user ON time_slice FIELDS user;
-    DEFINE INDEX IF NOT EXISTS time_slice_container ON time_slice FIELDS user, containerId;
+    DEFINE INDEX IF NOT EXISTS time_slice_user_container ON time_slice FIELDS user, containerId;
     DEFINE INDEX IF NOT EXISTS project_cadence_user ON project_cadence FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_cadence_project ON project_cadence FIELDS projectId;
     DEFINE INDEX IF NOT EXISTS achievement_user ON achievement FIELDS user;
-    DEFINE INDEX IF NOT EXISTS achievement_subject ON achievement FIELDS user, subjectId;
+    DEFINE INDEX IF NOT EXISTS achievement_user_subject ON achievement FIELDS user, subjectId;
     DEFINE INDEX IF NOT EXISTS progress_event_user ON progress_event FIELDS user;
-    DEFINE INDEX IF NOT EXISTS progress_event_subject ON progress_event FIELDS user, subjectId, at;
+    DEFINE INDEX IF NOT EXISTS progress_event_user_subject ON progress_event FIELDS user, subjectId, at;
     DEFINE INDEX IF NOT EXISTS project_step_user ON project_step FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_member_project ON project_member FIELDS project;
     DEFINE INDEX IF NOT EXISTS project_member_user ON project_member FIELDS user;

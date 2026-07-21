@@ -344,11 +344,15 @@ export type TimeSliceTarget = z.infer<typeof TimeSliceTarget>;
 export const TimeSlice = z.object({
   id: z.string(),
   /** Persisted rows must ALSO carry a top-level `containerId` mirroring
-   *  `container.id`, and a `user`. SurrealDB's planner will not use a
-   *  composite index whose second column is a nested path — it falls back to
-   *  the `user` index and post-filters the whole table — so the flat column is
-   *  what `time_slice_container` actually indexes. Same pattern as
-   *  `project_step`, which stores a top-level `projectId` beside its object. */
+   *  `container.id`, and a `user`.
+   *
+   *  Two separate requirements, both learned the hard way. The flat column
+   *  follows `project_step`, which stores a top-level `projectId` beside its
+   *  object. And the composite index MUST be named `<table>_user_<col>`:
+   *  SurrealDB's planner picks between candidate indexes by NAME ORDER, so a
+   *  composite sorting before the single-column `<table>_user` is silently
+   *  never chosen and every read becomes a scan of the user's whole table.
+   *  `pursuit_user_media` has always worked for precisely that reason. */
   container: TimeSliceContainer,
   target: TimeSliceTarget,
   /** Renames the target in the timeline. Applies to REFERENCE targets only;
@@ -2104,8 +2108,9 @@ export const ProgressEvent = z.object({
    *  ledger has to be correctable and de-duplicable row by row. */
   id: z.string(),
   at: z.iso.datetime(),
-  /** Persisted rows mirror this to a top-level `subjectId` (plus `user`) for
-   *  the index; see the note on {@link TimeSlice}. This is the table most
+  /** Persisted rows mirror this to a top-level `subjectId` (plus `user`), and
+   *  the index is named `progress_event_user_subject` — see {@link TimeSlice}
+   *  for why the name matters as much as the columns. This is the table most
    *  exposed to unbounded growth — it generalises `Pursuit.log`, which was
    *  capped at 100 entries, and inherits no cap — so its per-subject read MUST
    *  hit an index rather than scanning a user's whole history. */
@@ -2211,8 +2216,9 @@ export function sumProgressMinutes(
 export const Achievement = z.object({
   id: z.string(),
   /** The long-lived thing this belongs to — usually the pursuit. Persisted
-   *  rows mirror this to a top-level `subjectId` (plus `user`) for the index;
-   *  see the note on {@link TimeSlice}. */
+   *  rows mirror this to a top-level `subjectId` (plus `user`), and the index
+   *  is named `achievement_user_subject` — see {@link TimeSlice} for why the
+   *  name matters as much as the columns. */
   subject: ProgressSubject,
   title: z.string().min(1).max(160),
   completedAt: z.iso.datetime(),
@@ -2307,6 +2313,15 @@ export const Pursuit = z.object({
    * Surfaces must show the parent ALONGSIDE the child: a sub-goal severed from
    * the purpose it serves is the one that gets delayed forever
    * (docs/WELLBEING_EVIDENCE.md §1, Höchli et al.).
+   *
+   * **Exactly one level.** A pursuit that has a parent must not itself be a
+   * parent, and must not name itself. The model has no meaning beyond one hop
+   * — the parent accumulates, the child finishes — and "show the parent
+   * alongside the child" stops being answerable the moment the chain is
+   * longer. Both rules are the repository's to enforce, not this schema's: a
+   * create request has no id yet so self-reference is impossible there, an
+   * update knows the id from its route, and a refinement on this entity would
+   * break the `.omit()`/`.partial()` derivation its own request DTOs rely on.
    */
   parentPursuitId: z.string().optional(),
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
@@ -2354,6 +2369,11 @@ export const CreatePursuitRequest = z.object({
   /** Exam scheduling (set by the exam flow, not the manual pursuit form). */
   exam: PursuitExam.optional(),
   linkedGoalLabel: z.string().optional(),
+  /** Makes this a deliverable OF a longer-lived pursuit — see
+   *  {@link Pursuit.parentPursuitId}. Exposed here so the field is reachable
+   *  through the ordinary form and its LLM twin, rather than being a shape
+   *  nothing can set. */
+  parentPursuitId: z.string().optional(),
   affordances: z.array(RecoveryAffordance).optional(),
   appeal: TaskAppeal.optional(),
   nature: z.array(NatureTag).optional(),
@@ -2660,6 +2680,21 @@ export type ProjectCadenceRecurrence = z.infer<typeof ProjectCadenceRecurrence>;
 
 export const ProjectCadence = z.object({
   id: z.string(),
+  /**
+   * Persisted rows MUST also carry `user`, and the purge deletes by it.
+   *
+   * `user` is not auto-stamped — `BaseRepository.create` writes exactly the
+   * object it is handed, and each repository passes `user` by hand. A cadence
+   * repository written from this schema alone would omit it, and then
+   * `DELETE project_cadence WHERE user = $uid` matches NOTHING: every cadence
+   * survives account deletion, carrying whatever free text the person wrote in
+   * `title`.
+   *
+   * The narrower version of that bug — a cadence orphaned by its parent
+   * project's deletion — was proven against the dev database and was
+   * unrecoverable afterwards by any repair path, including the admin one.
+   * `project_step` carries both columns for exactly this reason.
+   */
   projectId: z.string(),
   title: z.string().min(1).max(160),
   /** How often it comes round. A discriminated union rather than a pair of
@@ -2722,12 +2757,6 @@ export function cadenceWindowOk(c: { from?: string; to?: string }): boolean {
 export const ProjectStep = z
   .object({
     id: z.string(),
-    /** Persisted rows must ALSO carry `user`. A cadence reachable only through
-     *  its parent project is unreachable once that project is deleted, and
-     *  then survives account deletion carrying whatever free text the person
-     *  wrote in `title` — proven against the dev database, and unrecoverable
-     *  by any repair path afterwards. `project_step` carries both for exactly
-     *  this reason. */
     projectId: z.string(),
     title: z.string().min(1).max(160),
     note: z.string().max(500).optional(),
