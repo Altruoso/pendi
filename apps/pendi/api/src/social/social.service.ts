@@ -276,6 +276,85 @@ export class SocialService {
     void this.availabilityNotifier.availabilityChanged(userId);
   }
 
+  /**
+   * Computed free time — the schedule gaps (within open hours) that back the
+   * matrix's base tint, as `AvailabilityMark`-shaped segments. Unlike the
+   * hand-drawn marks (an explicit "I'm free here", always shared), this is
+   * derived from a private day plan, so it is sharing-gated: a member's own
+   * free time always shows to themselves, another person's only when they
+   * share (the open-hours grant, per friend or per circle). Segments are
+   * clamped to the calendar day; pre-wake and past-midnight time is not "free".
+   */
+  async availabilityFree(
+    viewerId: string,
+    scope: { friend?: string; circle?: string },
+    from: string,
+    days: number,
+  ): Promise<AvailabilityMark[]> {
+    // Resolve whose computed free time the viewer may see.
+    let userIds: string[];
+    if (scope.circle) {
+      const membership = await this.circleMembers.get(scope.circle, viewerId);
+      if (!membership) {
+        throw new ForbiddenException('You are not in this circle');
+      }
+      const members = await this.circleMembers.listByCircle(scope.circle);
+      const visible = await Promise.all(
+        members.map(async (m) =>
+          m.user === viewerId ||
+          (await this.visibility
+            .sharesWithCircle(m.user, scope.circle!)
+            .catch(() => false))
+            ? m.user
+            : null,
+        ),
+      );
+      userIds = visible.filter((u): u is string => u != null);
+    } else if (scope.friend) {
+      const row = await this.friendships.between(viewerId, scope.friend);
+      if (!row || row.status !== 'accepted') {
+        throw new NotFoundException('Not friends');
+      }
+      userIds = [viewerId];
+      if (
+        await this.visibility.canSee(scope.friend, viewerId).catch(() => false)
+      ) {
+        userIds.push(scope.friend);
+      }
+    } else {
+      throw new BadRequestException('friend or circle is required');
+    }
+
+    const out: AvailabilityMark[] = [];
+    for (let i = 0; i < days; i++) {
+      const date = addDays(from, i);
+      for (const uid of userIds) {
+        const ivs = await this.availabilityService
+          .windowedFreeIntervals(uid, date, scope.circle)
+          .catch(() => null);
+        if (!ivs) continue;
+        for (const [s, e] of ivs) {
+          // windowedFreeIntervals works in wake-unfolded minutes (a night owl's
+          // window can run past 1440). Keep only the portion on THIS calendar
+          // day: the next day's own computation covers its morning, and pre-wake
+          // hours aren't free time — so clamping here avoids double-counting.
+          const cs = Math.max(0, Math.min(1440, s));
+          const ce = Math.max(0, Math.min(1440, e));
+          if (ce > cs) {
+            // clock(1440) would wrap to 00:00; end-of-day is 23:59.
+            out.push({
+              user: uid,
+              date,
+              start: clock(cs),
+              end: ce >= 1440 ? '23:59' : clock(ce),
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   // ── Meetups ───────────────────────────────────────────────────────────────
 
   private async toWire(row: MeetupRow, userId: string): Promise<Meetup | null> {

@@ -7,6 +7,12 @@ import { PlansService } from './plans.service';
 /** JS getDay() (0=Sun) → iCalendar BYDAY code. */
 const ICAL_WEEKDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const;
 
+/** One cell of the availability matrix — its resolution, and so the finest
+ *  gap "when is this person free?" is allowed to answer with. */
+const MATRIX_GAP_MIN = 15;
+/** A slot you could actually offer someone (the "offer free time" seeds). */
+const OFFER_GAP_MIN = 45;
+
 /** Minutes-from-midnight (overnight-unfolded) → HH:MM. */
 export const clockOf = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -149,10 +155,19 @@ export class AvailabilityService {
     private readonly plans: PlansService,
   ) {}
 
-  /** Raw calendar gaps (minutes, waking frame) for a date — ignores windows. */
+  /**
+   * Raw calendar gaps (minutes, waking frame) for a date — ignores windows.
+   * `minGapMin` is the smallest gap that counts as free. It matters more than
+   * it looks: a planned day is DENSE (blocks with 20–40 minute seams between
+   * them), so a coarse floor silently answers "free: nowhere" for a perfectly
+   * ordinary day. The availability matrix draws 15-minute cells, so it asks for
+   * the same resolution; the "offer a slot" flow asks for something you could
+   * actually meet in.
+   */
   private async freeGaps(
     userId: string,
     date: string,
+    minGapMin = MATRIX_GAP_MIN,
   ): Promise<{ gaps: [number, number][]; wake: number } | null> {
     const profile = await this.profiles.get(userId);
     if (!profile) return null;
@@ -176,7 +191,7 @@ export class AvailabilityService {
       if (cursor >= sleep) break;
     }
     if (cursor < sleep) free.push([cursor, sleep]);
-    return { gaps: free.filter(([s, e]) => e - s >= 45), wake };
+    return { gaps: free.filter(([s, e]) => e - s >= minGapMin), wake };
   }
 
   /** Raw free gaps for a date as HH:MM pairs — seeds one-time offer slots. */
@@ -184,7 +199,7 @@ export class AvailabilityService {
     userId: string,
     date: string,
   ): Promise<{ start: string; end: string }[]> {
-    const result = await this.freeGaps(userId, date);
+    const result = await this.freeGaps(userId, date, OFFER_GAP_MIN);
     if (!result) return [];
     return result.gaps.map(([s, e]) => ({
       start: clockOf(s),
@@ -245,7 +260,7 @@ export class AvailabilityService {
       (w) => !w.circleId && kindOf(w) === 'weekly',
     );
     const base = hasWeeklyGlobal
-      ? intersectIntervals(gaps, globalWeekly, 30)
+      ? intersectIntervals(gaps, globalWeekly, MATRIX_GAP_MIN)
       : gaps;
     // One-time globals + this circle's commitments add to the baseline.
     const open = unionIntervals([

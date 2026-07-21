@@ -1940,6 +1940,26 @@ export class PendiClient {
       );
   }
 
+  /** Computed free time (schedule gaps within open hours) for the people the
+   *  viewer may see — the matrix's base tint, sharing-gated. Same shape as the
+   *  manual marks, so the client can merge them per person. */
+  async getAvailabilityFree(
+    scope: { friend?: string; circle?: string },
+    from: string,
+    days = 3,
+  ): Promise<AvailabilityMark[]> {
+    const who = scope.friend
+      ? `friend=${encodeURIComponent(scope.friend)}`
+      : `circle=${encodeURIComponent(scope.circle ?? "")}`;
+    return z
+      .array(AvailabilityMark)
+      .parse(
+        await this.json(
+          `/social/availability-free?${who}&from=${from}&days=${days}`,
+        ),
+      );
+  }
+
   /** Mark (or re-draw) when I'm free on one date. */
   async saveAvailabilityMark(req: SaveAvailabilityMarkRequest): Promise<void> {
     await this.json(`/social/availability-marks`, {

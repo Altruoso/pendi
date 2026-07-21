@@ -116,6 +116,30 @@ export class SocialController {
     );
   }
 
+  /** Computed free time (schedule gaps within open hours) for the visible
+   *  people, backing the matrix's base tint — sharing-gated, day-clamped. */
+  @Get('availability-free')
+  availabilityFree(
+    @CurrentUserId() userId: string,
+    @Query('from') from?: string,
+    @Query('friend') friend?: string,
+    @Query('circle') circle?: string,
+    @Query('days') days?: string,
+  ): Promise<AvailabilityMark[]> {
+    if (!friend && !circle) {
+      throw new BadRequestException('friend or circle is required');
+    }
+    if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+      throw new BadRequestException('from must be YYYY-MM-DD');
+    }
+    return this.social.availabilityFree(
+      userId,
+      { friend, circle },
+      from,
+      Math.min(Math.max(Number(days) || 3, 1), 14),
+    );
+  }
+
   /** Upsert my mark for one date (a drag on the graph). */
   @Put('availability-marks')
   async saveAvailabilityMark(

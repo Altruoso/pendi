@@ -10,17 +10,26 @@ function harness(over: {
   friendship?: { status: string } | null;
   membership?: { user: string } | null;
   members?: { user: string }[];
+  /** What windowedFreeIntervals returns (minute intervals), for free tests. */
+  freeIntervals?: [number, number][];
+  /** Friend visibility grant (canSee) / circle grant (sharesWithCircle). */
+  canSee?: boolean;
+  sharesWithCircle?: boolean;
 }) {
   const listByUsers = jest.fn(async () => []);
   const upsert = jest.fn(async () => undefined);
   const remove = jest.fn(async () => undefined);
   const availabilityChanged = jest.fn(async () => undefined);
+  const windowedFreeIntervals = jest.fn(async () => over.freeIntervals ?? null);
   const svc = new SocialService(
     { between: jest.fn(async () => over.friendship ?? null) } as never,
     {} as never, // meetups
     {} as never, // users
-    {} as never, // availabilityService
-    {} as never, // visibility
+    { windowedFreeIntervals } as never, // availabilityService
+    {
+      canSee: jest.fn(async () => over.canSee ?? false),
+      sharesWithCircle: jest.fn(async () => over.sharesWithCircle ?? false),
+    } as never, // visibility
     {} as never, // plans
     { listByUsers, upsert, remove } as never,
     {
@@ -84,5 +93,86 @@ describe('manual availability marks', () => {
     expect(remove).toHaveBeenCalledWith('me', '2026-07-21');
     expect(availabilityChanged).toHaveBeenCalledTimes(2);
     expect(availabilityChanged).toHaveBeenCalledWith('me');
+  });
+});
+
+describe('computed free time (sharing-gated)', () => {
+  const usersIn = (rows: { user: string }[]) => [
+    ...new Set(rows.map((r) => r.user)),
+  ];
+
+  it("a friend who doesn't share is invisible; only the viewer's free shows", async () => {
+    const { svc } = harness({
+      friendship: { status: 'accepted' },
+      canSee: false,
+      freeIntervals: [[540, 720]],
+    });
+    const rows = await svc.availabilityFree(
+      'me',
+      { friend: 'them' },
+      '2026-07-21',
+      1,
+    );
+    expect(usersIn(rows)).toEqual(['me']);
+  });
+
+  it('a sharing friend contributes their computed free time', async () => {
+    const { svc } = harness({
+      friendship: { status: 'accepted' },
+      canSee: true,
+      freeIntervals: [[540, 720]],
+    });
+    const rows = await svc.availabilityFree(
+      'me',
+      { friend: 'them' },
+      '2026-07-21',
+      1,
+    );
+    expect(usersIn(rows).sort()).toEqual(['me', 'them']);
+    expect(rows[0]).toMatchObject({
+      date: '2026-07-21',
+      start: '09:00',
+      end: '12:00',
+    });
+  });
+
+  it('a non-member cannot read a circle, sharing or not', async () => {
+    const { svc } = harness({ membership: null });
+    await expect(
+      svc.availabilityFree('me', { circle: 'c1' }, '2026-07-21', 1),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('a circle shows the viewer plus only members who share', async () => {
+    const { svc } = harness({
+      membership: { user: 'me' },
+      members: [{ user: 'me' }, { user: 'a' }, { user: 'b' }],
+      sharesWithCircle: true, // a and b both share
+      freeIntervals: [[600, 780]],
+    });
+    const rows = await svc.availabilityFree(
+      'me',
+      { circle: 'c1' },
+      '2026-07-21',
+      1,
+    );
+    expect(usersIn(rows).sort()).toEqual(['a', 'b', 'me']);
+  });
+
+  it('clamps a past-midnight interval to the calendar day (23:59, never 00:00)', async () => {
+    const { svc } = harness({
+      friendship: { status: 'accepted' },
+      canSee: false,
+      freeIntervals: [[1380, 1560]], // 23:00 → 02:00 next day (unfolded)
+    });
+    const rows = await svc.availabilityFree(
+      'me',
+      { friend: 'them' },
+      '2026-07-21',
+      1,
+    );
+    expect(rows).toEqual([
+      { user: 'me', date: '2026-07-21', start: '23:00', end: '23:59' },
+    ]);
   });
 });

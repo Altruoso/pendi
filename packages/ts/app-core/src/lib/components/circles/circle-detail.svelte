@@ -25,6 +25,7 @@
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from './avatar-chip.svelte';
 	import AvailabilityGantt from './availability-gantt.svelte';
+	import OpenHoursNote from './open-hours-note.svelte';
 	import CircleAvatar from './circle-avatar.svelte';
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
@@ -138,9 +139,13 @@
 		onLive('circle.changed', (ev) => {
 			if (ev.circleId !== circle.id) return;
 			void loadHangouts();
+			// A membership or sharing change: refresh the wire (badges + members)
+			// and the matrix's computed free layer (who shares may have flipped).
+			onChanged();
+			ganttVersion++;
 		}),
-		// A member reorganized their open hours / schedule — refetch their
-		// hand-drawn marks if they're in this circle.
+		// A member reorganized their open hours / schedule (or redrew a mark) —
+		// refetch the matrix if they're in this circle.
 		onLive('availability.changed', (ev) => {
 			if (!circle.members.some((m) => m.user.id === ev.userId)) return;
 			ganttVersion++;
@@ -390,13 +395,16 @@
 	<Separator />
 
 	<!-- Sharing + availability -->
-	<section class="space-y-3">
+	<section class="space-y-2">
 		<div class="flex items-center gap-2">
 			<Switch id="circle-share-{circle.id}" checked={share} onCheckedChange={toggleShare} />
 			<Label for="circle-share-{circle.id}" class="text-sm"
-				>Share my open hours with this circle</Label
+				>Share my free time with this circle</Label
 			>
 		</div>
+		{#if share}
+			<OpenHoursNote class="pl-10" />
+		{/if}
 	</section>
 
 	<Separator />
@@ -413,6 +421,7 @@
 				version={ganttVersion}
 				events={hangoutEvents}
 				load={(from, days) => api.getAvailabilityMarks({ circle: circle.id }, from, days)}
+				loadFree={(from, days) => api.getAvailabilityFree({ circle: circle.id }, from, days)}
 				save={(m) => api.saveAvailabilityMark(m)}
 				clear={(date) => api.deleteAvailabilityMark(date)}
 			/>

@@ -21,6 +21,7 @@
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import AvailabilityGantt from '$lib/components/circles/availability-gantt.svelte';
+	import OpenHoursNote from '$lib/components/circles/open-hours-note.svelte';
 	import BackButton from '$lib/components/back-button.svelte';
 	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
@@ -169,9 +170,11 @@
 		onLive('friends.changed', () => {
 			if (!auth.isLoggedIn) return;
 			void load();
+			// Their sharing may have flipped — refetch the matrix's computed free.
+			ganttVersion++;
 		}),
-		// The friend I'm viewing redrew their marks — refetch the hand-drawn
-		// availability graph.
+		// The friend I'm viewing reorganized their day or redrew a mark — refetch
+		// the availability graph.
 		onLive('availability.changed', (ev) => {
 			if (ev.userId !== id) return;
 			ganttVersion++;
@@ -247,13 +250,16 @@
 		<Separator class="my-6" />
 
 		<!-- Sharing -->
-		<section class="space-y-3">
+		<section class="space-y-2">
 			<div class="flex items-center gap-2">
 				<Switch id="share-{id}" checked={friend.iShare} onCheckedChange={(v) => setSharing(v)} />
 				<Label for="share-{id}" class="text-sm"
 					>Share my free time with {firstName(friend.user.name)}</Label
 				>
 			</div>
+			{#if friend.iShare}
+				<OpenHoursNote class="pl-10" />
+			{/if}
 		</section>
 
 		{#if auth.user}
@@ -267,6 +273,7 @@
 					others={[friend.user]}
 					version={ganttVersion}
 					load={(from, days) => api.getAvailabilityMarks({ friend: id }, from, days)}
+					loadFree={(from, days) => api.getAvailabilityFree({ friend: id }, from, days)}
 					save={(m) => api.saveAvailabilityMark(m)}
 					clear={(date) => api.deleteAvailabilityMark(date)}
 				/>

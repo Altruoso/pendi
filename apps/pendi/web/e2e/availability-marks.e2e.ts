@@ -164,3 +164,162 @@ test('a stranger cannot read the pair, and a redraw replaces (never stacks)', as
 	);
 	expect(denied.status()).toBe(404);
 });
+
+test('computed free time is sharing-gated, and shows the friend free without anyone drawing', async ({
+	page,
+	request
+}) => {
+	const a = await mintSession(request, { name: 'Free A' });
+	const b = await mintSession(request, { name: 'Free B' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+
+	const date = localToday();
+	const freeFor = async (viewer: MintedSession) =>
+		(await (
+			await request.get(
+				`${API_URL}/social/availability-free?friend=${b.user.id}&from=${date}&days=1`,
+				{ headers: auth(viewer) }
+			)
+		).json()) as { user: string; date: string; start: string; end: string }[];
+
+	// Before B shares: A sees only their OWN computed free time, never B's.
+	const before = await freeFor(a);
+	expect(before.length).toBeGreaterThan(0);
+	expect(before.some((f) => f.user === b.user.id)).toBe(false);
+	expect(before.every((f) => f.user === a.user.id)).toBe(true);
+
+	// B turns on "share my open hours" → B's computed free becomes visible to A.
+	const shared = await request.patch(`${API_URL}/social/friends/${a.user.id}/sharing`, {
+		headers: { 'Content-Type': 'application/json', ...auth(b) },
+		data: { share: true }
+	});
+	expect(shared.ok()).toBe(true);
+	const after = await freeFor(a);
+	const bFree = after.filter((f) => f.user === b.user.id);
+	expect(bFree.length).toBeGreaterThan(0);
+
+	// In the UI, hovering inside one of B's computed-free windows names B — with
+	// zero manual marks drawn (the whole point: derived from the day plan).
+	const mid = bFree[0];
+	const midMin = (toMinutes(mid.start) + toMinutes(mid.end)) / 2;
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+	const column = page.getByRole('button', { name: `Drag to mark when you're free on ${date}` });
+	await column.scrollIntoViewIfNeeded();
+	// Wait for the computed layer to arrive (it generates day plans server-side).
+	const box = await column.boundingBox();
+	expect(box).not.toBeNull();
+	const y = box!.y + (midMin / 1440) * box!.height;
+	await expect
+		.poll(
+			async () => {
+				await page.mouse.move(box!.x + box!.width / 2, y);
+				await page.mouse.move(box!.x + box!.width / 2 + 1, y);
+				const texts = await page
+					.locator('.pointer-events-none')
+					.filter({ hasText: /·/ })
+					.allTextContents();
+				return texts.join(' ');
+			},
+			{ timeout: 15_000 }
+		)
+		.toContain('Free B');
+});
+
+test("a friend's drawn mark shows on MY screen as a bar with their face", async ({
+	page,
+	request
+}) => {
+	// Drawing a mark is a statement — "I'm free then" — so it has to be visible
+	// as itself on the other side, not dissolved into a tint you must hover to
+	// read. Only my own bar used to render; everyone else's was invisible.
+	const a = await mintSession(request, { name: 'Bar Watcher' });
+	const b = await mintSession(request, { name: 'Bar Drawer' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+
+	const date = localToday();
+	const put = await request.put(`${API_URL}/social/availability-marks`, {
+		headers: { 'Content-Type': 'application/json', ...auth(b) },
+		data: { date, start: '14:00', end: '17:30' }
+	});
+	expect(put.ok()).toBe(true);
+
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+
+	// Their bar, named and placed — and it is NOT the draggable one (that's mine).
+	// (The clock reads 12h or 24h depending on the account's preference.)
+	const theirBar = page.getByRole('img', {
+		name: new RegExp(`Bar Drawer marked free .*(14:00|2:00 PM).* on ${date}`)
+	});
+	await expect(theirBar).toBeVisible();
+	await expect(page.getByRole('button', { name: `Move your availability on ${date}` })).toHaveCount(
+		0
+	);
+	// Their face rides at the end of it.
+	await expect(theirBar.getByText('BD')).toBeVisible();
+
+	// …and their mark did NOT bleed into the tint. B never turned sharing on, so
+	// the only open time here is MINE — the tint must stay at the one-of-two step
+	// of the ramp everywhere, including straight through B's bar. Setting time
+	// aside is its own signal; washing it into the heat would gloss over the one
+	// thing on this graph someone chose to do.
+	const column = page.getByRole('button', { name: `Drag to mark when you're free on ${date}` });
+	const alphas = await column.evaluate((el) =>
+		[...el.querySelectorAll('div')]
+			.map((d) => {
+				const m = (d.getAttribute('style') || '').match(/foreground\) (\d+)%/);
+				return m ? Number(m[1]) : null;
+			})
+			.filter((x): x is number => x != null)
+	);
+	expect(alphas.length, 'my own open time still tints').toBeGreaterThan(0);
+	expect(new Set(alphas).size, 'one contributor means exactly one tint level').toBe(1);
+});
+
+test('my own free time tints the DM even when the friend does not share (half, not empty)', async ({
+	page,
+	request
+}) => {
+	// The bug: a friend DM used to tint ONLY the friend, so my own afternoon free
+	// showed nothing — an empty graph even though I'm free. Now I count too, so
+	// out of two people my own free alone is half the full tint.
+	const a = await mintSession(request, { name: 'Solo A' });
+	const b = await mintSession(request, { name: 'Solo B' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+	// B deliberately does NOT share — so only my own computed free is visible.
+
+	const date = localToday();
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+	const column = page.getByRole('button', { name: `Drag to mark when you're free on ${date}` });
+	await column.scrollIntoViewIfNeeded();
+	// My own day-plan free tints at HALF (1 of 2) — present, and never the full
+	// tint (that would claim the friend is free too, which they haven't shared).
+	const alphas = async () =>
+		column.evaluate((el) =>
+			[...el.querySelectorAll('div')]
+				.map((d) => {
+					const m = (d.getAttribute('style') || '').match(/foreground\) (\d+)%/);
+					return m ? Number(m[1]) : null;
+				})
+				.filter((x): x is number => x != null)
+		);
+	await expect.poll(async () => (await alphas()).length, { timeout: 15_000 }).toBeGreaterThan(0);
+	const seen = await alphas();
+	expect(Math.max(...seen)).toBeLessThan(30); // half, never full
+});
+
+function toMinutes(hhmm: string): number {
+	const [h, m] = hhmm.split(':').map(Number);
+	return h * 60 + m;
+}
