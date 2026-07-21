@@ -18,6 +18,7 @@ import {
   PursuitUnit,
   TimeSlice,
   cadenceWindowOk,
+  NatureTag,
   mayShowTally,
   precisionFor,
   precisionForBlock,
@@ -630,5 +631,25 @@ describe("mayShowTally — the register decides whether a number may be shown", 
     });
     expect(view.row.title).toBe("Moonlight Sonata, 3rd movement");
     expect(mayShowTally(view)).toBe(false);
+  });
+});
+
+describe("mayShowTally is independent of the scheduling rule", () => {
+  it("stays yes for obligation and no for everything else", () => {
+    // The coupling this guards: precisionFor answers how precisely a block
+    // claims TIME. If a future tag were mapped to `slot` for a scheduling
+    // reason, borrowing that answer would silently switch counters on for it.
+    expect(mayShowTally({ natures: ["obligation"] })).toBe(true);
+    for (const n of NatureTag.options.filter((t) => t !== "obligation")) {
+      expect(mayShowTally({ natures: [n] }), n).toBe(false);
+    }
+  });
+
+  it("still says yes when obligation rides alongside leisure", () => {
+    // The work meetup: owed time that happens to be pleasant. Owed time is
+    // countable, the same reason it is schedulable.
+    expect(mayShowTally({ natures: ["obligation", "leisure", "social"] })).toBe(
+      true,
+    );
   });
 });

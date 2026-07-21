@@ -2339,7 +2339,13 @@ export type ProgressEventView = z.infer<typeof ProgressEventView>;
  *  owed time — both answer no, because §8.1's tie-break is that doubt chooses
  *  the unstructured treatment. */
 export function mayShowTally(view: { natures?: NatureTag[] }): boolean {
-  return precisionFor(view.natures) === "slot";
+  // Deliberately NOT `precisionFor(...) === "slot"`, though that gives the same
+  // answer today. `precisionFor` decides how precisely a block claims TIME; this
+  // decides whether a surface may show a NUMBER. They agree by coincidence of
+  // the current tag set, and borrowing it would mean a future NatureTag mapped
+  // to `slot` for scheduling reasons silently switched counters on for it.
+  // Two questions, two functions, and this one says yes to exactly one tag.
+  return view.natures?.includes("obligation") ?? false;
 }
 
 /** Create contract for an achievement. `source` is omitted rather than
