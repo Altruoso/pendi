@@ -397,6 +397,7 @@
 		display: block;
 		width: 100%;
 		height: 100%;
+		-webkit-transform-style: preserve-3d;
 		transform-style: preserve-3d;
 		transition: transform 700ms cubic-bezier(0.45, 0, 0.2, 1);
 	}
@@ -410,12 +411,35 @@
 		display: grid;
 		place-items: center;
 		border-radius: 9999px;
+		-webkit-backface-visibility: hidden;
 		backface-visibility: hidden;
+		/* Solid first, mixed second: where color-mix is unsupported the chip stays
+		   opaque rather than falling back to no background at all. */
+		background: var(--card);
 		background: color-mix(in oklch, var(--tint) 14%, var(--card));
 		border: 1px solid color-mix(in oklch, var(--tint) 34%, transparent);
 		box-shadow: 0 2px 8px color-mix(in oklch, var(--foreground) 10%, transparent);
 	}
+
+	/* WKWebView drops the background of a backface-hidden element mid-rotation
+	   while still painting its text, so a turning chip reads as a label floating on
+	   nothing. Hiding the off-side face outright — stepped at the halfway point of
+	   the turn — means the flip stops depending on backface-visibility being
+	   honoured at all; the prefixed properties above are belt and braces. */
+	.sat__face--front {
+		opacity: 1;
+		transition: opacity 0s linear 350ms;
+	}
+	.sat__card--flipped .sat__face--front {
+		opacity: 0;
+	}
+	.sat__card--flipped .sat__face--back {
+		opacity: 1;
+	}
+
 	.sat__face--back {
+		opacity: 0;
+		transition: opacity 0s linear 350ms;
 		transform: rotateY(180deg);
 		font-family: var(--font-display);
 		font-size: 0.6rem;
