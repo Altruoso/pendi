@@ -25,6 +25,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import DateField from '@pendi/ui/date-field';
+	import Notice from '@pendi/ui/notice';
 	import DurationField from '@pendi/ui/duration-field';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import WeekdayPicker from '@pendi/ui/weekday-picker';
@@ -146,9 +147,18 @@
 <ResponsiveModal
 	bind:open
 	title={cadence ? 'Edit this recurring work' : 'Work that keeps coming round'}
-	description="Something with no finish line, like a weekly changelog or a standing review."
+	description="Something with no finish line, like a standing review or a weekly tidy-up."
 >
 	<div class="space-y-4">
+		<!-- Repeated inside the form on purpose: this modal is reachable without
+		     the shelf's own notice having been read, and the moment someone is
+		     filling the fields is the moment the caveat is worth most. -->
+		<Notice>
+			<p class="text-xs text-muted-foreground">
+				Pendi does not shape your days around this yet, so nothing you set here is taking time from
+				them.
+			</p>
+		</Notice>
 		<div class="space-y-1">
 			<label class="text-xs text-muted-foreground" for="cad-title">What is it?</label>
 			<Input id="cad-title" bind:value={title} maxlength={160} placeholder="The weekly changelog" />

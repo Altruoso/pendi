@@ -357,8 +357,8 @@
 		     now" alone is a shrug. -->
 		<Notice>
 			<p class="text-xs text-muted-foreground">
-				Written down and ready. Pendi does not divide your day by these yet, so nothing here is
-				taking time from your day.
+				Saved, and yours to edit. Pendi does not divide your day by these yet, so nothing here is
+				taking time from it.
 			</p>
 		</Notice>
 		{#if !mine.length}
@@ -406,9 +406,18 @@
 <ResponsiveModal
 	bind:open={editorOpen}
 	title={editing ? 'Edit this' : 'Split some committed time'}
-	description="Part of hours you have already given, not extra time on top of them."
+	description="A part of hours you have already given, not extra time on top of them."
 >
 	<div class="space-y-4">
+		<!-- Repeated inside the form on purpose. `+ Add` lives in the section's
+		     COLLAPSED header, so this modal can be opened without the shelf's own
+		     notice ever having been on screen — which is precisely the first-run
+		     path, and the one where reading it matters most. -->
+		<Notice>
+			<p class="text-xs text-muted-foreground">
+				Pendi does not divide your day by these yet, so nothing you set here is taking time from it.
+			</p>
+		</Notice>
 		<div class="space-y-1">
 			<span class="text-xs text-muted-foreground">Inside</span>
 			<Select.Root type="single" bind:value={draftInside}>

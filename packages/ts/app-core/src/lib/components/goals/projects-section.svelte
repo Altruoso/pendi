@@ -21,6 +21,7 @@
 	import { resolve } from '$app/paths';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { FolderKanban, Plus } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import EmptyState from '@pendi/ui/empty-state';
 	import { effectiveShelf } from '@pendi/engine';
@@ -56,14 +57,28 @@
 	// on their own page, so the honest landing is that page with the project
 	// expanded, rather than a half-editor with no steps around it.
 	$effect(() => {
-		// Gated on the list being here, matching pursuits-section. The consume is
-		// one-shot, so resolving against an empty `items` permanently dismisses
-		// the proposal and opens a blank create form — the exact failure this
-		// hand-off exists to avoid. `loaded` (success), never `settled`: an empty
-		// list because the fetch FAILED must not be read as "no such project".
-		if (!lifeIntent.current || !projectsData.loaded) return;
+		// Wait for the attempt to SETTLE, then always consume. The consume is
+		// one-shot, so resolving against an empty `items` permanently dismisses the
+		// proposal and opens a blank create form — the failure this hand-off exists
+		// to avoid.
+		//
+		// Gating on `loaded` (success) instead was worse than the bug it fixed: a
+		// failed fetch left the intent sitting in the store for the rest of the
+		// session, and ANY later successful load — an AI turn, a save, an accepted
+		// invite — woke it, navigating the person somewhere or opening a create
+		// modal by itself, long after the moment had passed. An action nobody just
+		// asked for is worse than an action that failed. The siblings avoid this by
+		// settling their own flag in a `finally`; same semantics, reached here
+		// through the second flag.
+		if (!lifeIntent.current || !projectsData.settled) return;
 		const intent = consumeLifeIntent('project');
 		if (!intent) return;
+		if (!projectsData.loaded) {
+			// Consumed so it cannot strand, and said out loud rather than silently
+			// dropped or answered with an empty form that implies no such project.
+			toast.error("Couldn't load your projects just now. Ask again in a moment.");
+			return;
+		}
 		sectionOpen = true;
 		// `label` first-class, not just `entityId`: the chat's preview card files
 		// only a title, and it dismisses itself durably before handing over, so

@@ -61,10 +61,15 @@
 	 * shared store). Gating that branch on the achievements fetch alone told a
 	 * returning user they had nothing, and hid the record they came to see.
 	 */
-	// `settled`, not `loaded`: this gates a SKELETON, and the question a skeleton
-	// asks is "has the attempt finished", not "did it succeed". A failed fetch
-	// leaves `loaded` false forever by design (so the load can be retried), which
-	// would spin here indefinitely instead of showing the empty state.
+	// `settled`, not `loaded`: this gates the SKELETON, and the question a
+	// skeleton asks is "has the attempt finished", not "did it succeed". A failed
+	// fetch leaves `loaded` false by design (so the load can be retried), which
+	// would spin here forever instead of resolving to something.
+	//
+	// What it resolves TO still has to distinguish the two, which is why the
+	// template branches on `loaded` again below: "nothing to keep a record for"
+	// is a statement about the person's life, and a failed request is not
+	// evidence for it.
 	const subjectsReady = $derived(pursuits.length > 0 || projectsData.settled);
 
 	const tz = getLocalTimeZone();
@@ -365,6 +370,16 @@
 		</div>
 	{:else if !subjectsReady}
 		<div class="h-16 animate-pulse rounded-xl bg-muted" aria-hidden="true"></div>
+	{:else if !subjectOptions.length && !projectsData.loaded}
+		<!-- The attempt finished but the projects fetch FAILED, so an empty list is
+		     not evidence of an empty life. "Nothing to keep a record for yet" is a
+		     claim about the person; this is a claim about the network, which is the
+		     only one we can actually support here. -->
+		<EmptyState
+			icon={Award}
+			title="Couldn't load what you're working on."
+			description="Your record is safe. Pull to refresh, or come back in a moment."
+		/>
 	{:else if !subjectOptions.length}
 		<EmptyState
 			icon={Award}

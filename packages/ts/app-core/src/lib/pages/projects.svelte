@@ -305,12 +305,18 @@
 		// the Life section is mounted, so the intent waits in `lifeIntent.current`
 		// and is consumed on the first mount after — with an empty list.
 		//
-		// `loaded`, not `settled`: a failed fetch must leave the intent unconsumed
-		// (the card stays, and a later successful load still honours it) rather
-		// than conclude from an empty list that the project does not exist.
-		if (!lifeIntent.current || !projectsData.loaded) return;
+		// `settled`, then always consume. Waiting for `loaded` (success) instead
+		// left the intent parked for the whole session after a failed fetch, and
+		// any later successful load woke it — navigating out of whatever the
+		// person was doing, or opening a create modal on its own, long after the
+		// moment had passed. An unrequested action is worse than a failed one.
+		if (!lifeIntent.current || !projectsData.settled) return;
 		const intent = consumeLifeIntent('project');
 		if (!intent) return;
+		if (!projectsData.loaded) {
+			toast.error("Couldn't load your projects just now. Ask again in a moment.");
+			return;
+		}
 		untrack(() => {
 			// The preview card files `label` and never `entityId` (`previewCard()`
 			// has no id parameter at all), so branching on the id alone dropped
@@ -1237,8 +1243,8 @@
 													This project is resting, so nothing here is claiming any time. It comes
 													back with the project.
 												{:else}
-													Written down and ready. Pendi does not shape your days around this yet, so
-													nothing here is taking time from your day.
+													Saved, and yours to edit. Pendi does not shape your days around this yet,
+													so nothing here is taking time from them.
 												{/if}
 											</p>
 										</Notice>
