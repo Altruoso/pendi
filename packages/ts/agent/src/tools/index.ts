@@ -12,6 +12,7 @@ import { listUpcomingReleasesTool } from "./list-upcoming-releases.llm.tool";
 import { addEventTool } from "./add-event.llm.tool";
 import { moveBlockTool } from "./move-block.llm.tool";
 import { removeBlockForDayTool } from "./remove-block-for-day.llm.tool";
+import { restoreBlockForDayTool } from "./restore-block-for-day.llm.tool";
 import { setBlockOutcomeTool } from "./set-block-outcome.llm.tool";
 import { updateRecurringBlockTool } from "./update-recurring-block.llm.tool";
 import { setWakeTimeTool } from "./set-wake-time.llm.tool";
@@ -71,6 +72,7 @@ export const LLM_TOOLS: LlmTool[] = [
   addEventTool,
   moveBlockTool,
   removeBlockForDayTool,
+  restoreBlockForDayTool,
   setBlockOutcomeTool,
   updateRecurringBlockTool,
   setWakeTimeTool,
