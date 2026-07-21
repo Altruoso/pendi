@@ -5,6 +5,7 @@
 		GeneratedDayPlan,
 		OnboardingProfile,
 		PlanBlock,
+		NatureTag,
 		TimeKind,
 		Todo
 	} from '@pendi/types';
@@ -224,12 +225,18 @@
 		title: string;
 		kind: TimeKind;
 		activityType: ActivityType;
+		natures?: NatureTag[];
 	}) {
 		try {
 			const uid = await addOneTime(dateStr, {
 				title: prefill.title,
 				kind: prefill.kind,
 				activityType: prefill.activityType,
+				// The seeding entity's register has to reach the saved block. A
+				// block placed without natures reads as unstated, and the absent
+				// case resolves to a clock — so planning a leisure-register
+				// project from a recommender row would stamp a start time on it.
+				...(prefill.natures?.length ? { natures: prefill.natures } : {}),
 				start: hhmm(defaultAddMin()),
 				durationMin: 60
 			});
@@ -594,7 +601,12 @@
 	let editorBlock = $state<PlanBlock | null>(null);
 	let editorStart = $state(540);
 	// Seed for a fresh add (e.g. "Plan it" from a rhythm) — cleared on edit.
-	let addPrefill = $state<{ title?: string; kind?: TimeKind; activityType?: ActivityType } | null>(
+	let addPrefill = $state<{
+		title?: string;
+		kind?: TimeKind;
+		activityType?: ActivityType;
+		natures?: NatureTag[];
+	} | null>(
 		null
 	);
 	// Guard so the ?plan= deep-link (a rhythm "Plan it today") opens once.
@@ -617,7 +629,12 @@
 
 	function openAdd(
 		min?: number,
-		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType }
+		prefill?: {
+			title?: string;
+			kind?: TimeKind;
+			activityType?: ActivityType;
+			natures?: NatureTag[];
+		}
 	) {
 		editorBlock = null;
 		addPrefill = prefill ?? null;

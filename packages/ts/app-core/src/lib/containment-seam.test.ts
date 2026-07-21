@@ -122,7 +122,7 @@ function layout(blocks: PlanBlock[]) {
 		(gutter.spans ?? spans) as never,
 		(gutter.containment ?? containment) as never
 	);
-	return { containment: containment as Record<string, unknown[]>, geometry };
+	return { containment: containment as unknown as Record<string, unknown[]>, geometry };
 }
 
 describe('a during-paired session is a child of its commitment, not a lane beside it', () => {

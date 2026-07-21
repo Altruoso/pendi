@@ -5,6 +5,7 @@ import type {
 } from '@pendi/widget-sdk';
 import type {
 	ActivityType,
+	NatureTag,
 	BalanceDay,
 	CreateTrackerRequest,
 	EnergyPoint,
@@ -324,12 +325,25 @@ export interface WidgetContext {
 		title: string;
 		kind: TimeKind;
 		activityType: ActivityType;
+		/** The seeding entity's declared register. Carry it: a block placed
+		 *  without natures reads as unstated, and whatever resolves the absent
+		 *  case gives it a clock — so a leisure-register project planned from a
+		 *  recommender row gets a start time stamped on it, which is the harm
+		 *  §4.2 measures (docs/WELLBEING_EVIDENCE.md). */
+		natures?: NatureTag[];
 	}) => void;
 	/** Open the add-event editor PREFILLED with an activity, so the user sets the
 	 *  real when/where (the Make-room widget's "Plan it" — distinct from
 	 *  {@link requestPlanEvent}, which auto-places). The editor modal stays mounted
 	 *  on the page; app-owned. */
-	planActivity?: (prefill: { title: string; kind: TimeKind; activityType: ActivityType }) => void;
+	planActivity?: (prefill: {
+		title: string;
+		kind: TimeKind;
+		activityType: ActivityType;
+		/** See {@link WidgetContext.requestPlanEvent} — the register has to
+		 *  survive the whole way to the saved block, not just to the row. */
+		natures?: NatureTag[];
+	}) => void;
 	/** Remove a placed block by uid (the Make-room widget's "take it off today").
 	 *  App-owned — writes + refetches the day. */
 	dismissBlock?: (uid: string) => void;
