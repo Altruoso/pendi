@@ -38,9 +38,11 @@ export const ANCHOR_META: Record<ChatCardAnchor, { icon: typeof IconType; noun: 
 
 /** Anchors whose manual surface receives a life-intent hand-off today: the
  *  Life sections consume these (todos/reminders via the Todos page; profile
- *  and quotas land on their owning sub-tab). The preview card's "Edit in
- *  form" offers itself only for these — block/project/settings have no
- *  consuming editor yet, so an intent for them would go nowhere. */
+ *  and quotas land on their owning sub-tab; `project` lands on the Projects
+ *  page with that project expanded, and its Life doorway opens the editor when
+ *  no id is named). The preview card's "Edit in form" offers itself only for
+ *  these — `block` and `settings` still have no consuming editor, so an intent
+ *  for either would go nowhere. */
 export const FORM_EDIT_ANCHORS: ReadonlySet<ChatCardAnchor> = new Set<ChatCardAnchor>([
 	'commitment',
 	'amenity',
@@ -52,5 +54,6 @@ export const FORM_EDIT_ANCHORS: ReadonlySet<ChatCardAnchor> = new Set<ChatCardAn
 	'todo',
 	'reminder',
 	'quotas',
+	'project',
 	'profile'
 ]);

@@ -15,6 +15,7 @@
 		type ProjectDetail,
 		type ProjectStep,
 		type ProjectStepPlan,
+		type ProjectCadence,
 		type ProjectMembersDetail,
 		type ProjectInvite,
 		type ProjectHandoff
@@ -26,7 +27,7 @@
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import { getLocalTimeZone, today } from '@internationalized/date';
-	import { FolderKanban, Pencil, Plus, X } from '@lucide/svelte';
+	import { FolderKanban, Pencil, Plus, Repeat, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
@@ -56,6 +57,8 @@
 	import MembersSection from '$lib/components/projects/members-section.svelte';
 	import KanbanView from '$lib/components/projects/kanban-view.svelte';
 	import ProjectTimeline from '$lib/components/projects/project-timeline.svelte';
+	import CadenceEditor from '$lib/components/projects/cadence-editor.svelte';
+	import { describeRecurrence } from '$lib/components/projects/cadence-copy.js';
 	import * as Tabs from '@pendi/ui/tabs';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { ChevronDown } from '@lucide/svelte';
@@ -338,6 +341,50 @@
 			detail = { ...detail, project: updated };
 		}
 		if (selected) detail = await api.getProject(selected).catch(() => detail);
+	}
+
+	// ── Recurring work: a standing charge on capacity, never a step. It has no
+	// finish, so the DAG, the buffer, the Monte Carlo and the completion figure
+	// all leave it alone (docs/PROJECTS.md). Loaded per project alongside the
+	// detail; a failure just means the list is empty, never a broken card.
+	let cadences = $state<ProjectCadence[]>([]);
+	let cadenceEditorOpen = $state(false);
+	let editorCadence = $state<ProjectCadence | null>(null);
+	let confirmCadence = $state<ProjectCadence | null>(null);
+	let confirmCadenceOpen = $state(false);
+	async function loadCadences(projectId: string | null) {
+		if (!projectId) {
+			cadences = [];
+			return;
+		}
+		cadences = await api.getProjectCadences(projectId).catch(() => []);
+	}
+	$effect(() => {
+		const id = detail?.project.id ?? null;
+		untrack(() => void loadCadences(id));
+	});
+	function openAddCadence() {
+		editorCadence = null;
+		cadenceEditorOpen = true;
+	}
+	function openEditCadence(c: ProjectCadence) {
+		editorCadence = c;
+		cadenceEditorOpen = true;
+	}
+	function askRemoveCadence(c: ProjectCadence) {
+		confirmCadence = c;
+		confirmCadenceOpen = true;
+	}
+	async function removeCadence() {
+		const c = confirmCadence;
+		if (!c || !detail) return;
+		confirmCadence = null;
+		try {
+			await api.deleteProjectCadence(detail.project.id, c.id);
+			await Promise.all([loadCadences(detail.project.id), refresh()]);
+		} catch {
+			toast.error("Couldn't remove that just now.");
+		}
 	}
 
 	function openAddStep() {
@@ -1115,6 +1162,76 @@
 												</li>
 											{/each}
 										</ul>
+
+										<!-- Recurring work: the standing review, the weekly changelog.
+										     It sits beside the steps because that is where a person
+										     looks for "what this project involves", but it is a charge
+										     on capacity rather than a step: no finish, no slack, no
+										     place in the completion figure. -->
+										<SectionHeader
+											level={3}
+											title="Recurring work"
+											subtitle="Things with no finish line. They take their time off the top."
+											class="mt-6"
+										>
+											{#snippet actions()}
+												{#if isOwner}
+													<Button
+														variant="outline"
+														size="sm"
+														class="h-8 text-xs"
+														onclick={openAddCadence}
+														aria-label="Add recurring work"
+													>
+														<Plus class="size-3.5" /> Add
+													</Button>
+												{/if}
+											{/snippet}
+										</SectionHeader>
+										{#if cadences.length}
+											<ul class="mt-3 space-y-1.5">
+												{#each cadences as c (c.id)}
+													<li
+														class="group flex min-h-9 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40"
+													>
+														<Repeat class="size-4 shrink-0 text-muted-foreground" />
+														<span class="min-w-0 flex-1">
+															<span class="block truncate text-sm">{c.title}</span>
+															<span class="block truncate text-[11px] text-muted-foreground">
+																{describeRecurrence(c.recurrence)}
+																{#if c.from || c.to}
+																	&nbsp;·
+																	{c.from ? `from ${fmtDate(c.from)}` : ''}
+																	{c.to ? `until ${fmtDate(c.to)}` : ''}
+																{/if}
+															</span>
+														</span>
+														{#if isOwner}
+															<button
+																type="button"
+																class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
+																aria-label="Edit {c.title}"
+																onclick={() => openEditCadence(c)}
+															>
+																<Pencil class="size-3.5" />
+															</button>
+															<button
+																type="button"
+																class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-destructive focus-visible:opacity-100"
+																aria-label="Remove {c.title}"
+																onclick={() => askRemoveCadence(c)}
+															>
+																<X class="size-3.5" />
+															</button>
+														{/if}
+													</li>
+												{/each}
+											</ul>
+										{:else}
+											<p class="mt-3 px-1 text-xs text-muted-foreground">
+												Nothing so far. A standing review or a weekly write-up would live here.
+											</p>
+										{/if}
 									</Tabs.Content>
 								</Tabs.Root>
 
@@ -1293,6 +1410,27 @@
 </main>
 
 <ProjectEditor bind:open={editorOpen} project={editorProject} onSaved={onProjectSaved} />
+{#if detail}
+	<CadenceEditor
+		bind:open={cadenceEditorOpen}
+		projectId={detail.project.id}
+		cadence={editorCadence}
+		onSaved={async () => {
+			await Promise.all([loadCadences(detail!.project.id), refresh()]);
+		}}
+	/>
+{/if}
+{#if confirmCadence}
+	<ConfirmDialog
+		bind:open={confirmCadenceOpen}
+		destructive
+		title={`Stop "${confirmCadence.title}"?`}
+		description="It stops taking time from the plan. The project itself is untouched."
+		confirmLabel="Stop it"
+		cancelLabel="Keep it"
+		onConfirm={removeCadence}
+	/>
+{/if}
 {#if detail}
 	<StepEditor
 		bind:open={stepEditorOpen}

@@ -39,6 +39,7 @@
 				await auth.resetPassword(f.data.password, token);
 				// ?reset=1 → the login screen greets the save ("Password saved. Log
 				// in with it now.") instead of landing there without a word.
+				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
 				await goto(`${resolve('/login')}?reset=1`);
 			} catch {
 				error = 'That reset link is invalid or has expired. Request a new one.';

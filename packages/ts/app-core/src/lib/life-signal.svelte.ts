@@ -64,6 +64,26 @@ export const TOOL_ANCHOR_FALLBACK: Record<string, ChatCardAnchor> = {
 	// listed here to still reseed the You tab.
 	update_understanding: 'profile',
 	set_about_you: 'profile',
-	set_essentials: 'profile',
-	set_focus_style: 'profile'
+	// `set_break`, not `set_essentials`: the latter has never existed, so the
+	// entry matched nothing and the You tab never reseeded after the model
+	// changed a meal or a coffee.
+	set_break: 'profile',
+	set_focus_style: 'profile',
+	// Projects — the page and the Life doorway both listen for this anchor.
+	create_project: 'project',
+	update_project: 'project',
+	add_project_steps: 'project',
+	log_project_step: 'project',
+	update_project_step: 'project',
+	break_down_task: 'project',
+	// Day-plan blocks. The Today page rebuilds its plan on the 'plan' signal,
+	// but the anchor a block tool touches is 'block', and nothing mapped it.
+	add_event: 'block',
+	move_block: 'block',
+	remove_block_for_day: 'block',
+	restore_block_for_day: 'block',
+	remove_recurring_block: 'block',
+	update_recurring_block: 'block',
+	reclassify_block: 'block',
+	set_block_outcome: 'block'
 };

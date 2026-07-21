@@ -22,6 +22,8 @@
 	import RhythmsSection from '$lib/components/goals/rhythms-section.svelte';
 	import HobbiesSection from '$lib/components/goals/hobbies-section.svelte';
 	import ProjectsSection from '$lib/components/goals/projects-section.svelte';
+	import AchievementsSection from '$lib/components/goals/achievements-section.svelte';
+	import CommittedTimeSection from '$lib/components/goals/committed-time-section.svelte';
 	import ContinueRail from '$lib/components/goals/continue-rail.svelte';
 	import MediaListsSection from '$lib/components/goals/media-lists-section.svelte';
 	import TrackersSection from '$lib/components/goals/trackers-section.svelte';
@@ -373,6 +375,7 @@
 							Your world
 						</p>
 						<WorldSection {form} />
+						<CommittedTimeSection {profile} />
 						<RhythmsSection {profile} />
 						<div bind:this={playlistEl}>
 							<MediaListsSection
@@ -390,6 +393,7 @@
 						</p>
 						<PursuitsSection {profile} bind:pursuits bind:loaded={pursuitsLoaded} />
 						<ProjectsSection />
+						<AchievementsSection {pursuits} />
 						<HobbiesSection {form} />
 
 						<p

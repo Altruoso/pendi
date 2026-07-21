@@ -606,9 +606,7 @@
 		kind?: TimeKind;
 		activityType?: ActivityType;
 		natures?: NatureTag[];
-	} | null>(
-		null
-	);
+	} | null>(null);
 	// Guard so the ?plan= deep-link (a rhythm "Plan it today") opens once.
 	let planConsumed = false;
 
