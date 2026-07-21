@@ -121,6 +121,17 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS project_user ON project FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_step_project ON project_step FIELDS projectId;
     DEFINE INDEX IF NOT EXISTS time_slice_user ON time_slice FIELDS user;
+    -- Three indexes were renamed mid-development: SurrealDB picks between
+    -- candidate indexes by NAME ORDER, so a composite sorting before the
+    -- single-column <table>_user was silently never chosen and every read fell
+    -- back to scanning the user's whole table. DEFINE ... IF NOT EXISTS never
+    -- drops the old name, so any database that saw the earlier revision still
+    -- carries them: dead weight maintained on every write, indexing a nested
+    -- path nothing queries. Idempotent, and safe to delete once no live
+    -- database predates the rename.
+    REMOVE INDEX IF EXISTS time_slice_container ON time_slice;
+    REMOVE INDEX IF EXISTS achievement_subject ON achievement;
+    REMOVE INDEX IF EXISTS progress_event_subject ON progress_event;
     DEFINE INDEX IF NOT EXISTS time_slice_user_container ON time_slice FIELDS user, containerId;
     DEFINE INDEX IF NOT EXISTS project_cadence_user ON project_cadence FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_cadence_project ON project_cadence FIELDS projectId;
