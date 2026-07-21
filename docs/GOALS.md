@@ -183,6 +183,24 @@ that gets delayed forever. What the practice
 records is what it _produced_: an `Achievement` per completed deliverable,
 user-authored, carrying no effort total.
 
+> **Status: the halves are not equal.** What works today is everything that
+> needs no link. An eternal practice genuinely cannot hold a `total`,
+> `targetDate` or goal distance — the engine returns `null` for it and the API
+> strips both fields, so the ledger's promise never to say "remaining" is
+> enforced, not merely intended. A dated deliverable also genuinely works,
+> because a `terminal: true` child is an ordinary pursuit and the engine already
+> plans it as one.
+>
+> **`parentPursuitId` itself is declared and inert.** It exists on `Pursuit` and
+> on the create request, so a link set through the API persists — but nothing
+> reads it: no engine code, no API projection, no surface. So "show the parent
+> alongside the child" is a requirement here, not a description, and there is no
+> form that sets the link. The practical effect is that the pianist can hold
+> "the third movement by Friday" as its own pursuit and Pendi will plan it
+> properly, while nothing yet shows that it belongs to the piano. Same standing
+> as cadences and time slices in [PROJECTS.md](PROJECTS.md): the shape is
+> settled and persisted, the behaviour is not built.
+
 One nuance on wording: on novel or complex work **in the skill-acquisition
 phase**, a specific difficult _outcome_ goal can be worse than "do your best"
 because it diverts attention from strategy discovery, while a _learning_ goal
