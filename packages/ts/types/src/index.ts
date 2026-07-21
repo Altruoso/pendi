@@ -3895,6 +3895,10 @@ export type CircleRole = z.infer<typeof CircleRole>;
 export const CircleMember = z.object({
   user: PublicUser,
   role: CircleRole,
+  /** They share their free/busy with this circle (the open-hours grant) —
+   *  worn as a badge on the member list, so who's comparable is visible.
+   *  Optional for back-compat with older payloads/local stubs. */
+  sharesAvailability: z.boolean().optional(),
 });
 export type CircleMember = z.infer<typeof CircleMember>;
 

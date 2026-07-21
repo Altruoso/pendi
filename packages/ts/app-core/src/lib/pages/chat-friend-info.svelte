@@ -185,11 +185,11 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <main class="mx-auto max-w-2xl px-5 pt-6 pb-28">
 	<header class="mb-4 flex items-center gap-2">
-		<!-- Real back semantics (pop, not push): a forward link here re-stacks the
-		     thread on every bounce and back can never climb out to /social. -->
+		<!-- Info always steps back to its conversation, whatever the history. -->
 		<BackButton
 			fallback={`/social/f/${id}`}
 			label="Back to conversation"
+			hierarchical
 			class="size-9 min-h-9 min-w-9"
 		/>
 		<h1 class="font-display text-lg font-semibold tracking-tight">Contact info</h1>

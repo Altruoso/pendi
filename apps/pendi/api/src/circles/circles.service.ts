@@ -1291,9 +1291,18 @@ export class CirclesService {
     const memberRows = await this.members.listByCircle(row.id);
     const me = memberRows.find((m) => m.user === viewerId);
     const users = await this.resolveUsers(memberRows.map((m) => m.user));
-    const members: CircleMember[] = memberRows.flatMap((m) => {
+    // Each member's open-hours grant, resolved in parallel — the list wears it
+    // as a badge so "who can you actually compare times with" is visible.
+    const sharing = await Promise.all(
+      memberRows.map((m) =>
+        this.visibility.sharesWithCircle(m.user, row.id).catch(() => false),
+      ),
+    );
+    const members: CircleMember[] = memberRows.flatMap((m, i) => {
       const user = users.get(m.user);
-      return user ? [{ user, role: m.role }] : [];
+      return user
+        ? [{ user, role: m.role, sharesAvailability: sharing[i] }]
+        : [];
     });
     const pending = await this.invites.listForCircle(row.id);
     const pendingInvites: PendingInvite[] = pending.map((p) => ({

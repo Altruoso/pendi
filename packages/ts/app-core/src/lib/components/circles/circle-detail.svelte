@@ -9,7 +9,16 @@
 	import * as Dialog from '@pendi/ui/dialog';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Tabs from '@pendi/ui/tabs';
-	import { UserPlus, CalendarHeart, LogOut, Trash2, X, Upload, LoaderCircle } from '@lucide/svelte';
+	import {
+		UserPlus,
+		CalendarHeart,
+		Clock,
+		LogOut,
+		Trash2,
+		X,
+		Upload,
+		LoaderCircle
+	} from '@lucide/svelte';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
 	import { onLive } from '$lib/live.js';
@@ -320,8 +329,22 @@
 				<div class="flex items-center gap-3 rounded-lg border p-2">
 					<AvatarChip user={m.user} class="size-8" />
 					<div class="min-w-0 flex-1">
-						<p class="truncate text-sm font-medium">
-							{m.user.name}{m.user.id === currentUserId ? ' (you)' : ''}
+						<p class="flex items-center gap-1.5 truncate text-sm font-medium">
+							<span class="truncate">
+								{m.user.name}{m.user.id === currentUserId ? ' (you)' : ''}
+							</span>
+							{#if m.sharesAvailability}
+								<!-- The open-hours grant, worn in the open: this person's free
+								     time is comparable, no guessing from an empty matrix. -->
+								<span
+									class="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+									title="Shares their free time with this circle"
+								>
+									<Clock class="size-2.5" />
+									<span class="sr-only">Shares their free time with this circle</span>
+									free time
+								</span>
+							{/if}
 						</p>
 						{#if m.role === 'owner'}<p class="text-xs text-muted-foreground">Owner</p>{/if}
 					</div>

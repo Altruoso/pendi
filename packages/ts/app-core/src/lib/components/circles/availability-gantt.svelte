@@ -72,6 +72,11 @@
 
 	// ── Marks (fetch on window/version change; optimistic on my edits) ────────
 	let marks = $state<AvailabilityMark[]>([]);
+	// A load that fails is NOT the same as "nobody's free": if we conflate them,
+	// a broken backend (e.g. a table that doesn't exist) reads as an empty
+	// schedule and the whole surface quietly lies. Track the failure so the UI
+	// can say "couldn't load" instead of painting a confident empty matrix.
+	let loadFailed = $state(false);
 	let loadSeq = 0;
 	$effect(() => {
 		const from = anchor;
@@ -79,10 +84,13 @@
 		const mine = ++loadSeq;
 		void load(from, DAYS).then(
 			(rows) => {
-				if (mine === loadSeq) marks = rows;
+				if (mine !== loadSeq) return;
+				marks = rows;
+				loadFailed = false;
 			},
 			() => {
-				/* a failed page keeps the last good view */
+				// Keep the last good view, but flag it so we don't claim "nobody free".
+				if (mine === loadSeq) loadFailed = true;
 			}
 		);
 	});
@@ -511,6 +519,17 @@
 			</ul>
 		</InfoHint>
 	</div>
+
+	{#if loadFailed}
+		<!-- An honest "couldn't load" beats a confident empty matrix: without
+		     this, a failed fetch is indistinguishable from nobody being free. -->
+		<p
+			class="mb-1 rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs text-muted-foreground"
+			role="status"
+		>
+			Couldn't load availability just now. This shows the last view, not who's free.
+		</p>
+	{/if}
 
 	<div class="flex">
 		<!-- Hour gutter -->
