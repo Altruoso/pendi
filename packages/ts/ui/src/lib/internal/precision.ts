@@ -19,71 +19,43 @@
  *
  * Pure and framework-free so it can be unit-tested without a DOM.
  */
-import type { NatureTag, TimeKind } from '@pendi/types';
+import { precisionForBlock, type ActivityType, type NatureTag, type TimeKind } from '@pendi/types';
 
 export type BlockPrecision = 'slot' | 'window';
 
 export interface PrecisionInput {
-	/** The person's explicit override, or the engine's stamp. Wins over all. */
+	/** The person's explicit override. Wins over everything. */
 	precision?: BlockPrecision;
 	/** The declared register (`NatureTag`) carried from the seeding entity. */
 	natures?: NatureTag[];
 	/** The budget the minutes land in. Only the `break` value is consulted. */
 	kind?: TimeKind;
 	/** How the block behaves. Only the `break` value is consulted. */
-	activityType?: string;
-}
-
-/**
- * Derive granularity from the DECLARED register, and nothing else.
- *
- * This deliberately mirrors `precisionFor` in `@pendi/engine` (plus the break
- * clause `generateDayPlan` applies around it) so a surface rendering an
- * engine-produced block and a surface rendering a hand-built one can never
- * disagree. The canonical rule is moving into `@pendi/types`; when it lands,
- * this should delegate rather than keep a second copy.
- *
- *  - `obligation` wins over `leisure` the way it wins the budget: the standing
- *    volunteer shift is restorative AND something you are expected at.
- *  - `leisure` alone is the register §4.2 is about.
- *  - a **break** is the one place the evidence names an ACTIVITY rather than a
- *    register, because Study 6b's manipulation literally was a timed coffee
- *    break. Breaks carry no natures of their own, so without this they fall
- *    through as unstated.
- *  - anything else returns `undefined`: tags carrying no register (`personal`,
- *    `social` alone) say nothing about whether this is work, and **unstated is
- *    a real answer**, not a synonym for `slot`. Notably `rest` is NOT a window
- *    clause here — it is an activity inference, and `PlanBlock.precision` is
- *    explicitly "chosen from the register, NEVER from the activity".
- */
-export function precisionForRegister(
-	natures?: NatureTag[],
-	kind?: TimeKind,
-	activityType?: string
-): BlockPrecision | undefined {
-	if (kind === 'break' || activityType === 'break') return 'window';
-	if (!natures?.length) return undefined;
-	if (natures.includes('obligation')) return 'slot';
-	if (natures.includes('leisure')) return 'window';
-	return undefined;
+	activityType?: ActivityType;
 }
 
 /**
  * What a SURFACE should draw. The explicit value if there is one, otherwise the
- * register's answer, otherwise a slot.
+ * shared rule's answer, otherwise a slot.
  *
- * That final fallback is a rendering last resort, not a claim: a timeline has
- * to put something on the screen, and inventing a rough band for a block nobody
- * called leisure would be as much of a fabrication as inventing a clock time
- * for one they did. It is deliberately NOT the same thing as `precision ?? 'slot'`
- * on the data — nothing here writes back, and `precisionForRegister` still
- * returns `undefined` so a caller that needs the honest three-way answer gets
- * it.
+ * The rule itself is `precisionForBlock` from `@pendi/types` — the single copy
+ * the whole repo reads, register first and the break carve-out second, so the
+ * same block can never resolve two ways in two surfaces. Nothing about it is
+ * reimplemented here; this only adds the last resort a renderer cannot avoid.
+ *
+ * That fallback is a rendering decision, not a claim: a timeline has to put
+ * something on the screen, and inventing a rough band for a block nobody called
+ * leisure would be as much of a fabrication as inventing a clock time for one
+ * they did. It is deliberately NOT `precision ?? 'slot'` on the data — nothing
+ * here writes back, and `precisionForBlock` still returns `undefined`, so a
+ * caller that needs the honest three-way answer asks it directly.
+ *
+ * Worth flagging rather than absorbing: now that the engine no longer stamps
+ * `precision`, this fallback decides every untagged block. Whether an UNSTATED
+ * block should render rough by default is a product call, not a renderer's.
  */
 export function resolvePrecision(block: PrecisionInput): BlockPrecision {
-	return (
-		block.precision ?? precisionForRegister(block.natures, block.kind, block.activityType) ?? 'slot'
-	);
+	return block.precision ?? precisionForBlock(block) ?? 'slot';
 }
 
 export interface Span {

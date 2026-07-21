@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-	partOfDay,
-	precisionForRegister,
-	resolvePrecision,
-	roughDuration,
-	windowFor,
-	windowLabel
-} from './precision.js';
+import { precisionForBlock, type NatureTag } from '@pendi/types';
+import { partOfDay, resolvePrecision, roughDuration, windowFor, windowLabel } from './precision.js';
 
 describe('resolvePrecision', () => {
 	it('honours an explicit value over the register', () => {
@@ -31,41 +25,61 @@ describe('resolvePrecision', () => {
 	});
 
 	it('reads leisure out of a combined register', () => {
-		expect(precisionForRegister(['social', 'leisure'], 'connection')).toBe('window');
-		expect(precisionForRegister(['social', 'obligation'], 'connection')).toBe('slot');
+		expect(resolvePrecision({ natures: ['social', 'leisure'], kind: 'connection' })).toBe('window');
+		expect(resolvePrecision({ natures: ['social', 'obligation'], kind: 'connection' })).toBe(
+			'slot'
+		);
 	});
 
-	it('gives a break a home, not a timestamp, even when tagged as an obligation', () => {
-		expect(resolvePrecision({ natures: ['obligation'], kind: 'break' })).toBe('window');
+	it('gives a break a home, not a timestamp, when nothing declares otherwise', () => {
+		expect(resolvePrecision({ kind: 'break' })).toBe('window');
+		expect(resolvePrecision({ natures: ['personal'], kind: 'break' })).toBe('window');
+	});
+
+	it('does NOT let the break activity override a declared obligation', () => {
+		// The engine writes this contract down in index.test.ts: the break clause
+		// runs AFTER the register, so owed time that happens to be a meal is still
+		// owed time. Inferring the register from the activity is the one move §3
+		// forbids.
+		expect(resolvePrecision({ natures: ['obligation'], kind: 'break' })).toBe('slot');
+		expect(resolvePrecision({ natures: ['obligation'], activityType: 'break' })).toBe('slot');
 	});
 });
 
-describe('precisionForRegister · parity with the engine', () => {
-	// These are the exact answers `precisionFor` (+ generateDayPlan's break
-	// clause) gives in @pendi/engine. If this table and the engine's ever
-	// disagree, the same block renders two different ways in two surfaces.
-	it('returns UNSTATED where the engine returns undefined', () => {
-		expect(precisionForRegister(undefined)).toBeUndefined();
-		expect(precisionForRegister([])).toBeUndefined();
-		expect(precisionForRegister(['personal'])).toBeUndefined();
-		expect(precisionForRegister(['social'])).toBeUndefined();
-		expect(precisionForRegister(['personal', 'social'])).toBeUndefined();
+describe('the shared rule · what this renderer must not re-decide', () => {
+	// The rule lives in @pendi/types (`precisionForBlock`) and is read by the
+	// engine too. These pin the SURFACE's contract with it: the honest
+	// three-way answer stays available, and the renderer only adds the final
+	// fallback a screen cannot avoid.
+	it('leaves an unstated block unstated at the rule, and draws it as a slot', () => {
+		for (const natures of [undefined, [], ['personal'], ['social'], ['personal', 'social']] as (
+			| NatureTag[]
+			| undefined
+		)[]) {
+			expect(precisionForBlock({ natures })).toBeUndefined();
+			expect(resolvePrecision({ natures })).toBe('slot');
+		}
 	});
 
 	it('does not infer a window from a rest ACTIVITY', () => {
 		// `PlanBlock.precision` is chosen from the register, never the activity.
-		// `rest` is an activity; the engine says nothing about it, so neither do we.
-		expect(precisionForRegister(undefined, 'rest')).toBeUndefined();
-		expect(precisionForRegister(['personal'], 'rest')).toBeUndefined();
+		expect(precisionForBlock({ kind: 'rest' })).toBeUndefined();
+		expect(precisionForBlock({ natures: ['personal'], kind: 'rest' })).toBeUndefined();
 	});
 
 	it('lets obligation beat leisure, as the budget does', () => {
-		expect(precisionForRegister(['obligation', 'leisure'])).toBe('slot');
+		expect(resolvePrecision({ natures: ['obligation', 'leisure'] })).toBe('slot');
 	});
 
 	it('takes the break clause from either the kind or the activity type', () => {
-		expect(precisionForRegister(undefined, 'break')).toBe('window');
-		expect(precisionForRegister(['obligation'], undefined, 'break')).toBe('window');
+		expect(resolvePrecision({ kind: 'break' })).toBe('window');
+		expect(resolvePrecision({ activityType: 'break' })).toBe('window');
+		expect(resolvePrecision({ natures: ['personal'], activityType: 'break' })).toBe('window');
+	});
+
+	it('applies the break clause only after the register has had its say', () => {
+		expect(resolvePrecision({ natures: ['obligation'], activityType: 'break' })).toBe('slot');
+		expect(resolvePrecision({ natures: ['leisure'], kind: 'break' })).toBe('window');
 	});
 });
 

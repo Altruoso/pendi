@@ -231,9 +231,16 @@ export interface Placement extends Lane {
 /**
  * Lay the resolved tree out horizontally. Siblings (including root-level ones)
  * are packed against each other with the flat packer, inside their container's
- * box — so a nested block can never widen past the thing it sits in, and two
- * children of the same commitment still split it side by side when they
- * genuinely overlap.
+ * box, so two children of the same commitment still split it side by side when
+ * they genuinely overlap.
+ *
+ * The fractions returned here satisfy `child.left >= parent.left` and
+ * `child.left + child.width <= parent.left + parent.width` exactly. A RENDERER
+ * that then subtracts a fixed pixel indent owes the same guarantee back: a flat
+ * `max(width - Npx, floor)` breaks it at narrow track widths, in both
+ * directions at once (a negative width that CSS clamps to an invisible zero, or
+ * a floor wider than the parent). Cap the indent as a share of `width` instead;
+ * `day-timeline.svelte`'s `xStyle` is the reference.
  *
  * Pack the NOMINAL spans, always. A `window` block is drawn across a wider,
  * rounded span (see `precision.ts`), but that widening is a LABELLING device
@@ -280,4 +287,107 @@ export function packContained(
 	opts: ContainmentOptions = {}
 ): Placement[] {
 	return packGeometry(items, resolveContainment(items, opts));
+}
+
+export interface GutterOptions {
+	/** Room a container keeps at its own start for its header, in the same unit
+	 *  as the spans (minutes). */
+	gutter: number;
+	/** Shortest a nested child may be drawn, same unit. */
+	minSpan: number;
+}
+
+export interface GutteredLayout {
+	/** The span each item is DRAWN across, container gutters applied. */
+	boxes: Span[];
+	/** The containment that survived being drawable: an edge whose container is
+	 *  too short to spare a header AND a legible child is dropped, and that item
+	 *  becomes a root. */
+	containment: Containment;
+}
+
+/**
+ * Push every child below its container's header row, on the SPANS.
+ *
+ * A child drawn on top of its container's own title is the failure #180's
+ * "keep the parent visible next to the sub-goal" rule exists to prevent, and it
+ * is the common case, not an edge one: an engine `during` session starts on its
+ * commitment's own minute.
+ *
+ * Why here, and not at render time. Lanes pack the spans they are handed. Shift
+ * only the pixels and two children starting a few minutes apart both clamp to
+ * the same top while the packer, looking at unshifted spans, still says they do
+ * not collide — `cols: 1` each, identical geometry, one completely covering the
+ * other. Shift the spans first and the packer sees the collision it now really
+ * is. Same reason the bottom is clamped here: a floor applied after a clamp
+ * overrides the clamp, and the child hangs out of the box it is inside.
+ *
+ * Feed the result straight to {@link packGeometry}.
+ */
+export function applyHeaderGutter(
+	spans: Span[],
+	c: Containment,
+	opts: GutterOptions
+): GutteredLayout {
+	const n = spans.length;
+	const gutter = Math.max(0, opts.gutter);
+	const minSpan = Math.max(0, opts.minSpan);
+	const parent = [...c.parent];
+	const boxes: Span[] = spans.map((s) => ({ start: s.start, end: Math.max(s.end, s.start) }));
+
+	// Containers before their contents, so a box is final before anything is
+	// measured against it.
+	const order = Array.from({ length: n }, (_, i) => i).sort(
+		(a, b) => (c.depth[a] ?? 0) - (c.depth[b] ?? 0)
+	);
+	for (const i of order) {
+		const p = parent[i];
+		if (p == null || !boxes[p]) continue;
+		// Can the container spare a header row and still leave a readable child?
+		// If not, nesting cannot be drawn honestly, so it is not drawn: the edge
+		// degrades to a sibling, exactly as a missing or drifted parent does.
+		if (boxes[p].end - boxes[p].start - gutter < minSpan) {
+			parent[i] = null;
+			continue;
+		}
+		const start = Math.max(boxes[i].start, boxes[p].start + gutter);
+		const end = Math.min(Math.max(boxes[i].end, start + minSpan), boxes[p].end);
+		boxes[i] = { start, end };
+	}
+
+	return { boxes, containment: rebuild(parent, c.via, n) };
+}
+
+/** Rebuild the derived views of a containment after edges have been dropped. */
+function rebuild(
+	parent: (number | null)[],
+	via: (ContainmentVia | null)[],
+	n: number
+): Containment {
+	const depth = new Array<number>(n).fill(0);
+	for (let i = 0; i < n; i++) {
+		let d = 0;
+		let p = parent[i];
+		while (p != null && d <= n) {
+			d += 1;
+			p = parent[p];
+		}
+		depth[i] = d;
+	}
+	const roots: number[] = [];
+	const children: number[][] = Array.from({ length: n }, () => [] as number[]);
+	for (let i = 0; i < n; i++) {
+		const p = parent[i];
+		if (p == null) roots.push(i);
+		else children[p].push(i);
+	}
+	return {
+		parent,
+		depth,
+		// Provenance survives, except where the edge itself did not.
+		via: Array.from({ length: n }, (_, i) => (parent[i] == null ? null : (via[i] ?? null))),
+		roots,
+		children,
+		deepest: depth.length ? Math.max(...depth) : 0
+	};
 }

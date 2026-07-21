@@ -39,8 +39,7 @@
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { ENERGY_BORDER, GOAL_ICON, KIND_CLASS, KIND_ICON } from '$lib/internal/activity-style.js';
-	import { lanePack } from '$lib/internal/lane-pack.js';
-	import { resolveContainment } from '$lib/internal/containment.js';
+	import { packGeometry, resolveContainment } from '$lib/internal/containment.js';
 	// `BlockPrecision` is already imported by the module script above.
 	import { resolvePrecision, windowFor, windowLabel } from '$lib/internal/precision.js';
 
@@ -136,19 +135,33 @@
 		};
 	});
 
-	/** A node's drawn span: its own minutes, or the rough window it lives in. */
-	const drawn = $derived(
+	/** Every node's own minutes. EVERYTHING geometric runs on these. */
+	const nominal = $derived(
+		nodes.map((n) => ({ start: n.startMin, end: Math.max(n.endMin, n.startMin) }))
+	);
+	/**
+	 * The rough stretch a `window` node lives in, drawn as a halo behind its bar.
+	 *
+	 * It is deliberately NOT what lanes pack against — `packGeometry` takes the
+	 * nominal spans, always (see internal/containment.ts). Pack the widened ones
+	 * and a 19:00 guitar hour and a 20:30 film, which do not overlap by a single
+	 * minute, come out as a two-lane conflict because their 30-minute-rounded
+	 * windows touch: an invented clash between two leisure items, on the one
+	 * register the whole rule exists to protect.
+	 */
+	const halos = $derived(
 		nodes.map((n, i) => {
-			const nominal = { start: n.startMin, end: Math.max(n.endMin, n.startMin) };
-			if (precisions[i] !== 'window') return nominal;
+			if (precisions[i] !== 'window') return nominal[i];
 			const p = containment.parent[i];
 			const bounds =
 				p == null
 					? { start: dayFrame.startMin, end: dayFrame.endMin }
-					: { start: nodes[p].startMin, end: nodes[p].endMin };
-			return windowFor(nominal, { bounds });
+					: { start: nominal[p].start, end: nominal[p].end };
+			return windowFor(nominal[i], { bounds });
 		})
 	);
+	/** Sibling lane packing for the whole tree, on nominal spans. */
+	const places = $derived(packGeometry(nominal, containment));
 
 	/** The open container's ancestry, outermost first. `[]` = the day frame. */
 	const trail = $derived.by(() => {
@@ -193,7 +206,9 @@
 				key: nodes[i].uid,
 				host: i,
 				title: nodes[i].title,
-				span: { start: drawn[i].start, end: Math.max(drawn[i].end, drawn[i].start + 15) },
+				// A window container's ROW spans its halo: the row is a canvas, not a
+				// claim, and a rough container should give its children rough room.
+				span: { start: halos[i].start, end: Math.max(halos[i].end, halos[i].start + 15) },
 				rough: precisions[i] === 'window',
 				kids: containment.children[i] ?? []
 			});
@@ -230,11 +245,15 @@
 		if (key) headings[key]?.focus();
 	});
 
-	const levelAnnouncement = $derived(
-		rows.length
-			? `${rows[rows.length - 1].title}, ${rows[rows.length - 1].kids.length === 1 ? '1 thing' : `${rows[rows.length - 1].kids.length} things`} inside`
-			: ''
-	);
+	const levelAnnouncement = $derived.by(() => {
+		const row = rows[rows.length - 1];
+		if (!row) return '';
+		// No count on a leisure container, the same way neither visual path shows
+		// one: an ungated tally on time taken for its own sake is the §4.1 harm,
+		// and a screen reader is not a loophole in that rule.
+		if (row.rough || row.kids.length === 0) return row.title;
+		return `${row.title}, ${row.kids.length === 1 ? '1 thing' : `${row.kids.length} things`} inside`;
+	});
 
 	// ── Axis ticks: one collision-free strip per row ─────────────────────────
 	const TICK_STEPS = [15, 30, 60, 120, 180, 360, 720];
@@ -247,9 +266,9 @@
 		return out;
 	}
 
-	/** Lane packing WITHIN a row: only this container's children can collide. */
-	function lanesFor(kids: number[]) {
-		return lanePack(kids.map((i) => ({ start: drawn[i].start, end: drawn[i].end })));
+	/** How many lanes a row needs — only this container's children can collide. */
+	function laneCountFor(kids: number[]) {
+		return Math.max(1, ...kids.map((i) => places[i]?.cols ?? 1));
 	}
 
 	// ── Hold-to-engage drag ──────────────────────────────────────────────────
@@ -342,11 +361,17 @@
 		else onMove?.(nodes[d.i], d.cur);
 	}
 
-	/** Live span for a bar, so a drag moves it instead of only reporting. */
+	/** Live NOMINAL span for a bar, so a drag moves it instead of only reporting. */
 	function liveSpan(i: number) {
-		if (drag?.i !== i) return drawn[i];
+		if (drag?.i !== i) return nominal[i];
 		const shift = drag.cur - drag.base;
-		return { start: drawn[i].start + shift, end: drawn[i].end + shift };
+		return { start: nominal[i].start + shift, end: nominal[i].end + shift };
+	}
+	/** The halo behind a bar, travelling with an in-progress drag. */
+	function liveHalo(i: number) {
+		if (drag?.i !== i) return halos[i];
+		const shift = drag.cur - drag.base;
+		return { start: halos[i].start + shift, end: halos[i].end + shift };
 	}
 
 	/** Measured width per row, so bar content and axis density follow the box. */
@@ -386,8 +411,7 @@
 
 	{#each visibleRows as row (row.key)}
 		{@const host = row.host}
-		{@const lanes = lanesFor(row.kids)}
-		{@const laneCount = Math.max(1, ...lanes.map((l) => l.cols))}
+		{@const laneCount = laneCountFor(row.kids)}
 		{@const dur = Math.max(1, row.span.end - row.span.start)}
 		{@const w = widths[row.key] ?? 0}
 		{@const pxPerMin = w / dur}
@@ -451,10 +475,35 @@
 						{/each}
 					</div>
 
-					{#each row.kids as idx, k (nodes[idx].uid)}
+					<!-- Window halos: the rough stretch a leisure or break node lives
+					     in, drawn behind the bars and out of every calculation, so it
+					     says "somewhere in here" without the bar below it ever claiming
+					     a start time (WELLBEING_EVIDENCE §4.2). A TINT, not a bordered
+					     box: a dashed rectangle around other things is this component's
+					     grammar for containment, and a halo contains nothing. -->
+					{#each row.kids as idx (nodes[idx].uid + '-halo')}
+						{#if precisions[idx] === 'window'}
+							{@const h = liveHalo(idx)}
+							{@const lane = places[idx] ?? { col: 0, cols: 1 }}
+							{@const hs = Math.max(h.start, row.span.start)}
+							{@const he = Math.min(h.end, row.span.end)}
+							{#if he > hs}
+								<div
+									class="pointer-events-none absolute rounded-md"
+									style="left:{((hs - row.span.start) / dur) * 100}%; width:max({((he - hs) / dur) *
+										100}%, 10px); top:{lane.col *
+										(BAR_H +
+											BAR_GAP)}px; height:{BAR_H}px; background: color-mix(in oklch, var(--muted) 45%, transparent); z-index:0"
+									aria-hidden="true"
+								></div>
+							{/if}
+						{/if}
+					{/each}
+
+					{#each row.kids as idx (nodes[idx].uid)}
 						{@const n = nodes[idx]}
 						{@const sp = liveSpan(idx)}
-						{@const lane = lanes[k] ?? { col: 0, cols: 1 }}
+						{@const lane = places[idx] ?? { col: 0, cols: 1 }}
 						{@const rough = precisions[idx] === 'window'}
 						{@const kidCount = containment.children[idx]?.length ?? 0}
 						{@const leftPct = ((sp.start - row.span.start) / dur) * 100}

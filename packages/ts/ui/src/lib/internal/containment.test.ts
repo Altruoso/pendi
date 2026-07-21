@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+	applyHeaderGutter,
 	packContained,
 	packGeometry,
 	resolveContainment,
 	type ContainableItem
 } from './containment.js';
+import { windowFor } from './precision.js';
 
 const at = (uid: string, start: number, end: number, parentUid?: string): ContainableItem => ({
 	uid,
@@ -269,5 +271,114 @@ describe('packGeometry', () => {
 	it('still splits a day that genuinely double-books', () => {
 		const out = packContained([at('a', 540, 660), at('b', 600, 720)]);
 		expect(out.map((p) => p.cols)).toEqual([2, 2]);
+	});
+
+	it('never lets two roughened leisure spans invent a conflict', () => {
+		// Guitar 19:00-19:45 and a film at 20:30-22:30 do not overlap by one
+		// minute. Their WINDOWS do (18:00-20:30 against 20:00-23:00). Packing the
+		// windows would tell someone their evening is double-booked when it is
+		// not — on the one register the rule exists to protect.
+		const guitar = { start: 19 * 60, end: 19 * 60 + 45 };
+		const film = { start: 20 * 60 + 30, end: 22 * 60 + 30 };
+		const wGuitar = windowFor(guitar);
+		const wFilm = windowFor(film);
+		expect(wGuitar.end).toBeGreaterThan(wFilm.start); // the windows DO overlap
+		expect(
+			packGeometry([wGuitar, wFilm], resolveContainment([guitar, film])).map((p) => p.cols)
+		).toEqual([2, 2]);
+		// …and the nominal packing, which is the one every surface must use,
+		// keeps them a single column.
+		const out = packContained([guitar, film]);
+		expect(out.map((p) => p.cols)).toEqual([1, 1]);
+		expect(out.every((p) => p.width === 1)).toBe(true);
+	});
+});
+
+describe('applyHeaderGutter', () => {
+	// day-timeline's real numbers: 36px header and a 36px minimum block at
+	// 1.5px per minute.
+	const OPTS = { gutter: 24, minSpan: 24 };
+
+	it("pushes a child that starts on its container's own minute below the header", () => {
+		// The engine's `during` sessions land exactly here, so this is the case,
+		// not an edge case.
+		const items = [at('workday', 540, 1020), at('session', 540, 690, 'workday')];
+		const { boxes } = applyHeaderGutter(items, resolveContainment(items), OPTS);
+		expect(boxes[0]).toEqual({ start: 540, end: 1020 });
+		expect(boxes[1].start).toBe(564);
+		expect(boxes[1].end).toBe(690);
+	});
+
+	it('never lets a child hang below its container', () => {
+		// A short container plus the minimum-height floor: the floor must not be
+		// allowed to override the clamp, which is how the child ends up outside
+		// the box it is supposed to be inside.
+		const items = [at('short', 540, 620), at('tiny', 540, 550, 'short')];
+		const { boxes, containment } = applyHeaderGutter(items, resolveContainment(items), OPTS);
+		if (containment.parent[1] != null) {
+			expect(boxes[1].start).toBeGreaterThanOrEqual(boxes[0].start);
+			expect(boxes[1].end).toBeLessThanOrEqual(boxes[0].end);
+		}
+	});
+
+	it('holds "inside the parent" for every child, at every depth', () => {
+		const items = [
+			at('day-job', 480, 1080),
+			at('a', 480, 700, 'day-job'),
+			at('b', 480, 520, 'a'),
+			at('c', 500, 560, 'a'),
+			at('d', 700, 1080, 'day-job')
+		];
+		const { boxes, containment } = applyHeaderGutter(items, resolveContainment(items), OPTS);
+		boxes.forEach((box, i) => {
+			const p = containment.parent[i];
+			if (p == null) return;
+			expect(box.start).toBeGreaterThanOrEqual(boxes[p].start + OPTS.gutter);
+			expect(box.end).toBeLessThanOrEqual(boxes[p].end);
+			expect(box.end - box.start).toBeGreaterThan(0);
+		});
+	});
+
+	it('splits two children the gutter has just pushed on top of each other', () => {
+		// standup 09:00-09:10 and triage 09:10-09:18 do not overlap. Both clamp
+		// into the container's header gutter, so after the shift they DO — and
+		// the packer must see that, or one covers the other completely.
+		const items = [
+			at('workday', 540, 1020),
+			at('standup', 540, 550, 'workday'),
+			at('triage', 550, 558, 'workday')
+		];
+		const { boxes, containment } = applyHeaderGutter(items, resolveContainment(items), OPTS);
+		const out = packGeometry(boxes, containment);
+		expect(out[1].cols).toBe(2);
+		expect(out[2].cols).toBe(2);
+		expect(out[1].left).not.toBe(out[2].left);
+	});
+
+	it('drops the edge when the container cannot spare a header and a child', () => {
+		// A 30-minute container has no room for both. Nesting that cannot be drawn
+		// honestly is not drawn: the child degrades to a sibling.
+		const items = [at('standup', 540, 570), at('note', 540, 550, 'standup')];
+		const { containment } = applyHeaderGutter(items, resolveContainment(items), OPTS);
+		expect(containment.parent[1]).toBeNull();
+		expect(containment.roots).toEqual([0, 1]);
+		expect(containment.via[1]).toBeNull();
+	});
+
+	it('keeps the provenance of every edge that survived', () => {
+		const items = [at('workday', 540, 1020), at('session', 600, 690, 'workday')];
+		const { containment } = applyHeaderGutter(items, resolveContainment(items), OPTS);
+		expect(containment.via[1]).toBe('declared');
+	});
+
+	it('leaves a flat day exactly as it found it', () => {
+		const items = [at('a', 540, 660), at('b', 660, 780), at('c', 780, 900)];
+		const { boxes, containment } = applyHeaderGutter(items, resolveContainment(items), OPTS);
+		expect(boxes).toEqual([
+			{ start: 540, end: 660 },
+			{ start: 660, end: 780 },
+			{ start: 780, end: 900 }
+		]);
+		expect(containment.roots).toEqual([0, 1, 2]);
 	});
 });

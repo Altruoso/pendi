@@ -29,7 +29,11 @@
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON, GOAL_ICON } from '$lib/internal/activity-style.js';
-	import { packGeometry, resolveContainment } from '$lib/internal/containment.js';
+	import {
+		applyHeaderGutter,
+		packGeometry,
+		resolveContainment
+	} from '$lib/internal/containment.js';
 	import {
 		resolvePrecision,
 		windowFor,
@@ -272,12 +276,30 @@
 	// visible day either (it is clipped to it).
 	/** Horizontal indent per nesting level, per side. */
 	const NEST_PX = 10;
-	/** Narrowest a nested block may get before the indent stops taking from it. */
-	const MIN_BLOCK_W_PX = 44;
+	/** A window block's fill, faded out over its first and last few pixels so it
+	 *  has no crisp horizontal edge for the hour rail to pin a start time to.
+	 *  The text starts 8px in (`py-2`), so the fade never touches it. */
+	const WINDOW_FILL =
+		'background: linear-gradient(to bottom, transparent 0px, color-mix(in oklch, var(--card) 82%, transparent) 6px, color-mix(in oklch, var(--card) 82%, transparent) calc(100% - 6px), transparent 100%)';
+	/** The indent may never eat more than this share of a block's own slot, so a
+	 *  nested block can shrink but can never invert, vanish, or grow past the
+	 *  thing it sits in. See the geometry note on the `<article>` below. */
+	const MAX_INDENT_SHARE = 0.3;
+	/** Shortest a block may be drawn. */
+	const MIN_BLOCK_H_PX = 32;
 	/** The strip at a container's top that its own header needs. A child never
 	 *  starts above this: a sub-goal severed from its parent is the one that
-	 *  gets delayed forever (WELLBEING_EVIDENCE §5, "keep the parent visible"). */
-	const PARENT_HEADER_PX = 28;
+	 *  gets delayed forever (WELLBEING_EVIDENCE §5, "keep the parent visible").
+	 *  The arithmetic, so it can be re-derived when the header changes: 1px
+	 *  border + 8px of `py-2` + a 24px `size-6` icon row = 33, rounded up so the
+	 *  title's descenders and the chips' rounded bottoms clear too. */
+	const PARENT_HEADER_PX = 36;
+	/** The same two in minutes, because the gutter has to be applied to the SPANS
+	 *  and not to the pixels: lanes pack whatever spans they are given, so a
+	 *  gutter that exists only at render time lets two children that no longer
+	 *  overlap in pixels keep a single shared lane and cover each other. */
+	const GUTTER_MIN = PARENT_HEADER_PX / PX_PER_MIN;
+	const MIN_SPAN_MIN = (MIN_BLOCK_H_PX + 4) / PX_PER_MIN;
 	const nominal = $derived(
 		blocks.map((b) => ({
 			uid: b.uid,
@@ -292,7 +314,28 @@
 	const precisions = $derived(
 		blocks.map((b) => (precisionOf ? precisionOf(b) : resolvePrecision(b)))
 	);
-	const places = $derived(packGeometry(nominal, containment));
+	/**
+	 * The spans blocks are actually DRAWN at, and the containment that survived
+	 * being drawable.
+	 *
+	 * A child is pushed below its container's header row so the container stays
+	 * identifiable — but the shift has to happen HERE, before packing, not at
+	 * render time. Lanes pack the spans they are handed: shift only the pixels
+	 * and two children starting minutes apart both land on the same clamped top
+	 * with `cols: 1`, one covering the other completely. Shift the spans and the
+	 * packer sees the collision it now really is, and splits them.
+	 *
+	 * A container too short to spare a header AND a legible child cannot nest at
+	 * all, so that edge is DROPPED and the child renders as a sibling. That is
+	 * the same degradation the module takes everywhere else: containment is a
+	 * hint, and a hint that cannot be drawn honestly is not drawn.
+	 */
+	const layout = $derived(
+		applyHeaderGutter(nominal, containment, { gutter: GUTTER_MIN, minSpan: MIN_SPAN_MIN })
+	);
+	const boxes = $derived(layout.boxes);
+	const drawable = $derived(layout.containment);
+	const places = $derived(packGeometry(boxes, drawable));
 
 	const firstBlock = $derived(blocks.length ? Math.min(...nominal.map((s) => s.start)) : 360);
 	const lastBlock = $derived(blocks.length ? Math.max(...nominal.map((s) => s.end)) : 1080);
@@ -534,48 +577,59 @@
 	}
 
 	/**
-	 * The soft stretch a `window` block really lives in, drawn as a halo BEHIND
-	 * the blocks. Clipped to the visible day and to the block's own container,
-	 * so it can neither move the axis nor escape its parent — and it is not part
-	 * of any lane calculation, which is the whole point (see the note above the
-	 * containment block).
+	 * Horizontal geometry for a placement: the indent that makes nesting legible,
+	 * capped so it can never take more than `MAX_INDENT_SHARE` of the block's own
+	 * slot.
+	 *
+	 * The cap is what makes containment PROVABLE rather than hoped for. A flat
+	 * pixel floor (`max(W% - 24px, 44px)`) fails at narrow widths in both
+	 * directions at once: it can hand back a negative width, and it can hand back
+	 * a width wider than the parent it is supposed to sit inside. With
+	 * `min(indent, share·W)` on the left and `min(2·indent, 2·share·W)` off the
+	 * width, both mins saturate together (they cross at the same indent), so a
+	 * child's left is never left of its parent's, its width never exceeds its
+	 * parent's, and its right edge never passes its parent's — at any track width,
+	 * at any depth. The block shrinks instead, which is the honest failure.
 	 */
-	function haloSpan(i: number, block: PlanBlock): { start: number; end: number } {
-		const live = span(block);
-		const p = containment.parent[i];
-		const bounds =
-			p == null
-				? { start: win.start, end: win.end }
-				: {
-						start: Math.max(win.start, nominal[p].start),
-						end: Math.min(win.end, nominal[p].end)
-					};
-		const w = windowFor({ start: live.s, end: live.e }, { bounds });
-		return { start: Math.max(win.start, w.start), end: Math.min(win.end, w.end) };
+	function xStyle(place: { left: number; width: number; depth: number }, gap = 0): string {
+		const l = place.left * 100;
+		const w = place.width * 100;
+		const indent = place.depth * NEST_PX;
+		const capL = place.width * MAX_INDENT_SHARE * 100;
+		const capW = place.width * MAX_INDENT_SHARE * 2 * 100;
+		return (
+			`left:calc(${l}% + min(${indent}px, ${capL}%) + ${gap}px); ` +
+			`width:calc(${w}% - min(${indent * 2}px, ${capW}%) - ${gap * 2}px)`
+		);
 	}
 
 	/**
-	 * Rendered top for a block, in px. A child never starts above its
-	 * container's header row: `busyInside` lets the first `during` session land
-	 * on the commitment's own start minute, so without this the very case #180
-	 * is about draws an opaque child exactly over its parent's title — and a
-	 * sub-goal severed from its purpose is the one that gets delayed forever
-	 * (WELLBEING_EVIDENCE §5). The shift is at most ~19 minutes of pixels, the
-	 * block's real time is printed on it either way, and its END is untouched.
+	 * The span a block is DRAWN across: its pre-computed box, or the live pointer
+	 * position while it is being dragged (the gutter is not re-derived mid-drag,
+	 * so the block follows the finger exactly).
 	 */
-	function topPx(i: number): number {
-		const own = y(span(blocks[i]).s);
-		const p = containment.parent[i];
-		return p == null ? own : Math.max(own, topPx(p) + PARENT_HEADER_PX);
+	function boxSpan(i: number, block: PlanBlock): { s: number; e: number } {
+		if (drag?.id === block.id) return span(block);
+		const b = boxes[i];
+		return b ? { s: b.start, e: b.end } : span(block);
 	}
-	/** Rendered height. Never taller than what is left of its container, so the
-	 *  containment tolerance can't let a child hang out of the bottom either. */
-	function heightPx(i: number): number {
-		const top = topPx(i);
-		let bottom = y(span(blocks[i]).e);
-		const p = containment.parent[i];
-		if (p != null) bottom = Math.min(bottom, topPx(p) + heightPx(p));
-		return Math.max(bottom - top - 4, 32);
+
+	/**
+	 * The soft stretch a `window` block really lives in, drawn as a tint BEHIND
+	 * the blocks. Clipped to the visible day and to the block's own container, so
+	 * it can neither move the axis nor escape its parent — and it is not part of
+	 * any lane calculation, which is the whole point (see the note above the
+	 * containment block).
+	 */
+	function haloSpan(i: number, block: PlanBlock): { start: number; end: number } {
+		const live = boxSpan(i, block);
+		const p = drawable.parent[i];
+		const pb = p == null ? null : boxes[p];
+		const bounds = pb
+			? { start: Math.max(win.start, pb.start), end: Math.min(win.end, pb.end) }
+			: { start: win.start, end: win.end };
+		const w = windowFor({ start: live.s, end: live.e }, { bounds });
+		return { start: Math.max(win.start, w.start), end: Math.min(win.end, w.end) };
 	}
 
 	// Touch needs intent disambiguation: the timeline fills the screen, so an
@@ -854,19 +908,23 @@
 					<!-- Window halos: the rough stretch a leisure or break block lives
 					     in, drawn behind everything and out of every calculation. It
 					     says "somewhere in here" without the box below it ever claiming
-					     a start time (WELLBEING_EVIDENCE §4.2). -->
+					     a start time (WELLBEING_EVIDENCE §4.2).
+
+					     A TINT, with no border. A dashed rounded rectangle is this
+					     component's own grammar for "this contains that", and a lunch
+					     halo happens to enclose whatever the afternoon put next to it —
+					     which would be a containment claim nobody made. -->
 					{#each blocks as block, i (block.id)}
 						{#if precisions[i] === 'window'}
 							{@const halo = haloSpan(i, block)}
 							{@const place = places[i] ?? { col: 0, cols: 1, depth: 0, left: 0, width: 1 }}
 							{#if halo.end - halo.start >= 15}
 								<div
-									class="border-border/70 pointer-events-none absolute rounded-lg border border-dashed"
+									class="pointer-events-none absolute rounded-lg"
 									style="top:{y(halo.start)}px; height:{(halo.end - halo.start) *
-										PX_PER_MIN}px; left:calc({place.left * 100}% + {place.depth *
-										NEST_PX}px); width:max(calc({place.width * 100}% - {place.depth *
-										NEST_PX *
-										2}px), {MIN_BLOCK_W_PX}px); background: color-mix(in oklch, var(--muted) 45%, transparent); z-index:0"
+										PX_PER_MIN}px; {xStyle(
+										place
+									)}; background: color-mix(in oklch, var(--muted) 45%, transparent); z-index:0"
 									aria-hidden="true"
 								></div>
 							{/if}
@@ -878,11 +936,12 @@
 						{@const nom = span(block)}
 						{@const place = places[i] ?? { col: 0, cols: 1, depth: 0, left: 0, width: 1 }}
 						{@const rough = precisions[i] === 'window'}
-						{@const kids = containment.children[i]?.length ?? 0}
+						{@const kids = drawable.children[i]?.length ?? 0}
 						{@const missed = block.outcome === 'fail'}
 						{@const fact = block.uid.startsWith('workout-')}
-						{@const blockTop = topPx(i)}
-						{@const blockH = heightPx(i)}
+						{@const bx = boxSpan(i, block)}
+						{@const blockTop = y(bx.s)}
+						{@const blockH = Math.max((bx.e - bx.s) * PX_PER_MIN - 4, MIN_BLOCK_H_PX)}
 						{@const warmPx = (block.phases?.warmUpMin ?? 0) * PX_PER_MIN}
 						{@const wrapPx = (block.phases?.wrapUpMin ?? 0) * PX_PER_MIN}
 						{@const showPhases =
@@ -902,9 +961,13 @@
 							class={cn(
 								'group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 								ENERGY_BORDER[block.energy],
-								// A window block wears a dashed edge and a softer fill: it is a
-								// place to put the thing, not an appointment (§4.2).
-								rough ? 'bg-card/80 border-dashed' : 'bg-card',
+								// A window block wears a dashed edge, and its TOP AND BOTTOM
+								// edges are dissolved on purpose: on a 15-minute rail with
+								// labelled gridlines, a crisp horizontal edge IS a start time,
+								// and a start time alone is the whole §4.2 harm. The only
+								// rectangle here with readable horizontal bounds is the halo
+								// behind it, whose edges are the rounded rough ones.
+								rough ? 'border-y-transparent border-dashed' : 'bg-card',
 								place.depth > 0 && 'shadow-sm',
 								missed && 'opacity-55',
 								block.blockedBy && 'border-dashed opacity-80',
@@ -915,10 +978,10 @@
 									!fact &&
 									'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 							)}
-							style="top:{blockTop}px; height:{blockH}px; left:calc({place.left *
-								100}% + {place.depth * NEST_PX + 1}px); width:max(calc({place.width *
-								100}% - {place.depth * NEST_PX * 2 +
-								2}px), {MIN_BLOCK_W_PX}px); z-index:{drag?.id === block.id ? 20 : 1 + place.depth}"
+							style="top:{blockTop}px; height:{blockH}px; {xStyle(place, 1)}; z-index:{drag?.id ===
+							block.id
+								? 20
+								: 1 + place.depth}{rough ? `; ${WINDOW_FILL}` : ''}"
 							onpointerdown={(e) => {
 								if (!fact) startDrag(e, block, 'move');
 							}}
