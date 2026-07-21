@@ -44,9 +44,16 @@ class ProjectsData {
 			const map: Record<string, ProjectStep[]> = {};
 			for (const d of details) if (d) map[d.project.id] = d.steps;
 			this.steps = map;
-			this.loaded = true;
 		} catch {
 			/* the recommender simply sees no projects */
+		} finally {
+			// `finally`, not the end of the `try`: this flag is read as "the attempt
+			// has settled", and a throwing fetch that left it false stranded the
+			// achievements shelf on a pulsing skeleton forever instead of its empty
+			// state — worst on the offline and on-device paths, where throwing is
+			// the expected case rather than the rare one. `items` stays empty on
+			// failure, so nothing downstream reads stale data as fresh.
+			this.loaded = true;
 		}
 	};
 }

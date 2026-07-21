@@ -141,10 +141,18 @@
 	/** Where a row goes when its subject cannot be named.
 	 *
 	 *  One shelf, not one per orphan. Naming each unresolvable subject "A step"
-	 *  produced a column of identical headings that looked like a rendering fault;
-	 *  and a deleted subject leaving its achievements behind is deliberate, so the
-	 *  heading should say that rather than pretend the thing is still there. The
-	 *  rows keep their own titles, which is where the meaning actually lives. */
+	 *  produced a column of identical headings that looked like a rendering fault.
+	 *  The rows keep their own titles, which is where the meaning actually lives.
+	 *
+	 *  The heading deliberately claims NOTHING about why the subject is missing,
+	 *  because this shelf cannot tell. A subject can be unresolvable because it
+	 *  was deleted, OR because it is a step on a RESTING project — and `steps`
+	 *  only carries active projects. An earlier heading here said "Things you have
+	 *  since let go", which reads a rested project as an abandoned one and puts a
+	 *  small accusation under work someone merely paused. §4.5 is explicit that
+	 *  resting must never read as failure, and "let go" is that section's own word
+	 *  for abandonment. What is true in every case is only that the thing was
+	 *  finished and its subject has moved on. */
 	const ORPHAN_KEY = '__unnamed__';
 
 	/** Rows grouped under the thing they came out of, newest first inside each
@@ -171,7 +179,7 @@
 			}
 			byKey[key] = {
 				key,
-				name: named?.title ?? 'Things you have since let go',
+				name: named?.title ?? 'Finished along the way',
 				parent: named?.parent,
 				rows: [row]
 			};
@@ -228,11 +236,13 @@
 				// are the record, and correcting those is a delete plus a create.
 				const updated = await api.updateAchievement(editing.id, {
 					title: draftTitle.trim(),
-					// Empty string, not `undefined`, so a cleared note actually clears.
-					// The update is a merge and JSON drops an explicit `undefined`, so
-					// omitting the key silently keeps the old note; `note` is a plain
-					// optional string, so "" is representable and reads as absent.
-					note: draftNote.trim()
+					// `null`, not `undefined` and not "". The update is a merge and JSON
+					// drops an explicit `undefined`, so omitting the key silently keeps
+					// the old note. "" also clears in effect — every reader guards
+					// truthily — but it stores an empty string where the field means
+					// "there is no note", and `UpdateAchievementRequest.note` is
+					// nullable exactly so removal is expressible, not approximated.
+					note: draftNote.trim() || null
 				});
 				rows = rows.map((r) => (r.id === updated.id ? updated : r));
 			} else {

@@ -305,8 +305,14 @@
 			const byId = intent.entityId
 				? projectsData.items.find((li) => li.project.id === intent.entityId)
 				: undefined;
+			// Case-folded on both sides, as pursuits-section does — see the note in
+			// projects-section.svelte for why one-sided trimming was not parity.
+			const key = intent.label?.trim().toLowerCase();
 			const target =
-				byId ?? projectsData.items.find((li) => li.project.title === intent.label?.trim());
+				byId ??
+				(key
+					? projectsData.items.find((li) => li.project.title.trim().toLowerCase() === key)
+					: undefined);
 			if (target) void select(target.project.id);
 			else if (intent.entityId) void select(intent.entityId);
 			else openCreate();

@@ -16,6 +16,13 @@
 	 * that out loud rather than letting someone set two numbers and wonder which
 	 * one the plan used.
 	 *
+	 * **NOT IMPLEMENTED in the fill, and the interface says so.** Splits are
+	 * declared, persisted and editable here, but `capacityFill` does not read one
+	 * yet (docs/PROJECTS.md, "Time slices"). Every present-tense promise that the
+	 * plan follows these was removed and replaced with one quiet `Notice`: someone
+	 * who declares a split and watches nothing change has been misled by our
+	 * silence, not by a bug. Same standing, and the same treatment, as cadences.
+	 *
 	 * The internal words for all of this ("slice", "container", "target") appear
 	 * nowhere in the interface.
 	 */
@@ -36,6 +43,7 @@
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import DurationField from '@pendi/ui/duration-field';
 	import EmptyState from '@pendi/ui/empty-state';
+	import Notice from '@pendi/ui/notice';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import WeekdayPicker from '@pendi/ui/weekday-picker';
 	import { api } from '$lib/api.js';
@@ -101,8 +109,13 @@
 	};
 
 	const ALL_DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const;
+	/** Labels are the type's own comments in plain English. `obligation` is
+	 *  deliberately NOT "owed to someone": the type says "owed — to self, career,
+	 *  family", and someone who owes it to themselves would read the narrower
+	 *  label as not applying and untick it — losing the one tag that drives the
+	 *  obligated-budget ceiling. */
 	const NATURES: { v: NatureTag; l: string }[] = [
-		{ v: 'obligation', l: 'Owed to someone' },
+		{ v: 'obligation', l: 'Owed, even to yourself' },
 		{ v: 'personal', l: 'For me' },
 		{ v: 'social', l: 'With people' },
 		{ v: 'leisure', l: 'Restorative' }
@@ -148,11 +161,19 @@
 			if (next.length !== draftDays.length) draftDays = next;
 		});
 	});
-	/** Whose time it is follows the container until the person says otherwise. */
+	/** Whose time it is follows the container until the person says otherwise.
+	 *
+	 *  Guarded by a DIRTY FLAG, not by "is this the original container?". The
+	 *  latter asked the wrong question: switching Inside A → B → A made the
+	 *  condition true again on the way back, so the reseed declined and the form
+	 *  kept B's tags while reading "Inside: A". The question the guard means to
+	 *  ask is whether the person has hand-edited these, which only the toggle
+	 *  knows, so only the toggle sets it. */
+	let naturesTouched = $state(false);
 	$effect(() => {
 		const id = draftInside;
 		untrack(() => {
-			if (editing?.natures?.length && editing.container.id === id) return;
+			if (naturesTouched) return;
 			draftNatures = naturesOfCommitment(id);
 		});
 	});
@@ -174,6 +195,7 @@
 		draftMinutes = 60;
 		draftDays = [];
 		draftNatures = naturesOfCommitment(draftInside);
+		naturesTouched = false;
 		editorOpen = true;
 		sectionOpen = true;
 	}
@@ -185,7 +207,11 @@
 		draftProject = row.target.kind === 'project' ? row.target.id : '';
 		draftMinutes = row.minutesPerDay;
 		draftDays = row.days ? [...row.days] : [];
+		// A row carrying its own tags is a hand-edit made earlier, so the reseed
+		// must not overwrite it when the container changes. A row without them is
+		// still following its container, and should keep following.
 		draftNatures = row.natures?.length ? [...row.natures] : naturesOfCommitment(row.container.id);
+		naturesTouched = !!row.natures?.length;
 		editorOpen = true;
 	}
 
@@ -195,16 +221,17 @@
 	 * On CREATE that is simply unset, which is also the better row: an unset
 	 * slice keeps following the commitment if its own days change later.
 	 *
-	 * On an existing row it cannot be unset. The update is a merge, and an
-	 * explicit `undefined` does not survive JSON at all, so the stored days would
-	 * quietly outlive the person clearing them. Writing the commitment's own full
-	 * set says exactly the same thing today and is the only representable way
-	 * back to every day.
+	 * On an existing row it is an explicit `null`. `UpdateTimeSliceRequest.days`
+	 * is nullable precisely so a merge can reach "unset" from a narrowed state —
+	 * an `undefined` does not survive JSON, so it would leave the stored days
+	 * outliving the person who cleared them. This once wrote the commitment's
+	 * full day set instead, which says the same thing TODAY and a different thing
+	 * tomorrow: it freezes the current answer, so the same gesture produced a
+	 * following row on create and a frozen one on edit. One gesture, one row.
 	 */
-	function daysPayload(): Weekday[] | undefined {
+	function daysPayload(): Weekday[] | null | undefined {
 		if (draftDays.length) return draftDays as Weekday[];
-		if (editing?.days?.length && allowedDays.length) return [...allowedDays];
-		return undefined;
+		return editing ? null : undefined;
 	}
 
 	async function save() {
@@ -216,18 +243,37 @@
 					? { kind: 'open', label: draftLabel.trim() }
 					: { kind: 'project', id: draftProject };
 			const days = daysPayload();
-			const body = {
+			const common = {
 				container: { kind: 'commitment' as const, id: draftInside },
 				target,
 				minutesPerDay: draftMinutes,
-				...(days ? { days } : {}),
+				// Sent even when EMPTY, and that is the point. Gating on
+				// `draftNatures.length` made unticking every tag unsaveable: the key
+				// dropped out, the merge kept the old set, and the person's clearing
+				// gesture did nothing. `natures` is a plain array here (not the
+				// transforming `NatureTags`), and every consumer guards with
+				// `?.length`, so `[]` reads identically to absent — "no override,
+				// follow the container". `openEdit` then reseeds from the container,
+				// so the clear round-trips visibly instead of appearing to fail.
+				//
 				// Only an `open` split carries its own tags: it has no entity behind
 				// it to inherit from. A project target keeps the register declared on
 				// the project, and sending anything here would silently override it.
-				...(draftFor === 'open' && draftNatures.length ? { natures: draftNatures } : {})
+				...(draftFor === 'open' ? { natures: draftNatures } : {})
 			};
-			if (editing) await api.updateTimeSlice(editing.id, body);
-			else await api.createTimeSlice(body);
+			// Split, rather than one body handed to both calls, so the compiler is
+			// what proves `null` never reaches CREATE (whose `days` is not nullable —
+			// there is nothing there to erase). `!== undefined` and never
+			// truthiness: `null` IS the payload that clears the day narrowing, and a
+			// truthy check would drop it on the floor and make the clear a no-op.
+			if (editing) {
+				await api.updateTimeSlice(editing.id, {
+					...common,
+					...(days !== undefined ? { days } : {})
+				});
+			} else {
+				await api.createTimeSlice({ ...common, ...(days ? { days } : {}) });
+			}
 			editorOpen = false;
 			await load();
 		} catch (e) {
@@ -259,7 +305,7 @@
 <LifeSection
 	icon={CalendarClock}
 	title="What your committed time goes to"
-	subtitle="Hours you already gave, split into what actually happens in them. Nothing new is added to your day."
+	subtitle="Hours you already gave, and what you mean them for. Nothing new is added to your day."
 	count={mine.length || undefined}
 	bind:open={sectionOpen}
 >
@@ -287,19 +333,28 @@
 		<EmptyState
 			icon={CalendarClock}
 			title="Four hours on one thing, two on another?"
-			description="Say how a committed stretch actually breaks down and the plan follows it."
+			description="Say how a committed stretch actually breaks down, and keep the record in one place."
 		>
 			<Button size="sm" onclick={openCreate}>Split some time</Button>
 		</EmptyState>
 	{:else}
-		<ul class="space-y-1">
+		<!-- Said once, quietly, above the rows rather than on every one of them.
+		     The sibling surface (recurring work) carries the same sentence for the
+		     same reason; both are declared and neither is read by the fill yet. -->
+		<Notice>
+			<p class="text-xs text-muted-foreground">
+				Kept here for now. Pendi does not divide your day by these yet, so nothing below is taking
+				time from your plan.
+			</p>
+		</Notice>
+		<ul class="mt-3 space-y-1">
 			{#each mine as row (row.id)}
 				<li class="group flex min-h-11 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40">
 					<span class="min-w-0 flex-1">
 						<span class="block truncate text-sm">{nameOfTarget(row.target)}</span>
 						<span class="block truncate text-[11px] text-muted-foreground">
 							{formatDuration(row.minutesPerDay)} inside {insideOf(row.container.id)}
-							{#if row.days?.length}&nbsp;· {row.days.join(', ')}{/if}
+							{#if row.days?.length}&nbsp;· {sayDays(row.days)}{/if}
 						</span>
 					</span>
 					<button
@@ -394,9 +449,13 @@
 			<span class="text-xs text-muted-foreground">How long, each day it runs</span>
 			<DurationField bind:value={draftMinutes} min={5} max={1440} step={15} aria-label="How long" />
 			{#if projectHasBudget != null && draftMinutes != null}
+				<!-- Conditional, not present tense. Naming a winner is right — two
+				     numbers for the same thing is a real question a person will ask —
+				     but claiming one of them is in force today would be worse than
+				     saying nothing, because neither is read yet. -->
 				<p class="text-xs text-muted-foreground">
 					This project already asks for {formatDuration(projectHasBudget)} a day on its own. On the days
-					you pick below, the {formatDuration(draftMinutes)} you set here replaces it.
+					you pick below, the {formatDuration(draftMinutes)} you set here is the one that would count.
 				</p>
 			{/if}
 		</div>
@@ -413,10 +472,10 @@
 								? 'border-primary/50 bg-primary/10 text-foreground'
 								: 'text-muted-foreground hover:bg-muted/40'}"
 							aria-pressed={on}
-							onclick={() =>
-								(draftNatures = on
-									? draftNatures.filter((v) => v !== n.v)
-									: [...draftNatures, n.v])}
+							onclick={() => {
+								naturesTouched = true;
+								draftNatures = on ? draftNatures.filter((v) => v !== n.v) : [...draftNatures, n.v];
+							}}
 						>
 							{n.l}
 						</button>

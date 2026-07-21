@@ -106,7 +106,14 @@ export class TimeSlicesService {
     // A patch may move the slice, narrow its days, or both — validate the
     // RESULTING pair, never the half that happened to be sent.
     const container = patch.container ?? existing.container;
-    const days = patch.days ?? existing.days;
+    // `days` is NULLABLE, so `??` is wrong here: it folds an explicit `null`
+    // ("clear the narrowing") into "not sent" and validates the STORED days
+    // against the NEW container. Clearing the days while moving a slice was
+    // therefore rejected — although the resulting row has no days at all, which
+    // is trivially narrow. Three states, not two, and each means something
+    // different. Same idiom as engine/src/exam-planner.ts.
+    const days =
+      patch.days === null ? undefined : (patch.days ?? existing.days);
     await this.assertDaysNarrow(userId, container, days);
     const updated = await this.slices.patch(userId, id, patch);
     if (!updated) throw new NotFoundException('No such time slice');

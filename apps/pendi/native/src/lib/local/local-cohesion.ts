@@ -188,7 +188,13 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 			if (patch.container) await assertContainer(patch.container);
 			if (patch.target) await assertTarget(patch.target);
 			// Validate the RESULTING pair, never the half that happened to be sent.
-			await assertDaysNarrow(patch.container ?? existing.container, patch.days ?? existing.days);
+			// `days` is nullable: `null` clears the narrowing, so it must NOT fall
+			// back to the stored days the way an absent key does (see the API's
+			// time-slices.service.ts for the failure that caused).
+			await assertDaysNarrow(
+				patch.container ?? existing.container,
+				patch.days === null ? undefined : (patch.days ?? existing.days)
+			);
 			const updated = await repos.timeSlices.patch(LOCAL_USER, id, patch);
 			if (!updated) throw new Error('No such time slice');
 			return updated;

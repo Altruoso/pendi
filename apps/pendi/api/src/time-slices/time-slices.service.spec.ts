@@ -140,6 +140,50 @@ describe('TimeSlicesService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  /**
+   * `days: null` is "clear the narrowing", and it is the ONLY way a merge can
+   * reach "every day the container runs" from a narrowed row — an `undefined`
+   * does not survive JSON. Three states, not two: absent means "leave it",
+   * `null` means "erase it", an array means "set it".
+   *
+   * The bug this pins: `patch.days ?? existing.days` folds `null` into "not
+   * sent" and validates the STORED days against the NEW container. Clearing the
+   * days while moving a slice was refused, although the resulting row has no
+   * days at all and is trivially narrow — leaving the edit form in a dead end
+   * whose own controls could not undo it.
+   */
+  it('clears the day narrowing while moving container, rather than validating days that are being erased', async () => {
+    const weekend = {
+      ...commitment,
+      id: 'c2',
+      label: 'Shift',
+      days: ['SA', 'SU'],
+    };
+    const { svc } = build({ commitments: [commitment, weekend] });
+    const slice = await svc.create(USER, req({ days: ['MO'] }) as never);
+    const moved = await svc.update(USER, slice.id, {
+      container: { kind: 'commitment', id: 'c2' },
+      days: null,
+    } as never);
+    // The stored Monday must not be held against a Sat/Sun container it is
+    // being removed from in the same breath.
+    expect(moved.days ?? null).toBeNull();
+  });
+
+  it('still refuses days that widen the container it is moving INTO', async () => {
+    // The guard rail the test above must not have removed: `null` is exempt
+    // because it erases, an explicit array is still checked.
+    const weekend = { ...commitment, id: 'c2', days: ['SA', 'SU'] };
+    const { svc } = build({ commitments: [commitment, weekend] });
+    const slice = await svc.create(USER, req({ days: ['MO'] }) as never);
+    await expect(
+      svc.update(USER, slice.id, {
+        container: { kind: 'commitment', id: 'c2' },
+        days: ['MO'],
+      } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('404s a patch against a slice that is not theirs', async () => {
     const { svc } = build();
     await expect(

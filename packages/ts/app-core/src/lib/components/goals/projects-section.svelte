@@ -63,9 +63,16 @@
 		// only a title, and it dismisses itself durably before handing over, so
 		// falling through to an empty create form would lose the proposal AND show
 		// a create form for a project that already exists.
+		// Folded on BOTH sides, matching pursuits-section and commitments-editor.
+		// A one-sided `=== label.trim()` is not the parity it looked like: the
+		// agent echoes a title the person typed, and one different capital sent
+		// the whole hand-off to the empty-form fallback.
+		const key = intent.label?.trim().toLowerCase();
 		const id =
 			intent.entityId ??
-			projectsData.items.find((li) => li.project.title === intent.label?.trim())?.project.id;
+			(key
+				? projectsData.items.find((li) => li.project.title.trim().toLowerCase() === key)?.project.id
+				: undefined);
 		if (id) {
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
 			void goto(`${resolve('/projects')}?p=${encodeURIComponent(id)}`);

@@ -105,14 +105,27 @@
 		if (!valid || !recurrence || saving) return;
 		saving = true;
 		try {
-			const body = {
-				title: title.trim(),
-				recurrence,
-				...(from ? { from } : {}),
-				...(to ? { to } : {})
-			};
-			if (cadence) await api.updateProjectCadence(projectId, cadence.id, body);
-			else await api.addProjectCadence(projectId, { projectId, ...body });
+			const common = { title: title.trim(), recurrence };
+			if (cadence) {
+				// An EXISTING window clears with an explicit `null`. The update is a
+				// merge, so an omitted key keeps the stored date — which is why these
+				// fields were once un-clearable rather than lyingly clearable. The
+				// request shape is nullable now, so the honest control is a working
+				// one. `null` only where a date was stored and has been removed;
+				// omitted when there was nothing there to erase.
+				await api.updateProjectCadence(projectId, cadence.id, {
+					...common,
+					...(from ? { from } : cadence.from ? { from: null } : {}),
+					...(to ? { to } : cadence.to ? { to: null } : {})
+				});
+			} else {
+				await api.addProjectCadence(projectId, {
+					projectId,
+					...common,
+					...(from ? { from } : {}),
+					...(to ? { to } : {})
+				});
+			}
 			open = false;
 			await onSaved();
 		} catch (e) {
@@ -212,19 +225,18 @@
 			</div>
 		{/if}
 
-		<!-- Not clearable once saved, deliberately. The update is a merge and the
-		     request shape has no null, so an omitted key keeps the stored date: a
-		     clear button here would look like it worked and quietly revert. Better
-		     no control than a lying one; moving the date still works, and making
-		     these nullable is the real fix, one layer down. -->
+		<!-- Clearable on an existing row too, now that the request shape is nullable
+		     and `save()` sends the erase. These were withheld while an omitted key
+		     silently kept the stored date, on the rule that no control beats a lying
+		     one; that was a symptom of the missing null, and the null is here. -->
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div class="space-y-1">
 				<span class="text-xs text-muted-foreground">Starts (optional)</span>
-				<DateField bind:value={from} clearable={!cadence} aria-label="Starts" />
+				<DateField bind:value={from} clearable aria-label="Starts" />
 			</div>
 			<div class="space-y-1">
 				<span class="text-xs text-muted-foreground">Stops (optional)</span>
-				<DateField bind:value={to} min={from} clearable={!cadence} aria-label="Stops" />
+				<DateField bind:value={to} min={from} clearable aria-label="Stops" />
 			</div>
 		</div>
 		{#if !windowOk}
