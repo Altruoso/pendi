@@ -1060,3 +1060,92 @@ describe("event budget (advisory, not a cap)", () => {
     expect(b.minBlockMin).toBe(30);
   });
 });
+
+// ── Scheduling granularity, from the register ──────────────────────────────
+// docs/WELLBEING_EVIDENCE.md §4.2: a start time ALONE makes leisure feel like
+// work (enjoyment 5.43 vs 5.83), and "we only set the start" is not a
+// mitigation. Precision buys adherence and spends enjoyment, so it is a
+// per-block property chosen from the person's declared register — never from
+// the activity, because the same show is a job for one person and an evening
+// off for another (§3).
+
+describe("PlanBlock.precision", () => {
+  const DATE = "2026-06-08"; // a Monday
+  const goal = (over: Partial<Goal>): Goal => ({
+    label: "Thing",
+    category: "practice",
+    cadencePerWeek: 3,
+    durationMin: 45,
+    preferredWindow: "anytime",
+    commuteMin: 0,
+    ...over,
+  });
+
+  const planWith = (goals: Goal[]) =>
+    generateDayPlan({ ...profile, goals }, DATE);
+
+  it("an obligation keeps its slot: precision is free for work", () => {
+    const plan = planWith([]);
+    const work = plan.blocks.filter((b) => b.uid.startsWith("commit-"));
+    expect(work.length).toBeGreaterThan(0);
+    for (const b of work) expect(b.precision).toBe("slot");
+  });
+
+  it("a leisure-register block gets a window, not a start time", () => {
+    const plan = planWith([goal({ label: "Game", category: "play" })]);
+    const play = plan.blocks.find((b) => b.uid === "goal-game");
+    expect(play).toBeDefined();
+    expect(play!.natures).toContain("leisure");
+    expect(play!.precision).toBe("window");
+  });
+
+  it("gives a break a home, not a timestamp", () => {
+    const plan = planWith([]);
+    const breaks = plan.blocks.filter((b) => b.kind === "break");
+    expect(breaks.length).toBeGreaterThan(0);
+    for (const b of breaks) expect(b.precision).toBe("window");
+  });
+
+  it("obligation wins over leisure: you are still expected at the shift", () => {
+    const plan = generateDayPlan(
+      {
+        ...profile,
+        commitments: [
+          { ...workCommitment, natures: ["obligation", "leisure"] },
+        ],
+      },
+      DATE,
+    );
+    for (const b of plan.blocks.filter((x) => x.uid.startsWith("commit-"))) {
+      expect(b.precision).toBe("slot");
+    }
+  });
+
+  it("leaves a register-less block UNSTATED rather than defaulting to slot", () => {
+    // `personal` says nothing about whether this is work, and resolving the
+    // unstated to `slot` would time-stamp every rest block in existence.
+    const plan = planWith([
+      goal({ label: "Draw", category: "create", natures: ["personal"] }),
+    ]);
+    const draw = plan.blocks.find((b) => b.uid === "goal-draw");
+    expect(draw).toBeDefined();
+    expect(draw!.natures).toEqual(["personal"]);
+    expect(draw!.precision).toBeUndefined();
+    // The gentle start carries no natures at all, and stays unstated too.
+    expect(
+      plan.blocks.find((b) => b.uid === "gentle-start")?.precision,
+    ).toBeUndefined();
+  });
+
+  it("is presentational only: nothing about the day's shape moves", () => {
+    const plan = planWith([goal({ label: "Game", category: "play" })]);
+    const stripped = {
+      ...plan,
+      blocks: plan.blocks.map(({ precision, ...rest }) => rest),
+    };
+    // Every block still parses, and the plan is still a valid GeneratedDayPlan
+    // with or without the field — it is additive, not structural.
+    expect(GeneratedDayPlan.safeParse(plan).success).toBe(true);
+    expect(GeneratedDayPlan.safeParse(stripped).success).toBe(true);
+  });
+});

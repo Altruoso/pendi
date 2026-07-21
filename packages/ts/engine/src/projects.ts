@@ -45,9 +45,15 @@ import type {
 } from "@pendi/types";
 import { HOSTS_ITS_OWN_WORK, PROJECT_TUNING } from "./catalog.js";
 import { defaultDelta } from "./activities.js";
+import {
+  type WeeklyCapacity,
+  typicalProjectBudgetMin,
+  weeklyCapacity,
+} from "./capacity.js";
 import { energyAt, awakeWindow, parseClock } from "./energy-model.js";
 import { obligatedCeilingFor } from "./pursuits.js";
 import {
+  WEEKDAY_ORDER,
   addDaysISO,
   bandFor,
   busyIntervalsOf,
@@ -73,6 +79,52 @@ export interface ProjectCapacityCtx {
    *  can actually hold) instead of the generic default. Omit and every project
    *  behaves exactly as an unpaired one — the pairing is additive. */
   commitments?: Commitment[];
+  /**
+   * The weekly capacity forecast (capacity.ts) — what the person's days
+   * actually hold, derived from the recurring skeleton rather than from a day
+   * plan (which is what would make this circular).
+   *
+   * Supplying it is what makes `dailyBudgetMin` an ANSWER rather than a
+   * constant: `ctxFromCapacity` reads a typical day off it. Omit and every
+   * computation falls back to `PROJECT_TUNING.defaultDailyBudgetMin` exactly
+   * as before, so the forecast is additive at every call site.
+   */
+  capacity?: WeeklyCapacity;
+}
+
+/**
+ * The reference frame, populated from a capacity forecast.
+ *
+ * The one place `ProjectCapacityCtx.dailyBudgetMin` is filled in: a slot the
+ * architecture reserved for a global answer and no caller ever populated, so
+ * the fill decided minutes-per-day from a 60-minute constant while a rich
+ * budget vocabulary sat unread beside it.
+ *
+ * `workingDays` is deliberately LEFT ALONE. The tempting derivation — "the
+ * weekdays with free time" — is wrong for exactly the projects that need this
+ * most: a `during`-paired project works best on the days that have no free
+ * time at all, because it spends the commitment's minutes, not the day's. Free
+ * time is not a working-day test, and inventing one here would quietly stop
+ * scheduling the work that belongs inside a job.
+ */
+function ctxFromCapacity(
+  refDate: string,
+  capacity: WeeklyCapacity | undefined,
+  commitments: Commitment[] | undefined,
+): ProjectCapacityCtx {
+  return {
+    refDate,
+    ...(commitments ? { commitments } : {}),
+    ...(capacity
+      ? {
+          capacity,
+          dailyBudgetMin: typicalProjectBudgetMin(capacity, {
+            floorMin: PROJECT_TUNING.sessionMinMin,
+            ceilingMin: PROJECT_TUNING.defaultDailyBudgetMin,
+          }),
+        }
+      : {}),
+  };
 }
 
 // ── Commitment pairing (a project that belongs to work / school / a class) ───
@@ -133,6 +185,22 @@ function pairingLeavesNoDays(
 ): boolean {
   const set = workingSetFor(project, ctx);
   return set != null && set.size === 0;
+}
+
+/** Is this project paired `during` a commitment that declares NO penetrable
+ *  minutes (`headspaceMin: 0`)? The other way a paired project can never
+ *  schedule anything — the days exist, the room inside them does not. Callers
+ *  surface it; the fill refuses to walk (see `capacityFill`). */
+function hostsNoWork(project: Project, ctx: ProjectCapacityCtx): boolean {
+  const pair = pairingOf(project, ctx);
+  return pair?.timing === "during" && pair.commitment.headspaceMin === 0;
+}
+
+/** The honest note for THAT state. Same shape as `noOverlapNote`: name both
+ *  sides, offer the exits. Never scolding — declaring a shift fully occupied
+ *  is a correct answer about their day, not a mistake to correct. */
+function noHeadspaceNote(project: Project, commitmentLabel: string): string {
+  return `${project.title} sits inside ${commitmentLabel}, which is marked as holding no room for other work, so nothing is placed there. Giving ${commitmentLabel} some headspace, or moving this project around it instead of during it, opens it up.`;
 }
 
 /** The honest note for that state: name both sides, offer the two exits. */
@@ -416,12 +484,28 @@ const budgetFor = (project: Project, ctx: ProjectCapacityCtx): number => {
     ctx.dailyBudgetMin ??
     PROJECT_TUNING.defaultDailyBudgetMin;
   const pair = pairingOf(project, ctx);
-  // Work placed INSIDE a commitment cannot exceed the commitment: a one-hour
-  // class holds at most an hour of the coursework it generates, whatever the
-  // default budget says. `around` work draws on free time, which the
-  // commitment's length says nothing about.
+  // Work placed INSIDE a commitment cannot exceed the PENETRABLE part of it.
+  // `around` work draws on free time, which the commitment's length says
+  // nothing about, so it is untouched.
   if (pair?.timing !== "during") return own;
-  return Math.min(own, commitmentSpanMin(pair.commitment));
+  const head = pair.commitment.headspaceMin;
+  // Zero is legal and it means something: this container hosts no work. A
+  // shift with no penetrable minutes is a real answer, not a missing one, so
+  // it short-circuits rather than being clamped to. Every consumer below
+  // treats a non-positive budget as "nothing schedules here" — feeding 0
+  // onward would make `capacityFill`'s remaining total stop decreasing (it
+  // spins to FILL_MAX_WORKING_DAYS) and `remaining / budget` become 0/0, which
+  // sorts as NaN in the candidate order.
+  if (head === 0) return 0;
+  // Unset means UNKNOWN, not zero: fall back to the whole span, which is what
+  // the engine always used. It overstates — it says an eight-hour job can
+  // absorb eight hours of side work — but it is the number every existing
+  // project was planned against, so gaining the field is what changes
+  // behaviour, never merely upgrading. The field's own contract is the
+  // `Commitment.headspaceMin` docstring in @pendi/types; the design is
+  // docs/plans/projects-coherence.md §4.2. (docs/PROJECTS.md still documents
+  // only the whole-span clamp — a doc gap tracked in #180, not a code one.)
+  return Math.min(own, head ?? commitmentSpanMin(pair.commitment));
 };
 
 const isWorkingDay = (date: string, days: WorkingSet): boolean =>
@@ -480,6 +564,188 @@ function nthWorkingDate(refDate: string, n: number, days: WorkingSet): string {
     if (days.has(weekdayOf(date))) rem--;
   }
   return date;
+}
+
+// ── Cross-project reconciliation (the truth, never a score) ─────────────────
+
+/**
+ * The three honest levers a shortfall leaves (docs/PROJECTS.md — the same
+ * three the "running past its date" note already offers). Carried as DATA so
+ * the surface can render them once, at the moment of commitment, instead of
+ * every surface inventing its own wording.
+ */
+export type ProjectLever = "more-minutes" | "later-date" | "less-scope";
+
+export const PROJECT_LEVERS: readonly ProjectLever[] = [
+  "more-minutes",
+  "later-date",
+  "less-scope",
+];
+
+/**
+ * Where a project's minutes come from. Two genuinely separate pools, and
+ * summing them would invent capacity: `during` work spends the commitment's
+ * own penetrable minutes (it happens while you are already there), everything
+ * else spends ordinary free time.
+ */
+export type CapacityPool =
+  | { kind: "free" }
+  | { kind: "commitment"; id: string };
+
+const poolKey = (p: CapacityPool): string =>
+  p.kind === "free" ? "free" : `commitment:${p.id}`;
+
+/** One project's claim on one day's pool. */
+export interface ProjectDemandShare {
+  projectId: string;
+  wantedMin: number;
+  /** What is actually left for it once earlier-dated projects have taken
+   *  theirs — the priority order the day itself uses. */
+  grantedMin: number;
+}
+
+/** What one (weekday, pool) is asked for versus what it holds. */
+export interface DayDemand {
+  weekday: Weekday;
+  pool: CapacityPool;
+  capacityMin: number;
+  wantedMin: number;
+  grantedMin: number;
+  /** `wanted − granted`. Zero means this day's promises are honest. */
+  shortfallMin: number;
+  shares: ProjectDemandShare[];
+}
+
+/**
+ * What the week was promised versus what it holds.
+ *
+ * **Truth, not a score** (docs/WELLBEING_EVIDENCE.md §4.4). Showing which
+ * projects want the same Tuesday is required — concealing it removes the
+ * ability to resolve the conflict while leaving the conflict intact. Turning
+ * it into a standing scoreboard is forbidden. So this is returned as data with
+ * the levers attached, for a surface to show ONCE at the point of commitment;
+ * it is deliberately not a note the day plan repeats every morning, and it is
+ * deliberately not a ranking.
+ *
+ * It also does not re-plan anything. Three projects declared at 90 minutes a
+ * day are the person's declaration; quietly scaling them down would be Pendi
+ * deciding on their behalf and silently moving every projected finish (§0.0 —
+ * the evidence binds our initiative, not their reach). The shortfall is
+ * reported; the choice among the three levers stays theirs.
+ */
+export interface ProjectContention {
+  /** Every (weekday, pool) any project wants minutes from, weekday order then
+   *  pool key — deterministic, and empty when nothing is demanded. */
+  days: DayDemand[];
+  /** Minutes per week promised beyond what exists. 0 = the week is honest. */
+  shortfallMin: number;
+  /** Project ids that lost minutes somewhere, most squeezed first then by id. */
+  squeezed: string[];
+  levers: readonly ProjectLever[];
+}
+
+/** "Nothing is contended" — a fresh object every call, because a shared
+ *  literal is one consumer's `.days.push()` away from leaking between plans. */
+export function emptyContention(): ProjectContention {
+  return { days: [], shortfallMin: 0, squeezed: [], levers: PROJECT_LEVERS };
+}
+
+/**
+ * Reconcile every active project's declared daily budget against what the week
+ * actually holds.
+ *
+ * The priority order is the day's own (earliest target date, then id), so the
+ * "granted" column answers the question the day will answer in practice: when
+ * Tuesday is tight, who actually gets the minutes. A project with no capacity
+ * at all (`headspaceMin: 0`) is not a claimant — it is a closed door, reported
+ * by `noHeadspaceNote`, not a competitor for minutes.
+ */
+export function reconcileProjectBudgets(
+  projects: Project[],
+  ctx: ProjectCapacityCtx,
+): ProjectContention {
+  const empty = emptyContention();
+  if (!ctx.capacity) return empty;
+  const capacity = ctx.capacity;
+
+  const claimants = projects
+    .filter((p) => p.status === "active" && !pastDue(p, ctx.refDate))
+    .sort((a, b) => {
+      const ta = a.targetDate ?? "9999-12-31";
+      const tb = b.targetDate ?? "9999-12-31";
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return a.id < b.id ? -1 : 1;
+    });
+  if (!claimants.length) return empty;
+
+  const days: DayDemand[] = [];
+  const lostBy = new Map<string, number>();
+
+  for (const weekday of WEEKDAY_ORDER) {
+    const pools = new Map<
+      string,
+      {
+        pool: CapacityPool;
+        capacityMin: number;
+        left: number;
+        shares: ProjectDemandShare[];
+      }
+    >();
+    for (const p of claimants) {
+      const wanted = budgetFor(p, ctx);
+      if (wanted <= 0) continue; // a closed door, not a claim
+      const set = workingSetFor(p, ctx);
+      if (set != null && !set.has(weekday)) continue;
+      const pair = pairingOf(p, ctx);
+      const pool: CapacityPool =
+        pair?.timing === "during"
+          ? { kind: "commitment", id: pair.commitment.id }
+          : { kind: "free" };
+      const key = poolKey(pool);
+      let bucket = pools.get(key);
+      if (!bucket) {
+        const capacityMin =
+          pool.kind === "free"
+            ? capacity[weekday].freeMin
+            : (capacity[weekday].insideCommitment[pool.id] ?? 0);
+        bucket = { pool, capacityMin, left: capacityMin, shares: [] };
+        pools.set(key, bucket);
+      }
+      const granted = Math.max(0, Math.min(wanted, bucket.left));
+      bucket.left -= granted;
+      bucket.shares.push({
+        projectId: p.id,
+        wantedMin: wanted,
+        grantedMin: granted,
+      });
+      if (granted < wanted) {
+        lostBy.set(p.id, (lostBy.get(p.id) ?? 0) + (wanted - granted));
+      }
+    }
+    for (const key of [...pools.keys()].sort()) {
+      const b = pools.get(key)!;
+      const wantedMin = b.shares.reduce((n, s) => n + s.wantedMin, 0);
+      const grantedMin = b.shares.reduce((n, s) => n + s.grantedMin, 0);
+      days.push({
+        weekday,
+        pool: b.pool,
+        capacityMin: b.capacityMin,
+        wantedMin,
+        grantedMin,
+        shortfallMin: wantedMin - grantedMin,
+        shares: b.shares,
+      });
+    }
+  }
+
+  return {
+    days,
+    shortfallMin: days.reduce((n, d) => n + d.shortfallMin, 0),
+    squeezed: [...lostBy.entries()]
+      .sort((a, b) => (a[1] !== b[1] ? b[1] - a[1] : a[0] < b[0] ? -1 : 1))
+      .map(([id]) => id),
+    levers: PROJECT_LEVERS,
+  };
 }
 
 // ── Capacity fill: which minutes land on which days ─────────────────────────
@@ -561,7 +827,15 @@ function capacityFill(
   // its commitment's can genuinely empty it. Nothing schedules, and the caller
   // surfaces WHY as an honest note rather than a project that quietly never
   // moves. `null` still means "every day", which is not the same thing.
-  const neverWorks = days != null && days.size === 0;
+  //
+  // A NON-POSITIVE BUDGET is the second way that walk never ends, and it
+  // arrives through a different door: a commitment declaring
+  // `headspaceMin: 0` ("this container hosts no work"). Every day would be a
+  // working day, every day would allocate nothing, `total` would never
+  // decrease, and the loop would burn all 10,000 iterations to reach the same
+  // answer. Same treatment: nothing schedules, `projectedFinish` stays
+  // honestly undefined, and the caller says WHY.
+  const neverWorks = (days != null && days.size === 0) || budget <= 0;
   while (!neverWorks && total > 0 && worked < FILL_MAX_WORKING_DAYS) {
     if (isWorkingDay(date, days)) {
       worked++;
@@ -634,6 +908,13 @@ function cpmFloats(
   projectedFinish: string | undefined,
 ): Map<string, number> {
   const budget = budgetFor(project, ctx);
+  // No capacity, no schedule. Durations here are effort in WORKING-DAY units
+  // (`te / budget`), so a zero budget makes every one of them Infinity — or
+  // NaN for a step with nothing left — and every float derived from them
+  // inherits it. An empty map is the honest answer: the caller already falls
+  // back to Infinity for a missing float, so the candidate order stays
+  // deterministic instead of sorting on NaN.
+  if (budget <= 0) return new Map<string, number>();
   const days = workingSetFor(project, ctx);
   const remaining = ordered.filter((s) => s.status !== "done");
   const remainingIds = new Set(remaining.map((s) => s.id));
@@ -751,6 +1032,10 @@ function monteCarloFinish(
 ): { p50: string; p85: string } | null {
   if (!remaining.length) return null;
   const budget = budgetFor(project, ctx);
+  // A container that hosts no work has no finish to simulate. Sampling anyway
+  // divides by zero: `ceil(total / 0)` is Infinity, and `nthWorkingDate` walks
+  // Infinity days into an invalid date. No range is the honest output.
+  if (budget <= 0) return null;
   const days = workingSetFor(project, ctx);
   const triples = [...remaining]
     .sort((a, b) => (a.id < b.id ? -1 : 1))
@@ -898,6 +1183,12 @@ function scheduleCore(
   if (noDaysPair) {
     notes.push(noOverlapNote(project, noDaysPair.commitment.label));
   }
+  const closedPair = hostsNoWork(project, ctx)
+    ? pairingOf(project, ctx)
+    : undefined;
+  if (closedPair) {
+    notes.push(noHeadspaceNote(project, closedPair.commitment.label));
+  }
   if (health === "behind" || (minFloat != null && minFloat < 0)) {
     notes.push(
       `${project.title} is running past its date. Three honest levers, and any one of them works: a few more minutes per day, a later date, or a little less scope.`,
@@ -1020,9 +1311,14 @@ function rankTodayProjects(
   date: string,
   mine?: (s: ProjectStep) => boolean,
   commitments?: Commitment[],
+  capacity?: WeeklyCapacity,
 ): DayCandidate[] {
   const refMs = dayReferenceMs(date);
   const candidates: DayCandidate[] = [];
+  // One frame for the whole ranking. Hoisted out of the loop below because the
+  // forecast is a property of the WEEK, not of any one project — building it
+  // per project would recompute the same answer once per candidate.
+  const ctx = ctxFromCapacity(date, capacity, commitments);
   for (const p of projects) {
     // Past-due active projects are auto-archived (derived): the engine stops
     // placing sessions until the user gives a new date or a decision.
@@ -1052,7 +1348,12 @@ function rankTodayProjects(
         );
     if (!open.length && !waitingPool.length) continue;
 
-    const ctx: ProjectCapacityCtx = { refDate: date, commitments };
+    // A container that hosts no work can never be today's project: there is
+    // nowhere for the session to go. Same class as an empty working-day set —
+    // the detail view explains it (`noHeadspaceNote`); the day just doesn't
+    // pretend otherwise.
+    const budget = budgetFor(p, ctx);
+    if (budget <= 0) continue;
     const fill = capacityFill(p, steps, ctx);
     const tf = cpmFloats(
       p,
@@ -1080,7 +1381,7 @@ function rankTodayProjects(
           return (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0);
         })[0];
 
-    const remainingDays = fill.totalRemainingMin / budgetFor(p, ctx);
+    const remainingDays = fill.totalRemainingMin / budget;
     const score =
       urgencyScore({
         deadlineMs: todoDeadlineMs(p.targetDate),
@@ -1128,6 +1429,10 @@ export function pickTodayProject(
   /** The user's commitments — a paired project is only picked on the days its
    *  commitment actually runs. Omit and every project reads as personal. */
   commitments?: Commitment[],
+  /** The weekly capacity forecast (`weeklyCapacity`) — what a typical day
+   *  actually holds. Omit and the default daily budget is used, exactly as
+   *  before. */
+  capacity?: WeeklyCapacity,
 ): {
   project: Project;
   step: ProjectStep;
@@ -1140,6 +1445,7 @@ export function pickTodayProject(
     date,
     mine,
     commitments,
+    capacity,
   );
   if (!ranked.length) return null;
   const { project, step, waiting } = ranked[0];
@@ -1178,6 +1484,23 @@ export interface ProjectPlacementOpts {
    *  then patched with the user's explicit hand (position, outcome, legacy
    *  minutes) — never materialized twice. */
   patches?: ReadonlyMap<string, OverridePatch>;
+  /** The weekly capacity forecast, when the caller already holds one. Omitted,
+   *  it is derived from the profile — correct either way, just one extra
+   *  skeleton build. */
+  capacity?: WeeklyCapacity;
+}
+
+export interface ProjectPlacementResult {
+  blocks: PlanBlock[];
+  notes: string[];
+  /**
+   * What the week was promised versus what it holds — DATA, deliberately not a
+   * note (docs/WELLBEING_EVIDENCE.md §4.4: cross-project truth, never a
+   * cross-project score, and never a standing scoreboard the person lives
+   * beside). The day plan does not repeat it every morning; a surface shows it
+   * once, at the moment of commitment, with `levers` attached.
+   */
+  contention: ProjectContention;
 }
 
 /**
@@ -1199,11 +1522,12 @@ export function placeProjectBlocks(
   stepsByProject: Record<string, ProjectStep[]>,
   excluded: ReadonlySet<string> = new Set(),
   opts: ProjectPlacementOpts = {},
-): { blocks: PlanBlock[]; notes: string[] } {
+): ProjectPlacementResult {
   const placed: PlanBlock[] = [];
   const notes: string[] = [];
+  let contention = emptyContention();
   const refDate = opts.refDate ?? date;
-  if (!projects.length) return { blocks: placed, notes };
+  if (!projects.length) return { blocks: placed, notes, contention };
 
   const optimistic = profile.focusStyle?.timeSense === "optimistic";
 
@@ -1258,7 +1582,7 @@ export function placeProjectBlocks(
         });
       }
     }
-    return { blocks: placed, notes };
+    return { blocks: placed, notes, contention };
   }
 
   interface Placement {
@@ -1288,10 +1612,23 @@ export function placeProjectBlocks(
   // Pairings resolve against the profile's own commitments, so the day and the
   // project timeline read the SAME capacity calendar (a paired project only
   // has sessions on days its commitment runs).
-  const capacityCtx: ProjectCapacityCtx = {
+  // …and against the weekly capacity forecast, so the per-day budget is what
+  // the week actually holds rather than a 60-minute constant. The caller
+  // passes its own when it already has one (`expandSchedule` forecasts from
+  // the RESOLVED schedule, which is the truer skeleton and free — it holds
+  // those blocks already); otherwise we derive it from the profile.
+  const capacity = opts.capacity ?? weeklyCapacity(profile);
+  const capacityCtx: ProjectCapacityCtx = ctxFromCapacity(
     refDate,
-    commitments: profile.commitments,
-  };
+    capacity,
+    profile.commitments,
+  );
+  // The honest cross-project answer, computed once. It does not gate anything
+  // and it does not re-plan: three projects declared at 90 minutes a day are
+  // the person's declaration, and quietly scaling them would move every
+  // projected finish without asking. The day still places what fits; this says
+  // what the week was promised beyond it, for a surface to raise once.
+  contention = reconcileProjectBudgets(projects, capacityCtx);
   for (const p of candidates) {
     const steps = stepsByProject[p.id] ?? [];
     if (!steps.length) continue;
@@ -1302,6 +1639,13 @@ export function placeProjectBlocks(
     // project that simply never appears and never explains itself.
     if (pair && pairingLeavesNoDays(p, capacityCtx)) {
       notes.push(noOverlapNote(p, pair.commitment.label));
+      continue;
+    }
+    // Paired INSIDE a commitment that declares no penetrable minutes. The days
+    // exist; the room inside them does not. Place nothing during it, say why
+    // once, and never let a zero budget reach the fill.
+    if (pair && hostsNoWork(p, capacityCtx)) {
+      notes.push(noHeadspaceNote(p, pair.commitment.label));
       continue;
     }
     // A `during` project's sessions belong to the commitment's own hours; on a
@@ -1343,7 +1687,7 @@ export function placeProjectBlocks(
       });
     }
   }
-  if (!placements.length) return { blocks: placed, notes };
+  if (!placements.length) return { blocks: placed, notes, contention };
 
   // Daytime free-window sweep (the placePursuitBlock obligation path):
   // deadline work runs at waking-day energy, leaving the evening intact.
@@ -1364,6 +1708,36 @@ export function placeProjectBlocks(
     return [s, s + commitmentSpanMin(c)];
   };
 
+  /** A block's span in the waking frame (min 5 minutes, as elsewhere here). */
+  const blockSpan = (b: PlanBlock): [number, number] => {
+    const bs = unfold(minutesOfISO(b.start));
+    return [bs, Math.max(bs + 5, unfold(minutesOfISO(b.end)))];
+  };
+
+  /**
+   * Does `b` render a piece of `c` ITSELF, rather than something merely
+   * sitting inside it?
+   *
+   * Containment PLUS label, never containment alone: schedule.ts splits a
+   * commitment around lunch into segments that both carry `cap(c.label)`, so
+   * the label is what tells a segment of the container apart from a DIFFERENT
+   * commitment that merely nests inside it (a 10:00 standup inside the
+   * 09:00-17:00 workday is real, occupied time). Matching on the uid's slug +
+   * list index would tie this module to a naming scheme schedule.ts never
+   * promised — the container is identified by TIME, not by uid spelling.
+   */
+  const isOwnSegment = (c: Commitment, b: PlanBlock): boolean => {
+    if (!b.uid?.startsWith("commit-")) return false;
+    const [cs, ce] = spanOf(c);
+    const [bs, be] = blockSpan(b);
+    return (
+      bs >= cs &&
+      be <= ce &&
+      (b.title ?? "").trim().toLowerCase() ===
+        (c.label ?? "").trim().toLowerCase()
+    );
+  };
+
   /**
    * Busy intervals as seen by a session that belongs INSIDE `c`. The
    * commitment's own block is the container being carved up, so it is not an
@@ -1374,35 +1748,55 @@ export function placeProjectBlocks(
    */
   const busyInside = (c: Commitment, all: PlanBlock[]) => {
     const [cs, ce] = spanOf(c);
-    const label = (c.label ?? "").trim().toLowerCase();
     return busyIntervalsOf(
       all.filter((b) => {
         if (!b.uid?.startsWith("commit-")) return true;
-        const bs = unfold(minutesOfISO(b.start));
-        const be = Math.max(bs + 5, unfold(minutesOfISO(b.end)));
-        // Two kinds of commitment block are NOT obstacles to this session:
-        //
-        //  1. The paired commitment itself. Matched by containment PLUS its
-        //     label, never containment alone: schedule.ts splits a commitment
-        //     around lunch into segments that both carry `cap(c.label)`, so
-        //     the label is what tells a segment of the container apart from a
-        //     DIFFERENT commitment that merely nests inside it (a 10:00 standup
-        //     inside the 09:00-17:00 workday is real, occupied time and must
-        //     stay busy). Matching on the uid's slug + list index would tie
-        //     this module to a naming scheme schedule.ts never promised.
-        //  2. A commitment that CONTAINS the paired span. Pair to that standup
-        //     and the surrounding workday is not in the way: you are at both
-        //     at once. Without this, the enclosing block saturates the span and
-        //     the session is dropped every single day.
+        const [bs, be] = blockSpan(b);
+        // A commitment that CONTAINS the paired span is not an obstacle
+        // either: pair to that standup and the surrounding workday is not in
+        // the way — you are at both at once. Without this the enclosing block
+        // saturates the span and the session is dropped every single day.
         const isContainer = bs <= cs && be >= ce;
-        const isOwnSegment =
-          bs >= cs &&
-          be <= ce &&
-          (b.title ?? "").trim().toLowerCase() === label;
-        return !(isContainer || isOwnSegment);
+        return !(isContainer || isOwnSegment(c, b));
       }),
       unfold,
     );
+  };
+
+  /**
+   * The uid of the block this session sits inside, when the day's timeline
+   * carries one — {@link PlanBlock.parentUid}, which is what lets a surface
+   * render a `during` session as a CHILD of its commitment instead of two
+   * blocks colliding in adjacent lanes.
+   *
+   * Reuses the same by-TIME identification as `busyInside`, and stays a HINT:
+   * the commitment may be split around lunch so no single segment covers the
+   * session, dragged out from under it, or absent from this day entirely.
+   * Every one of those returns undefined. Never an error, never a gate.
+   */
+  const containerUidOf = (
+    c: Commitment,
+    all: PlanBlock[],
+    startMin: number,
+    endMin: number,
+  ): string | undefined => {
+    let best: { uid: string; span: number } | undefined;
+    for (const b of all) {
+      if (!b.uid || !isOwnSegment(c, b)) continue;
+      const [bs, be] = blockSpan(b);
+      if (bs > startMin || be < endMin) continue;
+      const span = be - bs;
+      // Tightest container wins; uid order breaks a tie, so two identical
+      // segments can never make the answer depend on array order.
+      if (
+        !best ||
+        span < best.span ||
+        (span === best.span && b.uid < best.uid)
+      ) {
+        best = { uid: b.uid, span };
+      }
+    }
+    return best?.uid;
   };
 
   // User-positioned blocks land FIRST, so the free-slot sweep for the auto
@@ -1473,6 +1867,19 @@ export function placeProjectBlocks(
       dur = Math.min(wanted, slot[1] - slot[0]);
     }
 
+    // Containment: a `during` session is semantically INSIDE its commitment,
+    // and saying so is what lets the timeline render it as a child instead of
+    // two events colliding side by side. Resolved after the slot is settled,
+    // because the answer depends on where the session actually landed.
+    const parentUid = pl.inside
+      ? containerUidOf(
+          pl.inside,
+          [...blocks, ...placed],
+          startMin,
+          startMin + dur,
+        )
+      : undefined;
+
     const natures: NatureTag[] = pl.project.nature?.length
       ? pl.project.nature
       : ["obligation"];
@@ -1498,6 +1905,7 @@ export function placeProjectBlocks(
     placed.push({
       id: `${date}-${pl.uid}`,
       uid: pl.uid,
+      ...(parentUid ? { parentUid } : {}),
       recurring: false,
       title: patch?.title ?? pl.step.title,
       start: isoAt(date, startMin),
@@ -1560,7 +1968,7 @@ export function placeProjectBlocks(
       `${inFlight} projects are in flight right now. Fewer at once means each one gets real momentum, and finishes sooner if finishing is the goal.`,
     );
   }
-  return { blocks: placed, notes };
+  return { blocks: placed, notes, contention };
 }
 
 // ── Group division (deterministic MSPSP list scheduling — hosted layer) ─────
@@ -1922,7 +2330,11 @@ export function projectContextFor(
   stepsByProject: Record<string, ProjectStep[]>,
   date: string,
   commitments?: Commitment[],
+  /** The weekly capacity forecast — health read against what the week
+   *  actually holds. Omit and the default daily budget is used, as before. */
+  capacity?: WeeklyCapacity,
 ): ProjectContextEntry[] {
+  const ctx = ctxFromCapacity(date, capacity, commitments);
   return projects
     .filter((p) => p.status === "active")
     .map((p): ProjectContextEntry => {
@@ -1935,7 +2347,7 @@ export function projectContextFor(
         id: p.id,
         title: p.title,
         ...(p.targetDate ? { targetDate: p.targetDate } : {}),
-        health: projectHealthFor(p, steps, { refDate: date, commitments }),
+        health: projectHealthFor(p, steps, ctx),
         remainingMin: projectRemainingMin(steps),
         ...(next ? { nextStepTitle: next.title } : {}),
         stepsDone: steps.filter((s) => s.status === "done").length,

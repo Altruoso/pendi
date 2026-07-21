@@ -93,12 +93,14 @@ import {
   kindForNatures,
   natureDefaultsForCategory,
   placePursuitBlock,
+  precisionFor,
   pursuitCoachingUid,
   pursuitStudyUid,
   quotaNotes,
   quotaReportFor,
 } from "./pursuits.js";
 import { placeProjectBlocks } from "./projects.js";
+import { capacityFromSkeleton } from "./capacity.js";
 import { freshnessFromSessions } from "./retention.js";
 
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
@@ -2029,6 +2031,11 @@ export function expandSchedule(
       mine: opts.myProjectStep,
       allocWindows: opts.projectAllocWindows,
       patches: projectPatches,
+      // The capacity forecast, from the schedule THIS caller resolved rather
+      // than from a freshly derived base: a user-edited schedule version is
+      // the truer statement of their week, and we already hold it, so the
+      // placer never has to rebuild a skeleton to find out what a day holds.
+      capacity: capacityFromSkeleton(schedule, profile),
     },
   );
   blocks.push(...projectPlacement.blocks);
@@ -2127,6 +2134,29 @@ export function expandSchedule(
     return 0;
   };
   blocks = applyFocusStyleTouches(blocks, profile, urgencyOf);
+  // Scheduling granularity, from the register (docs/WELLBEING_EVIDENCE.md
+  // §4.2). A leisure block gets a WINDOW — it happens somewhere in this span —
+  // and work keeps its slot; a start time alone is enough to make the leisure
+  // feel like work, so "we only set the start" is not a mitigation. Written
+  // once here, at the end, so every producer above (schedule, projects,
+  // pursuits, releases, naps) is covered without each remembering to.
+  //
+  // A block that already carries `precision` is the person overriding the
+  // derivation and is left exactly alone. A block the derivation has nothing
+  // to say about stays UNSET — unstated is a real answer, and defaulting it to
+  // `slot` would time-stamp every rest and break in existence.
+  blocks = blocks.map((b) => {
+    if (b.precision) return b;
+    // Breaks are the one place the evidence names an ACTIVITY rather than a
+    // register, because Study 6b's manipulation literally was a timed coffee
+    // break: give a break a home, not a timestamp. They carry no natures of
+    // their own, so without this they would fall through as unstated.
+    const p =
+      b.activityType === "break" || b.kind === "break"
+        ? "window"
+        : precisionFor(b.natures);
+    return p ? { ...b, precision: p } : b;
+  });
   // Observed workouts replace the expected kernel of any planned movement
   // block they already cover (≥50% overlap) — no double-counted boost; naps
   // contribute their own recovery kernels.
