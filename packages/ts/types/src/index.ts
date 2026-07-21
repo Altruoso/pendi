@@ -109,6 +109,19 @@ const NatureTags = z
  * a clock time is how every rest block acquires one
  * (docs/WELLBEING_EVIDENCE.md §4.2, §8.1).
  *
+ * **`obligation` beats `leisure` when a block carries both**, and the reason is
+ * that they are not competing answers to one question. Per docs/GOALS.md the
+ * three budget tags say WHOSE time it is; `leisure` "never moves minutes, it
+ * colors them" — it is the time's character. Precision follows whose time it
+ * is. The team dinner and the community-service shift are `obligation +
+ * leisure`: owed time that happens to be pleasant, and owed time is kept.
+ *
+ * This is not the §8.1 doubt case. "When in doubt, default to the unstructured
+ * treatment" governs the ABSENCE of a signal, which is why no tags at all
+ * returns `undefined` rather than `slot`. A block tagged both ways is not
+ * doubt — it is two declarations about two different axes, and the person made
+ * both.
+ *
  * Reads only `natures`, which is the person's own declaration. It must never
  * be extended to infer the register from the ACTIVITY — the same show is a job
  * for one person and an evening off for another, and that inference is the one
