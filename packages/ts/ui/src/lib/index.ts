@@ -14,3 +14,12 @@ export { default as EnergyCurve } from './components/energy-curve.svelte';
 export type { DayPlanCalendarEntry } from './components/day-plan-calendar.svelte';
 // Canonical kind/energy types live in @pendi/types; re-exported for convenience.
 export type { TimeKind, EnergyLevel } from '@pendi/types';
+export { default as PendiMark } from './components/pendi-mark.svelte';
+export { default as WelcomeSplash } from './components/welcome-splash.svelte';
+export type {
+	IllustrationKit,
+	KitName,
+	SpotKey,
+	SpotProps
+} from './components/illustration/kit.js';
+export { SPOT_KEYS, SPOT_LABELS } from './components/illustration/kit.js';
