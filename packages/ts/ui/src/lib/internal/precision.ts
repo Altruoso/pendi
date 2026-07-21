@@ -24,36 +24,66 @@ import type { NatureTag, TimeKind } from '@pendi/types';
 export type BlockPrecision = 'slot' | 'window';
 
 export interface PrecisionInput {
-	/** The person's explicit override. Wins over everything. */
+	/** The person's explicit override, or the engine's stamp. Wins over all. */
 	precision?: BlockPrecision;
 	/** The declared register (`NatureTag`) carried from the seeding entity. */
 	natures?: NatureTag[];
-	/** The budget the minutes land in. Coarser than the register, used last. */
+	/** The budget the minutes land in. Only the `break` value is consulted. */
 	kind?: TimeKind;
+	/** How the block behaves. Only the `break` value is consulted. */
+	activityType?: string;
 }
 
 /**
- * Derive granularity from the register alone.
+ * Derive granularity from the DECLARED register, and nothing else.
  *
- * `leisure` is the register the evidence is about: restorative play, whatever
- * budget it lives in. `break` and `rest` are named explicitly in §4.2 — the
- * study's own manipulation was a timed coffee break, so **a break gets a home,
- * not a timestamp**.
+ * This deliberately mirrors `precisionFor` in `@pendi/engine` (plus the break
+ * clause `generateDayPlan` applies around it) so a surface rendering an
+ * engine-produced block and a surface rendering a hand-built one can never
+ * disagree. The canonical rule is moving into `@pendi/types`; when it lands,
+ * this should delegate rather than keep a second copy.
  *
- * Everything else stays a slot. "When in doubt prefer the unstructured
- * treatment" (§8.1) is about an ambiguous REGISTER, not about the whole day:
- * turning a person's 09:00 standup into "sometime in the morning" would lose
- * information they need, and precision costs a work-register task nothing.
+ *  - `obligation` wins over `leisure` the way it wins the budget: the standing
+ *    volunteer shift is restorative AND something you are expected at.
+ *  - `leisure` alone is the register §4.2 is about.
+ *  - a **break** is the one place the evidence names an ACTIVITY rather than a
+ *    register, because Study 6b's manipulation literally was a timed coffee
+ *    break. Breaks carry no natures of their own, so without this they fall
+ *    through as unstated.
+ *  - anything else returns `undefined`: tags carrying no register (`personal`,
+ *    `social` alone) say nothing about whether this is work, and **unstated is
+ *    a real answer**, not a synonym for `slot`. Notably `rest` is NOT a window
+ *    clause here — it is an activity inference, and `PlanBlock.precision` is
+ *    explicitly "chosen from the register, NEVER from the activity".
  */
-export function precisionForRegister(natures?: NatureTag[], kind?: TimeKind): BlockPrecision {
-	if (natures?.includes('leisure')) return 'window';
-	if (kind === 'break' || kind === 'rest') return 'window';
-	return 'slot';
+export function precisionForRegister(
+	natures?: NatureTag[],
+	kind?: TimeKind,
+	activityType?: string
+): BlockPrecision | undefined {
+	if (kind === 'break' || activityType === 'break') return 'window';
+	if (!natures?.length) return undefined;
+	if (natures.includes('obligation')) return 'slot';
+	if (natures.includes('leisure')) return 'window';
+	return undefined;
 }
 
-/** The explicit value if the person set one, otherwise the register's answer. */
+/**
+ * What a SURFACE should draw. The explicit value if there is one, otherwise the
+ * register's answer, otherwise a slot.
+ *
+ * That final fallback is a rendering last resort, not a claim: a timeline has
+ * to put something on the screen, and inventing a rough band for a block nobody
+ * called leisure would be as much of a fabrication as inventing a clock time
+ * for one they did. It is deliberately NOT the same thing as `precision ?? 'slot'`
+ * on the data — nothing here writes back, and `precisionForRegister` still
+ * returns `undefined` so a caller that needs the honest three-way answer gets
+ * it.
+ */
 export function resolvePrecision(block: PrecisionInput): BlockPrecision {
-	return block.precision ?? precisionForRegister(block.natures, block.kind);
+	return (
+		block.precision ?? precisionForRegister(block.natures, block.kind, block.activityType) ?? 'slot'
+	);
 }
 
 export interface Span {
@@ -68,7 +98,13 @@ export interface WindowOptions {
 	minSpanMin?: number;
 	/** Always at least this much roomier than the block itself. Default 60. */
 	padMin?: number;
-	/** Clamp inside this (its container's span, the visible day). */
+	/**
+	 * Clamp inside this: the container's span, or the visible day. The window
+	 * asserts NO day boundary of its own — minutes here may be unfolded past
+	 * midnight (the engine's own currency for a late night), so a hardcoded
+	 * 0..1440 ceiling would silently cut a 23:20 → 01:00 block's window down to
+	 * something that does not even cover it. If you have a day, pass it.
+	 */
 	bounds?: Span;
 }
 
@@ -102,11 +138,9 @@ export function windowFor(span: Span, opts: WindowOptions = {}): Span {
 		lo = Math.max(lo, opts.bounds.start);
 		hi = Math.min(hi, opts.bounds.end);
 	}
-	// The window must always contain the real minutes, whatever the bounds say.
-	lo = Math.min(lo, start);
-	hi = Math.max(hi, end);
-
-	return { start: Math.max(0, lo), end: Math.min(1440, hi) };
+	// Reconcile LAST, so nothing above can leave a window that fails to cover
+	// the minutes it is a window for. Any ceiling belongs in `bounds`.
+	return { start: Math.min(lo, start), end: Math.max(hi, end) };
 }
 
 /**

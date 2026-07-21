@@ -254,19 +254,30 @@
 	);
 
 	// ── Containment + register granularity ───────────────────────────────────
-	// Two passes, in this order and for a reason:
+	// Everything geometric happens on NOMINAL minutes:
 	//
-	//  1. Containment is resolved on the blocks' NOMINAL minutes — a project
-	//     session paired `during` its commitment is a child of it, and so is a
-	//     coffee that simply falls inside the workday. Declared parent first,
-	//     time second, sibling when neither holds (see internal/containment.ts).
-	//  2. A `window` block is then widened to the rough span it is DRAWN across,
-	//     clamped to the container it was just resolved into — so widening can
-	//     never shove a child out of its own parent and back into a collision.
+	//  1. Containment resolves on them — a project session paired `during` its
+	//     commitment is a child of it, and so is a coffee that simply falls
+	//     inside the workday. Declared parent first, time second, sibling when
+	//     neither holds (see internal/containment.ts).
+	//  2. Lanes pack them, so a day of strictly sequential blocks still renders
+	//     as one column, the way it always has.
 	//
-	// Geometry finally packs the DRAWN spans against the containment from (1).
+	// A `window` block's roughness is a LABELLING property, not a geometric one:
+	// it gets a dashed edge, a part-of-day phrase and no clock, plus a soft halo
+	// drawn BEHIND everything showing the stretch it really lives in. Widening
+	// the box itself and then computing collisions against the widened box turns
+	// a 40-minute lunch into a 2.5-hour obstacle and columns the whole afternoon
+	// for nothing — so the halo never touches the packing, and never moves the
+	// visible day either (it is clipped to it).
 	/** Horizontal indent per nesting level, per side. */
-	const NEST_PX = 12;
+	const NEST_PX = 10;
+	/** Narrowest a nested block may get before the indent stops taking from it. */
+	const MIN_BLOCK_W_PX = 44;
+	/** The strip at a container's top that its own header needs. A child never
+	 *  starts above this: a sub-goal severed from its parent is the one that
+	 *  gets delayed forever (WELLBEING_EVIDENCE §5, "keep the parent visible"). */
+	const PARENT_HEADER_PX = 28;
 	const nominal = $derived(
 		blocks.map((b) => ({
 			uid: b.uid,
@@ -281,25 +292,14 @@
 	const precisions = $derived(
 		blocks.map((b) => (precisionOf ? precisionOf(b) : resolvePrecision(b)))
 	);
-	const boundsOf = (i: number) => {
-		const p = containment.parent[i];
-		return p == null ? undefined : nominal[p];
-	};
-	const drawn = $derived(
-		nominal.map((s, i) =>
-			precisions[i] === 'window'
-				? windowFor(s, { bounds: boundsOf(i) })
-				: { start: s.start, end: s.end }
-		)
-	);
-	const places = $derived(packGeometry(drawn, containment));
+	const places = $derived(packGeometry(nominal, containment));
 
-	const firstBlock = $derived(blocks.length ? Math.min(...drawn.map((s) => s.start)) : 360);
-	const lastBlock = $derived(blocks.length ? Math.max(...drawn.map((s) => s.end)) : 1080);
+	const firstBlock = $derived(blocks.length ? Math.min(...nominal.map((s) => s.start)) : 360);
+	const lastBlock = $derived(blocks.length ? Math.max(...nominal.map((s) => s.end)) : 1080);
 	const dataStart = $derived.by(() => {
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
-			...drawn.map((s) => s.start),
+			...nominal.map((s) => s.start),
 			...(sunriseMin != null ? [sunriseMin] : []),
 			...(recBedMin != null ? [recBedMin] : []),
 			...(recWakeMin != null ? [recWakeMin] : []),
@@ -310,7 +310,7 @@
 	const dataEnd = $derived.by(() => {
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
-			...drawn.map((s) => s.end),
+			...nominal.map((s) => s.end),
 			...(sunsetMin != null ? [sunsetMin] : []),
 			...(sleepMin != null ? [sleepMin] : []),
 			...(recBedMin != null ? [recBedMin] : []),
@@ -533,15 +533,49 @@
 		return { s: s0, e: s0 + dur0 };
 	}
 
-	/** The span a block is DRAWN across: its own minutes for a slot, the rough
-	 *  window for a window. Recomputed live while that block is being dragged so
-	 *  the window travels with it instead of detaching. */
-	function drawnSpan(i: number, block: PlanBlock): { s: number; e: number } {
+	/**
+	 * The soft stretch a `window` block really lives in, drawn as a halo BEHIND
+	 * the blocks. Clipped to the visible day and to the block's own container,
+	 * so it can neither move the axis nor escape its parent — and it is not part
+	 * of any lane calculation, which is the whole point (see the note above the
+	 * containment block).
+	 */
+	function haloSpan(i: number, block: PlanBlock): { start: number; end: number } {
 		const live = span(block);
-		if (precisions[i] !== 'window') return live;
-		if (drag?.id !== block.id) return { s: drawn[i].start, e: drawn[i].end };
-		const w = windowFor({ start: live.s, end: live.e }, { bounds: boundsOf(i) });
-		return { s: w.start, e: w.end };
+		const p = containment.parent[i];
+		const bounds =
+			p == null
+				? { start: win.start, end: win.end }
+				: {
+						start: Math.max(win.start, nominal[p].start),
+						end: Math.min(win.end, nominal[p].end)
+					};
+		const w = windowFor({ start: live.s, end: live.e }, { bounds });
+		return { start: Math.max(win.start, w.start), end: Math.min(win.end, w.end) };
+	}
+
+	/**
+	 * Rendered top for a block, in px. A child never starts above its
+	 * container's header row: `busyInside` lets the first `during` session land
+	 * on the commitment's own start minute, so without this the very case #180
+	 * is about draws an opaque child exactly over its parent's title — and a
+	 * sub-goal severed from its purpose is the one that gets delayed forever
+	 * (WELLBEING_EVIDENCE §5). The shift is at most ~19 minutes of pixels, the
+	 * block's real time is printed on it either way, and its END is untouched.
+	 */
+	function topPx(i: number): number {
+		const own = y(span(blocks[i]).s);
+		const p = containment.parent[i];
+		return p == null ? own : Math.max(own, topPx(p) + PARENT_HEADER_PX);
+	}
+	/** Rendered height. Never taller than what is left of its container, so the
+	 *  containment tolerance can't let a child hang out of the bottom either. */
+	function heightPx(i: number): number {
+		const top = topPx(i);
+		let bottom = y(span(blocks[i]).e);
+		const p = containment.parent[i];
+		if (p != null) bottom = Math.min(bottom, topPx(p) + heightPx(p));
+		return Math.max(bottom - top - 4, 32);
 	}
 
 	// Touch needs intent disambiguation: the timeline fills the screen, so an
@@ -817,16 +851,38 @@
 					class:cursor-copy={!!onAdd}
 					onclick={addAt}
 				>
+					<!-- Window halos: the rough stretch a leisure or break block lives
+					     in, drawn behind everything and out of every calculation. It
+					     says "somewhere in here" without the box below it ever claiming
+					     a start time (WELLBEING_EVIDENCE §4.2). -->
+					{#each blocks as block, i (block.id)}
+						{#if precisions[i] === 'window'}
+							{@const halo = haloSpan(i, block)}
+							{@const place = places[i] ?? { col: 0, cols: 1, depth: 0, left: 0, width: 1 }}
+							{#if halo.end - halo.start >= 15}
+								<div
+									class="border-border/70 pointer-events-none absolute rounded-lg border border-dashed"
+									style="top:{y(halo.start)}px; height:{(halo.end - halo.start) *
+										PX_PER_MIN}px; left:calc({place.left * 100}% + {place.depth *
+										NEST_PX}px); width:max(calc({place.width * 100}% - {place.depth *
+										NEST_PX *
+										2}px), {MIN_BLOCK_W_PX}px); background: color-mix(in oklch, var(--muted) 45%, transparent); z-index:0"
+									aria-hidden="true"
+								></div>
+							{/if}
+						{/if}
+					{/each}
+
 					{#each blocks as block, i (block.id)}
 						{@const Icon = block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]}
 						{@const nom = span(block)}
-						{@const sp = drawnSpan(i, block)}
 						{@const place = places[i] ?? { col: 0, cols: 1, depth: 0, left: 0, width: 1 }}
 						{@const rough = precisions[i] === 'window'}
 						{@const kids = containment.children[i]?.length ?? 0}
 						{@const missed = block.outcome === 'fail'}
 						{@const fact = block.uid.startsWith('workout-')}
-						{@const blockH = Math.max((sp.e - sp.s) * PX_PER_MIN - 4, 32)}
+						{@const blockTop = topPx(i)}
+						{@const blockH = heightPx(i)}
 						{@const warmPx = (block.phases?.warmUpMin ?? 0) * PX_PER_MIN}
 						{@const wrapPx = (block.phases?.wrapUpMin ?? 0) * PX_PER_MIN}
 						{@const showPhases =
@@ -837,6 +893,12 @@
 						<article
 							data-uid={block.uid}
 							data-depth={place.depth}
+							data-via={place.via ?? undefined}
+							title={place.parent != null
+								? place.via === 'declared'
+									? `Part of ${blocks[place.parent]?.title ?? 'the block around it'}`
+									: `Falls inside ${blocks[place.parent]?.title ?? 'the block around it'}`
+								: undefined}
 							class={cn(
 								'group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 								ENERGY_BORDER[block.energy],
@@ -853,12 +915,10 @@
 									!fact &&
 									'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 							)}
-							style="top:{y(sp.s)}px; height:{Math.max(
-								(sp.e - sp.s) * PX_PER_MIN - 4,
-								32
-							)}px; left:calc({place.left * 100}% + {place.depth * NEST_PX +
-								1}px); width:calc({place.width * 100}% - {place.depth * NEST_PX * 2 +
-								2}px); z-index:{drag?.id === block.id ? 20 : 1 + place.depth}"
+							style="top:{blockTop}px; height:{blockH}px; left:calc({place.left *
+								100}% + {place.depth * NEST_PX + 1}px); width:max(calc({place.width *
+								100}% - {place.depth * NEST_PX * 2 +
+								2}px), {MIN_BLOCK_W_PX}px); z-index:{drag?.id === block.id ? 20 : 1 + place.depth}"
 							onpointerdown={(e) => {
 								if (!fact) startDrag(e, block, 'move');
 							}}
@@ -915,21 +975,24 @@
 										title="Sometime in this stretch, not at a set time"
 									>
 										<Hourglass class="size-3" />
-										{windowLabel({ start: nom.s, end: nom.e }, { start: sp.s, end: sp.e })}
+										{windowLabel({ start: nom.s, end: nom.e }, haloSpan(i, block))}
 									</span>
 								{:else}
 									<span class="text-muted-foreground text-[11px] tabular-nums"
-										>{hhmm(sp.s)}–{hhmm(sp.e)}</span
+										>{hhmm(nom.s)}–{hhmm(nom.e)}</span
 									>
 								{/if}
 								<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
 									{block.title}
 								</h3>
 								<span class="ml-auto flex shrink-0 items-center gap-1">
-									{#if kids > 0}
+									{#if kids > 0 && !rough}
 										<!-- This block contains others. They are drawn nested on top of
 										     it, so its own prose is suppressed; the count says what is
-										     in there rather than leaving the silence unexplained. -->
+										     in there rather than leaving the silence unexplained.
+										     Never on a window container: a count on leisure-register
+										     time is exactly the ungated counter §4.1 rules out of the
+										     default. -->
 										<span
 											class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] tabular-nums"
 											title="{kids} {kids === 1 ? 'thing sits' : 'things sit'} inside this"
@@ -1002,9 +1065,13 @@
 								{/if}
 							{/if}
 							{#if interactive && onResize && !fact && !rough}
-								<!-- A window has no real edges to grab: its drawn ends are rounded
-								     guesses, so dragging one would invent a precision the block
-								     deliberately does not have. Editing still changes its length. -->
+								<!-- No resize handle on a window. Moving one is fine and stays:
+								     it relocates WHERE IN THE DAY the thing lives, which is the
+								     affordance §4.2 endorses, and the block still renders as a
+								     window afterwards, so Pendi never shows or holds anyone to a
+								     start time. Resizing differs in kind — the edge you would be
+								     dragging is the halo's rounded guess, not a real end. The
+								     editor still changes its length. -->
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
 								<div
 									class="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"

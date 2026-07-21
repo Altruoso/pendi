@@ -128,7 +128,9 @@ export function resolveContainment(
 			if (j === i) continue;
 			if (!encloses(spans[j], spans[i], tol)) continue;
 			// Strictly larger: two identical spans are peers, not parent/child,
-			// and that is what keeps time-derived containment acyclic.
+			// and that is what keeps time-derived containment acyclic. Note this
+			// is a rule about DERIVATION only — a declared parent of exactly the
+			// same span above still nests, because the person said so.
 			const dj = durationOf(spans[j]);
 			if (dj <= durationOf(spans[i])) continue;
 			if (dj < bestDur || (best >= 0 && dj === bestDur && spans[j].start < spans[best].start)) {
@@ -143,19 +145,30 @@ export function resolveContainment(
 	}
 
 	// A declared chain can be circular (a and b naming each other with equal
-	// spans). Cut the edge at the lowest index in the cycle, deterministically.
+	// spans). Cut ONE edge per cycle, at the lowest-indexed member OF THE CYCLE
+	// — never at whatever node happened to walk into it. A node merely upstream
+	// of a cycle is legitimately contained and must keep its parent.
 	for (let i = 0; i < n; i++) {
-		const seen = new Set<number>([i]);
+		const seen: number[] = [i];
 		let p = parent[i];
+		let cut = false;
 		while (p != null) {
-			if (seen.has(p)) {
-				parent[i] = null;
-				via[i] = null;
+			const at = seen.indexOf(p);
+			if (at >= 0) {
+				// seen.slice(at) is exactly the loop; everything before it is the
+				// tail that walked in.
+				const member = Math.min(...seen.slice(at));
+				parent[member] = null;
+				via[member] = null;
+				cut = true;
 				break;
 			}
-			seen.add(p);
+			seen.push(p);
 			p = parent[p];
 		}
+		// Re-walk this node: its chain may still cross another cycle. Each cut
+		// removes an edge for good, so this terminates.
+		if (cut) i -= 1;
 	}
 
 	// Natural depth, then the cap. Capping RE-PARENTS rather than truncating:
@@ -222,12 +235,19 @@ export interface Placement extends Lane {
  * children of the same commitment still split it side by side when they
  * genuinely overlap.
  *
- * `spans` may differ from the spans containment was resolved on: a `window`
- * block renders wider than it nominally is (see `precision.ts`), and it must
- * still lay out as the child it was resolved to be.
+ * Pack the NOMINAL spans, always. A `window` block is drawn across a wider,
+ * rounded span (see `precision.ts`), but that widening is a LABELLING device
+ * and must never decide who collides with whom: pack the drawn spans and a day
+ * of strictly sequential blocks — a day with no overlaps at all — chains into
+ * one cluster and splits into columns that exist for no reason. The overhang
+ * is drawn behind the blocks instead, where it costs nothing.
+ *
+ * `spans` shorter than the containment is tolerated (missing entries lay out at
+ * the origin) so a mid-update render can never throw.
  */
 export function packGeometry(spans: Span[], c: Containment): Placement[] {
-	const out: Placement[] = spans.map((_, i) => ({
+	const n = Math.max(spans.length, c.parent.length);
+	const out: Placement[] = Array.from({ length: n }, (_, i) => ({
 		col: 0,
 		cols: 1,
 		depth: c.depth[i] ?? 0,
@@ -239,7 +259,7 @@ export function packGeometry(spans: Span[], c: Containment): Placement[] {
 
 	const layoutGroup = (group: number[], left: number, width: number) => {
 		if (!group.length) return;
-		const lanes = lanePack(group.map((i) => spans[i]));
+		const lanes = lanePack(group.map((i) => spans[i] ?? { start: 0, end: 0 }));
 		group.forEach((idx, k) => {
 			const lane = lanes[k] ?? { col: 0, cols: 1 };
 			out[idx].col = lane.col;

@@ -65,6 +65,31 @@ describe('resolveContainment · declared parents', () => {
 		expect(c.depth).toEqual([0, 1]);
 	});
 
+	it('cuts the cycle itself, not whatever walked into it', () => {
+		// a → b, b → c, c → b. The loop is {b, c}; `a` is legitimately inside b
+		// and must keep its parent.
+		const c = resolveContainment([
+			at('a', 600, 660, 'b'),
+			at('b', 540, 720, 'c'),
+			at('c', 540, 720, 'b')
+		]);
+		expect(c.parent[1]).toBeNull(); // lowest-indexed member of the cycle
+		expect(c.parent[0]).toBe(1); // a is still inside b
+		expect(c.parent[2]).toBe(1); // c is still inside b
+	});
+
+	it('survives two independent cycles', () => {
+		const c = resolveContainment([
+			at('a', 540, 660, 'b'),
+			at('b', 540, 660, 'a'),
+			at('c', 700, 800, 'd'),
+			at('d', 700, 800, 'c')
+		]);
+		expect(c.parent[0]).toBeNull();
+		expect(c.parent[2]).toBeNull();
+		expect(Math.max(...c.depth)).toBe(1);
+	});
+
 	it('resolves a blank uid to nothing rather than to the first blank block', () => {
 		const c = resolveContainment([
 			{ uid: '', start: 540, end: 1020 },
@@ -211,5 +236,38 @@ describe('packGeometry', () => {
 
 	it('handles an empty day', () => {
 		expect(packContained([])).toEqual([]);
+	});
+
+	it('tolerates fewer spans than the containment describes', () => {
+		const items = [at('a', 540, 660), at('b', 700, 800)];
+		expect(() => packGeometry([items[0]], resolveContainment(items))).not.toThrow();
+	});
+
+	// The invariant the whole layout rests on. A real generated weekday is
+	// strictly sequential — every block ends where the next begins — and it must
+	// render as ONE column, because two columns halve every block's width and
+	// (in day-timeline) suppress its prose. Roughness must never widen a span
+	// before this runs.
+	it('gives a strictly sequential day exactly one column', () => {
+		const day = [
+			at('wake', 420, 450),
+			at('breakfast', 450, 495),
+			at('gentle-start', 495, 540),
+			at('work-am', 540, 690),
+			at('lunch', 690, 735),
+			at('work-pm', 735, 1020),
+			at('movement', 1020, 1065),
+			at('dinner', 1080, 1125),
+			at('evening', 1140, 1260)
+		];
+		const out = packContained(day);
+		expect(out.every((p) => p.cols === 1)).toBe(true);
+		expect(out.every((p) => p.width === 1 && p.left === 0)).toBe(true);
+		expect(out.every((p) => p.depth === 0)).toBe(true);
+	});
+
+	it('still splits a day that genuinely double-books', () => {
+		const out = packContained([at('a', 540, 660), at('b', 600, 720)]);
+		expect(out.map((p) => p.cols)).toEqual([2, 2]);
 	});
 });

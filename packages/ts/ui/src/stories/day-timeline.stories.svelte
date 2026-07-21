@@ -296,8 +296,12 @@
 		mkBlock({
 			uid: 'proj-atlas-1',
 			parentUid: 'commit-workday',
+			// The engine's REAL output: `busyInside` excludes the paired
+			// commitment's own block as an obstacle, so the first `during`
+			// session lands on the commitment's own start minute. If the parent
+			// is still identifiable here, it is identifiable everywhere.
 			title: 'Atlas: migration plan',
-			start: at('09:30'),
+			start: at('09:00'),
 			end: at('11:30'),
 			kind: 'work',
 			energy: 'high',

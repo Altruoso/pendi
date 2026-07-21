@@ -35,12 +35,13 @@
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
 	import { fmtClock } from '@pendi/types';
-	import { ChevronLeft, ChevronRight, Hourglass, Layers } from '@lucide/svelte';
+	import { Check, ChevronLeft, ChevronRight, Hourglass, Layers } from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { ENERGY_BORDER, GOAL_ICON, KIND_CLASS, KIND_ICON } from '$lib/internal/activity-style.js';
 	import { lanePack } from '$lib/internal/lane-pack.js';
 	import { resolveContainment } from '$lib/internal/containment.js';
+	// `BlockPrecision` is already imported by the module script above.
 	import { resolvePrecision, windowFor, windowLabel } from '$lib/internal/precision.js';
 
 	/**
@@ -66,6 +67,7 @@
 		open = $bindable(null),
 		onSelect,
 		onMove,
+		precisionOf,
 		stepMin = 15,
 		emptyLabel = 'Nothing declared here yet.'
 	}: {
@@ -82,16 +84,22 @@
 		onSelect?: (node: LayeredNode) => void;
 		/** Hold-to-engage drag finished. Absent = the timeline is read-only. */
 		onMove?: (node: LayeredNode, startMin: number) => void;
+		/** Override how a node's time granularity is decided. Default: the node's
+		 *  own `precision`, falling back to its declared register
+		 *  (`@pendi/ui/precision`). Same escape hatch `day-timeline` offers. */
+		precisionOf?: (node: LayeredNode) => BlockPrecision;
 		/** Grid the drag snaps to. */
 		stepMin?: number;
 		emptyLabel?: string;
 	} = $props();
 
-	const BAR_H = 34;
+	/** Bars are the primary affordance of a mobile-first primitive, so they meet
+	 *  the same ≥44px target DESIGN.md sets for navigation chrome. */
+	const BAR_H = 44;
 	const BAR_GAP = 4;
 	/** Below this many pixels a bar shows its icon only; prose would be a lie. */
 	const TITLE_PX = 56;
-	const META_PX = 150;
+	const META_PX = 120;
 	/** Minimum room one axis label needs before the next one may exist. */
 	const TICK_PX = 58;
 
@@ -115,7 +123,9 @@
 		)
 	);
 	const indexOfUid = $derived(new Map(nodes.map((n, i) => [n.uid, i])));
-	const precisions = $derived(nodes.map((n) => resolvePrecision(n)));
+	const precisions = $derived(
+		nodes.map((n) => (precisionOf ? precisionOf(n) : resolvePrecision(n)))
+	);
 
 	const dayFrame = $derived.by(() => {
 		if (frame) return frame;
@@ -193,13 +203,38 @@
 	/** Only the deepest few rows are drawn; the trail keeps the rest reachable. */
 	const visibleRows = $derived(rows.slice(Math.max(0, rows.length - layerCount)));
 
+	/** Row headings by key, so focus has somewhere to land after a level change. */
+	let headings = $state<Record<string, HTMLElement | null>>({});
+	/** Set only by a user's own descend/ascend, so we never steal focus on a
+	 *  plain data update. */
+	let moveFocus = $state(false);
+
 	function descend(i: number) {
-		if ((containment.children[i]?.length ?? 0) > 0) open = nodes[i].uid;
-		else onSelect?.(nodes[i]);
+		if ((containment.children[i]?.length ?? 0) > 0) {
+			open = nodes[i].uid;
+			moveFocus = true;
+		} else onSelect?.(nodes[i]);
 	}
 	function ascend(to: number | null) {
 		open = to == null ? null : nodes[to].uid;
+		moveFocus = true;
 	}
+
+	$effect(() => {
+		// Descending removes the very button that was activated, which would drop
+		// focus to <body> in silence. Follow it to the new level's heading.
+		void open;
+		if (!moveFocus) return;
+		moveFocus = false;
+		const key = rows[rows.length - 1]?.key;
+		if (key) headings[key]?.focus();
+	});
+
+	const levelAnnouncement = $derived(
+		rows.length
+			? `${rows[rows.length - 1].title}, ${rows[rows.length - 1].kids.length === 1 ? '1 thing' : `${rows[rows.length - 1].kids.length} things`} inside`
+			: ''
+	);
 
 	// ── Axis ticks: one collision-free strip per row ─────────────────────────
 	const TICK_STEPS = [15, 30, 60, 120, 180, 360, 720];
@@ -325,7 +360,7 @@
 		<Button
 			variant={open == null ? 'secondary' : 'ghost'}
 			size="sm"
-			class="h-7 shrink-0 gap-1 px-2 text-xs"
+			class="h-11 shrink-0 gap-1 px-3 text-xs"
 			onclick={() => ascend(null)}
 		>
 			<Layers class="size-3.5" />
@@ -336,13 +371,18 @@
 			<Button
 				variant={k === trail.length - 1 ? 'secondary' : 'ghost'}
 				size="sm"
-				class="h-7 max-w-40 shrink-0 px-2 text-xs"
+				class="h-11 max-w-40 shrink-0 px-3 text-xs"
 				onclick={() => ascend(i)}
 			>
 				<span class="truncate">{nodes[i].title}</span>
 			</Button>
 		{/each}
 	</nav>
+
+	<!-- Descending replaces the button that was activated, so focus would land
+	     on <body> in silence. The deepest row's heading takes focus instead, and
+	     this says out loud what just happened. -->
+	<p class="sr-only" aria-live="polite">{levelAnnouncement}</p>
 
 	{#each visibleRows as row (row.key)}
 		{@const host = row.host}
@@ -356,14 +396,20 @@
 				{#if host != null}
 					<button
 						type="button"
-						class="text-muted-foreground hover:text-foreground flex size-6 shrink-0 items-center justify-center rounded"
+						class="text-muted-foreground hover:text-foreground -m-1.5 flex size-11 shrink-0 items-center justify-center rounded"
 						aria-label="Out of {nodes[host].title}"
 						onclick={() => ascend(containment.parent[host] ?? null)}
 					>
 						<ChevronLeft class="size-4" />
 					</button>
 				{/if}
-				<h3 class="truncate text-sm font-medium">{row.title}</h3>
+				<h3
+					class="truncate text-sm font-medium outline-none"
+					tabindex="-1"
+					bind:this={headings[row.key]}
+				>
+					{row.title}
+				</h3>
 				{#if host != null && row.rough}
 					<!-- A window container says WHERE, not WHEN (WELLBEING_EVIDENCE §4.2). -->
 					<span
@@ -377,9 +423,14 @@
 						{hhmm(row.span.start)}–{hhmm(row.span.end)}
 					</span>
 				{/if}
-				<span class="text-muted-foreground ml-auto shrink-0 text-[11px] tabular-nums">
-					{row.kids.length}
-				</span>
+				{#if row.kids.length > 0 && !row.rough}
+					<!-- Never a bare "0" (DESIGN.md, remove-empty chrome), and never a
+					     count on a leisure-register container: an ungated counter on
+					     time someone takes for its own sake is the §4.1 harm. -->
+					<span class="text-muted-foreground ml-auto shrink-0 text-[11px] whitespace-nowrap">
+						{row.kids.length} inside
+					</span>
+				{/if}
 			</header>
 
 			{#if row.kids.length === 0}
@@ -409,7 +460,11 @@
 						{@const leftPct = ((sp.start - row.span.start) / dur) * 100}
 						{@const widthPct = ((sp.end - sp.start) / dur) * 100}
 						{@const barPx = (widthPct / 100) * w}
-						{@const Icon = n.category ? GOAL_ICON[n.category] : KIND_ICON[n.kind ?? 'personal']}
+						{@const Icon = n.done
+							? Check
+							: n.category
+								? GOAL_ICON[n.category]
+								: KIND_ICON[n.kind ?? 'personal']}
 						<button
 							type="button"
 							data-uid={n.uid}
@@ -428,9 +483,11 @@
 								(BAR_H + BAR_GAP)}px; height:{BAR_H}px"
 							aria-label="{n.title} · {rough
 								? windowLabel({ start: n.startMin, end: n.endMin }, sp)
-								: `${hhmm(n.startMin)}–${hhmm(n.endMin)}`}{n.blockedBy
-								? ` · waits on ${n.blockedBy}`
-								: ''}{kidCount > 0 ? ` · ${kidCount} inside` : ''}"
+								: `${hhmm(n.startMin)}–${hhmm(n.endMin)}`}{n.done ? ' · done' : ''}{n.meta && !rough
+								? ` · ${n.meta}`
+								: ''}{n.blockedBy ? ` · waits on ${n.blockedBy}` : ''}{kidCount > 0 && !rough
+								? ` · ${kidCount} inside`
+								: ''}"
 							onpointerdown={(e) => startDrag(e, idx, pxPerMin)}
 							onclick={() => {
 								if (!onMove) descend(idx);
@@ -457,6 +514,9 @@
 									class="text-muted-foreground ml-auto shrink-0 pr-0.5 text-[10px] whitespace-nowrap"
 								>
 									{#if rough}
+										<!-- Never `meta` here: a count or a tally on leisure-register
+										     time is the ungated counter §4.1 keeps out of the default.
+										     Reachable on tap, like every other detail. -->
 										{windowLabel({ start: n.startMin, end: n.endMin }, sp)}
 									{:else if n.meta}
 										{n.meta}
