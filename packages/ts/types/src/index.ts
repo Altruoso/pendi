@@ -474,6 +474,10 @@ export type CreateTimeSliceRequest = z.infer<typeof CreateTimeSliceRequest>;
  *  moved between containers without being recreated (and losing its id). */
 export const UpdateTimeSliceRequest = CreateTimeSliceRequest.partial().extend({
   archived: z.boolean().optional(),
+  /** Nullable for the same reason as {@link UpdateProjectCadenceRequest}'s
+   *  window: unset means "every day the container runs", and a merge cannot
+   *  reach that state from a narrowed one without an explicit erase. */
+  days: z.array(Weekday).min(1).nullable().optional(),
 });
 export type UpdateTimeSliceRequest = z.infer<typeof UpdateTimeSliceRequest>;
 
@@ -2361,7 +2365,9 @@ export type CreateAchievementRequest = z.infer<typeof CreateAchievementRequest>;
  *  what happened; correcting those is a delete plus a create. */
 export const UpdateAchievementRequest = z.object({
   title: z.string().min(1).max(160).optional(),
-  note: z.string().max(500).optional(),
+  /** Nullable so a note can be removed, not just replaced — see
+   *  {@link UpdateProjectCadenceRequest}. */
+  note: z.string().max(500).nullable().optional(),
 });
 export type UpdateAchievementRequest = z.infer<typeof UpdateAchievementRequest>;
 
@@ -2853,7 +2859,21 @@ export const UpdateProjectCadenceRequest = CreateProjectCadenceRequest.omit({
   projectId: true,
 })
   .partial()
-  .extend({ archived: z.boolean().optional() });
+  .extend({
+    archived: z.boolean().optional(),
+    /**
+     * Nullable, not merely optional, because the repository MERGEs: an omitted
+     * key keeps the stored value, so `optional` alone gives a form no way to
+     * say "clear this" and a cleared window silently comes back. `null` is the
+     * one representable erase — the repository writes it and `plain()` strips
+     * SurrealDB NULLs on read, so it parses as absent again.
+     *
+     * A manual path that can set a field and never unset it is incomplete, and
+     * `AI.md` requires the manual path to be whole.
+     */
+    from: z.iso.date().nullable().optional(),
+    to: z.iso.date().nullable().optional(),
+  });
 export type UpdateProjectCadenceRequest = z.infer<
   typeof UpdateProjectCadenceRequest
 >;
@@ -2867,7 +2887,14 @@ export type UpdateProjectCadenceRequest = z.infer<
  * refinement here would take the API down at import time, invisibly to `tsc`.
  * Request schemas apply this; the entity stays plain so it can be sliced.
  */
-export function cadenceWindowOk(c: { from?: string; to?: string }): boolean {
+export function cadenceWindowOk(c: {
+  from?: string | null;
+  to?: string | null;
+}): boolean {
+  // Null is a cleared edge, and a window with an open end cannot be inverted,
+  // so the falsy test covers "never set" and "just erased" without telling them
+  // apart. Callers pass the MERGED result: a patch touching one edge can still
+  // invert the other, which is stored.
   return !(c.from && c.to && c.to < c.from);
 }
 

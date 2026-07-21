@@ -945,7 +945,10 @@ export class ProjectsService {
    * `tsc`. So every door that accepts a window calls it by hand; this is that
    * call for both of the project's.
    */
-  private assertCadenceWindow(c: { from?: string; to?: string }): void {
+  private assertCadenceWindow(c: {
+    from?: string | null;
+    to?: string | null;
+  }): void {
     if (!cadenceWindowOk(c)) {
       throw new BadRequestException(
         'Those dates are the wrong way round: the end comes before the start.',

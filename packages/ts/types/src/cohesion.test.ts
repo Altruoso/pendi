@@ -6,6 +6,8 @@ import {
   CreateProjectCadenceRequest,
   CreateTimeSliceRequest,
   RecordProgressRequest,
+  UpdateTimeSliceRequest,
+  UpdateAchievementRequest,
   UpdateProjectCadenceRequest,
   Commitment,
   CreatePursuitRequest,
@@ -651,5 +653,38 @@ describe("mayShowTally is independent of the scheduling rule", () => {
     expect(mayShowTally({ natures: ["obligation", "leisure", "social"] })).toBe(
       true,
     );
+  });
+});
+
+describe("an update can clear what a create could leave unset", () => {
+  // The repositories MERGE, so an omitted key keeps the stored value. Optional
+  // alone therefore gives a form no way back to "unset" — the field becomes
+  // one-way, and clearing it silently reverts on the next read. `null` is the
+  // representable erase; the repository writes it and strips SurrealDB NULLs
+  // on the way back out, so it parses as absent again.
+  it("lets a cadence window be cleared, not merely moved", () => {
+    const cleared = UpdateProjectCadenceRequest.parse({ from: null, to: null });
+    expect(cleared.from).toBeNull();
+    expect(cleared.to).toBeNull();
+  });
+
+  it("lets a slice go back to every day its container runs", () => {
+    expect(UpdateTimeSliceRequest.parse({ days: null }).days).toBeNull();
+  });
+
+  it("lets a note be removed rather than only replaced", () => {
+    expect(UpdateAchievementRequest.parse({ note: null }).note).toBeNull();
+  });
+
+  it("still rejects a nonsense value in the same field", () => {
+    // Nullable is an erase, not an escape hatch.
+    expect(() => UpdateProjectCadenceRequest.parse({ from: "nope" })).toThrow();
+    expect(() => UpdateTimeSliceRequest.parse({ days: [] })).toThrow();
+  });
+
+  it("leaves an omitted field omitted, so a merge keeps it", () => {
+    const patch = UpdateProjectCadenceRequest.parse({ title: "Beta invites" });
+    expect("from" in patch).toBe(false);
+    expect("to" in patch).toBe(false);
   });
 });
