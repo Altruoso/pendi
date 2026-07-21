@@ -19,9 +19,15 @@
 	 * The internal words for all of this ("slice", "container", "target") appear
 	 * nowhere in the interface.
 	 */
-	import type { OnboardingProfile, TimeSlice, TimeSliceTarget, Weekday } from '@pendi/types';
+	import type {
+		NatureTag,
+		OnboardingProfile,
+		TimeSlice,
+		TimeSliceTarget,
+		Weekday
+	} from '@pendi/types';
 	import { formatDuration } from '@pendi/types';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { CalendarClock, Pencil, Plus, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
@@ -35,6 +41,7 @@
 	import { api } from '$lib/api.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import LifeSection from '$lib/components/life-section.svelte';
+	import { DAY_LABEL } from '$lib/components/projects/cadence-copy.js';
 
 	let { profile = null }: { profile?: OnboardingProfile | null } = $props();
 
@@ -50,7 +57,7 @@
 
 	onMount(() => {
 		void load();
-		if (!projectsData.loaded) void projectsData.load();
+		void projectsData.ensureLoaded();
 	});
 	async function load() {
 		try {
@@ -76,6 +83,30 @@
 		return 'Something you keep';
 	};
 	const insideOf = (id: string) => commitmentById.get(id)?.label ?? 'a commitment';
+	/** Never raw day codes in front of a person. */
+	const sayDays = (days: readonly string[]) => days.map((d) => DAY_LABEL[d] ?? d).join(', ');
+
+	/** Whose time this is, and what character it has.
+	 *
+	 *  The container is the default, NOT a literal `obligation`. A commitment can
+	 *  be social and leisure as well as owed (the weekly team dinner, a standing
+	 *  volunteer shift), and stamping a split inside one as bare `obligation`
+	 *  would throw away tags the person themselves declared. That is not a
+	 *  harmless simplification: `obligation` is the single tag that satisfies
+	 *  `mayShowTally`, so an invented one is a key to a counter nobody agreed to.
+	 *  Inherited here and editable below, exactly as the type describes. */
+	const naturesOfCommitment = (id: string): NatureTag[] => {
+		const declared = commitmentById.get(id)?.natures;
+		return declared?.length ? [...declared] : ['obligation'];
+	};
+
+	const ALL_DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const;
+	const NATURES: { v: NatureTag; l: string }[] = [
+		{ v: 'obligation', l: 'Owed to someone' },
+		{ v: 'personal', l: 'For me' },
+		{ v: 'social', l: 'With people' },
+		{ v: 'leisure', l: 'Restorative' }
+	];
 
 	// ── The form ────────────────────────────────────────────────────────────
 	let editorOpen = $state(false);
@@ -86,6 +117,7 @@
 	let draftProject = $state('');
 	let draftMinutes = $state<number | undefined>(60);
 	let draftDays = $state<string[]>([]);
+	let draftNatures = $state<NatureTag[]>(['obligation']);
 	let saving = $state(false);
 	let confirmRow = $state<TimeSlice | null>(null);
 	let confirmOpen = $state(false);
@@ -95,11 +127,35 @@
 	/** The commitment's own days. Anything outside them cannot be chosen, because
 	 *  this narrows and never widens. */
 	const allowedDays = $derived(commitmentById.get(draftInside)?.days ?? []);
-	const disabledDays = $derived(
-		(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const).filter(
-			(d) => allowedDays.length > 0 && !allowedDays.includes(d)
-		)
-	);
+	/** No short-circuit on an empty container: a commitment with no days runs on
+	 *  no days, so there is nothing to narrow and every button must be dead —
+	 *  the old `allowedDays.length > 0` guard disabled nothing in exactly that
+	 *  case, which is the one where widening is easiest. */
+	const disabledDays = $derived(ALL_DAYS.filter((d) => !allowedDays.includes(d)));
+	/**
+	 * Reconcile the picked days against the container whenever it changes.
+	 *
+	 * `WeekdayPicker`'s `disabled` blocks TOGGLING, not selection, so a day left
+	 * over from a previous commitment stays selected and can no longer be turned
+	 * off. Editing a slice and switching `Inside` used to leave every day the new
+	 * commitment does not run selected-and-disabled: the save was correctly
+	 * rejected by the server and no control in the form could undo it.
+	 */
+	$effect(() => {
+		const allowed = allowedDays;
+		untrack(() => {
+			const next = draftDays.filter((d) => (allowed as readonly string[]).includes(d));
+			if (next.length !== draftDays.length) draftDays = next;
+		});
+	});
+	/** Whose time it is follows the container until the person says otherwise. */
+	$effect(() => {
+		const id = draftInside;
+		untrack(() => {
+			if (editing?.natures?.length && editing.container.id === id) return;
+			draftNatures = naturesOfCommitment(id);
+		});
+	});
 	/** Said out loud in the form: this and the project's own daily time are the
 	 *  same number from two directions, and only one of them is used. */
 	const projectHasBudget = $derived(
@@ -117,6 +173,7 @@
 		draftProject = projectsData.items[0]?.project.id ?? '';
 		draftMinutes = 60;
 		draftDays = [];
+		draftNatures = naturesOfCommitment(draftInside);
 		editorOpen = true;
 		sectionOpen = true;
 	}
@@ -128,7 +185,26 @@
 		draftProject = row.target.kind === 'project' ? row.target.id : '';
 		draftMinutes = row.minutesPerDay;
 		draftDays = row.days ? [...row.days] : [];
+		draftNatures = row.natures?.length ? [...row.natures] : naturesOfCommitment(row.container.id);
 		editorOpen = true;
+	}
+
+	/**
+	 * What to send for `days`, given "nothing picked" means "every day it runs".
+	 *
+	 * On CREATE that is simply unset, which is also the better row: an unset
+	 * slice keeps following the commitment if its own days change later.
+	 *
+	 * On an existing row it cannot be unset. The update is a merge, and an
+	 * explicit `undefined` does not survive JSON at all, so the stored days would
+	 * quietly outlive the person clearing them. Writing the commitment's own full
+	 * set says exactly the same thing today and is the only representable way
+	 * back to every day.
+	 */
+	function daysPayload(): Weekday[] | undefined {
+		if (draftDays.length) return draftDays as Weekday[];
+		if (editing?.days?.length && allowedDays.length) return [...allowedDays];
+		return undefined;
 	}
 
 	async function save() {
@@ -139,16 +215,16 @@
 				draftFor === 'open'
 					? { kind: 'open', label: draftLabel.trim() }
 					: { kind: 'project', id: draftProject };
+			const days = daysPayload();
 			const body = {
 				container: { kind: 'commitment' as const, id: draftInside },
 				target,
 				minutesPerDay: draftMinutes,
-				...(draftDays.length ? { days: draftDays as Weekday[] } : {}),
-				// Purposeful time with nothing behind it has no entity to inherit
-				// whose-time-is-this from, and guessing it from the words someone typed
-				// is the one inference the evidence forbids. Committed hours are owed
-				// time, so that is what an unnamed split inside them is.
-				...(draftFor === 'open' ? { natures: ['obligation' as const] } : {})
+				...(days ? { days } : {}),
+				// Only an `open` split carries its own tags: it has no entity behind
+				// it to inherit from. A project target keeps the register declared on
+				// the project, and sending anything here would silently override it.
+				...(draftFor === 'open' && draftNatures.length ? { natures: draftNatures } : {})
 			};
 			if (editing) await api.updateTimeSlice(editing.id, body);
 			else await api.createTimeSlice(body);
@@ -317,20 +393,55 @@
 		<div class="space-y-1">
 			<span class="text-xs text-muted-foreground">How long, each day it runs</span>
 			<DurationField bind:value={draftMinutes} min={5} max={1440} step={15} aria-label="How long" />
-			{#if projectHasBudget != null}
+			{#if projectHasBudget != null && draftMinutes != null}
 				<p class="text-xs text-muted-foreground">
-					This project already asks for {formatDuration(projectHasBudget)} a day. On the days below, this
-					number is the one Pendi uses.
+					This project already asks for {formatDuration(projectHasBudget)} a day on its own. On the days
+					you pick below, the {formatDuration(draftMinutes)} you set here replaces it.
 				</p>
 			{/if}
 		</div>
 
+		{#if draftFor === 'open'}
+			<fieldset class="space-y-1.5">
+				<legend class="text-xs text-muted-foreground">Whose time this is</legend>
+				<div class="flex flex-wrap gap-1.5">
+					{#each NATURES as n (n.v)}
+						{@const on = draftNatures.includes(n.v)}
+						<button
+							type="button"
+							class="rounded-full border px-3 py-1.5 text-xs transition-colors {on
+								? 'border-primary/50 bg-primary/10 text-foreground'
+								: 'text-muted-foreground hover:bg-muted/40'}"
+							aria-pressed={on}
+							onclick={() =>
+								(draftNatures = on
+									? draftNatures.filter((v) => v !== n.v)
+									: [...draftNatures, n.v])}
+						>
+							{n.l}
+						</button>
+					{/each}
+				</div>
+				<p class="text-xs text-muted-foreground">
+					Taken from the commitment to start with. Change it if this stretch is a different sort of
+					time.
+				</p>
+			</fieldset>
+		{/if}
+
 		<div class="space-y-1">
 			<span class="text-xs text-muted-foreground">Which days (optional)</span>
 			<WeekdayPicker bind:value={draftDays} disabled={disabledDays} aria-label="Which days" />
-			<p class="text-xs text-muted-foreground">
-				Leave it blank for every day the commitment runs. You can only narrow it, never widen it.
-			</p>
+			{#if !allowedDays.length}
+				<p class="text-xs text-muted-foreground">
+					This commitment has no days set yet, so there is nothing to narrow.
+				</p>
+			{:else}
+				<p class="text-xs text-muted-foreground">
+					Leave it blank for every day the commitment runs ({sayDays(allowedDays)}). You can only
+					narrow it, never widen it.
+				</p>
+			{/if}
 		</div>
 
 		<div class="flex justify-end">
@@ -343,8 +454,8 @@
 	<ConfirmDialog
 		bind:open={confirmOpen}
 		destructive
-		title={`Stop splitting out "${nameOfTarget(confirmRow.target)}"?`}
-		description="The commitment keeps all its hours. They just stop being spoken for."
+		title={`Remove "${nameOfTarget(confirmRow.target)}" from this commitment?`}
+		description="The split goes for good. The commitment keeps all its hours; they just stop being spoken for."
 		confirmLabel="Remove"
 		cancelLabel="Keep it"
 		onConfirm={remove}

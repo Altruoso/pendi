@@ -16,6 +16,23 @@ class ProjectsData {
 		return this.items.filter((li) => li.project.status === 'active').map((li) => li.project);
 	}
 
+	/** The bootstrap fetch, shared by every surface that just wants the data to
+	 *  exist. `loaded` only flips at the END of `load()`, so three sections
+	 *  mounting together all passed a `!loaded` guard and each fired 1 + N
+	 *  requests; this coalesces them into one.
+	 *
+	 *  Deliberately NOT applied to `load()` itself: that is the refetch a caller
+	 *  runs right after a mutation, and handing it a request already in flight
+	 *  would answer with data from before the change. */
+	#bootstrap: Promise<void> | null = null;
+
+	/** Load once. Resolves immediately when the data is already here. */
+	ensureLoaded = async (): Promise<void> => {
+		if (this.loaded) return;
+		this.#bootstrap ??= this.load().finally(() => (this.#bootstrap = null));
+		return this.#bootstrap;
+	};
+
 	/** Refetch the list + active projects' steps (non-critical, quiet). */
 	load = async () => {
 		try {

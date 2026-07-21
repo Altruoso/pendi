@@ -42,7 +42,7 @@
 	);
 
 	onMount(() => {
-		if (!projectsData.loaded) void projectsData.load();
+		void projectsData.ensureLoaded();
 	});
 
 	// An AI-created project should appear here without a reload, the same way
@@ -59,9 +59,16 @@
 		const intent = consumeLifeIntent('project');
 		if (!intent) return;
 		sectionOpen = true;
-		if (intent.entityId) {
+		// `label` first-class, not just `entityId`: the chat's preview card files
+		// only a title, and it dismisses itself durably before handing over, so
+		// falling through to an empty create form would lose the proposal AND show
+		// a create form for a project that already exists.
+		const id =
+			intent.entityId ??
+			projectsData.items.find((li) => li.project.title === intent.label?.trim())?.project.id;
+		if (id) {
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
-			void goto(`${resolve('/projects')}?p=${encodeURIComponent(intent.entityId)}`);
+			void goto(`${resolve('/projects')}?p=${encodeURIComponent(id)}`);
 		} else {
 			editorProject = null;
 			editorOpen = true;

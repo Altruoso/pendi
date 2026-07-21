@@ -296,7 +296,19 @@
 		const intent = consumeLifeIntent('project');
 		if (!intent) return;
 		untrack(() => {
-			if (intent.entityId) void select(intent.entityId);
+			// The preview card files `label` and never `entityId` (`previewCard()`
+			// has no id parameter at all), so branching on the id alone dropped
+			// every hand-off this button actually produces — and it arrives AFTER
+			// the card has been durably dismissed, so an empty create form in its
+			// place loses the proposal for good. Every other anchor in
+			// FORM_EDIT_ANCHORS falls back to the title; this one now does too.
+			const byId = intent.entityId
+				? projectsData.items.find((li) => li.project.id === intent.entityId)
+				: undefined;
+			const target =
+				byId ?? projectsData.items.find((li) => li.project.title === intent.label?.trim());
+			if (target) void select(target.project.id);
+			else if (intent.entityId) void select(intent.entityId);
 			else openCreate();
 		});
 	});
@@ -1168,10 +1180,11 @@
 										     looks for "what this project involves", but it is a charge
 										     on capacity rather than a step: no finish, no slack, no
 										     place in the completion figure. -->
+										{@const running = effectiveShelf(detail.project, todayISO) === 'active'}
 										<SectionHeader
 											level={3}
 											title="Recurring work"
-											subtitle="Things with no finish line. They take their time off the top."
+											subtitle="Things with no finish line, kept beside the steps."
 											class="mt-6"
 										>
 											{#snippet actions()}
@@ -1180,6 +1193,7 @@
 														variant="outline"
 														size="sm"
 														class="h-8 text-xs"
+														disabled={!running}
 														onclick={openAddCadence}
 														aria-label="Add recurring work"
 													>
@@ -1188,6 +1202,21 @@
 												{/if}
 											{/snippet}
 										</SectionHeader>
+										<!-- Honest about where this stands. The schedule does not yet
+										     read recurring work at all, and a person who declares one and
+										     watches nothing change has been misled by our silence, not by
+										     a bug. Said once, quietly, rather than on every row. -->
+										<Notice class="mt-3">
+											<p class="text-xs text-muted-foreground">
+												{#if !running}
+													This project is resting, so nothing here is claiming any time. It comes
+													back with the project.
+												{:else}
+													Kept here for now. Pendi does not shape your days around this yet, so
+													nothing below is taking time from the plan.
+												{/if}
+											</p>
+										</Notice>
 										{#if cadences.length}
 											<ul class="mt-3 space-y-1.5">
 												{#each cadences as c (c.id)}
@@ -1228,9 +1257,16 @@
 												{/each}
 											</ul>
 										{:else}
-											<p class="mt-3 px-1 text-xs text-muted-foreground">
-												Nothing so far. A standing review or a weekly write-up would live here.
-											</p>
+											<EmptyState
+												icon={Repeat}
+												class="mt-3"
+												title="Nothing that keeps coming round."
+												description="A standing review, a weekly write-up, invites going out every Monday."
+											>
+												{#if isOwner && running}
+													<Button size="sm" onclick={openAddCadence}>Add one</Button>
+												{/if}
+											</EmptyState>
 										{/if}
 									</Tabs.Content>
 								</Tabs.Root>
@@ -1424,9 +1460,9 @@
 	<ConfirmDialog
 		bind:open={confirmCadenceOpen}
 		destructive
-		title={`Stop "${confirmCadence.title}"?`}
-		description="It stops taking time from the plan. The project itself is untouched."
-		confirmLabel="Stop it"
+		title={`Remove "${confirmCadence.title}"?`}
+		description="It goes for good, and it is not recoverable. The project itself is untouched."
+		confirmLabel="Remove"
 		cancelLabel="Keep it"
 		onConfirm={removeCadence}
 	/>

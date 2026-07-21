@@ -165,7 +165,7 @@
 					<DurationField
 						bind:value={minutesPerPeriod}
 						min={5}
-						max={10080}
+						max={175200}
 						step={15}
 						aria-label="Time to spend"
 					/>
@@ -212,14 +212,19 @@
 			</div>
 		{/if}
 
+		<!-- Not clearable once saved, deliberately. The update is a merge and the
+		     request shape has no null, so an omitted key keeps the stored date: a
+		     clear button here would look like it worked and quietly revert. Better
+		     no control than a lying one; moving the date still works, and making
+		     these nullable is the real fix, one layer down. -->
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div class="space-y-1">
 				<span class="text-xs text-muted-foreground">Starts (optional)</span>
-				<DateField bind:value={from} aria-label="Starts" />
+				<DateField bind:value={from} clearable={!cadence} aria-label="Starts" />
 			</div>
 			<div class="space-y-1">
 				<span class="text-xs text-muted-foreground">Stops (optional)</span>
-				<DateField bind:value={to} min={from} aria-label="Stops" />
+				<DateField bind:value={to} min={from} clearable={!cadence} aria-label="Stops" />
 			</div>
 		</div>
 		{#if !windowOk}

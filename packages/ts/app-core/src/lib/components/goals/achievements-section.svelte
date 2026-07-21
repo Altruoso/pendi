@@ -16,23 +16,23 @@
 	 *    stored beside a title is one groupBy away from ranking practices by hours
 	 *    spent — the standing scoreboard §4.4 forbids, built from the metric §2
 	 *    calls least informative.
-	 * 2. **`mayShowTally` decides whether a number may appear at all.** Owed time
-	 *    yes; leisure, unstated and subject-gone all no. The register is projected
-	 *    onto each row as an `AchievementView` so no surface has to re-fetch a
-	 *    subject to learn what it may display.
-	 * 3. **The section itself carries no count.** A running total across every
-	 *    practice a person keeps is precisely the cross-subject score the evidence
-	 *    rules out, and `LifeSection`'s count pill is optional for that reason.
+	 * 2. **No number anywhere on this surface, gated or otherwise.** A per-shelf
+	 *    "3 made" passes every written rule — `mayShowTally` would allow it on
+	 *    owed time — and is still wrong here: §4.6 warns that tracking "sessions
+	 *    logged" on a creative project is how you end up with sessions, and
+	 *    counting completed units re-imports that quantity metric one level up,
+	 *    against a shelf whose entire justification is that the unit beats the
+	 *    count. §4.1 makes it worse by making it permanent, since removing a
+	 *    tracker later costs more than never shipping it. On a shelf of three
+	 *    rows the list IS the count. `mayShowTally` stays the correct hook for a
+	 *    surface that genuinely needs a figure; this one does not, which is why
+	 *    no register is projected here either.
+	 * 3. **The section carries no count pill**, for the same reason one level up:
+	 *    a running total across every practice a person keeps is precisely the
+	 *    cross-subject score the evidence rules out.
 	 */
-	import type {
-		Achievement,
-		AchievementView,
-		NatureTag,
-		Project,
-		Pursuit,
-		ProgressSubject
-	} from '@pendi/types';
-	import { formatCalendarDate, mayShowTally } from '@pendi/types';
+	import type { Achievement, Project, Pursuit, ProgressSubject } from '@pendi/types';
+	import { formatCalendarDate } from '@pendi/types';
 	import { onMount } from 'svelte';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { Award, Pencil, Plus, Trash2 } from '@lucide/svelte';
@@ -54,13 +54,23 @@
 	let sectionOpen = $state(false);
 	let loaded = $state(false);
 	let rows = $state<Achievement[]>([]);
+	/**
+	 * "Nothing to keep a record for yet" is a claim about the person's PURSUITS
+	 * and PROJECTS, not about the ledger — and those arrive on their own clocks
+	 * (pursuits are passed down as the Life page loads them; projects come from a
+	 * shared store). Gating that branch on the achievements fetch alone told a
+	 * returning user they had nothing, and hid the record they came to see.
+	 */
+	const subjectsReady = $derived(pursuits.length > 0 || projectsData.loaded);
 
 	const tz = getLocalTimeZone();
-	const todayISO = today(tz).toString();
+	// Re-read whenever the form opens: captured once at init, a session left open
+	// across midnight caps the picker at yesterday.
+	let todayISO = $state(today(tz).toString());
 
 	onMount(() => {
 		void load();
-		if (!projectsData.loaded) void projectsData.load();
+		void projectsData.ensureLoaded();
 	});
 
 	async function load() {
@@ -82,7 +92,6 @@
 		key: string;
 		subject: ProgressSubject;
 		label: string;
-		natures?: NatureTag[];
 	}
 	const projectsById = $derived(
 		new Map(projectsData.items.map((li) => [li.project.id, li.project] as [string, Project]))
@@ -92,57 +101,59 @@
 		...pursuits.map((p) => ({
 			key: `pursuit:${p.id}`,
 			subject: { kind: 'pursuit' as const, id: p.id },
-			label: p.title,
-			natures: p.nature
+			label: p.title
 		})),
 		...projectsData.items.map((li) => ({
 			key: `project:${li.project.id}`,
 			subject: { kind: 'project' as const, id: li.project.id },
-			label: li.project.title,
-			natures: li.project.nature
+			label: li.project.title
 		}))
 	]);
 
-	/** The subject's declared register, projected onto the row.
+	/** What a shelf is called, and — for a step — what it belongs to.
 	 *
-	 *  Absent when the subject is gone — a shelved practice deletes nothing, but a
-	 *  deleted one leaves its achievements behind by design, and the honest
-	 *  reading of an absent register is "show no number", not "guess". */
-	function naturesOf(subject: ProgressSubject): NatureTag[] | undefined {
-		if (subject.kind === 'pursuit') return pursuitsById.get(subject.id)?.nature;
-		if (subject.kind === 'project') return projectsById.get(subject.id)?.nature;
-		// A step's register is its project's; the id is the step's, so the parent
-		// is found through the loaded step map rather than by string surgery.
+	 *  A sub-goal severed from its purpose is what gets delayed forever
+	 *  (WELLBEING_EVIDENCE §5), so a step never appears here as a bare title. The
+	 *  create form offers no steps, but re-homing and the agent both write them. */
+	function nameOf(subject: ProgressSubject): { title: string; parent?: string } | null {
+		if (subject.kind === 'pursuit') {
+			const hit = pursuitsById.get(subject.id);
+			return hit ? { title: hit.title } : null;
+		}
+		if (subject.kind === 'project') {
+			const hit = projectsById.get(subject.id);
+			return hit ? { title: hit.title } : null;
+		}
 		if (subject.kind === 'project-step') {
+			// `projectsData.steps` only holds ACTIVE projects' steps, so a step on a
+			// finished or resting project is genuinely unresolvable here rather than
+			// merely missing — it folds into the shelf below with everything else
+			// whose subject we cannot name.
 			for (const [projectId, steps] of Object.entries(projectsData.steps)) {
-				if (steps.some((s) => s.id === subject.id)) return projectsById.get(projectId)?.nature;
+				const hit = steps.find((st) => st.id === subject.id);
+				if (hit) return { title: hit.title, parent: projectsById.get(projectId)?.title };
 			}
+			return null;
 		}
-		return undefined;
+		return null;
 	}
-	function nameOf(subject: ProgressSubject): string {
-		if (subject.kind === 'pursuit')
-			return pursuitsById.get(subject.id)?.title ?? 'Something you kept';
-		if (subject.kind === 'project') return projectsById.get(subject.id)?.title ?? 'A project';
-		if (subject.kind === 'project-step') {
-			for (const steps of Object.values(projectsData.steps)) {
-				const hit = steps.find((s) => s.id === subject.id);
-				if (hit) return hit.title;
-			}
-			return 'A step';
-		}
-		return 'Something you did';
-	}
+
+	/** Where a row goes when its subject cannot be named.
+	 *
+	 *  One shelf, not one per orphan. Naming each unresolvable subject "A step"
+	 *  produced a column of identical headings that looked like a rendering fault;
+	 *  and a deleted subject leaving its achievements behind is deliberate, so the
+	 *  heading should say that rather than pretend the thing is still there. The
+	 *  rows keep their own titles, which is where the meaning actually lives. */
+	const ORPHAN_KEY = '__unnamed__';
 
 	/** Rows grouped under the thing they came out of, newest first inside each
 	 *  group and the most recently added group first. */
 	interface Shelf {
 		key: string;
 		name: string;
-		/** The projected read shape — never a bare row, so the register travels
-		 *  with the thing it governs. */
-		views: AchievementView[];
-		mayCount: boolean;
+		parent?: string;
+		rows: Achievement[];
 	}
 	const shelves = $derived.by(() => {
 		// A plain object rather than a Map: this is a local accumulator inside a
@@ -151,24 +162,24 @@
 		const byKey: Record<string, Shelf> = {};
 		const sorted = [...rows].sort((a, b) => b.completedAt.localeCompare(a.completedAt));
 		for (const row of sorted) {
-			const key = `${row.subject.kind}:${row.subject.id}`;
-			const view: AchievementView = { row, natures: naturesOf(row.subject) };
+			const named = nameOf(row.subject);
+			const key = named ? `${row.subject.kind}:${row.subject.id}` : ORPHAN_KEY;
 			const shelf = byKey[key];
 			if (shelf) {
-				shelf.views.push(view);
+				shelf.rows.push(row);
 				continue;
 			}
 			byKey[key] = {
 				key,
-				name: nameOf(row.subject),
-				views: [view],
-				// One decision per shelf, taken from the shared rule rather than
-				// re-derived here. Every row on a shelf shares a subject, so they
-				// share an answer.
-				mayCount: mayShowTally(view)
+				name: named?.title ?? 'Things you have since let go',
+				parent: named?.parent,
+				rows: [row]
 			};
 		}
-		return Object.values(byKey);
+		// The orphan shelf sits last: it is a footnote, not a heading.
+		return Object.values(byKey).sort(
+			(a, b) => (a.key === ORPHAN_KEY ? 1 : 0) - (b.key === ORPHAN_KEY ? 1 : 0)
+		);
 	});
 
 	// ── The form ────────────────────────────────────────────────────────────
@@ -176,7 +187,8 @@
 	let editing = $state<Achievement | null>(null);
 	let draftTitle = $state('');
 	let draftSubject = $state('');
-	let draftDate = $state(todayISO);
+	// Seeded properly by openCreate/openEdit; this initial value is never shown.
+	let draftDate = $state(today(tz).toString());
 	let draftNote = $state('');
 	let saving = $state(false);
 	let confirmRemove = $state<Achievement | null>(null);
@@ -188,6 +200,7 @@
 
 	function openCreate() {
 		editing = null;
+		todayISO = today(tz).toString();
 		draftTitle = '';
 		draftSubject = subjectOptions[0]?.key ?? '';
 		draftDate = todayISO;
@@ -199,6 +212,8 @@
 		editing = row;
 		draftTitle = row.title;
 		draftSubject = `${row.subject.kind}:${row.subject.id}`;
+		// The same UTC slice the list renders with, so the picker and the row can
+		// never disagree about which day this was.
 		draftDate = row.completedAt.slice(0, 10);
 		draftNote = row.note ?? '';
 		editorOpen = true;
@@ -213,7 +228,11 @@
 				// are the record, and correcting those is a delete plus a create.
 				const updated = await api.updateAchievement(editing.id, {
 					title: draftTitle.trim(),
-					note: draftNote.trim() || undefined
+					// Empty string, not `undefined`, so a cleared note actually clears.
+					// The update is a merge and JSON drops an explicit `undefined`, so
+					// omitting the key silently keeps the old note; `note` is a plain
+					// optional string, so "" is representable and reads as absent.
+					note: draftNote.trim()
 				});
 				rows = rows.map((r) => (r.id === updated.id ? updated : r));
 			} else {
@@ -222,9 +241,14 @@
 				const created = await api.createAchievement({
 					subject: option.subject,
 					title: draftTitle.trim(),
-					// Local midday keeps the stored instant on the day the person picked,
-					// whichever side of UTC they live on.
-					completedAt: new Date(`${draftDate}T12:00:00`).toISOString(),
+					// UTC midday, written as a literal rather than parsed through `Date`.
+					// The read is a UTC calendar slice (`formatCalendarDate` parses
+					// `iso.slice(0, 10)`), so a LOCAL midday only survives an offset
+					// within ±12h: at Apia (+13) and Kiritimati (+14) it stores the
+					// previous UTC day and renders a day early, and at Etc/GMT+12 a day
+					// late. Anchoring to the same clock the reader uses removes the class
+					// of bug rather than one instance of it.
+					completedAt: `${draftDate}T12:00:00Z`,
 					note: draftNote.trim() || undefined
 				});
 				rows = [created, ...rows];
@@ -276,37 +300,24 @@
 
 	{#if !loaded}
 		<div class="h-16 animate-pulse rounded-xl bg-muted" aria-hidden="true"></div>
-	{:else if !subjectOptions.length}
-		<EmptyState
-			icon={Award}
-			title="Nothing to keep a record for yet."
-			description="Start a practice or a project and whatever it produces can live here."
-		/>
-	{:else if !rows.length}
-		<EmptyState
-			icon={Award}
-			title="Made something? Write it down."
-			description="A finished piece, a passed grade, a song you can play through. The thing itself, in your own words."
-		>
-			<Button size="sm" onclick={openCreate}>Add the first one</Button>
-		</EmptyState>
-	{:else}
+	{:else if rows.length}
+		<!-- A record that exists is shown FIRST, whatever else is still arriving.
+		     No load order can hide what someone already wrote down. -->
 		<div class="space-y-4">
 			{#each shelves as shelf (shelf.key)}
 				<div>
+					<!-- No tally beside the name, by choice rather than by rule: see the
+					     header of this file. The rows below are the answer. -->
 					<div class="flex items-baseline gap-2 px-1">
 						<h4 class="min-w-0 truncate text-sm font-medium">{shelf.name}</h4>
-						{#if shelf.mayCount}
-							<!-- A number here only where the person declared this owed time.
-							     On anything they do for its own sake the list IS the answer. -->
-							<span class="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-								{shelf.views.length === 1 ? '1 made' : `${shelf.views.length} made`}
+						{#if shelf.parent}
+							<span class="shrink-0 truncate text-[11px] text-muted-foreground">
+								in {shelf.parent}
 							</span>
 						{/if}
 					</div>
 					<ul class="mt-1 space-y-1">
-						{#each shelf.views as view (view.row.id)}
-							{@const row = view.row}
+						{#each shelf.rows as row (row.id)}
 							<li class="group flex items-start gap-2 rounded-lg px-1 py-1.5 hover:bg-muted/40">
 								<Award class="mt-0.5 size-4 shrink-0 text-primary" />
 								<span class="min-w-0 flex-1">
@@ -338,6 +349,22 @@
 				</div>
 			{/each}
 		</div>
+	{:else if !subjectsReady}
+		<div class="h-16 animate-pulse rounded-xl bg-muted" aria-hidden="true"></div>
+	{:else if !subjectOptions.length}
+		<EmptyState
+			icon={Award}
+			title="Nothing to keep a record for yet."
+			description="Start a practice or a project and whatever it produces can live here."
+		/>
+	{:else}
+		<EmptyState
+			icon={Award}
+			title="Made something? Write it down."
+			description="A finished piece, a passed grade, a song you can play through. The thing itself, in your own words."
+		>
+			<Button size="sm" onclick={openCreate}>Add the first one</Button>
+		</EmptyState>
 	{/if}
 </LifeSection>
 

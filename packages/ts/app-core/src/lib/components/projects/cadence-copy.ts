@@ -4,7 +4,7 @@
 // vocabulary, and so is "recurrence" — what a reader wants is the sentence.
 import { formatDuration, type ProjectCadenceRecurrence } from '@pendi/types';
 
-const DAY_LABEL: Record<string, string> = {
+export const DAY_LABEL: Record<string, string> = {
 	MO: 'Mon',
 	TU: 'Tue',
 	WE: 'Wed',
@@ -14,11 +14,17 @@ const DAY_LABEL: Record<string, string> = {
 	SU: 'Sun'
 };
 
-/** "a week" / "a fortnight" / "3 days" — the stretch a volume spreads across. */
+/**
+ * The stretch a volume spreads across, phrased to follow "every".
+ *
+ * Articles are exactly what must NOT come back here: the caller says "every",
+ * so "a fortnight" produced "every a fortnight" on the default value of the
+ * recommended arm — the single line most readers of this feature will ever see.
+ */
 function stretch(days: number): string {
-	if (days === 1) return 'a day';
-	if (days === 7) return 'a week';
-	if (days === 14) return 'a fortnight';
+	if (days === 1) return 'day';
+	if (days === 7) return 'week';
+	if (days === 14) return 'fortnight';
 	if (days % 7 === 0) return `${days / 7} weeks`;
 	return `${days} days`;
 }
@@ -26,7 +32,8 @@ function stretch(days: number): string {
 /** One plain line for a piece of recurring work. */
 export function describeRecurrence(r: ProjectCadenceRecurrence): string {
 	if (r.kind === 'volume') {
-		return `${formatDuration(r.minutesPerPeriod)} across every ${stretch(r.periodDays)}, days open`;
+		// "whenever it suits", not PROJECTS.md's internal "days open".
+		return `${formatDuration(r.minutesPerPeriod)} every ${stretch(r.periodDays)}, whenever it suits`;
 	}
 	if (r.kind === 'weekdays') {
 		const days = r.days.map((d) => DAY_LABEL[d] ?? d).join(', ');
