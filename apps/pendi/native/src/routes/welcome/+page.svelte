@@ -20,12 +20,13 @@
 	import { IS_MOBILE } from '$lib/platform';
 	import { LOCAL_MODE_ENABLED } from '$lib/local-mode';
 	import AccountForm from '@pendi/app-core/components/account-form';
-	import WelcomeHero from '@pendi/app-core/components/welcome/welcome-hero';
+	import WelcomeFrontDoor from '@pendi/app-core/components/welcome/welcome-front-door';
+	import type { KitName } from '@pendi/ui/illustration-kit';
 	import DiscordButton from '@pendi/app-core/components/auth/discord-button';
 	import GoogleButton from '@pendi/app-core/components/auth/google-button';
 	import GithubButton from '@pendi/app-core/components/auth/github-button';
 	import AppleButton from '@pendi/app-core/components/auth/apple-button';
-	import { auth } from '@pendi/app-core';
+	import { auth, api } from '@pendi/app-core';
 	import QrLinkPanel from '$lib/components/qr-link-panel.svelte';
 	import { reconfigureApi } from '$lib/runtime';
 
@@ -206,6 +207,26 @@
 		await goto('/');
 	}
 
+	// Which artwork the splash draws is a server setting. Native has more ways for
+	// that call to fail than web does — on-device throws synchronously, a custom
+	// server may not implement the route, and the host may simply be unreachable —
+	// so every one of them folds to the default kit rather than blocking the door.
+	let kit = $state<KitName>('retro-warm');
+	let kitLoading = $state(true);
+	onMount(async () => {
+		try {
+			const brand = await Promise.race([
+				api.getBrandConfig(),
+				new Promise<null>((r) => setTimeout(() => r(null), 1200))
+			]);
+			if (brand?.welcomeKit) kit = brand.welcomeKit;
+		} catch {
+			// Default kit.
+		} finally {
+			kitLoading = false;
+		}
+	});
+
 	// The hero owns the first screen; every non-fresh state jumps to the card.
 	const heroVisible = $derived(!accountOpen && !canResumeLocal && !customOpen && !verifyEmailAddr);
 	function backToIntro() {
@@ -222,8 +243,11 @@
 	     front door. "Get started" opens the account card in signup, so the
 	     walk stays demo → sign up → onboarding on native (the hosted profile
 	     wizard needs an account); returning people take the login link. -->
-	<WelcomeHero
-		class="pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+2.5rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+2.5rem)]"
+	<WelcomeFrontDoor
+		{kit}
+		loading={kitLoading}
+		class="pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+2.5rem)]"
+		heroClass="pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+2.5rem)]"
 	>
 		{#snippet footer()}
 			<Button
@@ -245,7 +269,7 @@
 				>
 			</p>
 		{/snippet}
-	</WelcomeHero>
+	</WelcomeFrontDoor>
 {:else}
 	<main
 		class="flex min-h-[100svh] flex-col px-5 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top))+2.5rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+2.5rem)]"

@@ -114,6 +114,7 @@ import {
   NotificationQuietHours,
   NotificationQuietHoursState,
   SupportConfig,
+  BrandConfig,
   VapidKeyResponse,
   type RegisterDeviceRequest,
   type UnregisterDeviceRequest,
@@ -794,6 +795,12 @@ export class PendiClient {
    *  empty when nothing is set or it's disabled. */
   async getSupportConfig(): Promise<SupportConfig> {
     return SupportConfig.parse(await this.json(`/config/support`));
+  }
+
+  /** Public brand config (e.g. which welcome-screen illustration kit to use) —
+   *  admin-managed, empty when nothing is set. */
+  async getBrandConfig(): Promise<BrandConfig> {
+    return BrandConfig.parse(await this.json(`/config/brand`));
   }
 
   /** Env-driven media limits (upload cap) so the client gates uploads + sizes

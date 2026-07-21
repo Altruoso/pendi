@@ -1,9 +1,11 @@
 import { Controller, Get } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  type BrandConfig,
   DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES,
   type MediaConfig,
   type SupportConfig,
+  WelcomeKit,
 } from '@pendi/types';
 import { ConfigRepository } from '@pendi/data';
 
@@ -25,6 +27,16 @@ export class ConfigController {
     const row = await this.config.get('support');
     if (!row?.enabled || !row.discordUrl) return {};
     return { discordUrl: row.discordUrl };
+  }
+
+  /** The brand config — which illustration kit the signed-out welcome screen
+   *  uses. Empty when unset, so the app falls back to its own default. */
+  @Get('brand')
+  async brand(): Promise<BrandConfig> {
+    const row = await this.config.get('brand');
+    const kit = WelcomeKit.safeParse(row?.welcomeKit);
+    if (!kit.success) return {};
+    return { welcomeKit: kit.data };
   }
 
   /** Media limits (env-driven) so the client gates uploads against the SAME cap

@@ -5480,6 +5480,18 @@ export const SupportConfig = z.object({
 });
 export type SupportConfig = z.infer<typeof SupportConfig>;
 
+/** Which illustration kit the signed-out welcome screen draws from. */
+export const WelcomeKit = z.enum(["retro-warm", "pendulum"]);
+export type WelcomeKit = z.infer<typeof WelcomeKit>;
+
+/** Public brand config (admin-managed). A field is absent when it's unset — the
+ *  app then falls back to its own default. */
+export const BrandConfig = z.object({
+  /** The illustration kit the signed-out welcome screen uses. */
+  welcomeKit: WelcomeKit.optional(),
+});
+export type BrandConfig = z.infer<typeof BrandConfig>;
+
 // ── Billing & entitlement ────────────────────────────────────────────────────
 // The paywall gates ONLY Pendi-hosted AI. BYOK + on-device (local) are exempt.
 // One `subscription:<userId>` record is the single source of truth; every AI

@@ -41,3 +41,6 @@ secrets/
 
 # Claude Code — personal, machine-specific settings (local paths, per-user allowlist)
 .claude/settings.local.json
+
+# local scratch (video drops, frame extracts)
+.scratch/

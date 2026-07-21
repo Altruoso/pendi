@@ -9,9 +9,12 @@ import {
 import type { ConfigRow } from '@pendi/data';
 import { CurrentAdmin } from '../auth/current-admin.decorator';
 import type { AdminContext } from '../common/admin-request';
-import { SettingsService } from './settings.service';
+import { SettingsService, type WelcomeKitValue } from './settings.service';
 
-/** App-wide settings the admin manages. Today: the community Discord URL. */
+/** The kits the signed-out welcome screen can draw its artwork from. */
+const WELCOME_KITS: readonly WelcomeKitValue[] = ['retro-warm', 'pendulum'];
+
+/** App-wide settings the admin manages: the community Discord URL + branding. */
 @Controller('settings')
 export class SettingsController {
   constructor(private readonly settings: SettingsService) {}
@@ -42,6 +45,29 @@ export class SettingsController {
     // Default to enabled when setting a URL; pass enabled:false to disable it.
     const enabled = body?.enabled !== false;
     return this.settings.setDiscord(url, enabled, admin);
+  }
+
+  @Get('brand')
+  getBrand(): Promise<ConfigRow | null> {
+    return this.settings.getBrand();
+  }
+
+  /** Choose the illustration kit the signed-out welcome screen uses. */
+  @Put('brand')
+  setBrand(
+    @Body() body: { welcomeKit?: unknown },
+    @CurrentAdmin() admin: AdminContext,
+  ): Promise<ConfigRow | null> {
+    const kit = body?.welcomeKit;
+    if (
+      typeof kit !== 'string' ||
+      !WELCOME_KITS.includes(kit as WelcomeKitValue)
+    ) {
+      throw new BadRequestException(
+        `welcomeKit must be one of: ${WELCOME_KITS.join(', ')}`,
+      );
+    }
+    return this.settings.setBrand(kit as WelcomeKitValue, admin);
   }
 
   @Delete('discord')

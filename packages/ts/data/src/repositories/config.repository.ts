@@ -10,6 +10,8 @@ export interface ConfigRow {
   id: string;
   /** A community Discord invite URL surfaced on the About / support page. */
   discordUrl?: string;
+  /** Which illustration kit the signed-out welcome screen uses (`brand` key). */
+  welcomeKit?: "retro-warm" | "pendulum";
   /** Whether the value is live; `false` keeps it stored but hides it from apps. */
   enabled: boolean;
   /** ISO timestamp of the last write. */
