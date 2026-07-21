@@ -173,15 +173,36 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
   // Todos own their linked reminder's lifecycle, so the repository needs the
   // reminder repository to complete/clear/move the cue alongside the todo.
   const reminders = new ReminderRepository(handle);
+  // …and, since a todo is a legal slice TARGET and ledger SUBJECT (#180), the
+  // three cohesion repositories its deletion has to cascade into. Composed
+  // here rather than in `remove`'s caller because the chat tools write through
+  // the repository directly on both runtimes.
+  const timeSlices = new TimeSliceRepository(handle);
+  const achievements = new AchievementRepository(handle);
+  const progressEvents = new ProgressEventRepository(handle);
+  const todoDependents = {
+    removeSlicesByTarget: (userId: string, targetId: string) =>
+      timeSlices.removeByTarget(userId, targetId),
+    removeLedgerBySubject: async (userId: string, subjectId: string) => {
+      await achievements.removeBySubject(userId, subjectId);
+      await progressEvents.removeBySubject(userId, subjectId);
+    },
+  };
   return {
-    profiles: new ProfileRepository(handle),
+    // A commitment leaving the profile takes its time slices with it (#180);
+    // `save` is the one crossing point the controller, the on-device path and
+    // the `remove_commitment` tool all share.
+    profiles: new ProfileRepository(handle, {
+      removeSlicesByContainer: (userId, containerId) =>
+        timeSlices.removeByContainer(userId, containerId),
+    }),
     dashboards: new DashboardRepository(handle),
     avatars: new AvatarRepository(handle),
     schedules: new ScheduleRepository(handle),
     overrides: new OverrideRepository(handle),
     trackedMedia,
     mediaReleases: new MediaReleaseRepository(handle, trackedMedia),
-    todos: new TodoRepository(handle, reminders),
+    todos: new TodoRepository(handle, reminders, todoDependents),
     reminders,
     focusSessions: new FocusSessionRepository(handle),
     examPlans: new ExamPlanRepository(handle),
@@ -189,10 +210,10 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     projects: new ProjectRepository(handle),
     projectSteps: new ProjectStepRepository(handle),
     projectMembers: new ProjectMemberRepository(handle),
-    timeSlices: new TimeSliceRepository(handle),
+    timeSlices,
     projectCadences: new ProjectCadenceRepository(handle),
-    achievements: new AchievementRepository(handle),
-    progressEvents: new ProgressEventRepository(handle),
+    achievements,
+    progressEvents,
     rhythms: new RhythmRepository(handle),
     cycleLogs: new CycleLogRepository(handle),
     journals: new JournalRepository(handle),

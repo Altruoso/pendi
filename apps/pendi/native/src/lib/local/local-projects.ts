@@ -141,12 +141,15 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 	};
 
 	/**
-	 * Drop everything that hangs off a deleted project or step by SUBJECT id:
-	 * the ledger (achievements + progress events) and any time slice that named
-	 * it as a target. Best-effort — the authoritative delete has already landed,
-	 * and failing here would tell the caller it hadn't.
+	 * ERASE everything hanging off a subject the person deliberately deleted —
+	 * a whole project. Both ledger tables go, because deleting is an explicit
+	 * erase and shelving ("I'm letting this go") cascades nothing at all
+	 * (docs/WELLBEING_EVIDENCE.md §4.5). Mirrors LedgerService.removeForSubject.
+	 *
+	 * Best-effort: the authoritative delete has already landed, and failing here
+	 * would tell the caller it hadn't.
 	 */
-	const cascadeSubject = async (ids: string[]): Promise<void> => {
+	const eraseSubjects = async (ids: string[]): Promise<void> => {
 		for (const id of ids) {
 			try {
 				await Promise.all([
@@ -157,6 +160,28 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			} catch {
 				/* best-effort */
 			}
+		}
+	};
+
+	/**
+	 * DETACH a subject whose parent is carrying on — a step tidied off a live
+	 * project. Progress events and slices go; ACHIEVEMENTS are re-homed onto the
+	 * project, never erased. Mirrors LedgerService.releaseSubject, and it exists
+	 * for the reason spelled out there: an achievement carries `title`,
+	 * `completedAt` and `note` and reads perfectly with no parent — it is the
+	 * record of what the person MADE, and routine housekeeping must not destroy
+	 * deliverables as a side effect.
+	 */
+	const releaseSubject = async (id: string, projectId: string): Promise<void> => {
+		try {
+			await repos.achievements.repointSubject(LOCAL_USER, id, {
+				kind: 'project',
+				id: projectId
+			});
+			await repos.progressEvents.removeBySubject(LOCAL_USER, id);
+			await repos.timeSlices.removeByTarget(LOCAL_USER, id);
+		} catch {
+			/* best-effort */
 		}
 	};
 
@@ -259,7 +284,7 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			// the delete path mirrors ProjectsService.remove exactly.
 			await repos.projectMembers.removeByProject(id);
 			await repos.projects.remove(LOCAL_USER, id);
-			await cascadeSubject([id, ...stepIds]);
+			await eraseSubjects([id, ...stepIds]);
 		},
 
 		/** Persist a drag-to-reorder: each owned id's position becomes its
@@ -348,9 +373,10 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 					)
 			);
 			await reconcileStatus(project, remaining);
-			// The step's ledger history and any slice pointed at it have nothing
-			// left to hang off — the same cascade the project's own deletion runs.
-			await cascadeSubject([sid]);
+			// NOT the project's cascade: removing a step is a routine edit on a
+			// LIVE project, so its achievements move up to the project rather than
+			// dying with it.
+			await releaseSubject(sid, id);
 		},
 
 		/** Persist a drag-to-reorder of one project's steps. Topology still wins

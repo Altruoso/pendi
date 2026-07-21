@@ -73,8 +73,12 @@ describe('ProjectsService.updateStep permissions', () => {
       {} as never, // friendships
       {} as never, // userResolver
       { removeByProject: jest.fn(async () => undefined) } as never, // cadences
-      undefined, // ledger
-      undefined, // timeSlices
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
       undefined, // realtime
       undefined, // notifications
     );
@@ -172,8 +176,12 @@ describe('ProjectsService invites', () => {
       friendships as never,
       {} as never,
       { removeByProject: jest.fn(async () => undefined) } as never, // cadences
-      undefined, // ledger
-      undefined, // timeSlices
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
       undefined, // realtime
       undefined, // notifications
     );
@@ -300,8 +308,12 @@ describe('ProjectsService hand-offs', () => {
       {} as never,
       { resolve: async () => new Map() } as never,
       { removeByProject: jest.fn(async () => undefined) } as never, // cadences
-      undefined, // ledger
-      undefined, // timeSlices
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
       undefined, // realtime
       undefined, // notifications
     );
@@ -458,8 +470,12 @@ describe('ProjectsService commitment pairing validation', () => {
       {} as never, // friendships
       {} as never, // userResolver
       { removeByProject: jest.fn(async () => undefined) } as never, // cadences
-      undefined, // ledger
-      undefined, // timeSlices
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
       undefined, // realtime
       undefined, // notifications
     );

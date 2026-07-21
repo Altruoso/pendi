@@ -106,13 +106,15 @@ export class ProjectsService {
     /** Recurring project work — a standing charge on capacity, never a step
      *  (docs/PROJECTS.md, issue #180 §5). */
     private readonly cadences: ProjectCadenceRepository,
-    /** The one ledger both old log shapes collapse into. Optional so the unit
-     *  specs can construct the service without it; every mirror call site
-     *  below is already best-effort. */
-    @Optional() private readonly ledger?: LedgerService,
+    /** The one ledger both old log shapes collapse into. REQUIRED, not
+     *  `@Optional()`: an optional collaborator makes a lost module import a
+     *  silent regression — deletion would quietly stop cascading while every
+     *  spec passing `undefined` in this slot still went green. The individual
+     *  CALLS stay best-effort; the wiring does not. */
+    private readonly ledger: LedgerService,
     /** Slices of time pointed AT a project, so deleting the project takes its
-     *  orphans with it. Optional for the same reason. */
-    @Optional() private readonly timeSlices?: TimeSlicesService,
+     *  orphans with it. Required for the same reason. */
+    private readonly timeSlices: TimeSlicesService,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
@@ -561,10 +563,18 @@ export class ProjectsService {
     const roster = new Set(
       (await this.members.listByProject(id)).map((r) => r.user),
     );
+    // A single-user project has no member rows at all, so the owner has to be
+    // added explicitly or the cascade below would run over an empty set.
+    const ledgerHolders = new Set([userId, ...roster]);
     // Everything that hangs off this project goes with it. A cadence orphaned
     // by its parent's deletion was proven unrecoverable by any repair path
     // (see ProjectCadence's docstring), and a ledger row or a time slice
     // pointing at a project nobody has is equally unreachable.
+    //
+    // Deleting is an explicit erase, and the product already offers the
+    // lossless alternative: shelving a project ("I'm letting this go") cascades
+    // nothing at all (docs/WELLBEING_EVIDENCE.md §4.5). So achievements go too
+    // here — unlike `removeStep`, where the parent carries on.
     const stepIds = (await this.steps.listByProject(userId, id)).map(
       (s) => s.id,
     );
@@ -572,11 +582,20 @@ export class ProjectsService {
     await this.cadences.removeByProject(userId, id);
     await this.members.removeByProject(id);
     await this.projects.remove(userId, id);
-    for (const sid of [id, ...stepIds]) {
-      await this.ledger?.removeForSubject(userId, sid).catch(() => undefined);
-      await this.timeSlices
-        ?.removeForTarget(userId, sid)
-        .catch(() => undefined);
+    // Over the WHOLE roster, not just the owner. Members log their own reality
+    // on a shared project and the mirror records it under THEIR user id, so an
+    // owner-only cascade leaves every member's rows behind with a `subjectId`
+    // that resolves to nothing — still showing up in their own ledger read.
+    // They carry `user`, so account deletion still reaches them; that makes
+    // this an orphan rather than a leak, and orphans are what this whole
+    // commit set out to stop creating.
+    for (const holder of ledgerHolders) {
+      for (const sid of [id, ...stepIds]) {
+        await this.ledger.removeForSubject(holder, sid).catch(() => undefined);
+        await this.timeSlices
+          .removeForTarget(holder, sid)
+          .catch(() => undefined);
+      }
     }
     if (this.realtime && roster.size >= 2) {
       this.realtime.emitToUsers(roster, {
@@ -722,10 +741,22 @@ export class ProjectsService {
         ),
     );
     await this.reconcileStatus(userId, project, remaining);
-    // The step's ledger history and any slice pointed at it have nothing left
-    // to hang off — same cascade the project's own deletion runs.
-    await this.ledger?.removeForSubject(userId, sid).catch(() => undefined);
-    await this.timeSlices?.removeForTarget(userId, sid).catch(() => undefined);
+    // NOT the project's cascade. Removing a step is a routine edit on a LIVE
+    // project — tidying a list — so its progress events and slices go (a delta
+    // or a slice with no subject means nothing), but its ACHIEVEMENTS are
+    // re-homed onto the project rather than erased. An achievement carries
+    // `title`, `completedAt` and `note` and reads perfectly with no parent: it
+    // is the record of what the person MADE, and housekeeping must not destroy
+    // deliverables as a side effect. Over the roster, for the same reason the
+    // project cascade is.
+    const holders = new Set(await this.memberIds(projectId, userId));
+    holders.add(userId);
+    for (const holder of holders) {
+      await this.ledger
+        .releaseSubject(holder, sid, { kind: 'project', id: projectId })
+        .catch(() => undefined);
+      await this.timeSlices.removeForTarget(holder, sid).catch(() => undefined);
+    }
     await this.notifyProject(projectId, {
       type: 'project.changed',
       projectId,
@@ -850,7 +881,7 @@ export class ProjectsService {
     // client bug, and silently preferring either would be worse than saying so.
     if (req.projectId !== projectId) {
       throw new BadRequestException(
-        'That cadence belongs to a different project.',
+        "This belongs to a different project — try reopening the one you're editing.",
       );
     }
     this.assertCadenceWindow(req);
@@ -917,7 +948,7 @@ export class ProjectsService {
   private assertCadenceWindow(c: { from?: string; to?: string }): void {
     if (!cadenceWindowOk(c)) {
       throw new BadRequestException(
-        'That cadence would end before it starts. Check the dates.',
+        'Those dates are the wrong way round — the end comes before the start.',
       );
     }
   }

@@ -125,7 +125,19 @@ export class PursuitsService {
         progress = { ...progress, current: watched };
       }
     }
-    return this.pursuits.createFor(userId, {
+    const now = new Date().toISOString();
+    // Endowed progress is recorded as an explicit log entry, not a silent
+    // starting number, so it can be corrected and audited like any other.
+    const endowed: PursuitLogEntry | undefined =
+      progress.current > 0
+        ? {
+            at: now,
+            delta: progress.current,
+            note: 'credited at creation',
+            source: 'media-sync',
+          }
+        : undefined;
+    const created = await this.pursuits.createFor(userId, {
       title: req.title,
       kind: req.kind,
       // The user's tags are canonical; unset falls back to the kind's
@@ -142,19 +154,24 @@ export class PursuitsService {
       linkedGoalLabel: req.linkedGoalLabel,
       affordances: req.affordances,
       status: 'active',
-      log:
-        progress.current > 0
-          ? [
-              {
-                at: new Date().toISOString(),
-                delta: progress.current,
-                note: 'credited at creation',
-                source: 'media-sync',
-              } satisfies PursuitLogEntry,
-            ]
-          : [],
-      createdAt: new Date().toISOString(),
+      log: endowed ? [endowed] : [],
+      createdAt: now,
     });
+    // The endowed head start is a real recorded delta, so it belongs in the one
+    // ledger too — otherwise a promoted pursuit's ledger opens at zero while
+    // its own log opens at six episodes, and the ledger under-reports what the
+    // person actually did (issue #180).
+    if (endowed) {
+      await this.ledger.mirror(userId, {
+        at: endowed.at,
+        subject: { kind: 'pursuit', id: created.id },
+        delta: endowed.delta,
+        unit: progress.unit,
+        ...(endowed.note ? { note: endowed.note } : {}),
+        source: endowed.source,
+      });
+    }
+    return created;
   }
 
   async update(

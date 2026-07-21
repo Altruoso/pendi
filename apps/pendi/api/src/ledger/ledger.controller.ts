@@ -12,7 +12,6 @@ import {
 } from '@nestjs/common';
 import {
   CreateAchievementRequest,
-  RecordProgressRequest,
   UpdateAchievementRequest,
   type Achievement,
   type ProgressEvent,
@@ -30,8 +29,13 @@ const MAX_PAGE = 200;
  * per AI.md: recording is a capability, and AI may only ever be a faster way to
  * fill the same two forms.
  *
- * Neither POST accepts `source`. The DTOs omit it and the service stamps it, so
- * no caller on this route can claim a completion was the user's.
+ * `POST /ledger/progress` lives in `ProgressController` instead: recording
+ * against a pursuit or a step has to go through the service that owns that
+ * subject's log, or the number moves nothing the person can see.
+ *
+ * The achievement POST does not accept `source`. The DTO omits it and the
+ * service stamps it, so no caller on this route can claim a completion was the
+ * user's.
  */
 @Controller('ledger')
 @UseGuards(AuthGuard)
@@ -97,18 +101,5 @@ export class LedgerController {
       ...(to ? { to } : {}),
       limit: bounded,
     });
-  }
-
-  /** Record that something moved. Corrections are negative deltas, never
-   *  edits — which is why there is no PATCH here. */
-  @Post('progress')
-  async recordProgress(
-    @Body() body: unknown,
-    @CurrentUserId() userId: string,
-  ): Promise<ProgressEvent> {
-    const parsed = RecordProgressRequest.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    // No `source` argument: this door is always the user's own hand.
-    return this.ledger.recordProgress(userId, parsed.data);
   }
 }

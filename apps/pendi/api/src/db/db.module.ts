@@ -78,7 +78,6 @@ import { UserResolver } from './user-resolver.service';
 
 /** Every repository whose constructor is just (handle: DbHandle). */
 const simpleRepos = [
-  ProfileRepository,
   DashboardRepository,
   AvatarRepository,
   DayCopyRepository,
@@ -161,6 +160,19 @@ const repositoryProviders: Provider[] = [
     inject: [DbService],
   })),
   {
+    // A commitment leaving the profile takes the time slices carved out of it
+    // (issue #180). It is composed here rather than enforced in the controller
+    // because `save` is the one crossing point every door shares — the HTTP
+    // route, the on-device path, and the `remove_commitment` chat tool.
+    provide: ProfileRepository,
+    useFactory: (db: DbService, timeSlices: TimeSliceRepository) =>
+      new ProfileRepository(db, {
+        removeSlicesByContainer: (userId, containerId) =>
+          timeSlices.removeByContainer(userId, containerId),
+      }),
+    inject: [DbService, TimeSliceRepository],
+  },
+  {
     provide: MediaReleaseRepository,
     useFactory: (db: DbService, tracked: TrackedMediaRepository) =>
       new MediaReleaseRepository(db, tracked),
@@ -168,11 +180,33 @@ const repositoryProviders: Provider[] = [
   },
   {
     // Todos own their linked reminder's lifecycle (complete/clear/move the cue
-    // with the todo), so this one is composed rather than simple.
+    // with the todo), so this one is composed rather than simple. It also
+    // cascades the rows that hang off a todo from outside it — a time slice
+    // targeting it, and its ledger (issue #180) — because the chat tool
+    // `remove_todo` writes straight through the repository.
     provide: TodoRepository,
-    useFactory: (db: DbService, reminders: ReminderRepository) =>
-      new TodoRepository(db, reminders),
-    inject: [DbService, ReminderRepository],
+    useFactory: (
+      db: DbService,
+      reminders: ReminderRepository,
+      timeSlices: TimeSliceRepository,
+      achievements: AchievementRepository,
+      progressEvents: ProgressEventRepository,
+    ) =>
+      new TodoRepository(db, reminders, {
+        removeSlicesByTarget: (userId, targetId) =>
+          timeSlices.removeByTarget(userId, targetId),
+        removeLedgerBySubject: async (userId, subjectId) => {
+          await achievements.removeBySubject(userId, subjectId);
+          await progressEvents.removeBySubject(userId, subjectId);
+        },
+      }),
+    inject: [
+      DbService,
+      ReminderRepository,
+      TimeSliceRepository,
+      AchievementRepository,
+      ProgressEventRepository,
+    ],
   },
 ];
 
@@ -185,6 +219,7 @@ const repositoryProviders: Provider[] = [
     PurgeService,
     UserResolver,
     ...simpleRepos,
+    ProfileRepository,
     MediaReleaseRepository,
     TodoRepository,
   ],

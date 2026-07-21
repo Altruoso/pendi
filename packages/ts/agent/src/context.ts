@@ -212,13 +212,31 @@ export async function buildContextBlock(
       ? {
           weather: plan.weather,
           conflictNotes: plan.conflictNotes,
-          // Where the day's 24 hours actually go. Dropping this was costing a
-          // whole get_day_plan round-trip before the model could answer "do I
-          // have room for an hour on this?" — `freeMin` is the answer, and
-          // `projectMin` is the "of which" slice already spoken for. Reported
-          // as TRUTH, never as a score: these are minutes, not a rating, and
-          // there is no target to fall short of (WELLBEING_EVIDENCE §4.4).
-          balance: plan.balance,
+          // How much of the day is spare, and how much of it is already project
+          // work. Dropping these was costing a whole `get_day_plan` round-trip
+          // before the model could answer "do I have room for an hour on this?"
+          //
+          // TWO FIELDS, not the whole `DayBalance`, and the narrowing is the
+          // safety property rather than a size optimisation. `DayBalance` also
+          // carries `leisureMin` and `practice[{label, minutes}]` — per-activity
+          // counters over intrinsically enjoyable activity. Standing in the
+          // model's context every turn, those are exactly the counter
+          // docs/WELLBEING_EVIDENCE.md §4.1 forbids BY DEFAULT (Etkin 2016:
+          // enjoyment and subjective wellbeing both fell from a visible counter
+          // alone, and consent did not protect). Nothing in the persona stops
+          // "you've only got 40 minutes of leisure today" or "you did 90
+          // minutes of piano" once the numbers are in front of it, and a
+          // comment cannot constrain a reader that never sees the comment.
+          // `freeMin` and `projectMin` are neither: spare capacity and
+          // obligated work, both work-register, neither a score.
+          balance: plan.balance
+            ? {
+                freeMin: plan.balance.freeMin,
+                ...(plan.balance.projectMin != null
+                  ? { projectMin: plan.balance.projectMin }
+                  : {}),
+              }
+            : undefined,
           blocks: plan.blocks.map((b) => ({
             uid: b.uid,
             title: b.title,
@@ -276,35 +294,54 @@ export async function buildContextBlock(
     // Multi-step, deadline-driven work (docs/PROJECTS.md); list_projects has
     // full step-level ids. Health is the CCPM fever verdict, never a guilt cue.
     //
-    // Built by the ENGINE's `projectContextFor`, not by re-deriving the list
-    // items here, because it already computes `nextStepTitle` — the one thing
-    // that lets the model say what comes next without a list_projects
-    // round-trip, and the thing WELLBEING_EVIDENCE §4.10 asks us to keep beside
-    // the parent so a sub-task is never severed from its purpose. The list
-    // items still carry the two forecast fields the engine entry has no room
-    // for, so they are merged back on by id rather than lost.
+    // **The vitals come off the LIST ITEM, and only `nextStepTitle` comes from
+    // the engine helper.** They are not interchangeable, and getting that
+    // backwards is a lie rather than a gap: `list()` includes projects shared
+    // WITH the person, whose steps live under their OWNER's user id, while
+    // `listSteps()` is deliberately owner-scoped. Deriving vitals from the
+    // steps we can see therefore reports a shared project as
+    // `stepsTotal: 0, remainingMin: 0, health: "on-track"` — "all fine, nothing
+    // left" about something that is behind with fifteen hours to go. The list
+    // item resolves each shared project through its owner and is correct for
+    // both cases, so it wins on every number.
+    //
+    // `nextStepTitle` is what the list item genuinely cannot carry, and it is
+    // the whole reason the steps are fetched: it lets the model name what comes
+    // next without a `list_projects` round-trip. Keeping the next step beside
+    // its parent is also what issue #180 §5 asks for ("Keep the parent visible
+    // next to the sub-goal"), on the reasoning in
+    // docs/WELLBEING_EVIDENCE.md §0.0's corollary and §1 — a sub-task severed
+    // from its purpose is the one that gets delayed forever. On a shared
+    // project it is simply absent, which is honest: we cannot see those steps.
     projects: (() => {
+      const active = projects.filter((li) => li.project.status === "active");
+      if (!active.length) return undefined;
       const byProject: Record<string, ProjectStep[]> = {};
       for (const s of projectSteps) {
         (byProject[s.projectId] ??= []).push(s);
       }
-      const entries = projectContextFor(
-        projects.map((li) => li.project),
-        byProject,
-        date,
-        profile.commitments,
-        profile,
+      const nextStep = new Map(
+        projectContextFor(
+          active.map((li) => li.project),
+          byProject,
+          date,
+          profile.commitments,
+          profile,
+        ).map((e) => [e.id, e.nextStepTitle]),
       );
-      if (!entries.length) return undefined;
-      const listed = new Map(projects.map((li) => [li.project.id, li]));
-      return entries.map((e) => {
-        const li = listed.get(e.id);
+      return active.slice(0, 8).map((li) => {
+        const next = nextStep.get(li.project.id);
         return {
-          ...e,
-          ...(li?.projectedFinish
-            ? { projectedFinish: li.projectedFinish }
-            : {}),
-          ...(li?.nextSession ? { nextSession: li.nextSession } : {}),
+          id: li.project.id,
+          title: li.project.title,
+          targetDate: li.project.targetDate,
+          health: li.health,
+          stepsDone: li.stepsDone,
+          stepsTotal: li.stepsTotal,
+          remainingMin: li.remainingMin,
+          projectedFinish: li.projectedFinish,
+          ...(li.nextSession ? { nextSession: li.nextSession } : {}),
+          ...(next ? { nextStepTitle: next } : {}),
         };
       });
     })(),

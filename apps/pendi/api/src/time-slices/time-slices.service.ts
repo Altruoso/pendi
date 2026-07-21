@@ -40,6 +40,25 @@ import {
  * ceiling into a prohibition — docs/WELLBEING_EVIDENCE.md §0.0 spends judgment
  * on defaults, never on capability.
  */
+/** Wire weekday codes read as noise to a person: "does not run on MO, TU".
+ *  Every message this service produces is user-facing, so it speaks in days. */
+const DAY_NAMES: Record<string, string> = {
+  MO: 'Monday',
+  TU: 'Tuesday',
+  WE: 'Wednesday',
+  TH: 'Thursday',
+  FR: 'Friday',
+  SA: 'Saturday',
+  SU: 'Sunday',
+};
+
+/** "MO","WE","FR" → "Monday, Wednesday and Friday". */
+function fmtDays(days: readonly string[]): string {
+  const names = days.map((d) => DAY_NAMES[d] ?? d);
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 @Injectable()
 export class TimeSlicesService {
   constructor(
@@ -127,7 +146,9 @@ export class TimeSlicesService {
       return;
     }
     if (!(await this.pursuits.get(userId, container.id))) {
-      throw new BadRequestException('That pursuit does not exist.');
+      throw new BadRequestException(
+        "We couldn't find that. It may have been deleted somewhere else — try reloading.",
+      );
     }
   }
 
@@ -142,12 +163,16 @@ export class TimeSlicesService {
         return;
       case 'project':
         if (!(await this.projects.get(userId, target.id))) {
-          throw new BadRequestException('That project does not exist.');
+          throw new BadRequestException(
+            "We couldn't find that project. It may have been deleted somewhere else — try reloading.",
+          );
         }
         return;
       case 'pursuit':
         if (!(await this.pursuits.get(userId, target.id))) {
-          throw new BadRequestException('That pursuit does not exist.');
+          throw new BadRequestException(
+            "We couldn't find that. It may have been deleted somewhere else — try reloading.",
+          );
         }
         return;
       case 'todo': {
@@ -156,7 +181,9 @@ export class TimeSlicesService {
         // check rides the list rather than growing the repository's surface.
         const todos = await this.todos.listByUser(userId).catch(() => []);
         if (!todos.some((t) => t.id === target.id)) {
-          throw new BadRequestException('That to-do does not exist.');
+          throw new BadRequestException(
+            "We couldn't find that to-do. It may have been ticked off or deleted somewhere else — try reloading.",
+          );
         }
         return;
       }
@@ -188,8 +215,10 @@ export class TimeSlicesService {
     const allowed = new Set(commitment.days);
     const stray = days.filter((d) => !allowed.has(d));
     if (stray.length) {
+      // No "slice", no "container", no raw weekday codes — none of the three
+      // has ever appeared in front of a person.
       throw new BadRequestException(
-        `A slice can only run on days its container does. ${commitment.label} does not run on ${stray.join(', ')}.`,
+        `${commitment.label} only runs on ${fmtDays(commitment.days)}, so this can go on those days.`,
       );
     }
   }

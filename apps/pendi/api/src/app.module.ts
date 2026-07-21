@@ -28,6 +28,7 @@ import { PursuitsModule } from './pursuits/pursuits.module';
 import { ProjectsModule } from './projects/projects.module';
 import { TimeSlicesModule } from './time-slices/time-slices.module';
 import { LedgerModule } from './ledger/ledger.module';
+import { ProgressModule } from './progress/progress.module';
 import { RhythmsModule } from './rhythms/rhythms.module';
 import { SocialModule } from './social/social.module';
 import { CirclesModule } from './circles/circles.module';
@@ -84,6 +85,7 @@ import { CalendarSourcesModule } from './calendar-sources/calendar-sources.modul
     ProjectsModule,
     TimeSlicesModule,
     LedgerModule,
+    ProgressModule,
     RhythmsModule,
     SocialModule,
     CirclesModule,

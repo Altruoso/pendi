@@ -11,13 +11,18 @@ import type { ToolCtx } from "./ports";
  *
  * - **`plan.balance`.** Without it the model cannot see `freeMin` (is there
  *   room for an hour?) or `projectMin` (how much of the day is already spoken
- *   for) without calling `get_day_plan`.
+ *   for) without calling `get_day_plan`. Narrowed to exactly those two:
+ *   `DayBalance` also carries `leisureMin` and `practice[]`, which are
+ *   per-activity counters over enjoyable activity and therefore the thing
+ *   docs/WELLBEING_EVIDENCE.md §4.1 forbids Pendi from putting in front of
+ *   itself by default.
  * - **`nextStepTitle`.** `projectContextFor` in @pendi/engine already computes
  *   it; the block ignored the helper and rebuilt a thinner shape from
  *   `projects.list()`, so "what's next on the launch?" needed `list_projects`
- *   first. Keeping the next step beside its parent is also what
- *   WELLBEING_EVIDENCE §4.10 asks for — a sub-task severed from its purpose is
- *   the one that gets delayed forever.
+ *   first. Keeping the next step beside its parent is also what issue #180 §5
+ *   asks for ("Keep the parent visible next to the sub-goal"), on the reasoning
+ *   in docs/WELLBEING_EVIDENCE.md §0.0's corollary and §1 — a sub-task severed
+ *   from its purpose is the one that gets delayed forever.
  */
 
 const PROFILE = {
@@ -39,6 +44,9 @@ const BALANCE = {
   personalMin: 180,
   freeMin: 240,
   projectMin: 90,
+  // The two the model must never be handed by default (§4.1).
+  leisureMin: 40,
+  practice: [{ label: "Piano", minutes: 90 }],
 };
 
 const PROJECT = {
@@ -75,7 +83,7 @@ const STEPS = [
   },
 ];
 
-function fakeCtx(over: { steps?: unknown[] } = {}) {
+function fakeCtx(over: { steps?: unknown[]; list?: unknown[] } = {}) {
   const listSteps = vi.fn(async () => over.steps ?? STEPS);
   const ctx = {
     userId: "u1",
@@ -102,23 +110,26 @@ function fakeCtx(over: { steps?: unknown[] } = {}) {
     pursuits: { list: vi.fn(async () => []) },
     rhythms: { listByUser: vi.fn(async () => []) },
     projects: {
-      list: vi.fn(async () => [
-        {
-          project: PROJECT,
-          stepsTotal: 2,
-          stepsDone: 1,
-          remainingMin: 240,
-          health: "on-track",
-          projectedFinish: "2026-08-14",
-        },
-      ]),
+      list: vi.fn(
+        async () =>
+          over.list ?? [
+            {
+              project: PROJECT,
+              stepsTotal: 2,
+              stepsDone: 1,
+              remainingMin: 240,
+              health: "on-track",
+              projectedFinish: "2026-08-14",
+            },
+          ],
+      ),
       listSteps,
     },
   } as unknown as ToolCtx;
   return { ctx, listSteps };
 }
 
-async function block(over?: { steps?: unknown[] }) {
+async function block(over?: { steps?: unknown[]; list?: unknown[] }) {
   const { ctx, listSteps } = fakeCtx(over);
   const json = JSON.parse(
     await buildContextBlock(ctx, {
@@ -131,11 +142,19 @@ async function block(over?: { steps?: unknown[] }) {
 }
 
 describe("the per-turn context block", () => {
-  it("carries the day's balance, so free and project minutes need no round-trip", async () => {
+  it("carries free and project minutes, so neither needs a round-trip", async () => {
     const { json } = await block();
-    expect(json.todayPlan.balance).toEqual(BALANCE);
-    expect(json.todayPlan.balance.freeMin).toBe(240);
-    expect(json.todayPlan.balance.projectMin).toBe(90);
+    expect(json.todayPlan.balance).toEqual({ freeMin: 240, projectMin: 90 });
+  });
+
+  it("never hands the model a leisure or per-practice counter", async () => {
+    const { json } = await block();
+    // §4.1 constrains what Pendi puts in front of ITSELF unprompted. A counter
+    // on enjoyable activity, standing in context every turn with nothing in the
+    // persona to stop it being read aloud, is that by definition.
+    expect(json.todayPlan.balance.leisureMin).toBeUndefined();
+    expect(json.todayPlan.balance.practice).toBeUndefined();
+    expect(JSON.stringify(json)).not.toContain("Piano");
   });
 
   it("names the next step, from the engine's own helper", async () => {
@@ -162,5 +181,51 @@ describe("the per-turn context block", () => {
     // A project with no steps still appears (it is active and has a date) —
     // what must NOT happen is a fabricated next step.
     expect(json.projects[0].nextStepTitle).toBeUndefined();
+  });
+
+  it("reports a SHARED project's real vitals, not the zeroes its invisible steps imply", async () => {
+    // The regression this exists to catch. `list()` includes projects shared
+    // WITH the person; their steps live under the OWNER's user id, so the
+    // owner-scoped `listSteps()` returns none of them. Deriving vitals from the
+    // steps we can see turns "behind, 15 hours left" into "on track, nothing
+    // remaining" — worse than the round-trip the change was meant to save.
+    const { json } = await block({
+      steps: [],
+      list: [
+        {
+          project: { ...PROJECT, title: "The shared launch" },
+          stepsTotal: 7,
+          stepsDone: 2,
+          remainingMin: 900,
+          health: "behind",
+          projectedFinish: "2026-10-02",
+        },
+      ],
+    });
+    expect(json.projects[0]).toMatchObject({
+      title: "The shared launch",
+      health: "behind",
+      stepsDone: 2,
+      stepsTotal: 7,
+      remainingMin: 900,
+      projectedFinish: "2026-10-02",
+    });
+    // And it does not invent a next step it cannot see.
+    expect(json.projects[0].nextStepTitle).toBeUndefined();
+  });
+
+  it("drops a project that is no longer active", async () => {
+    const { json } = await block({
+      list: [
+        {
+          project: { ...PROJECT, status: "shelved" },
+          stepsTotal: 2,
+          stepsDone: 1,
+          remainingMin: 240,
+          health: "on-track",
+        },
+      ],
+    });
+    expect(json.projects).toBeUndefined();
   });
 });

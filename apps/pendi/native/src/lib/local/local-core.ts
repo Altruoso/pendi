@@ -252,24 +252,44 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		return (await coverDataUrl(itemId)) != null;
 	}
 
-	function createPursuit(input: CreatePursuitRequest): Promise<Pursuit> {
-		return repos.pursuits.createFor(LOCAL_USER, {
+	async function createPursuit(input: CreatePursuitRequest): Promise<Pursuit> {
+		const now = nowIso();
+		// Endowed progress is recorded as an explicit log entry, not a silent
+		// starting number, so it can be corrected and audited like any other.
+		const endowed: PursuitLogEntry | undefined =
+			input.progress.current > 0
+				? {
+						at: now,
+						delta: input.progress.current,
+						note: 'credited at creation',
+						source: 'media-sync' as const
+					}
+				: undefined;
+		const created = await repos.pursuits.createFor(LOCAL_USER, {
 			...input,
 			nature: input.nature?.length ? input.nature : engine.natureDefaultsForKind(input.kind),
 			status: 'active',
-			log:
-				input.progress.current > 0
-					? [
-							{
-								at: nowIso(),
-								delta: input.progress.current,
-								note: 'credited at creation',
-								source: 'media-sync' as const
-							}
-						]
-					: [],
-			createdAt: nowIso()
+			log: endowed ? [endowed] : [],
+			createdAt: now
 		});
+		// …and into the one ledger, exactly as the hosted PursuitsService does —
+		// otherwise a promoted pursuit's ledger opens at zero while its own log
+		// opens at six episodes (issue #180).
+		if (endowed) {
+			try {
+				await repos.progressEvents.appendFor(LOCAL_USER, {
+					at: endowed.at,
+					subject: { kind: 'pursuit', id: created.id },
+					delta: endowed.delta,
+					unit: created.progress.unit,
+					...(endowed.note ? { note: endowed.note } : {}),
+					source: endowed.source
+				});
+			} catch {
+				/* best-effort — the authoritative write already landed */
+			}
+		}
+		return created;
 	}
 
 	async function logPursuitProgress(

@@ -34,10 +34,25 @@ import {
  * ever reach a row.
  *
  * **The ledger is a superset store, not a second source of truth.** Wave 0 kept
- * `Pursuit.log` and `Project.log` exactly as they were, and the write paths
- * that maintain them now MIRROR into this table (best-effort, never blocking
- * the write they follow). A reader must therefore pick one — the ledger OR the
+ * `Pursuit.log` and `Project.log` exactly as they were, and every write path
+ * that maintains them mirrors into this table (best-effort, never blocking the
+ * write it follows). A reader must therefore pick one — the ledger OR the
  * embedded log — and never sum both, or every minute counts twice.
+ *
+ * The superset claim is only worth anything if it is COMPLETE, so here is the
+ * closed list of writers, all four of which mirror:
+ *   1. `PursuitsService.logProgress` — the pursuit door and its chat tool.
+ *   2. `ProjectsService.logStep` — the step door and its chat tool.
+ *   3. `MediaController.mirrorToPursuit` — a watch mark crediting a linked
+ *      pursuit. It writes `pursuit.log` directly rather than through (1), so it
+ *      is the one that would otherwise make the ledger UNDER-report.
+ *   4. `PursuitsService.create`'s endowed head start — a promoted pursuit whose
+ *      log opens at six episodes must not have a ledger that opens at zero.
+ * `ProgressRecorderService` adds no fifth writer: it delegates into (1) or (2)
+ * precisely so it cannot.
+ *
+ * Adding a fifth place that writes an embedded log without mirroring is the way
+ * this invariant breaks, and nothing in the type system will stop you.
  *
  * **What an achievement deliberately cannot record: how long it took.** Minute
  * deltas already live in `progress_event` against the same subject, so a stored
@@ -76,7 +91,10 @@ export class LedgerService {
       ...req,
       // Whose hand wrote it. Only `user` exists, which is the point — an
       // achievement Pendi awarded itself would be the tool taking credit for
-      // the person's work (docs/WELLBEING_EVIDENCE.md §4.9).
+      // the person's work. docs/WELLBEING_EVIDENCE.md §4.7 ("Praise, don't
+      // score": positive verbal feedback RAISES intrinsic motivation d = +0.33,
+      // a badge for the same act LOWERS it) and issue #180 §5, "Attribute
+      // outcomes to the user, never to the app".
       source: 'user',
     });
   }
@@ -148,13 +166,42 @@ export class LedgerService {
     }
   }
 
-  /** Cascade the ledger when its subject is deleted. Both tables go together:
-   *  achievements and progress hang off the same `subjectId`. */
+  /**
+   * Erase the ledger for a subject the person is deliberately deleting — a
+   * whole project, a pursuit. Both tables go, because deleting the parent is an
+   * explicit erase and the product already offers a lossless alternative:
+   * `shelved` / "I'm letting this go" cascades nothing
+   * (docs/WELLBEING_EVIDENCE.md §4.5).
+   *
+   * NOT for removing a child of something still alive — see
+   * {@link releaseSubject}.
+   */
   async removeForSubject(userId: string, subjectId: string): Promise<void> {
     await Promise.all([
       this.achievements.removeBySubject(userId, subjectId),
       this.progress.removeBySubject(userId, subjectId),
     ]);
+  }
+
+  /**
+   * Detach a subject whose PARENT is carrying on — a step tidied off a live
+   * project. Progress events go (a delta with no subject means nothing);
+   * achievements are re-homed onto the parent, never erased.
+   *
+   * The asymmetry is the point. Deleting a step is a routine edit, not a death,
+   * and an achievement is the one row here that records what the person MADE:
+   * it carries `title`, `completedAt` and `note`, and reads perfectly with no
+   * parent at all. Silently destroying deliverables as a side effect of
+   * housekeeping is the opposite of "attribute outcomes to the user"
+   * (issue #180 §5).
+   */
+  async releaseSubject(
+    userId: string,
+    subjectId: string,
+    reparentTo: ProgressSubject,
+  ): Promise<void> {
+    await this.achievements.repointSubject(userId, subjectId, reparentTo);
+    await this.progress.removeBySubject(userId, subjectId);
   }
 
   // ── Referential checks ─────────────────────────────────────────────────────
@@ -167,8 +214,10 @@ export class LedgerService {
   ): Promise<void> {
     const exists = await this.subjectExists(userId, subject);
     if (!exists) {
+      // Almost always a stale client, so it reads as one rather than as an
+      // accusation.
       throw new BadRequestException(
-        'That is not something of yours to record against.',
+        "We couldn't find that. It may have been deleted somewhere else — try reloading.",
       );
     }
   }

@@ -164,6 +164,125 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	const suggestAI = makeLocalSuggest(fetchImpl, byok, engine, () => repos.profiles.get(LOCAL_USER));
 	const { todayStr, nowIso, planFor, requireProfile } = core;
 
+	/**
+	 * The project-cohesion door, on device (#180) — time slices, project
+	 * cadences and the one ledger.
+	 *
+	 * Every one of these is the MANUAL path. No chat tool exists for any of the
+	 * four entities, and per AI.md none may until its form ships: the form IS the
+	 * capability, and AI is only ever a faster way to fill the same fields.
+	 *
+	 * Lifted out of the returned object and `satisfies`-checked against the
+	 * CLIENT's own signatures on purpose. `makeLocalApi` hands its implementation
+	 * back through `as unknown as PendiApi`, which type-checks nothing — so a
+	 * native method whose shape drifts from the hosted one compiles happily and
+	 * fails at runtime on a device. This block cannot: change an argument or a
+	 * return type on either side and the build breaks here.
+	 */
+	const cohesionApi = {
+		getTimeSlices: (containerId?: string) => cohesion.getTimeSlices(containerId),
+		createTimeSlice: (input: CreateTimeSliceRequest) => cohesion.createTimeSlice(input),
+		updateTimeSlice: (id: string, patch: UpdateTimeSliceRequest) =>
+			cohesion.updateTimeSlice(id, patch),
+		deleteTimeSlice: (id: string) => cohesion.deleteTimeSlice(id),
+		getProjectCadences: (projectId: string) => cohesion.getProjectCadences(projectId),
+		addProjectCadence: (projectId: string, input: CreateProjectCadenceRequest) =>
+			cohesion.addProjectCadence(projectId, input),
+		updateProjectCadence: (
+			projectId: string,
+			cadenceId: string,
+			patch: UpdateProjectCadenceRequest
+		) => cohesion.updateProjectCadence(projectId, cadenceId, patch),
+		deleteProjectCadence: (projectId: string, cadenceId: string) =>
+			cohesion.deleteProjectCadence(projectId, cadenceId),
+		getAchievements: (subjectId?: string) => cohesion.getAchievements(subjectId),
+		createAchievement: (input: CreateAchievementRequest) => cohesion.createAchievement(input),
+		updateAchievement: (id: string, patch: UpdateAchievementRequest) =>
+			cohesion.updateAchievement(id, patch),
+		deleteAchievement: (id: string) => cohesion.deleteAchievement(id),
+		getProgressEvents: (opts?: {
+			subjectId?: string;
+			from?: string;
+			to?: string;
+			limit?: number;
+		}) => cohesion.getProgressEvents(opts ?? {}),
+		/**
+		 * Record that a piece of pending work moved — the on-device twin of
+		 * `ProgressRecorderService`, and DELEGATING for the same reason.
+		 *
+		 * A recording that only lands in `progress_event` moves nothing the
+		 * person can see: goal distance, quotas, the finish push, the pace line
+		 * and the day plan all read `Pursuit.progress`/`log`, and every project
+		 * surface reads `Project.log` / `ProjectStep.loggedMin`. Someone logs
+		 * forty minutes and Pendi reports zero — a silent failure of progress
+		 * monitoring, which docs/WELLBEING_EVIDENCE.md §4.8 calls the strongest
+		 * experimental finding in the whole review. So the owning service writes,
+		 * and its existing mirror produces the ledger row.
+		 *
+		 * `source` is deliberately not a parameter: this is the manual door, and
+		 * provenance is stamped, never accepted (docs/GOALS.md).
+		 */
+		recordProgress: async (input: RecordProgressRequest) => {
+			const startedAt = nowIso();
+			if (input.subject.kind === 'pursuit') {
+				const pursuit = await repos.pursuits.get(LOCAL_USER, input.subject.id);
+				if (!pursuit) throw new Error('No such pursuit');
+				// Refuse rather than convert: `minPerUnit` is optional, so a
+				// conversion is not always even possible, and a silent one would
+				// land 30 "minutes" as 30 episodes.
+				if (input.unit !== pursuit.progress.unit)
+					throw new Error(
+						`That is counted in ${pursuit.progress.unit}, so send the amount in ${pursuit.progress.unit}.`
+					);
+				await core.logPursuitProgress(
+					pursuit.id,
+					{ delta: input.delta, ...(input.note ? { note: input.note } : {}) },
+					'user'
+				);
+			} else if (input.subject.kind === 'project-step') {
+				const step = await repos.projectSteps.get(LOCAL_USER, input.subject.id);
+				if (!step) throw new Error('No such step');
+				if (input.unit !== 'minutes')
+					throw new Error('Project work is counted in minutes, so send the amount in minutes.');
+				await projects.logProjectStep(
+					step.projectId,
+					step.id,
+					{ deltaMin: input.delta, ...(input.note ? { note: input.note } : {}) },
+					'user'
+				);
+			} else {
+				// A project-level note and a todo have no owning log — nothing else
+				// stores them, so the ledger is the record rather than a duplicate.
+				return cohesion.recordProgress(input);
+			}
+			const [latest] = await cohesion.getProgressEvents({
+				subjectId: input.subject.id,
+				limit: 1
+			});
+			if (latest && latest.at >= startedAt) return latest;
+			// Nothing to mirror (a zero delta), or the best-effort mirror was
+			// swallowed. The caller was promised a row and the ledger is
+			// append-only, so write the missing one rather than return a stale event.
+			return cohesion.recordProgress(input);
+		}
+	} satisfies Pick<
+		PendiApi,
+		| 'getTimeSlices'
+		| 'createTimeSlice'
+		| 'updateTimeSlice'
+		| 'deleteTimeSlice'
+		| 'getProjectCadences'
+		| 'addProjectCadence'
+		| 'updateProjectCadence'
+		| 'deleteProjectCadence'
+		| 'getAchievements'
+		| 'createAchievement'
+		| 'updateAchievement'
+		| 'deleteAchievement'
+		| 'getProgressEvents'
+		| 'recordProgress'
+	>;
+
 	// ── On-device tracker derivation ──
 	// The expand / dispatch / fold / clamp ORCHESTRATION is the shared engine
 	// `deriveTrackerSpec` (byte-identical to the server, so the two can't drift);
@@ -597,34 +716,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		assignProjectStep: () => serverOnly('Group projects'),
 
 		// ── Project cohesion: time slices, cadences, the one ledger (#180) ────
-		// Every one of these is the MANUAL door. No chat tool exists for them
-		// yet, and per AI.md none may until its form ships — the capability is
-		// the form; AI would only ever be a faster way to fill the same fields.
-		getTimeSlices: (containerId?: string) => cohesion.getTimeSlices(containerId),
-		createTimeSlice: (input: CreateTimeSliceRequest) => cohesion.createTimeSlice(input),
-		updateTimeSlice: (id: string, patch: UpdateTimeSliceRequest) =>
-			cohesion.updateTimeSlice(id, patch),
-		deleteTimeSlice: (id: string) => cohesion.deleteTimeSlice(id),
-		getProjectCadences: (projectId: string) => cohesion.getProjectCadences(projectId),
-		addProjectCadence: (projectId: string, input: CreateProjectCadenceRequest) =>
-			cohesion.addProjectCadence(projectId, input),
-		updateProjectCadence: (
-			projectId: string,
-			cadenceId: string,
-			patch: UpdateProjectCadenceRequest
-		) => cohesion.updateProjectCadence(projectId, cadenceId, patch),
-		deleteProjectCadence: (projectId: string, cadenceId: string) =>
-			cohesion.deleteProjectCadence(projectId, cadenceId),
-		getAchievements: (subjectId?: string) => cohesion.getAchievements(subjectId),
-		createAchievement: (input: CreateAchievementRequest) => cohesion.createAchievement(input),
-		updateAchievement: (id: string, patch: UpdateAchievementRequest) =>
-			cohesion.updateAchievement(id, patch),
-		deleteAchievement: (id: string) => cohesion.deleteAchievement(id),
-		getProgressEvents: (opts: { subjectId?: string; from?: string; to?: string; limit?: number }) =>
-			cohesion.getProgressEvents(opts ?? {}),
-		// `source` is deliberately not a parameter here: this is the manual door,
-		// and provenance is stamped, never accepted (docs/GOALS.md).
-		recordProgress: (input: RecordProgressRequest) => cohesion.recordProgress(input),
+		// Structurally checked against the client above (`cohesionApi`), because
+		// this whole object is returned through `as unknown as PendiApi` and so
+		// nothing else here type-checks the native twin against the hosted API.
+		...cohesionApi,
 
 		// ── RSS/Atom reader (shared @pendi/reader over a DOMParser transport) ──
 		...reader,

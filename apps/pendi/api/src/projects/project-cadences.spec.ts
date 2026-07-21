@@ -33,7 +33,7 @@ describe('ProjectsService cadences', () => {
     createdAt: '2026-01-01T00:00:00Z',
   } as unknown as Project;
 
-  function build() {
+  function build(over: { roster?: { user: string; role: string }[] } = {}) {
     const created: { userId: string; projectId: string; body: unknown }[] = [];
     const store = new Map<string, Record<string, unknown>>();
     const cadences = {
@@ -70,14 +70,35 @@ describe('ProjectsService cadences', () => {
       remove: jest.fn(async () => undefined),
     };
     const steps = {
-      listByProject: jest.fn(async () => []),
+      listByProject: jest.fn(
+        async (): Promise<
+          { id: string; projectId: string; dependsOn: string[] }[]
+        > => [],
+      ),
       removeByProject: jest.fn(async () => undefined),
+      get: jest.fn(
+        async (
+          _u: string,
+          id: string,
+        ): Promise<{ id: string; projectId: string } | null> =>
+          id === 'step-1' ? { id: 'step-1', projectId: PID } : null,
+      ),
+      remove: jest.fn(async () => undefined),
+      patch: jest.fn(async () => undefined),
     };
     const members = {
       get: jest.fn(async () => null),
-      listByProject: jest.fn(async () => []),
+      listByProject: jest.fn(async () => over.roster ?? []),
       removeByProject: jest.fn(async () => undefined),
     };
+    const ledger = {
+      removeForSubject: jest.fn(async (_u: string, _s: string) => undefined),
+      releaseSubject: jest.fn(
+        async (_u: string, _s: string, _to: unknown) => undefined,
+      ),
+      mirror: jest.fn(async () => undefined),
+    };
+    const timeSlices = { removeForTarget: jest.fn(async () => undefined) };
     const svc = new ProjectsService(
       projects as never,
       steps as never,
@@ -86,12 +107,12 @@ describe('ProjectsService cadences', () => {
       {} as never, // friendships
       {} as never, // userResolver
       cadences as never,
-      undefined, // ledger
-      undefined, // timeSlices
+      ledger as never,
+      timeSlices as never,
       undefined, // realtime
       undefined, // notifications
     );
-    return { svc, cadences, created };
+    return { svc, cadences, created, ledger, timeSlices, steps };
   }
 
   const VOLUME = {
@@ -168,5 +189,33 @@ describe('ProjectsService cadences', () => {
     const { svc, cadences } = build();
     await svc.remove(OWNER, PID);
     expect(cadences.removeByProject).toHaveBeenCalledWith(OWNER, PID);
+  });
+
+  it('cascades a deletion over the whole roster, not just the owner', async () => {
+    // Members log their own reality on a shared project, and the mirror records
+    // it under THEIR user id. An owner-only cascade leaves every member's rows
+    // behind with a `subjectId` resolving to nothing — still appearing in their
+    // own ledger read.
+    const { svc, ledger } = build({
+      roster: [
+        { user: OWNER, role: 'owner' },
+        { user: 'member-1', role: 'member' },
+      ],
+    });
+    await svc.remove(OWNER, PID);
+    const scopes = ledger.removeForSubject.mock.calls.map((c) => c[0]);
+    expect(new Set(scopes)).toEqual(new Set([OWNER, 'member-1']));
+  });
+
+  it('removing a STEP re-homes its achievements instead of erasing them', async () => {
+    const { svc, ledger } = build();
+    await svc.removeStep(OWNER, PID, 'step-1');
+    // Tidying a step off a LIVE project is housekeeping, and housekeeping must
+    // not destroy the record of what the person made (issue #180 §5).
+    expect(ledger.releaseSubject).toHaveBeenCalledWith(OWNER, 'step-1', {
+      kind: 'project',
+      id: PID,
+    });
+    expect(ledger.removeForSubject).not.toHaveBeenCalled();
   });
 });

@@ -82,12 +82,23 @@ export class TimeSliceRepository extends BaseRepository {
     return parsed.success ? parsed.data : null;
   }
 
-  /** Patch a slice. Moving it to another container re-writes `containerId` in
-   *  the same statement — the mirror is never allowed to lag the object. */
+  /**
+   * Patch a slice. Moving it to another container re-writes `containerId` in
+   * the same statement — the mirror is never allowed to lag the object.
+   *
+   * `container` and `target` are excluded from the nullable half deliberately.
+   * A `container: null` would MERGE a null container while leaving the old
+   * `containerId` behind: the row stops parsing, so it vanishes from every
+   * list, yet still answers `listByContainer` and `removeByContainer` on the
+   * stale id — invisible and not quite deleted. Neither field has a meaningful
+   * "cleared" state anyway (a slice with no container is not a slice), so the
+   * type refuses to represent it rather than the code checking for it.
+   */
   async patch(
     userId: string,
     id: string,
-    data: NullablePatch<Omit<TimeSlice, "id">>,
+    data: NullablePatch<Omit<TimeSlice, "id" | "container" | "target">> &
+      Partial<Pick<TimeSlice, "container" | "target">>,
   ): Promise<TimeSlice | null> {
     const payload: Record<string, unknown> = { ...data };
     if (data.container) payload.containerId = data.container.id;
@@ -329,6 +340,30 @@ export class AchievementRepository extends BaseRepository {
     await this.db.query(
       `DELETE achievement WHERE user = $uid AND subjectId = $sid;`,
       { uid: userId, sid: subjectId },
+    );
+  }
+
+  /**
+   * Move every achievement off one subject and onto another, rewriting the
+   * nested object and its flat mirror together.
+   *
+   * This exists because an achievement is NOT derivative of its subject the way
+   * a progress event is. A delta with no subject means nothing; a row carrying
+   * `title`, `completedAt` and `note` reads perfectly on its own — it is the
+   * record of what the person MADE (docs/GOALS.md: "what the practice
+   * produced… user-authored"). So a routine edit like tidying a step off a
+   * live project must re-home its deliverables onto the parent rather than
+   * erase them. Deleting the parent itself is a different act — an explicit
+   * erase, which {@link removeBySubject} serves.
+   */
+  async repointSubject(
+    userId: string,
+    fromSubjectId: string,
+    to: { kind: string; id: string },
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE achievement SET subject = $to, subjectId = $toId WHERE user = $uid AND subjectId = $sid;`,
+      { uid: userId, sid: fromSubjectId, to, toId: to.id },
     );
   }
 }

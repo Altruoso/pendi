@@ -41,6 +41,7 @@ describe('LedgerService', () => {
       listByUser: jest.fn(async () => achievementRows),
       listBySubject: jest.fn(async () => achievementRows),
       removeBySubject: jest.fn(async () => undefined),
+      repointSubject: jest.fn(async () => undefined),
     };
     const progress = {
       appendFor: jest.fn(async (userId: string, e: Record<string, unknown>) => {
@@ -73,7 +74,7 @@ describe('LedgerService', () => {
       steps as never,
       todos as never,
     );
-    return { svc, achievementRows, progressRows, progress };
+    return { svc, achievementRows, progressRows, progress, achievements };
   }
 
   const SUBJECT = { kind: 'pursuit' as const, id: 'pu1' };
@@ -93,13 +94,40 @@ describe('LedgerService', () => {
     expect(achievementRows[0].subjectId).toBe('pu1');
   });
 
-  it('stamps progress as the user’s from the REST door, and only the internal call can say otherwise', async () => {
+  it('re-homes achievements onto the parent when a CHILD is removed, and erases only the deltas', async () => {
+    const { svc, achievements, progress } = build();
+    await svc.releaseSubject(USER, 's1', { kind: 'project', id: 'p1' });
+    // An achievement carries `title`, `completedAt` and `note` and reads
+    // perfectly with no parent — it records what the person MADE. Tidying a
+    // step off a live project is housekeeping, and housekeeping must not
+    // destroy deliverables (issue #180 §5).
+    expect(achievements.repointSubject).toHaveBeenCalledWith(USER, 's1', {
+      kind: 'project',
+      id: 'p1',
+    });
+    expect(achievements.removeBySubject).not.toHaveBeenCalled();
+    // A delta with no subject means nothing, so those do go.
+    expect(progress.removeBySubject).toHaveBeenCalledWith(USER, 's1');
+  });
+
+  it('erases both tables when the subject ITSELF is deleted', async () => {
+    const { svc, achievements, progress } = build();
+    await svc.removeForSubject(USER, 'pu1');
+    // Deleting is an explicit erase, and shelving is the lossless alternative
+    // that cascades nothing (docs/WELLBEING_EVIDENCE.md §4.5).
+    expect(achievements.removeBySubject).toHaveBeenCalledWith(USER, 'pu1');
+    expect(progress.removeBySubject).toHaveBeenCalledWith(USER, 'pu1');
+  });
+
+  it('stamps progress as the user’s when the mirroring call sites say so', async () => {
     const { svc, progressRows } = build();
+    // Even handed a forged `source`, the default wins — the DTO drops it and
+    // the parameter is the only channel.
     await svc.recordProgress(USER, {
       subject: SUBJECT,
       delta: 30,
       unit: 'minutes',
-      source: 'user',
+      source: 'llm',
     } as never);
     expect(progressRows[0].source).toBe('user');
     // The mirroring call sites are the only place a non-user source comes from.

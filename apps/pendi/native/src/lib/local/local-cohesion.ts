@@ -18,6 +18,25 @@ import type {
 import { cadenceWindowOk } from '@pendi/types';
 import { LOCAL_USER, type LocalCore } from './local-core';
 
+/** Wire weekday codes read as noise to a person: "does not run on MO, TU".
+ *  Every message this file produces is user-facing, so it speaks in days. */
+const DAY_NAMES: Record<string, string> = {
+	MO: 'Monday',
+	TU: 'Tuesday',
+	WE: 'Wednesday',
+	TH: 'Thursday',
+	FR: 'Friday',
+	SA: 'Saturday',
+	SU: 'Sunday'
+};
+
+/** "MO","WE","FR" → "Monday, Wednesday and Friday". */
+function fmtDays(days: readonly string[]): string {
+	const names = days.map((d) => DAY_NAMES[d] ?? d);
+	if (names.length <= 1) return names.join('');
+	return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 /**
  * Project cohesion, on device (issue #180) — time slices, project cadences and
  * the one ledger (achievements + progress events).
@@ -54,7 +73,9 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 			return;
 		}
 		if (!(await repos.pursuits.get(LOCAL_USER, container.id))) {
-			throw new Error('That pursuit does not exist.');
+			throw new Error(
+				"We couldn't find that. It may have been deleted somewhere else — try reloading."
+			);
 		}
 	};
 
@@ -65,15 +86,22 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 				return;
 			case 'project':
 				if (!(await repos.projects.get(LOCAL_USER, target.id)))
-					throw new Error('That project does not exist.');
+					throw new Error(
+						"We couldn't find that project. It may have been deleted somewhere else — try reloading."
+					);
 				return;
 			case 'pursuit':
 				if (!(await repos.pursuits.get(LOCAL_USER, target.id)))
-					throw new Error('That pursuit does not exist.');
+					throw new Error(
+						"We couldn't find that. It may have been deleted somewhere else — try reloading."
+					);
 				return;
 			case 'todo': {
 				const todos = await repos.todos.listByUser(LOCAL_USER).catch(() => []);
-				if (!todos.some((t) => t.id === target.id)) throw new Error('That to-do does not exist.');
+				if (!todos.some((t) => t.id === target.id))
+					throw new Error(
+						"We couldn't find that to-do. It may have been ticked off or deleted somewhere else — try reloading."
+					);
 				return;
 			}
 		}
@@ -94,7 +122,9 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 		const stray = days.filter((d) => !allowed.has(d));
 		if (stray.length) {
 			throw new Error(
-				`A slice can only run on days its container does. ${commitment.label} does not run on ${stray.join(', ')}.`
+				// No "slice", no "container", no raw weekday codes — none of the three
+				// has ever appeared in front of a person.
+				`${commitment.label} only runs on ${fmtDays(commitment.days)}, so this can go on those days.`
 			);
 		}
 	};
@@ -116,13 +146,17 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 
 	const assertSubject = async (subject: ProgressSubject): Promise<void> => {
 		if (!(await subjectExists(subject))) {
-			throw new Error('That is not something of yours to record against.');
+			// Almost always a stale client, so it reads as one rather than as an
+			// accusation.
+			throw new Error(
+				"We couldn't find that. It may have been deleted somewhere else — try reloading."
+			);
 		}
 	};
 
 	const assertCadenceWindow = (c: { from?: string; to?: string }): void => {
 		if (!cadenceWindowOk(c)) {
-			throw new Error('That cadence would end before it starts. Check the dates.');
+			throw new Error('Those dates are the wrong way round — the end comes before the start.');
 		}
 	};
 
@@ -185,7 +219,9 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 		): Promise<ProjectCadence> => {
 			if (!(await repos.projects.get(LOCAL_USER, projectId))) throw new Error('No such project');
 			if (req.projectId !== projectId)
-				throw new Error('That cadence belongs to a different project.');
+				throw new Error(
+					"This belongs to a different project — try reopening the one you're editing."
+				);
 			assertCadenceWindow(req);
 			return repos.projectCadences.createFor(LOCAL_USER, projectId, {
 				title: req.title,
