@@ -54,6 +54,7 @@ import {
 } from "./energy-model.js";
 import { requirementFor, defaultDelta } from "./activities.js";
 import { CAFFEINE_TUNING, FOCUS_TUNING } from "./catalog.js";
+import { dayCutoffs } from "./cutoffs.js";
 import { deadlineUrgency, dayReferenceMs, todoDeadlineMs } from "./urgency.js";
 import {
   activationCostOf,
@@ -2162,6 +2163,7 @@ export function expandSchedule(
     blocks,
     balance,
     quota,
+    cutoffs: dayCutoffs(profile, resolution.effectiveSleepMin, blocks),
     conflictNotes: [
       ...resolution.conflictNotes,
       ...examPractice.notes,

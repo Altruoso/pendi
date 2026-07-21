@@ -21,7 +21,9 @@
 		CloudRainWind,
 		CloudSnow,
 		CloudLightning,
-		Wind
+		Wind,
+		Coffee,
+		UtensilsCrossed
 	} from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -42,6 +44,7 @@
 		melatonin,
 		groggy = [],
 		recBedtime,
+		cutoffs = [],
 		recWake,
 		recWakeHint,
 		onEdit,
@@ -75,6 +78,9 @@
 		groggy?: { start: string; end: string }[];
 		/** Suggested bedtime "HH:MM" — dashed rest-colored marker. */
 		recBedtime?: string;
+		/** Soft "prefer not to, after this" lines derived from tonight's sleep
+		 *  (last coffee, last big meal). Markers only — nothing is blocked. */
+		cutoffs?: { kind: string; at: string; label: string; note: string }[];
 		/** Suggested wake "HH:MM" (usually shown on the next day's view). */
 		recWake?: string;
 		/** The wake implied by `recBedtime`, shown inline on its marker — the
@@ -307,6 +313,12 @@
 		rest?: boolean;
 		/** Extra inline suggestion (the bedtime marker's implied wake). */
 		hint?: string;
+		/** A soft cutoff ("after this, prefer not to") — its own muted styling,
+		 *  deliberately quieter than the sun/sleep marks it shares the axis
+		 *  with: it is guidance, not a fact about the day. */
+		cutoff?: boolean;
+		/** Why the line is there, for the marker's tooltip. */
+		note?: string;
 	};
 	const marks = $derived.by(() => {
 		const all: Mark[] = [];
@@ -326,6 +338,17 @@
 			});
 		if (recWakeMin != null)
 			all.push({ min: recWakeMin, Icon: AlarmClock, label: 'Wake', sun: false, rest: true });
+		for (const c of cutoffs) {
+			const min = clockMin(c.at);
+			all.push({
+				min,
+				Icon: c.kind === 'caffeine' ? Coffee : UtensilsCrossed,
+				label: c.label,
+				sun: false,
+				cutoff: true,
+				note: c.note
+			});
+		}
 		return all.filter((m) => m.min >= win.start && m.min <= win.end);
 	});
 	// ── Unified label layer ───────────────────────────────────────────────
@@ -339,6 +362,8 @@
 		text: string;
 		cls?: string;
 		style?: string;
+		/** Hover/long-press explanation (a cutoff's reason). */
+		title?: string;
 	};
 	const LABEL_ROW_H = 20;
 	const labelRows = $derived.by(() => {
@@ -374,7 +399,12 @@
 				Icon: m.Icon,
 				text: `${m.label} ${hhmm(m.min)}${m.hint ? ` ${m.hint}` : ''}${m.rest ? ' · suggested' : ''}`,
 				cls: m.sun ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
-				style: m.rest ? 'color: var(--kind-rest)' : undefined
+				style: m.rest
+					? 'color: var(--kind-rest)'
+					: m.cutoff
+						? 'color: color-mix(in oklch, var(--kind-break) 80%, var(--muted-foreground))'
+						: undefined,
+				title: m.note
 			});
 		}
 		all.sort((a, b) => a.min - b.min);
@@ -915,15 +945,17 @@
 			<!-- Sunrise/sunset + wake/sleep + suggested bedtime/wake markers:
 			     dashed lines per mark; labels clustered per row so markers at
 			     the same minute sit side by side instead of overlapping. -->
-			{#each marks as m (`${m.label}-${m.rest ? 'rec' : 'set'}`)}
+			{#each marks as m (`${m.label}-${m.rest ? 'rec' : m.cutoff ? 'cut' : 'set'}`)}
 				<div
 					class={cn(
 						'pointer-events-none absolute inset-x-0 border-t border-dashed',
-						m.sun ? 'border-amber-400/60' : m.rest ? '' : 'border-foreground/30'
+						m.sun ? 'border-amber-400/60' : m.rest || m.cutoff ? '' : 'border-foreground/30'
 					)}
 					style="top:{y(m.min)}px{m.rest
 						? '; border-color: color-mix(in oklch, var(--kind-rest) 55%, transparent)'
-						: ''}"
+						: m.cutoff
+							? '; border-color: color-mix(in oklch, var(--kind-break) 45%, transparent)'
+							: ''}"
 				></div>
 			{/each}
 			<!-- The one label layer: collision-free rows, above the blocks. -->
@@ -940,6 +972,7 @@
 								l.cls
 							)}
 							style={l.style ?? ''}
+							title={l.title}
 						>
 							<Icon class="size-3" />
 							{l.text}

@@ -244,6 +244,7 @@
 					melatonin={v.melatonin}
 					groggy={v.groggy}
 					recBedtime={v.recBedtime}
+					cutoffs={v.cutoffs}
 					recWake={v.recWake}
 					recWakeHint={v.recWakeHint}
 					hour12={v.hour12}

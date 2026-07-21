@@ -17,6 +17,7 @@ import {
 } from "./schedule.js";
 
 export * from "./energy-model.js";
+export * from "./cutoffs.js";
 export * from "./activities.js";
 export * from "./recommender.js";
 export * from "./day-structure.js";

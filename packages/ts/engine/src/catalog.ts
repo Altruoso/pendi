@@ -84,6 +84,16 @@ export const CAFFEINE_TUNING = {
   sleepGuardMin: 360,
 };
 
+/**
+ * How long before bed a heavy meal is worth having finished. The evening-meal
+ * anchor already targets 2–3 h (§6.1b); the marker takes the research's upper,
+ * unambiguous end — a 22:00 vs 18:00 dinner measurably worsened nocturnal
+ * glucose and fat oxidation (Gu et al. 2020, doi:10.1210/clinem/dgaa354;
+ * St-Onge et al. 2017 AHA statement). A light snack after it is not the thing
+ * being talked about.
+ */
+export const HEAVY_MEAL_GUARD_MIN = 180;
+
 // ── Observed workouts & naps (§2b) ──────────────────────────────────────────
 
 export const WORKOUT_TUNING = {

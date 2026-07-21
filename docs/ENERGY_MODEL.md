@@ -364,6 +364,20 @@ is dose-scaled rather than rate-constant-scaled:
 Doses are summed and clamped into `[0,1]` with the rest of the curve (`applyCaffeine`), applied after
 the activity kernels.
 
+**The cutoffs.** The day carries `cutoffs[]` — soft "prefer not to, after this" lines drawn from the
+user's OWN effective bedtime, rendered as quiet dashed markers on the day timeline:
+
+| kind         | at            | why                                                                                                                                       |
+| ------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `caffeine`   | `sleep − 360` | Drake et al. 2013 (below) — 6 h before bed still measurably cost sleep.                                                                   |
+| `heavy-meal` | `sleep − 180` | Gu 2020 / St-Onge 2017 — the same minute the evening-meal anchor targets, so the marker never contradicts where Pendi itself puts dinner. |
+
+Each appears **only when it is about something this person does** (a caffeine line for someone who
+drinks none is noise, and noise is how a marker stops being read), and is suppressed when it would
+land outside the waking day. Nothing is blocked, moved or scored down for crossing one — a line drawn
+from your own bedtime is arguable, which is exactly why the reason travels with it, and why "no
+coffee after 2pm" is useless to someone who sleeps at 4am.
+
 **The note, not a nag.** When the latest caffeinated break falls within `sleepGuardMin = 360` of
 lights-out, the day carries one conflict note saying so — caffeine 6 h before bed still measurably
 cost sleep in a controlled trial, including for people who reported sleeping fine (Drake et al. 2013,

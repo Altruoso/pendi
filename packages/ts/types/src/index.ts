@@ -1292,6 +1292,31 @@ export const MediaRelease = z.object({
 export type MediaRelease = z.infer<typeof MediaRelease>;
 
 /** A generated day: greeting, weather, the predicted energy curve, and blocks. */
+/**
+ * The things it's worth having stopped by a certain hour, derived from when
+ * this person actually sleeps. A KEYED LIST rather than a field per habit:
+ * adding "screens" or "alcohol" later should be a new value, not a new column.
+ */
+export const DayCutoffKind = z.enum(["caffeine", "heavy-meal"]);
+export type DayCutoffKind = z.infer<typeof DayCutoffKind>;
+
+/**
+ * A soft line on the day: after `at`, this is worth avoiding to sleep well.
+ * A marker and nothing more — Pendi never blocks, moves or scolds; the user
+ * crosses it whenever they like, and the point is only that they can see it.
+ */
+export const DayCutoff = z.object({
+  kind: DayCutoffKind,
+  /** Local "HH:MM" this becomes worth avoiding. */
+  at: ClockTime,
+  /** Short label for the timeline marker ("Last coffee"). */
+  label: z.string(),
+  /** One line of why, in the user's own terms — the marker is only useful if
+   *  it can be argued with, and that needs the reason attached. */
+  note: z.string(),
+});
+export type DayCutoff = z.infer<typeof DayCutoff>;
+
 export const GeneratedDayPlan = z.object({
   date: z.iso.date(),
   intro: z.string(),
@@ -1306,6 +1331,8 @@ export const GeneratedDayPlan = z.object({
   quota: QuotaReport.optional(),
   /** Human-readable notes from per-day conflict resolution ("wind-down moved…"). */
   conflictNotes: z.array(z.string()).default([]),
+  /** Soft "prefer not to, after this" lines, derived from tonight's sleep. */
+  cutoffs: z.array(DayCutoff).default([]),
   /** A one-off wake time the user set for THIS date ("marathon at 5am") —
    *  the curve and markers anchor to it instead of the profile wake. */
   wakeOverride: ClockTime.optional(),

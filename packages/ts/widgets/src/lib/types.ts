@@ -31,7 +31,8 @@ import type {
 	UpdateTrackerGroupRequest,
 	TreeSpec,
 	UpdateTrackerRequest,
-	WeatherEvent
+	WeatherEvent,
+	DayCutoff
 } from '@pendi/types';
 import type { CycleDonutModel } from '@pendi/engine';
 import type { TrackerConfig } from './tree-tracker.js';
@@ -413,6 +414,8 @@ export interface DayView {
 	melatonin?: { start: string; end: string };
 	groggy: { start: string; end: string }[];
 	recBedtime?: string;
+	/** Soft "prefer not to, after this" lines derived from tonight's sleep. */
+	cutoffs: DayCutoff[];
 	recWake?: string;
 	recWakeHint?: string;
 	hour12: boolean;
