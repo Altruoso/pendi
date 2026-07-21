@@ -25,6 +25,7 @@
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from './avatar-chip.svelte';
 	import AvailabilityGantt from './availability-gantt.svelte';
+	import OpenHoursNote from './open-hours-note.svelte';
 	import CircleAvatar from './circle-avatar.svelte';
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
@@ -394,13 +395,16 @@
 	<Separator />
 
 	<!-- Sharing + availability -->
-	<section class="space-y-3">
+	<section class="space-y-2">
 		<div class="flex items-center gap-2">
 			<Switch id="circle-share-{circle.id}" checked={share} onCheckedChange={toggleShare} />
 			<Label for="circle-share-{circle.id}" class="text-sm"
-				>Share my open hours with this circle</Label
+				>Share my free time with this circle</Label
 			>
 		</div>
+		{#if share}
+			<OpenHoursNote class="pl-10" />
+		{/if}
 	</section>
 
 	<Separator />
