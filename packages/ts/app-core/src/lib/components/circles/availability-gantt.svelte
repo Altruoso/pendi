@@ -20,7 +20,7 @@
 	// mark, arrows nudge the bar, Delete clears.
 	import type { AvailabilityMark, PublicUser } from '@pendi/types';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Loader2, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import InfoHint from '@pendi/ui/info-hint';
@@ -104,33 +104,67 @@
 	// schedule and the whole surface quietly lies. Track the failure so the UI
 	// can say "couldn't load" instead of painting a confident empty matrix.
 	let loadFailed = $state(false);
+	// An in-flight matrix is not an empty one either. The computed layer is the
+	// slow half by a wide margin: the server generates a day plan per person per
+	// day, and a cold one waits on a weather call for each (place, date) — a
+	// second or more, against about ten milliseconds for the marks. Painting
+	// bare columns meanwhile makes the same false promise a failed load does.
+	//
+	// Each layer records WHICH window its rows describe, so "we have nothing
+	// truthful to show for these three days" is a fact rather than a guess.
+	// Both must have answered: the marks landing first must not clear the
+	// notice while the slow half is still out, which is exactly the moment the
+	// graph would otherwise sit there looking like an answer.
+	// Both start pending: the fetch effect below runs on mount and immediately
+	// settles the computed half when this surface has no computed layer at all.
+	let marksPending = $state(true);
+	let freePending = $state(true);
+	let marksWindow = $state<string | null>(null);
+	let freeWindow = $state<string | null>(null);
+	const loading = $derived(marksPending || freePending);
+	const stale = $derived(marksWindow !== anchor || (loadFree ? freeWindow !== anchor : false));
 	let loadSeq = 0; // guards the editable marks (bumped by optimistic edits)
 	let freeSeq = 0; // guards the computed layer (independent of my edits)
 	$effect(() => {
 		const from = anchor;
 		void version; // live pokes refetch the same window
 		const mine = ++loadSeq;
+		marksPending = true;
 		void load(from, DAYS).then(
 			(rows) => {
 				if (mine !== loadSeq) return;
 				marks = rows;
 				loadFailed = false;
+				marksPending = false;
+				marksWindow = from;
 			},
 			() => {
 				// Keep the last good view, but flag it so we don't claim "nobody free".
-				if (mine === loadSeq) loadFailed = true;
+				if (mine !== loadSeq) return;
+				loadFailed = true;
+				marksPending = false;
+				marksWindow = from; // answered, badly — the failure notice takes over
 			}
 		);
 		const mineFree = ++freeSeq;
 		if (loadFree) {
+			freePending = true;
 			void loadFree(from, DAYS).then(
 				(rows) => {
-					if (mineFree === freeSeq) free = rows;
+					if (mineFree !== freeSeq) return;
+					free = rows;
+					freePending = false;
+					freeWindow = from;
 				},
 				() => {
 					/* computed layer is best-effort; the manual layer still stands */
+					if (mineFree !== freeSeq) return;
+					freePending = false;
+					freeWindow = from;
 				}
 			);
+		} else {
+			freePending = false;
 		}
 	});
 
@@ -527,12 +561,19 @@
 		const ev = events.find(
 			(x) => x.date === activeCell.date && toMin(x.start) < e && toMin(x.end) > s
 		);
+		// "Nobody free then" is a claim, and it can only be made once the answer
+		// is in. While the computed layer is still coming, say so instead.
+		const who = names.length
+			? names.join(', ')
+			: freePending
+				? "Still working out who's free…"
+				: 'Nobody free then';
 		return {
 			di,
 			top: Math.max(4, Math.min(activeCell.cell * ROW_PX + 10, DAY_PX - 36)),
 			text:
 				`${formatClock(toHHMM(s))}–${formatClock(toHHMM(Math.min(e, 1439)))} · ` +
-				(names.length ? names.join(', ') : 'Nobody free then') +
+				who +
 				(ev ? ` · ${ev.label}` : '')
 		};
 	});
@@ -548,9 +589,24 @@
 			.filter((p) => free.some((f) => f.user === p.id && f.date === date))
 			.map(nameOf);
 		return `${l.weekday} ${l.day}. Free in their day: ${
-			derived.length ? derived.join(', ') : 'nobody sharing'
+			derived.length ? derived.join(', ') : freePending ? 'still loading' : 'nobody sharing'
 		}.`;
 	};
+
+	// The placeholder bands, in the same minute space as everything else. They
+	// sit over the waking part of the day only because a column pulsing at 3am
+	// looks broken, and they are staggered so the column breathes rather than
+	// blinking as one slab.
+	const SKELETON = [
+		{ from: 7 * 60, to: 9 * 60, delay: 0 },
+		{ from: 10 * 60, to: 13 * 60, delay: 120 },
+		{ from: 14 * 60, to: 16 * 60, delay: 240 },
+		{ from: 17 * 60, to: 21 * 60, delay: 360 }
+	].map(({ from, to, delay }) => ({
+		top: (from / SNAP) * ROW_PX,
+		height: ((to - from) / SNAP) * ROW_PX,
+		delay
+	}));
 
 	const HOURS = [0, 3, 6, 9, 12, 15, 18, 21];
 	const HOUR_LINES = Array.from({ length: 23 }, (_, i) => i + 1);
@@ -600,14 +656,23 @@
 		</InfoHint>
 	</div>
 
+	<!-- Three states the matrix must never conflate: still working, couldn't
+	     load, and genuinely nobody free. The first two both look exactly like
+	     the third if left unsaid. -->
 	{#if loadFailed}
-		<!-- An honest "couldn't load" beats a confident empty matrix: without
-		     this, a failed fetch is indistinguishable from nobody being free. -->
 		<p
 			class="mb-1 rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs text-muted-foreground"
 			role="status"
 		>
 			Couldn't load availability just now. This shows the last view, not who's free.
+		</p>
+	{:else if loading && stale}
+		<p
+			class="mb-1 flex items-center justify-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs text-muted-foreground"
+			role="status"
+		>
+			<Loader2 class="size-3.5 animate-spin" />
+			Working out when everyone's free…
 		</p>
 	{/if}
 
@@ -676,6 +741,19 @@
 							></div>
 						{/if}
 					{/each}
+
+					<!-- Nothing truthful to draw for this window yet: pulse where the
+					     tint will land rather than leave the day looking answered. The
+					     shapes are arbitrary on purpose — a placeholder that guessed at
+					     waking hours would be read as an answer. -->
+					{#if loading && stale}
+						{#each SKELETON as band (band.top)}
+							<div
+								class="pointer-events-none absolute inset-x-1 animate-pulse rounded-sm bg-muted-foreground/15"
+								style="top:{band.top}px; height:{band.height}px; animation-delay:{band.delay}ms"
+							></div>
+						{/each}
+					{/if}
 
 					<!-- The heatmap: contiguous same-count runs, not 96 nodes -->
 					{#each runs as run (run.top)}
