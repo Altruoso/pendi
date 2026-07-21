@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   Achievement,
-  Allocation,
+  Commitment,
   PlanBlock,
   ProgressEvent,
   ProgressUnit,
@@ -9,38 +9,21 @@ import {
   Pursuit,
   PursuitKind,
   PursuitUnit,
+  TimeSlice,
+  cadenceWindowOk,
+  progressMinutes,
   pursuitShapeOf,
 } from "./index.js";
 
 const iso = "2026-07-21T09:00:00.000Z";
 
-describe("pursuitShapeOf — the lossless decomposition of PursuitKind", () => {
+describe("pursuitShapeOf — the decomposition of PursuitKind", () => {
   it("derives axes for every legacy kind, so nothing needs migrating first", () => {
-    // If a kind is ever added without a mapping this throws, which is the point.
     for (const kind of PursuitKind.options) {
       const shape = pursuitShapeOf({ kind });
       expect(shape, kind).toBeDefined();
       expect(typeof shape.terminal, kind).toBe("boolean");
     }
-  });
-
-  it("maps each kind to the axes it actually meant", () => {
-    expect(pursuitShapeOf({ kind: "finish-show" })).toEqual({
-      terminal: true,
-      totalSource: "catalog",
-    });
-    expect(pursuitShapeOf({ kind: "finish-game" })).toEqual({
-      terminal: true,
-      totalSource: "catalog",
-    });
-    expect(pursuitShapeOf({ kind: "milestone" })).toEqual({
-      terminal: true,
-      totalSource: "elicited",
-    });
-    expect(pursuitShapeOf({ kind: "one-off" })).toEqual({
-      terminal: true,
-      totalSource: "none",
-    });
   });
 
   it("is the ONLY kind without a finish line", () => {
@@ -50,15 +33,72 @@ describe("pursuitShapeOf — the lossless decomposition of PursuitKind", () => {
     expect(nonTerminal).toEqual(["eternal"]);
   });
 
-  it("lets an explicit shape override the kind, so a practice can grow a finish line", () => {
-    // The pianist case: a lifelong practice that now carries a dated
-    // deliverable. The kind stays `eternal` on the wire; the axes say otherwise.
-    expect(
-      pursuitShapeOf({
-        kind: "eternal",
-        shape: { terminal: true, totalSource: "elicited" },
-      }),
-    ).toEqual({ terminal: true, totalSource: "elicited" });
+  // The losslessness claim, tested against the branches that actually exist.
+  // If the axes cannot reproduce a live `kind` switch, the decomposition has
+  // dropped information and any code that "reads shape instead of kind" is
+  // silently wrong. These mirror engine/src/pursuits.ts and
+  // agent/src/tools/create-pursuit.llm.tool.ts.
+  describe("reproduces every live kind branch", () => {
+    it("category (CATEGORY_FOR_KIND): book reads, game and show play", () => {
+      const categoryOf = (k: PursuitKind) => {
+        const { medium, terminal } = pursuitShapeOf({ kind: k });
+        if (!terminal) return "practice";
+        if (medium === "text") return "read";
+        if (medium === "game" || medium === "screen") return "play";
+        return "other";
+      };
+      expect(categoryOf("finish-book")).toBe("read");
+      expect(categoryOf("finish-game")).toBe("play");
+      expect(categoryOf("finish-show")).toBe("play");
+      expect(categoryOf("eternal")).toBe("practice");
+      expect(categoryOf("milestone")).toBe("other");
+      expect(categoryOf("one-off")).toBe("other");
+    });
+
+    it("default unit (UNIT_FOR_KIND) splits the three media apart", () => {
+      const unitOf = (k: PursuitKind) =>
+        ({
+          game: "hours",
+          screen: "episodes",
+          text: "chapters",
+          none: "sessions",
+        })[pursuitShapeOf({ kind: k }).medium];
+      expect(unitOf("finish-game")).toBe("hours");
+      expect(unitOf("finish-show")).toBe("episodes");
+      expect(unitOf("finish-book")).toBe("chapters");
+    });
+
+    it("leisure nature default (natureDefaultsForKind)", () => {
+      const isLeisureByDefault = (k: PursuitKind) => {
+        const { medium, terminal } = pursuitShapeOf({ kind: k });
+        return medium !== "none" || !terminal;
+      };
+      for (const k of [
+        "finish-game",
+        "finish-show",
+        "finish-book",
+        "eternal",
+      ] as const) {
+        expect(isLeisureByDefault(k), k).toBe(true);
+      }
+      for (const k of ["milestone", "one-off"] as const) {
+        expect(isLeisureByDefault(k), k).toBe(false);
+      }
+    });
+
+    it("comfort-game detection is finish-game alone", () => {
+      const comfort = PursuitKind.options.filter(
+        (k) => pursuitShapeOf({ kind: k }).medium === "game",
+      );
+      expect(comfort).toEqual(["finish-game"]);
+    });
+  });
+
+  it("degrades instead of throwing on a kind written by an older build", () => {
+    // On-device rows outlive enum changes; a day plan must never die mid-render.
+    const shape = pursuitShapeOf({ kind: "not-a-kind" as PursuitKind });
+    expect(shape).toBeDefined();
+    expect(shape.medium).toBe("none");
   });
 
   it("accepts a pursuit that carries no shape at all (back-compat)", () => {
@@ -75,26 +115,21 @@ describe("pursuitShapeOf — the lossless decomposition of PursuitKind", () => {
 });
 
 describe("ProgressEvent — one ledger over both old log shapes", () => {
-  it("covers every pursuit unit plus minutes", () => {
-    for (const u of PursuitUnit.options) {
-      expect(ProgressUnit.options).toContain(u);
-    }
-    expect(ProgressUnit.options).toContain("minutes");
-  });
+  const base = {
+    id: "e1",
+    at: iso,
+    subject: { kind: "project-step" as const, id: "s1" },
+  };
 
-  it("carries a project-step delta in minutes", () => {
-    const ev = ProgressEvent.parse({
-      at: iso,
-      subject: { kind: "project-step", id: "s1" },
-      delta: 45,
-      unit: "minutes",
-    });
-    expect(ev.source).toBe("user");
+  it("covers every pursuit unit plus minutes", () => {
+    for (const u of PursuitUnit.options)
+      expect(ProgressUnit.options).toContain(u);
+    expect(ProgressUnit.options).toContain("minutes");
   });
 
   it("keeps corrections as negative deltas rather than a separate shape", () => {
     const ev = ProgressEvent.parse({
-      at: iso,
+      ...base,
       subject: { kind: "pursuit", id: "p1" },
       delta: -2,
       unit: "episodes",
@@ -102,87 +137,163 @@ describe("ProgressEvent — one ledger over both old log shapes", () => {
     });
     expect(ev.delta).toBe(-2);
   });
+
+  // hours and minutes coexist in one ledger and differ by 60. Summing raw
+  // deltas is the arithmetic bug this helper exists to prevent.
+  it("converts hours and minutes to a common unit", () => {
+    expect(progressMinutes({ delta: 45, unit: "minutes" })).toBe(45);
+    expect(progressMinutes({ delta: 2, unit: "hours" })).toBe(120);
+  });
+
+  it("refuses to guess minutes for units that have no fixed minute value", () => {
+    for (const unit of [
+      "episodes",
+      "chapters",
+      "pages",
+      "percent",
+      "sessions",
+    ] as const) {
+      expect(progressMinutes({ delta: 3, unit }), unit).toBeNull();
+    }
+  });
 });
 
-describe("Allocation — the declared split of time already committed", () => {
-  it("models reserved headspace as an open target with no id", () => {
-    const a = Allocation.parse({
-      id: "a1",
-      container: { kind: "commitment", id: "c1" },
-      target: { kind: "open" },
-      label: "Marketing",
-      minutesPerDay: 180,
-      createdAt: iso,
+describe("TimeSlice — the declared split of time already committed", () => {
+  const base = {
+    id: "a1",
+    container: { kind: "commitment" as const, id: "c1" },
+    minutesPerDay: 180,
+    createdAt: iso,
+  };
+
+  it("models purposeful time whose name IS the target", () => {
+    const a = TimeSlice.parse({
+      ...base,
+      target: { kind: "open", label: "Marketing" },
     });
-    expect(a.target.id).toBeUndefined();
+    expect(a.target).toEqual({ kind: "open", label: "Marketing" });
     expect(a.archived).toBe(false);
   });
 
-  it("models a project that belongs to the job it came from", () => {
-    const a = Allocation.parse({
-      id: "a2",
-      container: { kind: "commitment", id: "c1" },
-      target: { kind: "project", id: "proj1" },
-      minutesPerDay: 240,
-      days: ["MO", "TU", "WE", "TH", "FR"],
-      createdAt: iso,
+  it("rejects an open slice with no label — two of them would be indistinguishable", () => {
+    expect(() =>
+      TimeSlice.parse({ ...base, target: { kind: "open" } }),
+    ).toThrow();
+  });
+
+  it("rejects a reference target with nothing to refer to", () => {
+    expect(() =>
+      TimeSlice.parse({ ...base, target: { kind: "project" } }),
+    ).toThrow();
+    expect(() =>
+      TimeSlice.parse({ ...base, target: { kind: "pursuit" } }),
+    ).toThrow();
+  });
+
+  it("carries a user-declared register, since an open slice has no entity to inherit one from", () => {
+    const a = TimeSlice.parse({
+      ...base,
+      target: { kind: "open", label: "Marketing" },
+      natures: ["obligation"],
     });
-    expect(a.target.kind).toBe("project");
-    expect(a.days).toHaveLength(5);
+    expect(a.natures).toEqual(["obligation"]);
   });
 
   it("can hang off a pursuit, so a project can consume a practice's slot", () => {
-    const a = Allocation.parse({
-      id: "a3",
+    const a = TimeSlice.parse({
+      ...base,
       container: { kind: "pursuit", id: "piano" },
       target: { kind: "project", id: "moonlight-3rd-mvt" },
       minutesPerDay: 45,
-      createdAt: iso,
     });
     expect(a.container.kind).toBe("pursuit");
   });
 });
 
-describe("ProjectCadence — recurring work that never becomes a step", () => {
-  it("accepts a weekday cadence", () => {
-    const c = ProjectCadence.parse({
-      id: "c1",
-      projectId: "proj1",
-      title: "Send beta invites",
-      minutesPerOccurrence: 60,
-      days: ["MO"],
-      createdAt: iso,
-    });
-    expect(c.archived).toBe(false);
+describe("Commitment.headspaceMin — the ceiling slices cannot express", () => {
+  it("is optional, so no existing commitment changes behaviour", () => {
+    expect(Commitment.parse({ id: "c1" }).headspaceMin).toBeUndefined();
   });
 
-  it("accepts an interval cadence", () => {
+  it("records how much of a container is actually penetrable", () => {
+    expect(Commitment.parse({ id: "c1", headspaceMin: 120 }).headspaceMin).toBe(
+      120,
+    );
+  });
+});
+
+describe("ProjectCadence — recurring work that never becomes a step", () => {
+  const base = {
+    id: "c1",
+    projectId: "proj1",
+    title: "Send beta invites",
+    createdAt: iso,
+  };
+
+  it("defaults to the flexible form the evidence prefers", () => {
+    const c = ProjectCadence.parse({
+      ...base,
+      recurrence: { kind: "volume", minutesPerPeriod: 480, periodDays: 14 },
+    });
+    expect(c.recurrence.kind).toBe("volume");
+  });
+
+  it("still allows weekday and interval forms", () => {
     expect(() =>
       ProjectCadence.parse({
-        id: "c2",
-        projectId: "proj1",
-        title: "Changelog",
-        minutesPerOccurrence: 30,
-        everyNDays: 14,
-        createdAt: iso,
+        ...base,
+        recurrence: {
+          kind: "weekdays",
+          days: ["MO"],
+          minutesPerOccurrence: 60,
+        },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ProjectCadence.parse({
+        ...base,
+        recurrence: {
+          kind: "interval",
+          everyNDays: 14,
+          minutesPerOccurrence: 30,
+        },
       }),
     ).not.toThrow();
   });
 
-  it("rejects a cadence with no recurrence at all", () => {
+  it("cannot carry both forms at once — the off-variant key is not retained", () => {
+    const c = ProjectCadence.parse({
+      ...base,
+      recurrence: {
+        kind: "weekdays",
+        days: ["MO"],
+        everyNDays: 7,
+        minutesPerOccurrence: 60,
+      },
+    });
+    expect(c.recurrence).not.toHaveProperty("everyNDays");
+  });
+
+  it("flags a window that ends before it starts", () => {
+    expect(cadenceWindowOk({ from: "2026-08-01", to: "2026-07-01" })).toBe(
+      false,
+    );
+    expect(cadenceWindowOk({ from: "2026-07-01", to: "2026-08-01" })).toBe(
+      true,
+    );
+    expect(cadenceWindowOk({})).toBe(true);
+  });
+
+  // The schema must stay derivable: this file builds request DTOs from entity
+  // schemas at module top level, and a refinement makes those throw at import.
+  it("supports the .omit().partial() pattern request DTOs are built with", () => {
     expect(() =>
-      ProjectCadence.parse({
-        id: "c3",
-        projectId: "proj1",
-        title: "Nothing",
-        minutesPerOccurrence: 30,
-        createdAt: iso,
-      }),
-    ).toThrow();
+      ProjectCadence.omit({ id: true, createdAt: true }).partial(),
+    ).not.toThrow();
   });
 });
 
-describe("PlanBlock.parentUid — containment is a hint, never an invariant", () => {
+describe("PlanBlock — containment and time precision", () => {
   const base = {
     id: "b1",
     title: "Draft the report",
@@ -190,7 +301,7 @@ describe("PlanBlock.parentUid — containment is a hint, never an invariant", ()
     end: "2026-07-21T10:00:00.000Z",
   };
 
-  it("is optional, so every existing block still parses", () => {
+  it("keeps containment optional, so every existing block still parses", () => {
     expect(PlanBlock.parse(base).parentUid).toBeUndefined();
   });
 
@@ -202,6 +313,18 @@ describe("PlanBlock.parentUid — containment is a hint, never an invariant", ()
     });
     expect(b.parentUid).toBe("commit-work-0");
   });
+
+  it("leaves precision absent so no existing block silently becomes a window", () => {
+    // Absent means slot. Optional, not defaulted: a default would make the
+    // field required on the output type and break every construction site.
+    expect(PlanBlock.parse(base).precision).toBeUndefined();
+  });
+
+  it("can claim its time as a window instead", () => {
+    expect(PlanBlock.parse({ ...base, precision: "window" }).precision).toBe(
+      "window",
+    );
+  });
 });
 
 describe("Achievement — what a practice produced, not how long it ran", () => {
@@ -211,20 +334,19 @@ describe("Achievement — what a practice produced, not how long it ran", () => 
       subject: { kind: "pursuit", id: "piano" },
       title: "Moonlight Sonata, 3rd movement",
       completedAt: iso,
-      effortMin: 620,
     });
     expect(a.subject.kind).toBe("pursuit");
-    expect(a.effortMin).toBe(620);
+    expect(a.source).toBe("user");
   });
 
-  it("does not require an effort figure — hours are not the point", () => {
-    expect(() =>
-      Achievement.parse({
-        id: "ach2",
-        subject: { kind: "practice", id: "guitar" },
-        title: "Barre chords, clean",
-        completedAt: iso,
-      }),
-    ).not.toThrow();
+  it("stores no effort total — that number is one groupBy from a scoreboard", () => {
+    const a = Achievement.parse({
+      id: "ach2",
+      subject: { kind: "pursuit", id: "guitar" },
+      title: "Barre chords, clean",
+      completedAt: iso,
+      effortMin: 620,
+    });
+    expect(a).not.toHaveProperty("effortMin");
   });
 });
