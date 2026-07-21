@@ -7,6 +7,13 @@ import type { AdminContext } from '../common/admin-request';
 const KEY = 'support';
 const RECORD_ID = 'config:support';
 
+/** The config singleton key for brand/appearance settings. */
+const BRAND_KEY = 'brand';
+const BRAND_RECORD_ID = 'config:brand';
+
+/** Which illustration kit the signed-out welcome screen uses. */
+export type WelcomeKitValue = 'retro-warm' | 'pendulum';
+
 /** Reads/writes the global support config (Discord URL + enabled flag). Every
  *  mutation is audit-logged, like the rest of the admin console. */
 @Injectable()
@@ -44,6 +51,32 @@ export class SettingsService {
       after: after
         ? { discordUrl: after.discordUrl, enabled: after.enabled }
         : null,
+    });
+    return after;
+  }
+
+  getBrand(): Promise<ConfigRow | null> {
+    return this.config.get(BRAND_KEY);
+  }
+
+  /** Set which illustration kit the signed-out welcome screen uses. */
+  async setBrand(
+    welcomeKit: WelcomeKitValue,
+    admin: AdminContext,
+  ): Promise<ConfigRow | null> {
+    const before = await this.config.get(BRAND_KEY);
+    const after = await this.config.upsert(BRAND_KEY, {
+      welcomeKit,
+      enabled: true,
+      updatedBy: admin.email,
+    });
+    await this.audit.record({
+      admin,
+      action: before ? 'update' : 'create',
+      entity: 'config',
+      recordId: BRAND_RECORD_ID,
+      before: before ? { welcomeKit: before.welcomeKit } : null,
+      after: after ? { welcomeKit: after.welcomeKit } : null,
     });
     return after;
   }
