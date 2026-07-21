@@ -2,12 +2,13 @@ import { describe, it, expect } from 'vitest';
 import type { GeneratedDayPlan, PlanBlock, Project, ProjectStep } from '@pendi/types';
 import {
 	focalProjectFor,
+	isMeasurable,
 	loggedMinOn,
 	localDayOf,
 	projectOfRow,
-	shortDuration,
-	spanOfBlock
+	shortDuration
 } from './focal.js';
+import { spanOfBlock } from '../../rough.js';
 
 const DATE = '2026-07-21';
 
@@ -198,6 +199,50 @@ describe('focalProjectFor — §4.1: no counters on leisure-register work', () =
 			plan: plan([])
 		});
 		expect(focal?.measurable).toBe(true);
+	});
+
+	// §8.1: when in doubt, default to the unstructured treatment. UNSTATED is
+	// doubt, and a counter has no rendering excuse for guessing.
+	it('refuses to measure a project whose register was never stated', () => {
+		for (const nature of [['personal'], ['social'], ['personal', 'social'], []] as const) {
+			const focal = focalProjectFor({
+				date: DATE,
+				projects: { list: [project({ nature: [...nature] })], steps: { p1: [step()] } },
+				plan: plan([])
+			});
+			expect(focal?.measurable, nature.join('+') || '(none)').toBe(false);
+		}
+	});
+
+	it('isMeasurable answers the same way on its own', () => {
+		expect(isMeasurable(project({ nature: ['obligation'] }))).toBe(true);
+		expect(isMeasurable(project({ nature: ['leisure'] }))).toBe(false);
+		expect(isMeasurable(project({ nature: ['personal'] }))).toBe(false);
+		expect(isMeasurable(project({ nature: [] }))).toBe(false);
+	});
+});
+
+describe('focalProjectFor — a placed session can still be waiting', () => {
+	it('names what a placed-but-blocked session waits on', () => {
+		const focal = focalProjectFor({
+			date: DATE,
+			projects: { list: [project()], steps: { p1: [step()] } },
+			plan: plan([
+				block('project-p1-s1', '09:00', '10:00', { blockedBy: 'Get the brief signed off' })
+			])
+		});
+		expect(focal?.waiting).toBe(true);
+		expect(focal?.blockers).toEqual(['Get the brief signed off']);
+	});
+
+	it('treats an empty blockedBy as startable', () => {
+		const focal = focalProjectFor({
+			date: DATE,
+			projects: { list: [project()], steps: { p1: [step()] } },
+			plan: plan([block('project-p1-s1', '09:00', '10:00', { blockedBy: '  ' })])
+		});
+		expect(focal?.waiting).toBe(false);
+		expect(focal?.blockers).toEqual([]);
 	});
 });
 

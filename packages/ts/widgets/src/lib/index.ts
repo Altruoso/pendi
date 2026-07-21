@@ -26,3 +26,6 @@ export * from './impl/day-digest/digest-data.js';
 // resolver, exported so any surface that wants "today's project" reads the same
 // answer instead of deriving a second one.
 export * from './impl/project/focal.js';
+// How a widget says WHEN: the register-aware slot-vs-window reader, shared so no
+// two surfaces describe one block differently.
+export * from './rough.js';

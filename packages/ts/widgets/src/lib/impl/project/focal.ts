@@ -37,6 +37,7 @@ import type {
 	ProjectStep
 } from '@pendi/types';
 import { pickTodayProject, projectRefOfUid, sortSteps } from '@pendi/engine';
+import { spanOfBlock } from '../../rough.js';
 
 /** The projects slice a widget receives on its context. */
 export interface ProjectsSlice {
@@ -63,15 +64,30 @@ export interface FocalProject {
 	upcoming: ProjectStep[];
 	/** Minutes the person LOGGED on this project on the viewed day. */
 	loggedTodayMin: number;
-	/**
-	 * Whether a number may be shown at all. False when the person declared this
-	 * project leisure-register: a visible counter on an intrinsically enjoyable
-	 * activity lowered both enjoyment and subjective wellbeing, consent did not
-	 * protect, and users chose it anyway while forecasting the opposite (Etkin
-	 * 2016; §4.1). The judgment belongs in the default, so a passion project
-	 * shows its step and its home in the day, and no tally.
-	 */
+	/** Whether a number may be shown at all — see {@link isMeasurable}. */
 	measurable: boolean;
+}
+
+/**
+ * May Pendi put a number on this project unprompted? Only when the person
+ * declared it work-register.
+ *
+ * A visible counter on an intrinsically enjoyable activity lowered both
+ * enjoyment and subjective wellbeing; consent did not protect, and users chose
+ * it anyway while forecasting the opposite (Etkin 2016; §4.1). So the judgment
+ * belongs in the default.
+ *
+ * **UNSTATED counts as "no", not "yes".** `precisionFor` answers three ways on
+ * purpose, and `!== 'window'` would fold `['personal']`, `['social']` and an
+ * empty set — everything the person never classified, including the set
+ * `toggleNature` leaves behind when they deselect everything — onto the
+ * measured side. §8.1 says the opposite: when in doubt, default to the
+ * unstructured treatment. A clock has a rendering excuse for guessing (a
+ * timeline must draw something); a counter has none, because "no tally" is a
+ * state this surface already renders happily.
+ */
+export function isMeasurable(project: Project): boolean {
+	return precisionFor(project.nature) === 'slot';
 }
 
 /** Local calendar day of an instant, as `yyyy-mm-dd`.
@@ -103,20 +119,6 @@ export function loggedMinOn(project: Project, date: string): number {
 
 /** Is this a placed project session? */
 const isProjectBlock = (b: PlanBlock) => b.uid.startsWith('project-');
-
-/** Minutes-of-day of a block's wall-clock ISO. The engine writes every block as
- *  `date + clock` (`isoAt`), wrapping a past-midnight time back onto the SAME
- *  date, so the date part carries no ordering information and the minutes are
- *  the only honest key. */
-export const minOfISO = (iso: string): number =>
-	Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
-
-/** A block's span in minutes, unfolded past midnight so it is never negative. */
-export function spanOfBlock(b: PlanBlock): { start: number; end: number } {
-	const start = minOfISO(b.start);
-	const end = minOfISO(b.end);
-	return { start, end: end >= start ? end : end + 1440 };
-}
 
 /**
  * The session the day actually holds — the truth beats any ranking, because a
@@ -181,9 +183,17 @@ export function focalProjectFor(input: FocalInput): FocalProject | null {
 
 	const placed = placedSession(input.plan?.blocks ?? [], slice, input.nowMin);
 	if (placed) {
+		// A placed session can still be waiting: the engine keeps a not-yet-startable
+		// step in the day's ideal shape rather than surrendering it to free time, and
+		// writes what it waits on onto the block (`PlanBlock.blockedBy`). That is
+		// exactly the case where naming the dependency matters most, so it is read
+		// here rather than left to the pick path.
+		const waits = placed.block.blockedBy?.trim();
 		return assemble(placed.project, slice, input.date, {
 			step: placed.step,
-			block: placed.block
+			block: placed.block,
+			waiting: !!waits,
+			blockers: waits ? [waits] : []
 		});
 	}
 
@@ -223,7 +233,7 @@ function assemble(
 		blockers: extra.blockers ?? [],
 		upcoming: upcomingSteps(slice.steps[project.id] ?? [], extra.step?.id),
 		loggedTodayMin: loggedMinOn(project, date),
-		measurable: precisionFor(project.nature) !== 'window'
+		measurable: isMeasurable(project)
 	};
 }
 

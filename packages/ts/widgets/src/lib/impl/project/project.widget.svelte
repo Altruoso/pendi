@@ -14,12 +14,11 @@
 	// Sizes: `shapeOf(size)` picks the structure, the MEASURED box fills it — micro
 	// is a doorway, strip is one row, and rail/card/rich stack and grow (the queue
 	// behind the step only appears where there is real height for it).
-	import type { PlanBlock } from '@pendi/types';
 	import type { WidgetProps } from '../../types.js';
 	import { shapeOf } from '../../sizes.js';
-	import { resolvePrecision, windowFor, windowLabel, partOfDay } from '@pendi/ui/precision';
+	import { roughReader, spanOfBlock, ROUGH_HINT } from '../../rough.js';
 	import { ChevronRight, FolderKanban, Hourglass, PauseCircle } from '@lucide/svelte';
-	import { focalProjectFor, shortDuration, spanOfBlock } from './focal.js';
+	import { focalProjectFor, shortDuration } from './focal.js';
 
 	let { ctx, editing, size }: WidgetProps = $props();
 
@@ -61,12 +60,10 @@
 		const hh = ((h % 24) + 24) % 24;
 		return `${hh % 12 === 0 ? 12 : hh % 12}:${m} ${hh < 12 ? 'AM' : 'PM'}`;
 	};
-	const rough = (b: PlanBlock) => resolvePrecision(b) === 'window';
-	const roughLabel = (b: PlanBlock) => windowLabel(spanOfBlock(b), windowFor(spanOfBlock(b)));
-	const roughWhere = (b: PlanBlock) => {
-		const d = windowFor(spanOfBlock(b));
-		return partOfDay((d.start + d.end) / 2);
-	};
+	// One reader over the WHOLE day, so a session's rough label is clamped to the
+	// same container the timeline clamps it to and the two surfaces cannot name
+	// different parts of the day for one block.
+	const say = $derived(roughReader(ctx.plan?.blocks ?? []));
 	const block = $derived(focal?.block ?? null);
 	const sessionMin = $derived.by(() => {
 		if (!block) return 0;
@@ -80,11 +77,17 @@
 	// does not protect against it.
 	const didLine = $derived(
 		focal && focal.measurable && focal.loggedTodayMin > 0
-			? `You put in ${shortDuration(focal.loggedTodayMin)} on this${ctx.isToday ? ' today' : ' that day'}.`
+			? `You put in ${shortDuration(focal.loggedTodayMin)} on this${ctx.isToday ? ' today' : ''}.`
 			: ''
 	);
 
 	const stepTitle = $derived(focal?.step?.title ?? '');
+	/** Every blocker, none quietly dropped, and no doubled full stop when a step
+	 *  title already ends in one. */
+	const waitingLine = $derived.by(() => {
+		const names = (focal?.blockers ?? []).map((b) => b.replace(/[.\s]+$/, '')).filter(Boolean);
+		return names.length ? `Waiting on ${names.join(', ')}.` : '';
+	});
 	const emptyLine = $derived(
 		hasProjects ? 'Nothing on a project today.' : 'No projects going right now.'
 	);
@@ -150,12 +153,12 @@
 				>
 			</span>
 			{#if block && cw >= 260}
-				{#if rough(block)}
+				{#if say.isRough(block)}
 					<span
 						class="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground"
-						title="Sometime in this stretch, not at a set time"
 					>
-						<Hourglass class="size-3" />{roughWhere(block)}
+						<Hourglass class="size-3" />{say.where(block)}
+						<span class="sr-only">, {ROUGH_HINT}</span>
 					</span>
 				{:else}
 					<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
@@ -185,9 +188,13 @@
 		</div>
 
 		<div class="min-h-0 flex-1 overflow-auto px-4 pb-3">
+			<!-- The accent is the SESSION's kind. With no session placed there is no
+			     kind to take one from, and painting work blue over a project the
+			     person calls leisure would be the surface asserting a register they
+			     never declared. -->
 			<div
-				class="rounded-lg border-l-2 bg-muted/40 px-3 py-2"
-				style="border-color: var(--kind-{block?.kind ?? 'work'})"
+				class="rounded-lg bg-muted/40 px-3 py-2 {block ? 'border-l-2' : ''}"
+				style={block ? `border-color: var(--kind-${block.kind})` : ''}
 			>
 				{#if stepTitle}
 					<span class="block text-sm font-medium text-foreground">{stepTitle}</span>
@@ -196,9 +203,10 @@
 				{/if}
 				{#if block}
 					<span class="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-						{#if rough(block)}
+						{#if say.isRough(block)}
 							<Hourglass class="size-3 shrink-0" />
-							{roughLabel(block)}
+							{say.label(block)}
+							<span class="sr-only">, {ROUGH_HINT}</span>
 						{:else}
 							{clockOf(block.start)}–{clockOf(block.end)}
 							{#if sessionMin > 0}&nbsp;· {shortDuration(sessionMin)}{/if}
@@ -211,12 +219,10 @@
 				{/if}
 			</div>
 
-			{#if focal.waiting && focal.blockers.length}
+			{#if waitingLine}
 				<!-- The dependency is named, not hidden: a step severed from what it
 				     waits on is the one that gets delayed forever. -->
-				<p class="mt-2 text-xs text-muted-foreground">
-					Waiting on {focal.blockers.slice(0, 2).join(', ')}.
-				</p>
+				<p class="mt-2 text-xs text-muted-foreground">{waitingLine}</p>
 			{/if}
 
 			{#if didLine}
@@ -225,8 +231,10 @@
 
 			{#if shape === 'rich' && focal.upcoming.length && ch >= 260}
 				<div class="mt-3 border-t pt-2">
+					<!-- "Then", never "Behind" — `ProjectHealth` already spends that word
+					     on lateness, and a queue heading must not read as one. -->
 					<p class="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-						Behind it
+						Then
 					</p>
 					<ul class="space-y-1">
 						{#each focal.upcoming as s (s.id)}

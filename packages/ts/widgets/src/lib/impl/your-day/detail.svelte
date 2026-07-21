@@ -17,7 +17,7 @@
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import { Input } from '@pendi/ui/input';
-	import { resolvePrecision, windowFor, windowLabel } from '@pendi/ui/precision';
+	import { roughReader, ROUGH_HINT } from '../../rough.js';
 	import type { PlanBlock } from '@pendi/types';
 	import {
 		ChevronDown,
@@ -56,15 +56,10 @@
 	// "Up next" arrives pre-formatted from the app as a clock ("6:30 PM") plus a
 	// countdown ("in 40 min"). Both are start times, and a start time ALONE is the
 	// whole §4.2 harm, so a `window` block wears neither: the card says where in the
-	// day it lives instead. Resolved here from the block the uid points at — the
-	// timeline below already draws the same block roughly, and the two must agree.
-	const minOf = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
-	const spanOf = (b: PlanBlock) => {
-		const start = minOf(b.start);
-		const end = minOf(b.end);
-		return { start, end: end >= start ? end : end + 1440 };
-	};
-	const roughLabelOf = (b: PlanBlock) => windowLabel(spanOf(b), windowFor(spanOf(b)));
+	// day it lives instead. Read over the SAME blocks the timeline below draws (and
+	// with the same container clamp), so the card and the timeline agree to the
+	// phrase.
+	const say = $derived(roughReader(view?.blocks ?? []));
 	const blockOfUid = (uid: string): PlanBlock | undefined =>
 		view?.blocks.find((b) => b.uid === uid);
 
@@ -231,7 +226,7 @@
 			{#if v.upNext}
 				{@const next = v.upNext}
 				{@const nextBlock = blockOfUid(next.uid)}
-				{@const nextRough = !!nextBlock && resolvePrecision(nextBlock) === 'window'}
+				{@const nextRough = !!nextBlock && say.isRough(nextBlock)}
 				<!-- One slim line, with the math done: "in 40 min", not just a clock —
 				     unless the block claims a window, which wears no clock at all. -->
 				<button
@@ -248,9 +243,9 @@
 					{#if nextRough && nextBlock}
 						<span
 							class="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground"
-							title="Sometime in this stretch, not at a set time"
 						>
-							<Hourglass class="size-3" />{roughLabelOf(nextBlock)}
+							<Hourglass class="size-3" />{say.label(nextBlock)}
+							<span class="sr-only">, {ROUGH_HINT}</span>
 						</span>
 					{:else}
 						<span class="shrink-0 text-xs text-muted-foreground tabular-nums"
