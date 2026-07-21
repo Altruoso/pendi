@@ -229,6 +229,60 @@ test('computed free time is sharing-gated, and shows the friend free without any
 		.toContain('Free B');
 });
 
+test("a friend's drawn mark shows on MY screen as a bar with their face", async ({
+	page,
+	request
+}) => {
+	// Drawing a mark is a statement — "I'm free then" — so it has to be visible
+	// as itself on the other side, not dissolved into a tint you must hover to
+	// read. Only my own bar used to render; everyone else's was invisible.
+	const a = await mintSession(request, { name: 'Bar Watcher' });
+	const b = await mintSession(request, { name: 'Bar Drawer' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+
+	const date = localToday();
+	const put = await request.put(`${API_URL}/social/availability-marks`, {
+		headers: { 'Content-Type': 'application/json', ...auth(b) },
+		data: { date, start: '14:00', end: '17:30' }
+	});
+	expect(put.ok()).toBe(true);
+
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+
+	// Their bar, named and placed — and it is NOT the draggable one (that's mine).
+	// (The clock reads 12h or 24h depending on the account's preference.)
+	const theirBar = page.getByRole('img', {
+		name: new RegExp(`Bar Drawer marked free .*(14:00|2:00 PM).* on ${date}`)
+	});
+	await expect(theirBar).toBeVisible();
+	await expect(page.getByRole('button', { name: `Move your availability on ${date}` })).toHaveCount(
+		0
+	);
+	// Their face rides at the end of it.
+	await expect(theirBar.getByText('BD')).toBeVisible();
+
+	// …and their mark did NOT bleed into the tint. B never turned sharing on, so
+	// the only open time here is MINE — the tint must stay at the one-of-two step
+	// of the ramp everywhere, including straight through B's bar. Setting time
+	// aside is its own signal; washing it into the heat would gloss over the one
+	// thing on this graph someone chose to do.
+	const column = page.getByRole('button', { name: `Drag to mark when you're free on ${date}` });
+	const alphas = await column.evaluate((el) =>
+		[...el.querySelectorAll('div')]
+			.map((d) => {
+				const m = (d.getAttribute('style') || '').match(/foreground\) (\d+)%/);
+				return m ? Number(m[1]) : null;
+			})
+			.filter((x): x is number => x != null)
+	);
+	expect(alphas.length, 'my own open time still tints').toBeGreaterThan(0);
+	expect(new Set(alphas).size, 'one contributor means exactly one tint level').toBe(1);
+});
+
 test('my own free time tints the DM even when the friend does not share (half, not empty)', async ({
 	page,
 	request
