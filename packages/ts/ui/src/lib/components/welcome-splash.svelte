@@ -69,19 +69,17 @@
 		work: { angle: 210, radius: '7.4rem', scale: 1.14 },
 		rest: { angle: 270, radius: '6.4rem', scale: 0.86 },
 		movement: { angle: 330, radius: '7.7rem', scale: 1 },
-		meal: { angle: 30, radius: '6.7rem', scale: 0.92 },
+		break: { angle: 30, radius: '6.7rem', scale: 0.92 },
 		connection: { angle: 90, radius: '7.9rem', scale: 1.2 },
 		personal: { angle: 150, radius: '6.9rem', scale: 0.95 }
 	};
 
-	const TINTS: Record<SpotKey, string> = {
-		work: 'var(--kind-work)',
-		rest: 'var(--kind-rest)',
-		movement: 'var(--kind-movement)',
-		meal: 'var(--kind-meal)',
-		connection: 'var(--kind-connection)',
-		personal: 'var(--kind-personal)'
-	};
+	// Derived, not hand-written: the theme tokens are named after the kind keys, so
+	// one list can no longer drift from the other. The fallback matters — a var()
+	// that resolves empty makes the whole declaration invalid at computed-value
+	// time, which falls back to `initial` (transparent), NOT to any earlier
+	// declaration. That is why a plain preceding `background` does not rescue it.
+	const tintFor = (key: SpotKey) => `var(--kind-${key}, var(--primary))`;
 
 	// Measured off the reference recordings, then eased toward Pendi's calmer register.
 	const COLLAPSE_MS = 280;
@@ -184,7 +182,7 @@
 				{#each SPOT_KEYS as key, i (key)}
 					<span
 						class="rosette__dot"
-						style="--angle: {RING[key].angle}deg; --tint: {TINTS[key]}; --order: {i};"
+						style="--angle: {RING[key].angle}deg; --tint: {tintFor(key)}; --order: {i};"
 					></span>
 				{/each}
 			</div>
@@ -205,7 +203,7 @@
 						class="sat"
 						class:sat--out={phase === 'hero'}
 						style="--angle: {RING[key].angle}deg; --radius: {RING[key].radius}; --scale: {RING[key]
-							.scale}; --tint: {TINTS[key]}; --order: {i};"
+							.scale}; --tint: {tintFor(key)}; --order: {i};"
 					>
 						<span class="sat__card" class:sat__card--flipped={flipped[key]}>
 							<span class="sat__face sat__face--front">
@@ -413,9 +411,10 @@
 		border-radius: 9999px;
 		-webkit-backface-visibility: hidden;
 		backface-visibility: hidden;
-		/* Solid first, mixed second: where color-mix is unsupported the chip stays
-		   opaque rather than falling back to no background at all. */
-		background: var(--card);
+		/* A preceding solid declaration does NOT rescue this: when a var() inside
+		   color-mix resolves empty the property is invalid at computed-value time,
+		   which falls back to `initial`, not to an earlier declaration. The real
+		   guard is the fallback inside var(--kind-*, …) where --tint is built. */
 		background: color-mix(in oklch, var(--tint) 14%, var(--card));
 		border: 1px solid color-mix(in oklch, var(--tint) 34%, transparent);
 		box-shadow: 0 2px 8px color-mix(in oklch, var(--foreground) 10%, transparent);

@@ -1,4 +1,5 @@
 import type { Component } from 'svelte';
+import type { TimeKind } from '@pendi/types';
 
 // Contract shared by every illustration kit.
 //
@@ -17,7 +18,11 @@ import type { Component } from 'svelte';
 
 export type KitName = 'retro-warm' | 'pendulum';
 
-export type SpotKey = 'work' | 'rest' | 'movement' | 'meal' | 'connection' | 'personal';
+/** The kit covers exactly the kinds a day is made of. Tied to the canonical
+ *  TimeKind rather than restated, because the theme tokens are named after those
+ *  values — an invented key silently produces `var(--kind-<nonsense>)`, which
+ *  resolves to nothing and takes the whole colour with it. */
+export type SpotKey = TimeKind;
 
 export type SpotProps = {
 	size?: number;
@@ -50,14 +55,14 @@ export function daypartForHour(hour: number): Daypart {
 	return 'night';
 }
 
-export const SPOT_KEYS: SpotKey[] = ['work', 'rest', 'movement', 'meal', 'connection', 'personal'];
+export const SPOT_KEYS: SpotKey[] = ['work', 'rest', 'movement', 'break', 'connection', 'personal'];
 
 export const SPOT_LABELS: Record<SpotKey, string> = {
 	work: 'Work',
 	rest: 'Rest',
 	movement: 'Movement',
 	connection: 'People',
-	meal: 'Meals',
+	break: 'Breaks',
 	personal: 'You'
 };
 
@@ -68,7 +73,7 @@ export const SPOT_CHIP_LABELS: Record<SpotKey, string> = {
 	work: 'Work',
 	rest: 'Rest',
 	movement: 'Move',
-	meal: 'Food',
+	break: 'Break',
 	connection: 'People',
 	personal: 'You'
 };

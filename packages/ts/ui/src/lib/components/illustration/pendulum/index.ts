@@ -4,7 +4,7 @@ import backdrop from './backdrop.svelte';
 import work from './work.svelte';
 import rest from './rest.svelte';
 import movement from './movement.svelte';
-import meal from './meal.svelte';
+import breakSpot from './break.svelte';
 import connection from './connection.svelte';
 import personal from './personal.svelte';
 
@@ -13,7 +13,7 @@ import personal from './personal.svelte';
 const pendulum: IllustrationKit = {
 	name: 'pendulum',
 	backdrop,
-	spots: { work, rest, movement, meal, connection, personal }
+	spots: { work, rest, movement, break: breakSpot, connection, personal }
 };
 
 export default pendulum;

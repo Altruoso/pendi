@@ -4,7 +4,7 @@ import backdrop from './backdrop.svelte';
 import work from './work.svelte';
 import rest from './rest.svelte';
 import movement from './movement.svelte';
-import meal from './meal.svelte';
+import breakSpot from './break.svelte';
 import connection from './connection.svelte';
 import personal from './personal.svelte';
 
@@ -19,7 +19,7 @@ const retroWarm: IllustrationKit = {
 		work,
 		rest,
 		movement,
-		meal,
+		break: breakSpot,
 		connection,
 		personal
 	}
