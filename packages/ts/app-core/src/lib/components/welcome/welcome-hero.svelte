@@ -31,11 +31,16 @@
 	let heightBudget = $state<number | null>(null);
 	let overflowing = $state(false);
 	let nearBottom = $state(false);
+	let heroInView = $state(true);
 	const STACK_GAPS = 64; // the two mt-8 blocks around the demo
 
 	function onScroll() {
 		const doc = document.documentElement;
 		nearBottom = window.scrollY >= doc.scrollHeight - window.innerHeight - 24;
+		// The hint is `fixed`, so it must not float over whatever a host stacks
+		// above us (the front door puts a full-viewport splash there). Standalone,
+		// our top is 0 and this is always true, so behaviour is unchanged.
+		heroInView = (mainEl?.getBoundingClientRect().top ?? 0) < window.innerHeight * 0.5;
 	}
 	function remeasure() {
 		// Read the paddings as laid out, so a host that swaps them for
@@ -46,9 +51,12 @@
 			: 0;
 		const used = (headerEl?.offsetHeight ?? 0) + (footerEl?.offsetHeight ?? 0) + pad + STACK_GAPS;
 		heightBudget = Math.max(0, window.innerHeight - used);
-		// Overflow is judged AFTER the new budget has laid out.
+		// Overflow is judged AFTER the new budget has laid out, and against OUR OWN
+		// height rather than the document's — a host that stacks anything above us
+		// would otherwise make the document taller than the viewport forever, and
+		// the hint would claim a short screen on every screen.
 		requestAnimationFrame(() => {
-			overflowing = document.documentElement.scrollHeight > window.innerHeight + 4;
+			overflowing = (mainEl?.scrollHeight ?? 0) > window.innerHeight + 4;
 			onScroll();
 		});
 	}
@@ -98,7 +106,7 @@
 	</div>
 </main>
 
-{#if overflowing && !nearBottom}
+{#if overflowing && !nearBottom && heroInView}
 	<!-- Shown only when the screen is genuinely too short for the whole page
 	     (the demo already shrunk to its floor): the rest is one scroll away. -->
 	<div
