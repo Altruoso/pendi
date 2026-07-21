@@ -34,12 +34,15 @@ export type ConnectivityMode = z.infer<typeof ConnectivityMode>;
 export const EnergyLevel = z.enum(["low", "medium", "high"]);
 export type EnergyLevel = z.infer<typeof EnergyLevel>;
 
-/** Kinds of time — all visually equal in legitimacy (holistic, not work-first). */
+/** Kinds of time — all visually equal in legitimacy (holistic, not work-first).
+ *  `break` is the umbrella for stepping away from the day: meals are the
+ *  research-backed case of it, but a coffee, a tea or a smoke is the same
+ *  shape of time and belongs to the same kind. */
 export const TimeKind = z.enum([
   "work",
   "rest",
   "movement",
-  "meal",
+  "break",
   "connection",
   "personal",
 ]);
@@ -51,7 +54,7 @@ export const ActivityType = z.enum([
   "focus",
   "leisure",
   "rest",
-  "meal",
+  "break",
   "other",
 ]);
 export type ActivityType = z.infer<typeof ActivityType>;
@@ -367,19 +370,123 @@ const OptionalClockTime = z.preprocess(
 );
 
 /**
- * Daily essentials Pendi anchors the day around. Each is a start time;
- * leave blank and the engine places it from your wake/sleep rhythm.
+ * What a break IS — the only thing that changes how the engine treats it.
+ *  - `meal` carries the circadian food rules (eat near waking, finish well
+ *    before bed, the midday one anchors the afternoon);
+ *  - `drink` can carry caffeine, which the energy curve reads;
+ *  - `pause` is every other reason to step away — a smoke, fresh air, a
+ *    stretch. Deliberately unnamed as to substance: the label is the user's.
+ * Anything not a meal is placed and protected exactly the same way; none of
+ * them is treated as less legitimate than the others.
+ */
+export const BreakKind = z.enum(["meal", "drink", "pause"]);
+export type BreakKind = z.infer<typeof BreakKind>;
+
+/** Where in the day an un-timed break belongs; the engine places it there. */
+export const BreakAnchor = z.enum(["morning", "midday", "evening"]);
+export type BreakAnchor = z.infer<typeof BreakAnchor>;
+
+/**
+ * One recurring break in the day. Breakfast, lunch and dinner are just the
+ * three the engine seeds — they hold no privileged position in the shape, so
+ * an 11am coffee or a 4pm tea is the same kind of thing, saved the same way,
+ * and adding one costs no schema change.
+ */
+export const DayBreak = z.object({
+  /** Stable across renames — the plan block's uid is `break-<id>`. */
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(40),
+  kind: BreakKind.default("pause"),
+  /** Pinned start. Blank = the engine places it from `anchor` and the day. */
+  at: OptionalClockTime,
+  /** Where it lands when `at` is blank. */
+  anchor: BreakAnchor.default("midday"),
+  durationMin: z.number().int().min(5).max(180).optional(),
+  /** Caffeine in it, mg — a flat white is ~130, a mug of tea ~47. Feeds the
+   *  energy curve and the "this lands too close to bed" note. `drink` only. */
+  caffeineMg: z.number().int().min(0).max(600).optional(),
+  /** Kept, not deleted: a skipped break stays configured and stays off the
+   *  calendar, so turning it back on doesn't mean setting it up again. */
+  skip: z.boolean().optional(),
+});
+export type DayBreak = z.infer<typeof DayBreak>;
+
+/**
+ * Daily essentials Pendi anchors the day around: the breaks in it. Blank
+ * `breaks` means "not set up yet" and the engine seeds the three meals, so an
+ * account that never opens this screen behaves exactly as it always did.
  */
 export const Essentials = z.object({
+  breaks: z.array(DayBreak).max(12).optional(),
+  // ── Superseded by `breaks`, kept so old rows survive the read ────────────
+  // These are the three meal anchors as they were stored before breaks
+  // existed. Zod strips unknown keys, so dropping them from the schema would
+  // destroy a stored profile the first time it was parsed — before anything
+  // had a chance to migrate it. `essentialsToBreaks` folds them in on read;
+  // nothing writes them any more.
+  /** @deprecated read-only migration source — use `breaks`. */
   breakfast: OptionalClockTime,
+  /** @deprecated read-only migration source — use `breaks`. */
   lunch: OptionalClockTime,
+  /** @deprecated read-only migration source — use `breaks`. */
   dinner: OptionalClockTime,
-  /** Some people don't eat all three — a skipped meal is never scheduled. */
+  /** @deprecated read-only migration source — use `breaks`. */
   skipBreakfast: z.boolean().optional(),
+  /** @deprecated read-only migration source — use `breaks`. */
   skipLunch: z.boolean().optional(),
+  /** @deprecated read-only migration source — use `breaks`. */
   skipDinner: z.boolean().optional(),
 });
 export type Essentials = z.infer<typeof Essentials>;
+
+/** The three meals the day is seeded with, in day order. Presets, not law:
+ *  every field is editable and any of them can be removed outright. */
+export const DEFAULT_BREAKS: DayBreak[] = [
+  { id: "breakfast", label: "Breakfast", kind: "meal", anchor: "morning" },
+  { id: "lunch", label: "Lunch", kind: "meal", anchor: "midday" },
+  { id: "dinner", label: "Dinner", kind: "meal", anchor: "evening" },
+];
+
+/** How long each kind of break runs when nobody has said otherwise. */
+export const DEFAULT_BREAK_MIN: Record<BreakKind, number> = {
+  meal: 45,
+  drink: 15,
+  pause: 10,
+};
+
+/** Breakfast is the short one — it predates the per-kind defaults. */
+const LEGACY_MEAL_MIN: Record<string, number> = {
+  breakfast: 30,
+  lunch: 45,
+  dinner: 45,
+};
+
+/**
+ * The one place a stored `Essentials` becomes a break list, so every reader
+ * agrees. Already migrated → returned as-is. Otherwise the legacy meal
+ * anchors are folded in (times and skips preserved), and a profile that never
+ * set anything gets the seeded three. Pure and idempotent: safe to call on
+ * every read, which is exactly how it's used.
+ */
+export function essentialsToBreaks(essentials?: Essentials): DayBreak[] {
+  if (essentials?.breaks) return essentials.breaks;
+  const e = essentials ?? {};
+  const legacy: Record<string, { at?: string; skip?: boolean }> = {
+    breakfast: { at: e.breakfast, skip: e.skipBreakfast },
+    lunch: { at: e.lunch, skip: e.skipLunch },
+    dinner: { at: e.dinner, skip: e.skipDinner },
+  };
+  return DEFAULT_BREAKS.map((b) => ({
+    ...b,
+    durationMin: LEGACY_MEAL_MIN[b.id],
+    ...(legacy[b.id].at ? { at: legacy[b.id].at } : {}),
+    ...(legacy[b.id].skip ? { skip: true } : {}),
+  }));
+}
+
+/** A break's length, falling back to its kind's default. */
+export const breakDurationMin = (b: DayBreak): number =>
+  b.durationMin ?? DEFAULT_BREAK_MIN[b.kind];
 
 /**
  * Time quotas the user tends from the Goals tab — all **per wake→sleep cycle**
@@ -586,7 +693,7 @@ export const OnboardingProfile = z.object({
   goals: z.array(Goal).default([]),
   location: GeoLocation,
   cycle: CycleInfo.optional(),
-  /** Meal-time anchors (breakfast/lunch/dinner); blanks are auto-placed. */
+  /** The day's breaks (meals, coffees, anything else); blanks are auto-placed. */
   essentials: Essentials.default({}),
   /** Per-cycle time quotas (sleep / you-time / obligations) — Goals tab. */
   quotas: ProfileQuotas.optional(),
@@ -658,6 +765,11 @@ export const PlanBlock = z.object({
   energyRequirement: z.number().min(0).max(1).default(0.3),
   /** Expected energy delta the planner applies for this block (§3 kernel). */
   expectedEnergyDelta: z.number().min(-1).max(1).default(0),
+  /** Caffeine this block delivers, mg. Its own kernel, not the block one: a
+   *  coffee's lift arrives over ~45 min and outlasts every other activity
+   *  effect by hours (§3b). Optional and additive — a block without it is
+   *  unchanged. */
+  caffeineMg: z.number().int().min(0).max(600).optional(),
   /** Meaningfulness ∈ [0,1], scales the success/failure offset. */
   value: z.number().min(0).max(1).default(0.5),
   /** User feedback on how it went; drives adaptive re-prediction. */
@@ -1225,6 +1337,9 @@ export const RecurringBlock = z.object({
   energyRequirement: z.number().min(0).max(1).default(0.3),
   value: z.number().min(0).max(1).default(0.5),
   recommendation: z.string().default(""),
+  /** Caffeine this block delivers, mg — carried through to the day's blocks,
+   *  where the energy curve reads it (§3b). */
+  caffeineMg: z.number().int().min(0).max(600).optional(),
   /** Nature tags carried from whatever seeded this block (commitment, goal,
    *  pursuit) — the balance lens reads these, the kind stays the budget. */
   natures: z.array(NatureTag).optional(),

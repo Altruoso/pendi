@@ -15,6 +15,7 @@ import { outcomeOffset } from "./activities.js";
 import { localDateOf, localMinutesOf, sleepNeedMin } from "./health.js";
 import {
   BLOCK_KERNEL_DECAY_MIN,
+  CAFFEINE_TUNING,
   DIP_TUNING,
   ENTRAINMENT_TUNING,
   FOCUS_TUNING,
@@ -260,6 +261,44 @@ export function applyActivityEffects(
     }
   }
   return out;
+}
+
+// ── Caffeine layer (docs/ENERGY_MODEL.md §3b) ───────────────────────────────
+
+/**
+ * Caffeine's lift at `t` minutes after drinking, as a Bateman curve: it has to
+ * be absorbed before it can do anything, and it leaves far more slowly than it
+ * arrives. A single exponential (what every other activity kernel uses) gets
+ * both ends wrong — it would put the peak at the first sip and be gone before
+ * the coffee actually mattered.
+ */
+export function caffeineLift(mg: number, minutesSince: number): number {
+  if (mg <= 0 || minutesSince < 0) return 0;
+  const { riseTauMin, halfLifeMin, maxLift, halfSatMg } = CAFFEINE_TUNING;
+  const ke = Math.LN2 / halfLifeMin;
+  const ka = 1 / riseTauMin;
+  // Normalized so the curve peaks at 1 regardless of the two rate constants.
+  const tPeak = Math.log(ka / ke) / (ka - ke);
+  const peak = Math.exp(-ke * tPeak) - Math.exp(-ka * tPeak);
+  const shape =
+    (Math.exp(-ke * minutesSince) - Math.exp(-ka * minutesSince)) / (peak || 1);
+  // Saturating dose response — the second cup does much less than the first.
+  const dose = maxLift * (1 - Math.exp(-mg / halfSatMg));
+  return Math.max(0, shape) * dose;
+}
+
+/** Lay caffeine kernels over a curve, from each block that carries a dose. */
+export function applyCaffeine(curve: number[], blocks: PlanBlock[]): number[] {
+  const doses = blocks
+    .map((b) => ({ mg: b.caffeineMg ?? 0, at: minutesOfDay(b.start) }))
+    .filter((d): d is { mg: number; at: number } => d.mg > 0 && d.at != null);
+  if (!doses.length) return curve;
+  return curve.map((v, i) => {
+    const t = i * SAMPLE_STEP;
+    let lift = 0;
+    for (const d of doses) if (t >= d.at) lift += caffeineLift(d.mg, t - d.at);
+    return clamp(v + lift);
+  });
 }
 
 /** Minutes-of-day for an ISO datetime (local components of the string). */

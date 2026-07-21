@@ -82,15 +82,9 @@
 				icon: Library,
 				sfSymbol: 'play.tv'
 			};
-		if (
-			uid === 'breakfast' ||
-			uid === 'lunch' ||
-			uid === 'dinner' ||
-			uid === 'gentle-start' ||
-			uid === 'wind-down'
-		)
+		if (uid.startsWith('break-') || uid === 'gentle-start' || uid === 'wind-down')
 			return {
-				label: 'Tune your essentials',
+				label: 'Tune your breaks',
 				href: '/life?tab=you',
 				icon: UtensilsCrossed,
 				sfSymbol: 'fork.knife'

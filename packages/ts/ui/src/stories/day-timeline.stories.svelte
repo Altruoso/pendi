@@ -44,9 +44,9 @@
 			title: 'Breakfast',
 			start: at('07:45'),
 			end: at('08:30'),
-			kind: 'meal',
+			kind: 'break',
 			energy: 'low',
-			activityType: 'meal',
+			activityType: 'break',
 			recommendation: 'Something unhurried. The day can wait fifteen minutes.'
 		}),
 		mkBlock({
@@ -80,9 +80,9 @@
 			title: 'Lunch',
 			start: at('12:30'),
 			end: at('13:15'),
-			kind: 'meal',
+			kind: 'break',
 			energy: 'low',
-			activityType: 'meal',
+			activityType: 'break',
 			recommendation: 'Away from the desk counts double.'
 		}),
 		mkBlock({
@@ -222,9 +222,9 @@
 			title: 'Lunch',
 			start: at('12:00'),
 			end: at('12:45'),
-			kind: 'meal',
+			kind: 'break',
 			energy: 'low',
-			activityType: 'meal',
+			activityType: 'break',
 			outcome: 'success',
 			recommendation: 'Leftovers, warmed properly.'
 		})
@@ -263,9 +263,9 @@
 			title: 'Dinner',
 			start: at('19:30'),
 			end: at('20:15'),
-			kind: 'meal',
+			kind: 'break',
 			energy: 'low',
-			activityType: 'meal',
+			activityType: 'break',
 			recommendation: 'Something warm and simple.'
 		}),
 		mkBlock({

@@ -1903,7 +1903,7 @@ describe("expandSchedule — a project paired to a commitment", () => {
       [],
       { projects: [paired], projectSteps: { P: fourSteps() } },
     );
-    const lunch = plan.blocks.find((b) => b.uid === "lunch");
+    const lunch = plan.blocks.find((b) => b.uid === "break-lunch");
     expect(lunch).toBeDefined();
     for (const b of plan.blocks.filter((x) => x.uid?.startsWith("project-"))) {
       const overlaps =

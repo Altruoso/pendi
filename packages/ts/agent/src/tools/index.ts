@@ -59,7 +59,7 @@ import { removeRhythmTool } from "./remove-rhythm.llm.tool";
 import { removeTodoTool } from "./remove-todo.llm.tool";
 import { updateUnderstandingTool } from "./update-understanding.llm.tool";
 import { setAboutYouTool } from "./set-about-you.llm.tool";
-import { setEssentialsTool } from "./set-essentials.llm.tool";
+import { setBreaksTool } from "./set-breaks.llm.tool";
 import { markWatchedTool } from "./mark-watched.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
@@ -119,7 +119,7 @@ export const LLM_TOOLS: LlmTool[] = [
   // Profile / "You" surface — Pendi's read-on-you plus day-shaping fills.
   updateUnderstandingTool,
   setAboutYouTool,
-  setEssentialsTool,
+  setBreaksTool,
   markWatchedTool,
 ];
 

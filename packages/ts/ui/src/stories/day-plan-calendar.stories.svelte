@@ -13,7 +13,7 @@
 	// personal time all reading as equally legitimate.
 	const monthOfPlans: DayPlanCalendarEntry[] = [
 		{ date: onDay(2), time: '09:00', title: 'Deep work: thesis', kind: 'work', energy: 'high' },
-		{ date: onDay(2), time: '12:30', title: 'Lunch with Priya', kind: 'meal', energy: 'low' },
+		{ date: onDay(2), time: '12:30', title: 'Lunch with Priya', kind: 'break', energy: 'low' },
 		{ date: onDay(4), time: '07:30', title: 'Morning run', kind: 'movement', energy: 'high' },
 		{ date: onDay(5), title: 'Slow day, no plans', kind: 'rest', energy: 'low' },
 		{ date: onDay(8), time: '10:00', title: 'Design review', kind: 'work', energy: 'medium' },
@@ -28,7 +28,7 @@
 		{ date: onDay(13), time: '20:30', title: 'Guitar practice', kind: 'personal', energy: 'low' },
 		{ date: onDay(16), time: '09:30', title: 'Quarterly planning', kind: 'work', energy: 'high' },
 		{ date: onDay(17), time: '15:00', title: 'Afternoon nap', kind: 'rest', energy: 'low' },
-		{ date: onDay(20), time: '08:00', title: 'Farmers market', kind: 'meal', energy: 'medium' },
+		{ date: onDay(20), time: '08:00', title: 'Farmers market', kind: 'break', energy: 'medium' },
 		{ date: onDay(20), time: '11:00', title: 'Call grandma', kind: 'connection', energy: 'low' },
 		{ date: onDay(24), time: '17:30', title: 'Yoga class', kind: 'movement', energy: 'medium' },
 		// No energy given: the entry's left border falls back to transparent.
@@ -42,7 +42,7 @@
 			date: onDay(14),
 			time: '10:00',
 			title: 'Brunch with the crew',
-			kind: 'meal',
+			kind: 'break',
 			energy: 'medium'
 		},
 		{ date: onDay(14), time: '12:30', title: 'Errands sweep', kind: 'personal', energy: 'medium' },

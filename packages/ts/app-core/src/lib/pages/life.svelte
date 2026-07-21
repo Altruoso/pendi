@@ -28,7 +28,7 @@
 	import LifeSection from '$lib/components/life-section.svelte';
 	import AboutYouFields from '$lib/components/settings/about-you-fields.svelte';
 	import FocusStyleFields from '$lib/components/settings/focus-style-fields.svelte';
-	import EssentialsFields from '$lib/components/settings/essentials-fields.svelte';
+	import BreaksFields from '$lib/components/settings/breaks-fields.svelte';
 	import SystemBioSection from '$lib/components/goals/system-bio-section.svelte';
 	import PendiChat from '$lib/components/chat/pendi-chat.svelte';
 
@@ -411,10 +411,10 @@
 						</LifeSection>
 						<LifeSection
 							icon={UtensilsCrossed}
-							title="Essentials"
-							subtitle="Meal times Pendi plans around; leave one blank to auto-place it."
+							title="Breaks"
+							subtitle="Meals, coffees, stepping outside. Leave a time blank to auto-place it."
 						>
-							<EssentialsFields {form} />
+							<BreaksFields {form} />
 						</LifeSection>
 						<SystemBioSection {form} {aiAvailable} onOpenChat={() => (tab.value = 'pendi')} />
 					</div>

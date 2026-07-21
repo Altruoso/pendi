@@ -40,7 +40,7 @@ describe("cycleDonutModel — segments", () => {
       "Projects",
       "You time",
       "Social",
-      "Meals & easing",
+      "Breaks & easing",
     ]);
     // No project time -> a zero slice the renderer filters out entirely.
     expect(m.segments.find((s) => s.label === "Projects")!.minutes).toBe(0);

@@ -21,7 +21,7 @@ export const KIND_CLASS: Record<TimeKind, string> = {
 	work: 'bg-kind-work/15 text-kind-work',
 	rest: 'bg-kind-rest/15 text-kind-rest',
 	movement: 'bg-kind-movement/15 text-kind-movement',
-	meal: 'bg-kind-meal/15 text-kind-meal',
+	break: 'bg-kind-break/15 text-kind-break',
 	connection: 'bg-kind-connection/15 text-kind-connection',
 	personal: 'bg-kind-personal/15 text-kind-personal'
 };
@@ -38,7 +38,10 @@ export const KIND_ICON: Record<TimeKind, Component> = {
 	work: Briefcase,
 	rest: Moon,
 	movement: Footprints,
-	meal: Utensils,
+	// Utensils stays the break glyph: most breaks are meals (the three the day
+	// is seeded with), and the icon is keyed by TimeKind, which is deliberately
+	// coarser than BreakKind — it can't know a coffee from a dinner.
+	break: Utensils,
 	connection: Users,
 	personal: BookOpen
 };

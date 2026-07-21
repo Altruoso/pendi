@@ -74,7 +74,7 @@
 			<div class="flex items-baseline gap-2 text-sm">
 				<span
 					class="size-2 shrink-0 translate-y-px rounded-full"
-					style="background: var(--kind-meal)"
+					style="background: var(--kind-break)"
 					aria-hidden="true"
 				></span>
 				<span class="text-muted-foreground">Meals &amp; easing</span>

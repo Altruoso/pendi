@@ -38,10 +38,11 @@ export const ACTIVITY_META: Record<ActivityType, ActivityMeta> = {
     expectedDelta: 0.12,
     about: "restorative recovery (Attention Restoration Theory)",
   },
-  meal: {
+  break: {
     requirement: 0.2,
     expectedDelta: 0.03,
-    about: "small comfort lift; the post-lunch dip is circadian, not the food",
+    about:
+      "small comfort lift from stepping away; the post-lunch dip is circadian, not the food",
   },
   other: {
     requirement: 0.3,
@@ -55,6 +56,33 @@ export const OUTCOME_C = 0.18;
 
 /** Activity kernels decay with this half-life-ish constant (minutes). */
 export const BLOCK_KERNEL_DECAY_MIN = 75;
+
+/**
+ * Caffeine (docs/ENERGY_MODEL.md §3b). Absorption and elimination are
+ * genuinely different timescales, so it gets its own kernel rather than
+ * riding the 75-minute activity one: the lift arrives over about
+ * three-quarters of an hour and is still measurably there hours later, which
+ * is the entire reason an afternoon coffee is a sleep question.
+ *
+ * - `riseTauMin` — plasma caffeine peaks ~30–60 min after drinking
+ *   (Institute of Medicine 2001; Fredholm et al. 1999).
+ * - `halfLifeMin` — ~5 h in healthy adults, 3–7 h between people
+ *   (Statland & Demas 1980; Institute of Medicine 2001).
+ * - `maxLift` / `halfSatMg` — saturating dose response: the second cup does
+ *   much less than the first, so lift = maxLift · (1 − e^(−mg/halfSatMg))
+ *   rather than anything linear. ~130 mg (a flat white) lands near +0.12 on
+ *   the normalized curve; 400 mg approaches the ceiling.
+ * - `sleepGuardMin` — caffeine 6 h before bed still measurably cost sleep in
+ *   a controlled trial (Drake et al. 2013, J Clin Sleep Med), which is where
+ *   the day plan's note comes from.
+ */
+export const CAFFEINE_TUNING = {
+  riseTauMin: 20,
+  halfLifeMin: 300,
+  maxLift: 0.18,
+  halfSatMg: 120,
+  sleepGuardMin: 360,
+};
 
 // ── Observed workouts & naps (§2b) ──────────────────────────────────────────
 

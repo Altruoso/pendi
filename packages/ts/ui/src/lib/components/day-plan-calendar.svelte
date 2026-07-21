@@ -1,6 +1,6 @@
 <script module lang="ts">
 	export type EnergyLevel = 'low' | 'medium' | 'high';
-	export type TimeKind = 'work' | 'rest' | 'movement' | 'meal' | 'connection' | 'personal';
+	export type TimeKind = 'work' | 'rest' | 'movement' | 'break' | 'connection' | 'personal';
 
 	export interface DayPlanCalendarEntry {
 		/** ISO date, YYYY-MM-DD. */
