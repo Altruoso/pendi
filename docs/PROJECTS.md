@@ -240,9 +240,15 @@ remaining effort reaching zero, `chainCompletePct` divides by a total, the CCPM
 buffer sums per-step safety, and CPM float is meaningless without a finish. An
 unbounded step poisons all four.
 
-A cadence is instead a **standing charge on capacity**: it consumes the day's
-project minutes *before* the fill walks the chain. It sits outside the DAG, the
-buffer, the Monte Carlo and `chainCompletePct` entirely.
+A cadence is instead designed as a **standing charge on capacity**: it should
+consume the day's project minutes *before* the fill walks the chain, sitting
+outside the DAG, the buffer, the Monte Carlo and `chainCompletePct` entirely.
+
+**NOT IMPLEMENTED.** The entity, its routes, its persistence and its form all
+exist; `capacityFill` does not read it. A cadence someone declares today is
+recorded and changes no schedule. Tracked in #180 — this paragraph states the
+contract, not the behaviour, and the two must not be confused while a form is
+offering the declaration.
 
 Three recurrence forms, ordered deliberately — `volume` (minutes across a
 period, days left open), `weekdays`, `interval`. **The form that builds a
@@ -253,10 +259,11 @@ discriminated union has no first-arm default, so left to a component's judgment
 the one defaulting decision the evidence asked us to spend gets made by
 omission.
 
-A cadence contributes nothing on a project that is not `active` — on the
-DERIVED shelf, not stored status, since this codebase never mutates status when
-a project stalls. A standing Monday block on something quietly abandoned is a
-re-engagement artefact, and those are the one nudge §4.5 asks us not to build.
+When it lands, a cadence must contribute nothing on a project that is not
+`active` — on the DERIVED shelf, not stored status, since this codebase never
+mutates status when a project stalls. A standing Monday block on something
+quietly abandoned is a re-engagement artefact, and those are the one nudge §4.5
+asks us not to build.
 
 ### Time slices — the declared split of committed time
 
@@ -277,14 +284,16 @@ never summed. Surface one control, not two.
 — purposeful time with no entity behind it, like three hours of marketing —
 carries its name on the target, because the name *is* the target.
 
+**NOT IMPLEMENTED in the fill.** Slices are declared, persisted and editable,
+and the precedence rule above is the contract the engine owes them — but
+`capacityFill` does not read a slice yet, so declaring one changes no schedule
+today. Same standing as cadences, tracked in #180.
+
 ## Capacity fill: which minutes land on which days
 
 A serial fill (the user is one resource) walks working days from today:
 
-- Day capacity = `dailyBudgetMin`, **minus the day's cadence charge**, minus
-  any `TimeSlice` claim on the same day. Cadence work is spent first because it
-  is already committed; what is left is what the chain can draw on.
-  Unset, `dailyBudgetMin` is **the week's own forecast**
+- Day capacity = `dailyBudgetMin`. Unset, it is **the week's own forecast**
   (`weeklyCapacity`, `engine/src/capacity.ts`): the median weekday's unclaimed
   daytime minutes, floored at one real session and capped at
   `defaultDailyBudgetMin = 60`. Median so one wide Saturday cannot speak for the
@@ -403,10 +412,11 @@ signal, GAO-20-195G, is future work once per-user logging matures).
 
 ## The projected finish is a range, not a date
 
-Recurring work reduces what is left for the chain, so a project carrying
-cadences projects a **later** finish than the same project without them. That
-is not pessimism, it is the arithmetic being honest about time that was already
-spoken for.
+Once cadences reach the fill, recurring work will reduce what is left for the
+chain, so a project carrying them will project a **later** finish than the same
+project without. That is not pessimism, it is the arithmetic being honest about
+time already spoken for — but it does not happen yet (see § Cadences), and a
+finish date today ignores them entirely.
 
 The deterministic chain-sum date is an **optimistic floor** — PERT's
 calculated mean is always biased optimistically at path merges, with network

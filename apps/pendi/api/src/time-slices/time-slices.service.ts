@@ -147,7 +147,7 @@ export class TimeSlicesService {
     }
     if (!(await this.pursuits.get(userId, container.id))) {
       throw new BadRequestException(
-        "We couldn't find that. It may have been deleted somewhere else — try reloading.",
+        "We couldn't find that. It may have been deleted somewhere else, so try reloading.",
       );
     }
   }
@@ -164,14 +164,14 @@ export class TimeSlicesService {
       case 'project':
         if (!(await this.projects.get(userId, target.id))) {
           throw new BadRequestException(
-            "We couldn't find that project. It may have been deleted somewhere else — try reloading.",
+            "We couldn't find that project. It may have been deleted somewhere else, so try reloading.",
           );
         }
         return;
       case 'pursuit':
         if (!(await this.pursuits.get(userId, target.id))) {
           throw new BadRequestException(
-            "We couldn't find that. It may have been deleted somewhere else — try reloading.",
+            "We couldn't find that. It may have been deleted somewhere else, so try reloading.",
           );
         }
         return;
@@ -182,7 +182,7 @@ export class TimeSlicesService {
         const todos = await this.todos.listByUser(userId).catch(() => []);
         if (!todos.some((t) => t.id === target.id)) {
           throw new BadRequestException(
-            "We couldn't find that to-do. It may have been ticked off or deleted somewhere else — try reloading.",
+            "We couldn't find that to-do. It may have been ticked off or deleted somewhere else, so try reloading.",
           );
         }
         return;

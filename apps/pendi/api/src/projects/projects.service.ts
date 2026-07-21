@@ -948,7 +948,7 @@ export class ProjectsService {
   private assertCadenceWindow(c: { from?: string; to?: string }): void {
     if (!cadenceWindowOk(c)) {
       throw new BadRequestException(
-        'Those dates are the wrong way round — the end comes before the start.',
+        'Those dates are the wrong way round: the end comes before the start.',
       );
     }
   }

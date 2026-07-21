@@ -217,7 +217,7 @@ export class LedgerService {
       // Almost always a stale client, so it reads as one rather than as an
       // accusation.
       throw new BadRequestException(
-        "We couldn't find that. It may have been deleted somewhere else — try reloading.",
+        "We couldn't find that. It may have been deleted somewhere else, so try reloading.",
       );
     }
   }

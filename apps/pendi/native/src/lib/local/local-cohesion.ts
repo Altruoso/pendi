@@ -74,7 +74,7 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 		}
 		if (!(await repos.pursuits.get(LOCAL_USER, container.id))) {
 			throw new Error(
-				"We couldn't find that. It may have been deleted somewhere else — try reloading."
+				"We couldn't find that. It may have been deleted somewhere else, so try reloading."
 			);
 		}
 	};
@@ -87,20 +87,20 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 			case 'project':
 				if (!(await repos.projects.get(LOCAL_USER, target.id)))
 					throw new Error(
-						"We couldn't find that project. It may have been deleted somewhere else — try reloading."
+						"We couldn't find that project. It may have been deleted somewhere else, so try reloading."
 					);
 				return;
 			case 'pursuit':
 				if (!(await repos.pursuits.get(LOCAL_USER, target.id)))
 					throw new Error(
-						"We couldn't find that. It may have been deleted somewhere else — try reloading."
+						"We couldn't find that. It may have been deleted somewhere else, so try reloading."
 					);
 				return;
 			case 'todo': {
 				const todos = await repos.todos.listByUser(LOCAL_USER).catch(() => []);
 				if (!todos.some((t) => t.id === target.id))
 					throw new Error(
-						"We couldn't find that to-do. It may have been ticked off or deleted somewhere else — try reloading."
+						"We couldn't find that to-do. It may have been ticked off or deleted somewhere else, so try reloading."
 					);
 				return;
 			}
@@ -149,14 +149,14 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 			// Almost always a stale client, so it reads as one rather than as an
 			// accusation.
 			throw new Error(
-				"We couldn't find that. It may have been deleted somewhere else — try reloading."
+				"We couldn't find that. It may have been deleted somewhere else, so try reloading."
 			);
 		}
 	};
 
 	const assertCadenceWindow = (c: { from?: string; to?: string }): void => {
 		if (!cadenceWindowOk(c)) {
-			throw new Error('Those dates are the wrong way round — the end comes before the start.');
+			throw new Error('Those dates are the wrong way round: the end comes before the start.');
 		}
 	};
 
