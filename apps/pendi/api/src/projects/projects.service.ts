@@ -36,6 +36,7 @@ import {
   computeProjectSchedule,
   sortSteps,
   todayInTz,
+  weeklyCapacity,
   wouldCreateCycle,
   PROJECT_TUNING,
 } from '@pendi/engine';
@@ -295,6 +296,11 @@ export class ProjectsService {
     return {
       refDate: todayInTz(profile?.location?.timezone),
       commitments: profile?.commitments ?? [],
+      // The weekly forecast, for the same reason the commitments are here: the
+      // day plan already paces projects against it, and a detail view that
+      // paced against the old flat default would disagree with the day by
+      // days, on exactly the heavily-committed week the forecast exists for.
+      ...(profile ? { capacity: weeklyCapacity(profile) } : {}),
     };
   }
 

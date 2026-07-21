@@ -63,7 +63,14 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 	 *  commitment runs — exactly the hosted service's `capacityCtxFor`. */
 	const capacityCtx = async () => {
 		const profile = await repos.profiles.get(LOCAL_USER).catch(() => null);
-		return { refDate: core.todayStr(), commitments: profile?.commitments ?? [] };
+		return {
+			refDate: core.todayStr(),
+			commitments: profile?.commitments ?? [],
+			// The weekly forecast, for the same reason the commitments are here:
+			// the day plan paces projects against it, and a detail view pacing
+			// against the old flat default would disagree with the day by days.
+			...(profile ? { capacity: engine.weeklyCapacity(profile) } : {})
+		};
 	};
 
 	/** A pairing may only name one of the user's own commitments — the same
