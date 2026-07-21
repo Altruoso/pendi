@@ -86,6 +86,19 @@ block scripted downloads, so click through to read. Each entry notes the model c
 | Time-of-day effects on skill acquisition & consolidation (Sci Rep 2022) | afternoon training consolidates better → Practice window                 | 📄 `skill-consolidation-time-of-day-2022.pdf`                                                                                                       |
 | Wieth & Zacks — "When the non-optimal is optimal"                       | insight solved better at off-peak → Create is energy-flexible            | 🔗 [Sci Am](https://www.scientificamerican.com/article/your-best-creative-time-not-when-you-think/) · 🔗 [paper](https://philpapers.org/rec/WIETOD) |
 
+## Breaks, caffeine & the day's cutoffs (§3b, §6.1b)
+
+The break list (meals, drinks, pauses), the caffeine kernel, and the two soft cutoff markers drawn
+from the user's own bedtime. The caffeine pharmacokinetics come from Lin 2022 above (📄, §Attention
+style) — Tmax ~1.75 h, t½ ~4.3 h — which is what `CAFFEINE_TUNING` is solved against, rather than
+from any figure that can't be checked against a file in this tree.
+
+| Paper                                                                       | Grounds                                                                                    | File / link                                                                                        |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Drake et al. 2013 — Caffeine at 0/3/6 h before bed (J Clin Sleep Med 9(11)) | the 6 h `caffeine` cutoff + the late-coffee note; 6 h still measurably cost sleep          | 🔗 [PMC3805807](https://pmc.ncbi.nlm.nih.gov/articles/PMC3805807/) (free to read, not OA-licensed) |
+| St-Onge et al. 2017 — Meal timing & frequency (AHA statement)               | eat within ~2 h of waking; meal-timing regularity                                          | 📄 `st-onge-2017-meal-timing-aha.pdf`                                                              |
+| Gu et al. 2020 — Metabolic effects of late dinner (JCEM 105(8))             | the 3 h `heavy-meal` cutoff; 22:00 vs 18:00 dinner worsens nocturnal glucose/fat oxidation | 🔗 [PMC7337187](https://pmc.ncbi.nlm.nih.gov/articles/PMC7337187/) (free to read, not OA-licensed) |
+
 ## Pursuits, quotas & leisure ([GOALS.md](../GOALS.md))
 
 | Paper                                                                     | Grounds                                                                                                                                                                                         | File / link                                                                                                                                                                                       |

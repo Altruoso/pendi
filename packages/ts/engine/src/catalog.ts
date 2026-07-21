@@ -60,25 +60,32 @@ export const BLOCK_KERNEL_DECAY_MIN = 75;
 /**
  * Caffeine (docs/ENERGY_MODEL.md §3b). Absorption and elimination are
  * genuinely different timescales, so it gets its own kernel rather than
- * riding the 75-minute activity one: the lift arrives over about
- * three-quarters of an hour and is still measurably there hours later, which
- * is the entire reason an afternoon coffee is a sleep question.
+ * riding the 75-minute activity one: the lift arrives over an hour or so and
+ * is still measurably there hours later, which is the entire reason an
+ * afternoon coffee is a sleep question.
  *
- * - `riseTauMin` — plasma caffeine peaks ~30–60 min after drinking
- *   (Institute of Medicine 2001; Fredholm et al. 1999).
- * - `halfLifeMin` — ~5 h in healthy adults, 3–7 h between people
- *   (Statland & Demas 1980; Institute of Medicine 2001).
+ * The two pharmacokinetic constants come from the VENDORED measurement the
+ * repo already keeps — Lin et al. 2022, `docs/research/lin-2022-recover-caffeine.pdf`
+ * (Tmax ≈ 1.75 h, t½ ≈ 4.3 h, corroborated by IOM 2001, NBK223808) — rather
+ * than from any figure that can't be checked against a file in this tree.
+ *
+ * - `riseTauMin` — solved so the Bateman peak lands at Lin's Tmax of 105 min,
+ *   given the elimination rate below. Not a free parameter: change either one
+ *   and the peak moves off the measurement.
+ * - `halfLifeMin` — 258 min (4.3 h).
  * - `maxLift` / `halfSatMg` — saturating dose response: the second cup does
  *   much less than the first, so lift = maxLift · (1 − e^(−mg/halfSatMg))
  *   rather than anything linear. ~130 mg (a flat white) lands near +0.12 on
- *   the normalized curve; 400 mg approaches the ceiling.
- * - `sleepGuardMin` — caffeine 6 h before bed still measurably cost sleep in
- *   a controlled trial (Drake et al. 2013, J Clin Sleep Med), which is where
- *   the day plan's note comes from.
+ *   the normalized curve; 400 mg approaches the ceiling. Amplitude is a design
+ *   choice calibrated to the workout (+0.05…0.12) and nap (+0.12) kernel
+ *   family, labeled as such — the same honesty the focus-window kernel uses.
+ * - `sleepGuardMin` — caffeine 6 h before bed still measurably cost sleep in a
+ *   controlled trial (Drake et al. 2013, PMC3805807), which is where the day
+ *   plan's note and the `caffeine` cutoff marker both come from.
  */
 export const CAFFEINE_TUNING = {
-  riseTauMin: 20,
-  halfLifeMin: 300,
+  riseTauMin: 43,
+  halfLifeMin: 258,
   maxLift: 0.18,
   halfSatMg: 120,
   sleepGuardMin: 360,

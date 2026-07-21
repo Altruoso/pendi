@@ -352,11 +352,12 @@ different timescales, and a single decaying exponential would put the peak at th
 it gone before the coffee mattered. `caffeineLift(mg, Δt)` is a Bateman curve, normalized so its peak
 is dose-scaled rather than rate-constant-scaled:
 
-- **rise** `riseTauMin = 20` — plasma caffeine peaks ~30–60 min after drinking (Institute of Medicine
-  2001; Fredholm et al. 1999). The modelled lift peaks in that window.
-- **decay** `halfLifeMin = 300` — ~5 h in healthy adults, 3–7 h between people (Statland & Demas 1980;
-  Institute of Medicine 2001). Still meaningfully present five hours later, which is the whole reason
-  an afternoon coffee is a sleep question and not just a nice moment.
+- **rise** `riseTauMin = 43` — solved so the curve peaks at **Tmax ≈ 1.75 h**, the measured value in
+  the vendored Lin et al. 2022 (`docs/research/lin-2022-recover-caffeine.pdf`; corroborated by IOM
+  2001, NBK223808). Not a free parameter: move either rate constant and the peak leaves the
+  measurement, which `caffeine.test.ts` fails on.
+- **decay** `halfLifeMin = 258` — **t½ ≈ 4.3 h**, same source. Still meaningfully present hours later,
+  which is the whole reason an afternoon coffee is a sleep question and not just a nice moment.
 - **dose** `lift = maxLift · (1 − e^(−mg / halfSatMg))`, `maxLift = 0.18`, `halfSatMg = 120` —
   saturating, because the second cup does much less than the first. ~130 mg (a flat white) lands near
   +0.12 on the normalized curve; 400 mg approaches the ceiling.
@@ -663,7 +664,7 @@ Papers in [`docs/research/`](research/) (open-access PDFs where licensing allows
 - Meal timing & frequency (AHA statement) — St-Onge et al. 2017, _Circulation_ — [doi:10.1161/CIR.0000000000000476](https://doi.org/10.1161/CIR.0000000000000476) — **vendored**.
 - Late-dinner metabolism — Gu et al. 2020, _JCEM_ 105(8) — [doi:10.1210/clinem/dgaa354](https://doi.org/10.1210/clinem/dgaa354).
 - Caffeine & sleep — Drake et al. 2013, _J Clin Sleep Med_ 9(11):1195–1200 — [doi:10.5664/jcsm.3170](https://doi.org/10.5664/jcsm.3170).
-- Caffeine pharmacokinetics — Institute of Medicine 2001, _Caffeine for the Sustainment of Mental Task Performance_; Statland & Demas 1980, _Am J Clin Pathol_ 73(3):390–3 — [doi:10.1093/ajcp/73.3.390](https://doi.org/10.1093/ajcp/73.3.390).
+- Caffeine pharmacokinetics — Lin et al. 2022, _Front Nutr_ — [doi:10.3389/fnut.2021.787225](https://doi.org/10.3389/fnut.2021.787225) (vendored: `docs/research/lin-2022-recover-caffeine.pdf`); corroborated by Institute of Medicine 2001, _Caffeine for the Sustainment of Mental Task Performance_ — [NBK223808](https://www.ncbi.nlm.nih.gov/books/NBK223808/).
 - Sleep inertia — Tassi & Muzet 2000, _Sleep Med Rev_ — [doi:10.1053/smrv.2000.0098](https://doi.org/10.1053/smrv.2000.0098); Hilditch & McHill 2019 — [doi:10.2147/NSS.S188911](https://doi.org/10.2147/NSS.S188911).
 - Sleep hygiene — Irish et al. 2015, _Sleep Med Rev_ 22:23–36 — [PMC4400203](https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/).
 - Synchrony effect (insight at off-peak) — Wieth & Zacks 2011, _Thinking & Reasoning_ 17(4) — [doi:10.1080/13546783.2011.625663](https://doi.org/10.1080/13546783.2011.625663).

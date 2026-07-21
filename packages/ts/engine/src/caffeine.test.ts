@@ -39,17 +39,21 @@ describe("caffeine kernel", () => {
     expect(caffeineLift(130, 30)).toBeLessThan(caffeineLift(130, 60));
   });
 
-  it("peaks within the hour, then outlasts every other block effect", () => {
-    const samples = Array.from({ length: 49 }, (_, i) =>
-      caffeineLift(130, i * 15),
+  it("peaks at the measured Tmax, then outlasts every other block effect", () => {
+    // Pinned to the vendored measurement the repo keeps, not to a number I
+    // liked: Lin et al. 2022 (docs/research/lin-2022-recover-caffeine.pdf)
+    // puts Tmax at ~1.75 h and t½ at ~4.3 h. If someone retunes the rate
+    // constants, this fails rather than quietly drifting off the evidence.
+    const samples = Array.from({ length: 97 }, (_, i) =>
+      caffeineLift(130, i * 5),
     );
-    const peakAt = samples.indexOf(Math.max(...samples)) * 15;
-    expect(peakAt).toBeGreaterThanOrEqual(30);
-    expect(peakAt).toBeLessThanOrEqual(75);
-    // Still meaningfully present at five hours (the half-life), unlike the
-    // 75-minute activity kernel which is all but gone by then.
+    const peakAt = samples.indexOf(Math.max(...samples)) * 5;
+    expect(peakAt).toBeGreaterThanOrEqual(95);
+    expect(peakAt).toBeLessThanOrEqual(115);
+    // Still meaningfully present at the half-life, unlike the 75-minute
+    // activity kernel which is all but gone by then.
     const peak = Math.max(...samples);
-    expect(caffeineLift(130, 300)).toBeGreaterThan(peak * 0.35);
+    expect(caffeineLift(130, 258)).toBeGreaterThan(peak * 0.35);
   });
 
   it("saturates: the second cup does much less than the first", () => {
