@@ -97,39 +97,6 @@ export function kindForNatures(
   return fallback;
 }
 
-/**
- * How precisely a block should claim its time, from the person's DECLARED
- * register — {@link PlanBlock.precision}.
- *
- * `slot` for the work register, `window` for the leisure one. This is not
- * decoration: giving a leisure activity a specific time makes it feel like
- * work and measurably reduces enjoyment of the real thing, and a start time
- * ALONE is enough to do it (Tonietto & Malkoc 2016; docs/WELLBEING_EVIDENCE.md
- * §4.2 — precision buys +23pp follow-through and spends −1.09 enjoyment).
- * Precise scheduling costs a work-register task nothing, so obligation keeps
- * its slot.
- *
- * Read off `natures`, NEVER off the activity: the same show is a job for one
- * person and an evening off for another, and only they know which (§3).
- * Obligation wins over leisure the way it wins the budget in
- * {@link kindForNatures} — the standing volunteer shift is restorative AND
- * something you are expected at, and being late for it is a real cost.
- *
- * **Undefined means UNSTATED, and that is a real answer.** Tags carrying no
- * register (`personal`, `social` alone) say nothing about whether this is
- * work, so this returns nothing rather than guessing; `precision ?? "slot"`
- * downstream would resolve every unstated block to a precise time, which is
- * the §4.2 harm rather than the fix.
- */
-export function precisionFor(
-  natures: readonly NatureTag[] | undefined,
-): "slot" | "window" | undefined {
-  if (!natures?.length) return undefined;
-  if (natures.includes("obligation")) return "slot";
-  if (natures.includes("leisure")) return "window";
-  return undefined;
-}
-
 /** Mechanical nature defaults by goal category — shown in the form, never
  *  silently authoritative: the user's own tags always win (leetcode is work
  *  for most and leisure for some). */

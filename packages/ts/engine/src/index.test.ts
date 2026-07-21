@@ -8,6 +8,7 @@ import {
   type DayOverride,
   type Goal,
   type Commitment,
+  precisionFor,
 } from "@pendi/types";
 import {
   baselineEnergy,
@@ -1064,12 +1065,15 @@ describe("event budget (advisory, not a cap)", () => {
 // ── Scheduling granularity, from the register ──────────────────────────────
 // docs/WELLBEING_EVIDENCE.md §4.2: a start time ALONE makes leisure feel like
 // work (enjoyment 5.43 vs 5.83), and "we only set the start" is not a
-// mitigation. Precision buys adherence and spends enjoyment, so it is a
-// per-block property chosen from the person's declared register — never from
-// the activity, because the same show is a job for one person and an evening
-// off for another (§3).
+// mitigation. Precision buys adherence and spends enjoyment.
+//
+// The engine's job here is TWO things, and neither is stamping the field.
+// First: never write `PlanBlock.precision`, which is reserved for the person
+// ("an explicit value is THE PERSON overriding that derivation"). Second: emit
+// the `natures` the shared rule reads, so a surface deriving at read gets the
+// right answer for every block the engine produces.
 
-describe("PlanBlock.precision", () => {
+describe("PlanBlock.precision — derived at read, never stamped", () => {
   const DATE = "2026-06-08"; // a Monday
   const goal = (over: Partial<Goal>): Goal => ({
     label: "Thing",
@@ -1084,26 +1088,31 @@ describe("PlanBlock.precision", () => {
   const planWith = (goals: Goal[]) =>
     generateDayPlan({ ...profile, goals }, DATE);
 
-  it("an obligation keeps its slot: precision is free for work", () => {
+  // THE GUARD. The engine is not a writer of this field; if it becomes one,
+  // "carries a precision" stops meaning "the person said so" and no surface
+  // can tell an override from a guess again.
+  it("the engine never writes the field, on any block, ever", () => {
+    const plan = planWith([
+      goal({ label: "Game", category: "play" }),
+      goal({ label: "Draw", category: "create", natures: ["personal"] }),
+    ]);
+    expect(plan.blocks.length).toBeGreaterThan(5);
+    for (const b of plan.blocks) expect(b.precision).toBeUndefined();
+  });
+
+  it("emits natures a reader can derive a slot from: obligation", () => {
     const plan = planWith([]);
     const work = plan.blocks.filter((b) => b.uid.startsWith("commit-"));
     expect(work.length).toBeGreaterThan(0);
-    for (const b of work) expect(b.precision).toBe("slot");
+    for (const b of work) expect(precisionFor(b.natures)).toBe("slot");
   });
 
-  it("a leisure-register block gets a window, not a start time", () => {
+  it("emits natures a reader can derive a window from: leisure", () => {
     const plan = planWith([goal({ label: "Game", category: "play" })]);
     const play = plan.blocks.find((b) => b.uid === "goal-game");
     expect(play).toBeDefined();
     expect(play!.natures).toContain("leisure");
-    expect(play!.precision).toBe("window");
-  });
-
-  it("gives a break a home, not a timestamp", () => {
-    const plan = planWith([]);
-    const breaks = plan.blocks.filter((b) => b.kind === "break");
-    expect(breaks.length).toBeGreaterThan(0);
-    for (const b of breaks) expect(b.precision).toBe("window");
+    expect(precisionFor(play!.natures)).toBe("window");
   });
 
   it("obligation wins over leisure: you are still expected at the shift", () => {
@@ -1116,12 +1125,12 @@ describe("PlanBlock.precision", () => {
       },
       DATE,
     );
-    for (const b of plan.blocks.filter((x) => x.uid.startsWith("commit-"))) {
-      expect(b.precision).toBe("slot");
-    }
+    const work = plan.blocks.filter((b) => b.uid.startsWith("commit-"));
+    expect(work.length).toBeGreaterThan(0);
+    for (const b of work) expect(precisionFor(b.natures)).toBe("slot");
   });
 
-  it("leaves a register-less block UNSTATED rather than defaulting to slot", () => {
+  it("leaves a register-less block UNSTATED rather than resolving it to slot", () => {
     // `personal` says nothing about whether this is work, and resolving the
     // unstated to `slot` would time-stamp every rest block in existence.
     const plan = planWith([
@@ -1130,22 +1139,23 @@ describe("PlanBlock.precision", () => {
     const draw = plan.blocks.find((b) => b.uid === "goal-draw");
     expect(draw).toBeDefined();
     expect(draw!.natures).toEqual(["personal"]);
-    expect(draw!.precision).toBeUndefined();
-    // The gentle start carries no natures at all, and stays unstated too.
+    expect(precisionFor(draw!.natures)).toBeUndefined();
     expect(
-      plan.blocks.find((b) => b.uid === "gentle-start")?.precision,
+      precisionFor(plan.blocks.find((b) => b.uid === "gentle-start")?.natures),
     ).toBeUndefined();
   });
 
-  it("is presentational only: nothing about the day's shape moves", () => {
-    const plan = planWith([goal({ label: "Game", category: "play" })]);
-    const stripped = {
-      ...plan,
-      blocks: plan.blocks.map(({ precision, ...rest }) => rest),
-    };
-    // Every block still parses, and the plan is still a valid GeneratedDayPlan
-    // with or without the field — it is additive, not structural.
-    expect(GeneratedDayPlan.safeParse(plan).success).toBe(true);
-    expect(GeneratedDayPlan.safeParse(stripped).success).toBe(true);
+  it("a break carries no register, so the rule alone cannot place it", () => {
+    // §4.2 names the timed coffee break outright, but the answer is an
+    // ACTIVITY inference, which `precisionFor` refuses to make. Callers handle
+    // it explicitly — and must do so AFTER the register, so a break someone
+    // declared an obligation is not overridden by the activity.
+    const plan = planWith([]);
+    const breaks = plan.blocks.filter((b) => b.kind === "break");
+    expect(breaks.length).toBeGreaterThan(0);
+    for (const b of breaks) {
+      expect(precisionFor(b.natures)).toBeUndefined();
+      expect(b.kind).toBe("break");
+    }
   });
 });

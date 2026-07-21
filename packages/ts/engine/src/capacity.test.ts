@@ -4,6 +4,8 @@ import {
   PROJECT_TUNING,
   buildBaseSchedule,
   capacityFromSkeleton,
+  commitmentOfBlock,
+  commitmentSpansOn,
   typicalProjectBudgetMin,
   weeklyCapacity,
   weeklyFreeMin,
@@ -161,5 +163,55 @@ describe("typicalProjectBudgetMin — one honest scalar", () => {
     expect(typicalProjectBudgetMin(cap, bounds)).toBeLessThan(
       PROJECT_TUNING.defaultDailyBudgetMin,
     );
+  });
+});
+
+describe("commitmentOfBlock — identity, not resemblance", () => {
+  const at = (id: string, start: string, end: string): Commitment =>
+    work({ id, start, end });
+  const id = (m: number) => m; // wake 07:00, so nothing folds
+  const spans = (...cs: Commitment[]) => commitmentSpansOn(cs, "MO", id);
+
+  const cA = at("c-a", "09:00", "17:00");
+  const cB = at("c-b", "09:00", "11:00");
+
+  it("an exact span match is that commitment, even nested in a label twin", () => {
+    const s = spans(cA, cB);
+    expect(commitmentOfBlock(s, 540, 1020, "Work")?.id).toBe("c-a");
+    // The bug this exists for: cB is contained in cA and wears its label.
+    expect(commitmentOfBlock(s, 540, 660, "Work")?.id).toBe("c-b");
+  });
+
+  it("a lunch-split segment resolves by the boundary it kept", () => {
+    const s = spans(cA, cB);
+    expect(commitmentOfBlock(s, 540, 750, "Work")?.id).toBe("c-a"); // shares start
+    expect(commitmentOfBlock(s, 795, 1020, "Work")?.id).toBe("c-a"); // shares end
+  });
+
+  it("a block floating inside with no shared edge belongs to nobody", () => {
+    // A 10:00 standup inside the workday is occupied time, not a segment of it
+    // — even if someone named it "Work".
+    expect(commitmentOfBlock(spans(cA), 600, 660, "Work")).toBeUndefined();
+  });
+
+  it("a different label is a definite no", () => {
+    expect(commitmentOfBlock(spans(cA), 540, 1020, "Lunch")).toBeUndefined();
+    expect(commitmentOfBlock(spans(cA), 540, 1020, undefined)).toBeUndefined();
+  });
+
+  it("is case- and whitespace-insensitive, as schedule.ts capitalizes", () => {
+    expect(commitmentOfBlock(spans(cA), 540, 1020, "  work ")?.id).toBe("c-a");
+  });
+
+  it("ignores commitments that do not run that weekday", () => {
+    const sat = spans(work({ id: "c-sat", days: ["SA"] }));
+    expect(sat).toHaveLength(0);
+    expect(commitmentOfBlock(sat, 540, 1020, "Work")).toBeUndefined();
+  });
+
+  it("is deterministic regardless of the commitments' array order", () => {
+    const a = commitmentOfBlock(spans(cA, cB), 540, 660, "Work")?.id;
+    const b = commitmentOfBlock(spans(cB, cA), 540, 660, "Work")?.id;
+    expect(a).toBe(b);
   });
 });

@@ -34,6 +34,7 @@ import {
   pastDue,
   effectiveShelf,
   reconcileProjectBudgets,
+  projectCapacityCtx,
   weeklyCapacity,
 } from "./index.js";
 import { FULFILLMENT_TUNING } from "./catalog.js";
@@ -2276,7 +2277,7 @@ describe("headspaceMin: 0 — the two hazards it opens", () => {
       DATE,
       undefined,
       prof.commitments,
-      ctx.capacity,
+      prof,
     );
     expect(pick?.project.id).toBe("Q");
     // Alone, there is honestly nothing to pick.
@@ -2287,12 +2288,15 @@ describe("headspaceMin: 0 — the two hazards it opens", () => {
         DATE,
         undefined,
         prof.commitments,
-        ctx.capacity,
+        prof,
       ),
     ).toBeNull();
   });
 
-  it("places nothing during it, and says why once, warmly", () => {
+  // A declaration, not a misconfiguration. Repeating it every morning would be
+  // a standing nudge to undo a deliberate choice (§4.5 forbids re-engagement
+  // nudges), so the day plan stays quiet and the project's own view explains.
+  it("places nothing during it, and the DAY PLAN says nothing about it", () => {
     const { blocks: placed, notes } = placeProjectBlocks(
       [
         {
@@ -2310,9 +2314,18 @@ describe("headspaceMin: 0 — the two hazards it opens", () => {
       { refDate: DATE },
     );
     expect(placed).toEqual([]);
-    const said = notes.filter((n) => n.includes("Work"));
+    expect(notes.filter((n) => n.includes("Work"))).toEqual([]);
+  });
+
+  it("explains itself once, in the project's own view", () => {
+    const said = computeProjectSchedule(paired, [step("a")], ctx).notes.filter(
+      (n) => n.includes("Work"),
+    );
     expect(said).toHaveLength(1);
-    expect(said[0]).toContain("headspace");
+    expect(said[0]).toContain("no room inside it");
+    // Enum values are not copy: "during"/"around" only read if the editor
+    // happens to use those exact two words.
+    expect(said[0]).not.toMatch(/\bduring\b|\baround it instead of\b/);
     NO_EM_DASH(said[0]);
   });
 
@@ -2561,5 +2574,230 @@ describe("cross-project reconciliation — truth, never a score", () => {
     for (const n of notes) {
       expect(n).not.toMatch(/shortfall|over-?committed|out of capacity/i);
     }
+  });
+});
+
+// ── Round-1 review findings ────────────────────────────────────────────────
+
+describe("two commitments can share a label", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+  // Two jobs, both called "Work". Ordinary data, and the case a
+  // containment + label test gets wrong: cB nests inside cA's span and wears
+  // the same name, so cA reads it as one of its OWN segments.
+  const cA: Commitment = { ...workCommitment, id: "c-a" };
+  const cB: Commitment = { ...workCommitment, id: "c-b", end: "11:00" };
+  const prof: OnboardingProfile = { ...profile, commitments: [cA, cB] };
+  const commitBlock = (uid: string, start: string, end: string) => ({
+    ...block(uid, "Work", start, end),
+    kind: "work" as const,
+  });
+  const day = [
+    commitBlock("commit-work-0", "09:00", "17:00"), // cA
+    commitBlock("commit-work-1", "09:00", "11:00"), // cB
+  ];
+
+  it("names the commitment the session actually belongs to", () => {
+    const paired = project({ commitment: { id: "c-a", timing: "during" } });
+    const { blocks: placed } = placeProjectBlocks(
+      day,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].parentUid).toBe("commit-work-0");
+  });
+
+  it("treats the label twin as occupied time, not as its own segment", () => {
+    // cB runs 09:00-11:00 and is real, attended time. Work paired to cA must
+    // start after it, not on top of it.
+    const paired = project({ commitment: { id: "c-a", timing: "during" } });
+    const { blocks: placed } = placeProjectBlocks(
+      day,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed[0].start).toBe(`${DATE}T11:00:00Z`);
+  });
+
+  it("does not let the twin inflate the outer commitment's headspace", () => {
+    const cap = weeklyCapacity(prof);
+    const outer = cap.MO.insideCommitment["c-a"];
+    const inner = cap.MO.insideCommitment["c-b"];
+    expect(inner).toBe(120);
+    // cA is 480 minutes; cB's 120 sit inside it and are not cA's own time.
+    expect(outer).toBeLessThanOrEqual(480 - 120);
+  });
+
+  it("still resolves a lunch-split commitment to itself", () => {
+    // Both segments carry the label and neither matches cA exactly, so they
+    // are recognised by the boundary they share with it.
+    const paired = project({
+      commitment: { id: "c-a", timing: "during" },
+      dailyBudgetMin: 60,
+    });
+    const { blocks: placed } = placeProjectBlocks(
+      [
+        // cA, split around the midday break; both segments carry its label.
+        commitBlock("commit-work-0-0", "09:00", "12:30"),
+        commitBlock("commit-work-0-1", "13:15", "17:00"),
+        commitBlock("commit-work-1", "09:00", "11:00"), // cB, the label twin
+      ],
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].parentUid).toBe("commit-work-0-0");
+  });
+});
+
+describe("a frame carrying the person converges on the day plan's answer", () => {
+  // The regression this guards: `placeProjectBlocks` forecasts from the
+  // profile, while a hand-built `{ refDate, commitments }` fell back to the
+  // 60-minute constant — so the timeline and the day plan answered the same
+  // question about the same project differently.
+  const tight: Commitment = { ...workCommitment, start: "08:00", end: "21:30" };
+  const prof: OnboardingProfile = { ...profile, commitments: [tight] };
+  const p = project({ targetDate: "2026-12-31" });
+  const steps = [step("a", { estimateMin: 600 })];
+
+  it("projectCapacityCtx and a raw profile frame agree exactly", () => {
+    const built = computeProjectSchedule(
+      p,
+      steps,
+      projectCapacityCtx(prof, DATE),
+    );
+    const raw = computeProjectSchedule(p, steps, {
+      refDate: DATE,
+      commitments: prof.commitments,
+      profile: prof,
+    });
+    expect(raw).toEqual(built);
+  });
+
+  it("and both differ from the constant-fallback frame, which is the point", () => {
+    const withProfile = computeProjectSchedule(
+      p,
+      steps,
+      projectCapacityCtx(prof, DATE),
+    );
+    const legacy = computeProjectSchedule(p, steps, {
+      refDate: DATE,
+      commitments: prof.commitments,
+    });
+    expect(withProfile.projectedFinish).toBeDefined();
+    expect(legacy.projectedFinish).toBeDefined();
+    expect(withProfile.projectedFinish).not.toBe(legacy.projectedFinish);
+  });
+
+  it("an explicitly set dailyBudgetMin is the caller's and survives", () => {
+    const ctx = { refDate: DATE, profile: prof, dailyBudgetMin: 45 };
+    const bare = project();
+    // 45 governs, not the forecast's median-day answer.
+    const withOwn = computeProjectSchedule(
+      { ...bare, dailyBudgetMin: 45 },
+      steps,
+      projectCapacityCtx(prof, DATE),
+    );
+    expect(computeProjectSchedule(bare, steps, ctx).projectedFinish).toBe(
+      withOwn.projectedFinish,
+    );
+  });
+
+  it("a profile from an older build does not throw", () => {
+    // Reachable through the exported entry points against an on-device row.
+    const legacy = {
+      ...prof,
+      goals: undefined,
+      commitments: undefined,
+    } as unknown as OnboardingProfile;
+    expect(() => weeklyCapacity(legacy)).not.toThrow();
+    expect(() => projectCapacityCtx(legacy, DATE)).not.toThrow();
+  });
+});
+
+describe("the headspace clamp is never silent", () => {
+  const clamped: Commitment = { ...workCommitment, headspaceMin: 60 };
+  const prof: OnboardingProfile = { ...profile, commitments: [clamped] };
+  const paired = project({
+    commitment: { id: "c-work", timing: "during" },
+    dailyBudgetMin: 180,
+  });
+
+  it("names both numbers when the clamp actually bites", () => {
+    const notes = computeProjectSchedule(
+      paired,
+      [step("a", { estimateMin: 600 })],
+      projectCapacityCtx(prof, DATE),
+    ).notes;
+    const said = notes.filter((n) => n.includes("180"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("60");
+    NO_EM_DASH(said[0]);
+  });
+
+  it("says nothing when the budget already fits", () => {
+    const fits = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 45,
+    });
+    const notes = computeProjectSchedule(
+      fits,
+      [step("a")],
+      projectCapacityCtx(prof, DATE),
+    ).notes;
+    expect(notes.filter((n) => n.includes("45"))).toEqual([]);
+  });
+
+  it("stays out of the day plan, like every other project-view note", () => {
+    const { notes } = placeProjectBlocks(
+      [],
+      prof,
+      DATE,
+      baselineEnergy(profile, DATE),
+      23 * 60,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(notes.filter((n) => n.includes("180"))).toEqual([]);
+  });
+});
+
+describe("squeezed is not a ranking", () => {
+  it("is ordered by id, never by how much each project lost", () => {
+    const busy: Commitment = {
+      ...workCommitment,
+      start: "08:00",
+      end: "21:00",
+    };
+    const prof: OnboardingProfile = { ...profile, commitments: [busy] };
+    // "z" is served first (earliest target) and loses least; "a" loses most.
+    const projects = [
+      project({ id: "z", dailyBudgetMin: 90, targetDate: "2026-07-01" }),
+      project({ id: "a", dailyBudgetMin: 90, targetDate: "2026-07-03" }),
+    ];
+    const c = reconcileProjectBudgets(projects, projectCapacityCtx(prof, DATE));
+    expect(c.squeezed).toEqual(["a", "z"]);
+    expect(c.squeezed).toEqual([...c.squeezed].sort());
   });
 });

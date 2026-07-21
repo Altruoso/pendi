@@ -93,7 +93,6 @@ import {
   kindForNatures,
   natureDefaultsForCategory,
   placePursuitBlock,
-  precisionFor,
   pursuitCoachingUid,
   pursuitStudyUid,
   quotaNotes,
@@ -383,7 +382,7 @@ export function buildBaseSchedule(
 
   // Commitments (work / school / class …) — split around lunch when they span
   // it (no lunch, no split).
-  profile.commitments.forEach((c, i) => {
+  (profile.commitments ?? []).forEach((c, i) => {
     if (!c.days.length) return;
     const cs = parseClock(c.start);
     let ce = parseClock(c.end);
@@ -501,7 +500,7 @@ export function buildBaseSchedule(
 
   // The end of the longest obligation (≥6 h) — leisure prefers landing after it
   // on working days (don't spend scarce pre-work minutes on optional fun).
-  const longDayEnd = profile.commitments.reduce((acc, c) => {
+  const longDayEnd = (profile.commitments ?? []).reduce((acc, c) => {
     const cs = parseClock(c.start);
     let ce = parseClock(c.end);
     if (ce <= cs) ce += 1440;
@@ -509,7 +508,12 @@ export function buildBaseSchedule(
   }, 0);
 
   // Place goals most-constrained first (specific window, higher demand, longer).
-  const sorted = [...profile.goals].sort((a, b) => {
+  // `?? []` throughout this function: the fields carry zod defaults, but the
+  // engine also runs against on-device rows written by older builds, and a
+  // profile missing `goals` must degrade to a day with no goals rather than
+  // throw in the middle of building one. Reachable through the exported
+  // `weeklyCapacity` / `placeProjectBlocks`, not only through expandSchedule.
+  const sorted = [...(profile.goals ?? [])].sort((a, b) => {
     const aw = effectiveWindow(a) !== "anytime" ? 1 : 0;
     const bw = effectiveWindow(b) !== "anytime" ? 1 : 0;
     if (aw !== bw) return bw - aw;
@@ -2134,29 +2138,23 @@ export function expandSchedule(
     return 0;
   };
   blocks = applyFocusStyleTouches(blocks, profile, urgencyOf);
-  // Scheduling granularity, from the register (docs/WELLBEING_EVIDENCE.md
-  // §4.2). A leisure block gets a WINDOW — it happens somewhere in this span —
-  // and work keeps its slot; a start time alone is enough to make the leisure
-  // feel like work, so "we only set the start" is not a mitigation. Written
-  // once here, at the end, so every producer above (schedule, projects,
-  // pursuits, releases, naps) is covered without each remembering to.
+  // NOTE ON `PlanBlock.precision` — the engine deliberately does NOT write it.
   //
-  // A block that already carries `precision` is the person overriding the
-  // derivation and is left exactly alone. A block the derivation has nothing
-  // to say about stays UNSET — unstated is a real answer, and defaulting it to
-  // `slot` would time-stamp every rest and break in existence.
-  blocks = blocks.map((b) => {
-    if (b.precision) return b;
-    // Breaks are the one place the evidence names an ACTIVITY rather than a
-    // register, because Study 6b's manipulation literally was a timed coffee
-    // break: give a break a home, not a timestamp. They carry no natures of
-    // their own, so without this they would fall through as unstated.
-    const p =
-      b.activityType === "break" || b.kind === "break"
-        ? "window"
-        : precisionFor(b.natures);
-    return p ? { ...b, precision: p } : b;
-  });
+  // Scheduling granularity (docs/WELLBEING_EVIDENCE.md §4.2: leisure gets a
+  // window, work keeps its slot) is real and load-bearing, but the field is
+  // reserved: its contract in @pendi/types says "an explicit value is THE
+  // PERSON overriding that derivation". Stamping every block here would make
+  // "carries a precision" mean "the engine guessed", and no surface could ever
+  // tell an override apart from a derivation again — the one distinction the
+  // field exists to hold.
+  //
+  // Every block already carries the `natures` the rule reads, so deriving at
+  // READ costs nothing and keeps the override meaningful:
+  // `block.precision ?? precisionFor(block.natures)`, using the shared
+  // `precisionFor` exported from @pendi/types so the engine and the renderer
+  // cannot drift. Breaks carry no natures and are the one activity §4.2 names
+  // outright; per that helper's docstring, callers handle them explicitly
+  // rather than smuggling an activity inference into the register rule.
   // Observed workouts replace the expected kernel of any planned movement
   // block they already cover (≥50% overlap) — no double-counted boost; naps
   // contribute their own recovery kernels.

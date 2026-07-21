@@ -33,11 +33,21 @@ export interface DayCapacity {
   /**
    * Unclaimed minutes in the placeable daytime band, after the skeleton.
    *
-   * The band is the same one `placeProjectBlocks` sweeps — the waking day
-   * minus its first fifth (deadline work runs at waking-day energy, leaving
-   * the evening intact) and minus the wind-down rim — so the number answers
-   * the question the fill actually asks. Time inside a commitment is NOT free:
-   * it is reported separately below, because it is a different pool.
+   * The band mirrors the one `placeProjectBlocks` sweeps: the waking day minus
+   * its first fifth (deadline work runs at waking-day energy, leaving the
+   * evening intact) and minus the wind-down rim.
+   *
+   * With one honest difference. The placer's upper edge is
+   * `min(effectiveSleepMin, sleep + 120) - 15`, and `effectiveSleepMin` is a
+   * PER-DAY value — a late class pushes that day's lights-out out by up to two
+   * hours. A weekly forecast has no per-day sleep to read, so it uses the
+   * profile's own `sleep - 15`. That is the same edge on an ordinary day and a
+   * narrower one on a day that got pushed, so `freeMin` can UNDER-report and
+   * never over-reports. Deliberate: a forecast that promises hours a person
+   * turns out not to have is the failure worth avoiding.
+   *
+   * Time inside a commitment is NOT free: it is reported separately below,
+   * because it is a different pool.
    */
   freeMin: number;
   /**
@@ -47,8 +57,10 @@ export interface DayCapacity {
    * `Commitment.headspaceMin` is the answer when the person gave one — and
    * **zero is a real answer**, meaning this container hosts no work at all.
    * Absent, it falls back to the span minus whatever the skeleton already puts
-   * inside it (lunch splitting a workday, a standing meeting), which is the
-   * same containment-by-TIME stance `busyInside` takes in projects.ts.
+   * inside it: lunch splitting a workday, a standing meeting, or a SECOND
+   * commitment nested inside this one. Which blocks count as the container's
+   * own is {@link commitmentOfBlock}'s answer, so a label-twin can never make
+   * this over-report by its whole span.
    */
   insideCommitment: Record<string, number>;
 }
@@ -85,6 +97,88 @@ function commitmentSpanMin(c: Commitment): number {
   return (e <= s ? e + 1440 : e) - s;
 }
 
+/** A commitment placed on one weekday, in the waking frame. */
+export interface CommitmentSpan {
+  commitment: Commitment;
+  start: number;
+  end: number;
+}
+
+/** The commitments running on `weekday`, spans unfolded into the waking frame,
+ *  in `id` order so every resolution built on them is deterministic. */
+export function commitmentSpansOn(
+  commitments: readonly Commitment[],
+  weekday: Weekday,
+  unfold: (m: number) => number,
+): CommitmentSpan[] {
+  return commitments
+    .filter((c) => (c.days ?? []).includes(weekday))
+    .map((c) => {
+      const start = unfold(parseClock(c.start ?? "09:00"));
+      return { commitment: c, start, end: start + commitmentSpanMin(c) };
+    })
+    .sort((a, b) =>
+      a.commitment.id < b.commitment.id
+        ? -1
+        : a.commitment.id > b.commitment.id
+          ? 1
+          : 0,
+    );
+}
+
+/**
+ * Which commitment does a block render a piece OF?
+ *
+ * The question every containment decision reduces to, and the reason it needs
+ * a real answer: **two commitments can share a label.** Two jobs both called
+ * "Work", two "Class" entries, a "Shift" at each of two places — ordinary
+ * data. Identifying the container by label + containment alone makes a short
+ * commitment nested inside a longer one look like a SEGMENT of the longer one,
+ * which silently (a) stops it being an obstacle to work placed in the outer
+ * commitment, (b) names the wrong parent on the placed block, and (c) makes
+ * the outer commitment's penetrable minutes over-report by the inner one's
+ * whole span.
+ *
+ * Resolved by TIME against the commitments themselves, in three steps:
+ *
+ *  1. The label must match. It is what schedule.ts stamps on the block, so a
+ *     mismatch is a definite no — cheap, and never the whole answer.
+ *  2. An EXACT span match is that commitment, full stop. This is the unsplit
+ *     case, and it is what rescues the nested twin: the inner commitment's own
+ *     block matches itself exactly before the outer one can claim it.
+ *  3. Otherwise it must be a SEGMENT, which means contained AND sharing a
+ *     boundary — the only split schedule.ts performs is around the midday
+ *     break, so one of the original edges always survives. The tightest
+ *     containing commitment wins.
+ *
+ * Deliberately reads the commitments, never the uid: `commit-<slug>-<index>`
+ * is a naming scheme schedule.ts never promised, and an index into a list is
+ * not an identity.
+ *
+ * The residual: two commitments with the same label, the same start, and both
+ * split at the same midday break produce genuinely identical segments. The
+ * tighter one wins, deterministically. There is no information left to tell
+ * them apart, and no answer that is more right.
+ */
+export function commitmentOfBlock(
+  spans: readonly CommitmentSpan[],
+  blockStart: number,
+  blockEnd: number,
+  title: string | undefined,
+): Commitment | undefined {
+  const label = (title ?? "").trim().toLowerCase();
+  let best: CommitmentSpan | undefined;
+  for (const s of spans) {
+    if ((s.commitment.label ?? "").trim().toLowerCase() !== label) continue;
+    if (s.start === blockStart && s.end === blockEnd) return s.commitment;
+    const contained = blockStart >= s.start && blockEnd <= s.end;
+    const sharesEdge = blockStart === s.start || blockEnd === s.end;
+    if (!contained || !sharesEdge) continue;
+    if (!best || s.end - s.start < best.end - best.start) best = s;
+  }
+  return best?.commitment;
+}
+
 /**
  * The forecast, from a skeleton the caller already has.
  *
@@ -98,9 +192,11 @@ export function capacityFromSkeleton(
 ): WeeklyCapacity {
   const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
-  // The placement band placeProjectBlocks sweeps (`from`/`until` there). Kept
-  // in step with it deliberately: a forecast measured over a different window
-  // than the one the placer uses would be a number nobody can act on.
+  // The placement band placeProjectBlocks sweeps (`from`/`until` there), with
+  // the per-day sleep push-out it cannot know about resolved conservatively —
+  // see DayCapacity.freeMin. Kept in step with the placer deliberately: a
+  // forecast measured over a different window than the one the placer uses
+  // would be a number nobody can act on.
   const bandFrom = wake + Math.round(L * 0.2);
   const bandUntil = sleep - 15;
 
@@ -122,6 +218,7 @@ export function capacityFromSkeleton(
   const week = {} as WeeklyCapacity;
   for (const day of WEEKDAY_ORDER) {
     const blocks = spansOn(day);
+    const spans = commitmentSpansOn(commitments, day, unfold);
     const busy: Interval[] = blocks.map((x) => x.span);
 
     // Commute is real unavailable time and the skeleton emits no block for it
@@ -150,16 +247,15 @@ export function capacityFromSkeleton(
       const cs = unfold(parseClock(c.start ?? "09:00"));
       const span = commitmentSpanMin(c);
       const ce = cs + span;
-      const label = (c.label ?? "").trim().toLowerCase();
       // What else the skeleton already puts inside this span. The commitment's
-      // OWN segments are the container being carved up, not an obstacle to it
-      // — matched by containment plus label, exactly as busyInside does,
-      // because schedule.ts splits a commitment around lunch into segments
-      // that both carry its label and neither naming scheme is a contract.
+      // OWN segments are the container being carved up, not an obstacle to it;
+      // everything else — lunch splitting the day, a standing meeting, and
+      // crucially a SECOND commitment nested inside this one, label-twin or
+      // not — is occupied time (see `commitmentOfBlock`).
       const occupied = blocks
         .filter(({ block, span: [bs, be] }) => {
           if (bs < cs || be > ce) return false; // not inside
-          return (block.title ?? "").trim().toLowerCase() !== label;
+          return commitmentOfBlock(spans, bs, be, block.title)?.id !== c.id;
         })
         .map((x) => x.span);
       const open = Math.max(0, span - coveredWithin(occupied, cs, ce));
