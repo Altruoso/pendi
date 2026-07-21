@@ -139,20 +139,19 @@
 
 	// ── The heatmap: per day, 96 cell alphas folded into contiguous runs ──────
 	// Free tint is a foreground mix (never literal white) so every theme reads:
-	// alpha scales with how many people are free / people.length. A friend DM is
-	// binary — the friend's free cells get the full tint (my own is my bar).
-	// Each person is folded into a per-cell boolean FIRST, so a hand-drawn mark
-	// overlapping their computed free time can never count them twice.
+	// alpha scales with how many people are free / everyone here. In a DM that's
+	// out of two, so my own free time alone is half tint and both-of-us-free is
+	// full — the "when are we both free" answer, shown not told. I count too:
+	// being free myself has to move the tint, or the graph reads as if I'm not
+	// even here. Each person is folded into a per-cell boolean FIRST, so a
+	// hand-drawn mark overlapping their computed free time never counts twice.
 	type HeatRun = { top: number; height: number; alpha: number };
 	const heat = $derived.by(() => {
 		const byDate = new Map<string, HeatRun[]>();
-		const binary = others.length === 1;
-		// DM: only the friend tints. Circle: everyone contributes a fraction.
-		const contributors = binary ? [others[0]] : people;
 		for (const date of dates) {
 			const alphas = new Array<number>(CELLS).fill(0);
 			const counts = new Array<number>(CELLS).fill(0);
-			for (const p of contributors) {
+			for (const p of people) {
 				const covered = new Array<boolean>(CELLS).fill(false);
 				for (const seg of freeSegsOf(p.id, date)) {
 					const s = cellOf(toMin(seg.start));
@@ -163,7 +162,7 @@
 			}
 			for (let c = 0; c < CELLS; c++) {
 				if (counts[c] === 0) continue;
-				alphas[c] = binary ? ALPHA_MAX : Math.round((counts[c] / people.length) * ALPHA_MAX);
+				alphas[c] = Math.round((counts[c] / people.length) * ALPHA_MAX);
 			}
 			const runs: HeatRun[] = [];
 			for (let i = 0; i < CELLS; ) {

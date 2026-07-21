@@ -229,6 +229,42 @@ test('computed free time is sharing-gated, and shows the friend free without any
 		.toContain('Free B');
 });
 
+test('my own free time tints the DM even when the friend does not share (half, not empty)', async ({
+	page,
+	request
+}) => {
+	// The bug: a friend DM used to tint ONLY the friend, so my own afternoon free
+	// showed nothing — an empty graph even though I'm free. Now I count too, so
+	// out of two people my own free alone is half the full tint.
+	const a = await mintSession(request, { name: 'Solo A' });
+	const b = await mintSession(request, { name: 'Solo B' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+	// B deliberately does NOT share — so only my own computed free is visible.
+
+	const date = localToday();
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+	const column = page.getByRole('button', { name: `Drag to mark when you're free on ${date}` });
+	await column.scrollIntoViewIfNeeded();
+	// My own day-plan free tints at HALF (1 of 2) — present, and never the full
+	// tint (that would claim the friend is free too, which they haven't shared).
+	const alphas = async () =>
+		column.evaluate((el) =>
+			[...el.querySelectorAll('div')]
+				.map((d) => {
+					const m = (d.getAttribute('style') || '').match(/foreground\) (\d+)%/);
+					return m ? Number(m[1]) : null;
+				})
+				.filter((x): x is number => x != null)
+		);
+	await expect.poll(async () => (await alphas()).length, { timeout: 15_000 }).toBeGreaterThan(0);
+	const seen = await alphas();
+	expect(Math.max(...seen)).toBeLessThan(30); // half, never full
+});
+
 function toMinutes(hhmm: string): number {
 	const [h, m] = hhmm.split(':').map(Number);
 	return h * 60 + m;
