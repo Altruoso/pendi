@@ -127,12 +127,21 @@ What a pairing changes, in the engine:
   runs, for BOTH timings (the coursework rides the class's week). The project's
   own `workingDays` still narrow it — picking Fridays out of a Mon–Fri job means
   Fridays, never Fridays plus the rest — they never widen it.
-- **The daily budget**, for `during` only: capped at the commitment's own span,
-  because a one-hour class cannot hold three hours of work whatever the budget
-  says. `around` work draws on free time, which the commitment's length says
-  nothing about. The editor surfaces the clamp under "Time per day" whenever the
-  effective budget (the user's pick, or the default when they have not picked)
-  exceeds the span, so the cap is never silent.
+- **The daily budget**, for `during` only: capped at the commitment's
+  **headspace** — `Commitment.headspaceMin`, the minutes inside it that are not
+  meetings — falling back to the whole span when that is unset. A one-hour class
+  cannot hold three hours of work whatever the budget says, and an eight-hour job
+  cannot hold eight hours of side work either, which the span-only cap used to
+  imply. `around` work draws on free time, which the commitment's length says
+  nothing about. **The cap is never silent**: the engine emits a note naming both
+  numbers whenever it bites.
+- **Headspace zero means the container hosts no work**, and it is a real answer
+  rather than a missing one — a shift with nothing penetrable in it. The engine
+  short-circuits it: nothing places `during`, and nothing divides by it, because
+  a zero budget makes the fill's remaining total stop decreasing and turns
+  `remaining / budget` into NaN in the candidate sort. The note lives on the
+  project, said once — repeating it every morning would be a nudge to undo a
+  decision the person made (docs/WELLBEING_EVIDENCE.md §4.5).
 - **A calendar that comes out empty.** The project's own working days can
   intersect its commitment's to NOTHING (pair to a Mon–Fri job, then narrow the
   project to weekends). The fill refuses to walk such a calendar — it would
@@ -224,10 +233,23 @@ float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
 
 A serial fill (the user is one resource) walks working days from today:
 
-- Day capacity = `dailyBudgetMin` (default `defaultDailyBudgetMin = 60`);
-  at placement time the day's real obligated ceiling (`obligatedCeilingFor`,
+- Day capacity = `dailyBudgetMin`. Unset, it is **the week's own forecast**
+  (`weeklyCapacity`, `engine/src/capacity.ts`): the median weekday's unclaimed
+  daytime minutes, floored at one real session and capped at
+  `defaultDailyBudgetMin = 60`. Median so one wide Saturday cannot speak for the
+  week; capped because a wide-open week is not a licence for Pendi to plan more
+  on its own initiative (§0.0); floored because a fully-booked week returning
+  zero is the spin hazard above. A budget the person set themselves always wins
+  outright — the forecast only ever replaces the default.
+  At placement time the day's real obligated ceiling (`obligatedCeilingFor`,
   docs/GOALS.md) is watched as an honest NOTE, never a gate — reserved work
   is never silently dropped.
+- **The forecast is derived from the base schedule, never the day plan.** The
+  day places project blocks, which needs the fill, which would need the day —
+  so capacity comes from the weekly skeleton (sleep, commitments, breaks,
+  wind-down, goals), which is project-independent and already computed. Every
+  surface that shows a project's dates resolves the same forecast, so the day
+  and the timeline cannot disagree about how much time exists.
 - Steps fill in topological order (`dependsOn` first, then `order`), favouring
   **one step at a time** — though `wipStepsPerSession` is **not a real tuning
   key**, and the fill does let a later step take a day's leftover budget, so
@@ -267,6 +289,19 @@ A serial fill (the user is one resource) walks working days from today:
   pause stays what it always was: "let it rest" — the shelf.)
 - When two different projects must share a day, a
   `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005).
+  **NOT IMPLEMENTED.** The constant exists in `catalog.ts`; no code reads it.
+  Tracked in #180 — implement in the engine, or delete the constant and this
+  bullet. It is stated here as intent, not as behaviour.
+- **When several projects want the same day, the engine reports and does not
+  act.** `reconcileProjectBudgets` computes per-weekday demand against the
+  forecast — free time and `during` time as SEPARATE pools, because summing
+  them invents capacity nobody has — and returns the shortfall as data with
+  the three levers attached. It deliberately does not rescale: three projects
+  declared at ninety minutes a day is the person's declaration, and quietly
+  scaling them would move every projected finish without anyone asking. The
+  day plan never narrates it; the contract on the exported type is that a
+  surface shows it ONCE at the moment of commitment, never as a standing
+  scoreboard (docs/WELLBEING_EVIDENCE.md §4.4).
   **NOT IMPLEMENTED.** The constant exists in `catalog.ts`; no code reads it.
   Tracked in #180 — implement in the engine, or delete the constant and this
   bullet. It is stated here as intent, not as behaviour.
