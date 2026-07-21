@@ -279,6 +279,91 @@
 		})
 	];
 
+	// A layered day: an all-day commitment with the real work carved out INSIDE
+	// it, and leisure that gets a window instead of an appointment.
+	const layeredDay: PlanBlock[] = [
+		mkBlock({
+			uid: 'commit-workday',
+			title: 'Workday',
+			start: at('09:00'),
+			end: at('17:00'),
+			kind: 'work',
+			energy: 'medium',
+			activityType: 'focus',
+			natures: ['obligation'],
+			recommendation: 'Nine hours declared. What happens inside it is the next layer down.'
+		}),
+		mkBlock({
+			uid: 'proj-atlas-1',
+			parentUid: 'commit-workday',
+			title: 'Atlas: migration plan',
+			start: at('09:30'),
+			end: at('11:30'),
+			kind: 'work',
+			energy: 'high',
+			activityType: 'focus',
+			natures: ['obligation'],
+			category: 'create',
+			recommendation: 'A paired session: it lives inside the workday, not beside it.'
+		}),
+		mkBlock({
+			uid: 'standup',
+			title: 'Standup',
+			start: at('10:00'),
+			end: at('10:15'),
+			kind: 'connection',
+			energy: 'low',
+			natures: ['obligation'],
+			recommendation: 'Derived containment: nothing declared, but it plainly sits inside.'
+		}),
+		mkBlock({
+			uid: 'lunch',
+			title: 'Lunch',
+			start: at('12:30'),
+			end: at('13:15'),
+			kind: 'break',
+			energy: 'low',
+			activityType: 'break',
+			recommendation: 'A break gets a home, not a timestamp.'
+		}),
+		mkBlock({
+			uid: 'proj-atlas-2',
+			parentUid: 'commit-workday',
+			title: 'Atlas: review comments',
+			start: at('14:00'),
+			end: at('15:30'),
+			kind: 'work',
+			energy: 'medium',
+			activityType: 'focus',
+			natures: ['obligation'],
+			category: 'create',
+			recommendation: 'Second session, same container.'
+		}),
+		mkBlock({
+			uid: 'drifted',
+			parentUid: 'commit-workday',
+			title: 'Errand (dragged out of the workday)',
+			start: at('16:30'),
+			end: at('17:45'),
+			kind: 'personal',
+			energy: 'low',
+			recommendation:
+				'It still names the workday as its parent, but it has drifted past the end, so it degrades to a sibling instead of erroring.'
+		}),
+		mkBlock({
+			uid: 'evening-guitar',
+			title: 'Guitar',
+			start: at('19:00'),
+			end: at('19:45'),
+			kind: 'personal',
+			energy: 'medium',
+			activityType: 'leisure',
+			natures: ['personal', 'leisure'],
+			category: 'practice',
+			recommendation: 'Leisure register: a window, never a start time.'
+		})
+	];
+
 	const { Story } = defineMeta({
 		title: 'Components/DayTimeline',
 		component: DayTimeline,
@@ -436,3 +521,13 @@
 		</div>
 	{/snippet}
 </Story>
+
+<Story
+	name="Layered day"
+	args={{ blocks: layeredDay, energyCurve: [], wake: '07:00', sleep: '23:00' }}
+/>
+
+<Story
+	name="Layered day, flat"
+	args={{ blocks: layeredDay, energyCurve: [], wake: '07:00', sleep: '23:00', nesting: false }}
+/>

@@ -1,0 +1,263 @@
+/**
+ * Containment-aware layout for a day view.
+ *
+ * `lane-pack.ts` answers "which of these intervals collide?" — a flat question.
+ * This module answers the layered one: "which of these intervals sit INSIDE
+ * another?", so a project session carved out of the commitment it is paired
+ * `during` draws as a nested block instead of a second colliding lane.
+ *
+ * Containment is a HINT, never an invariant (see `PlanBlock.parentUid`). This
+ * mirrors the stance the engine takes in `busyInside` (engine/src/projects.ts),
+ * where the container is identified by TIME rather than by uid spelling:
+ *
+ *  - a declared `parentUid` counts only while the child is still inside that
+ *    container's span (a child that has drifted out degrades to a sibling);
+ *  - a missing parent is never an error — it falls through to time;
+ *  - with nothing declared, the tightest interval that encloses this one is
+ *    the container;
+ *  - anything unresolved renders exactly the way it does today.
+ *
+ * Pure and framework-free, like `lane-pack.ts`, so it can be unit-tested
+ * without a DOM.
+ */
+import { lanePack, type Lane } from './lane-pack.js';
+
+/** Minutes-from-midnight interval. */
+export interface Span {
+	start: number;
+	end: number;
+}
+
+export interface ContainableItem extends Span {
+	/** Stable id other items point at. Blank/absent = unreferenceable. */
+	uid?: string;
+	/** The container this item declares. A hint, never an invariant. */
+	parentUid?: string;
+}
+
+/** How an item's container was decided. `null` = it is a root. */
+export type ContainmentVia = 'declared' | 'time';
+
+export interface Containment {
+	/** Index of each item's container, or `null` for a root. */
+	parent: (number | null)[];
+	/** 0 for a root, container depth + 1 otherwise, capped by `maxDepth`. */
+	depth: number[];
+	/** Provenance per item, so a surface can be honest about a derived nesting. */
+	via: (ContainmentVia | null)[];
+	/** Indices with no container, in input order. */
+	roots: number[];
+	/** `children[i]` = indices contained by item `i`, in input order. */
+	children: number[][];
+	/** Deepest depth actually used (0 when everything is flat). */
+	deepest: number;
+}
+
+export interface ContainmentOptions {
+	/**
+	 * Deepest nesting level rendered. A chain deeper than this re-parents to the
+	 * ancestor one level above the cap, so nothing is dropped and nothing
+	 * disappears into an unreadable indent. Default 3 (L1 → L2 → L3 under the
+	 * day frame).
+	 */
+	maxDepth?: number;
+	/** Minutes a child may spill past its container before it counts as drift. */
+	toleranceMin?: number;
+	/** Derive containment from time when nothing usable is declared. Default true. */
+	deriveFromTime?: boolean;
+}
+
+const DEFAULT_MAX_DEPTH = 3;
+const DEFAULT_TOLERANCE_MIN = 5;
+
+const durationOf = (s: Span): number => Math.max(0, s.end - s.start);
+
+/** Does `outer` enclose `inner`, allowing `tol` minutes of spill on each edge? */
+function encloses(outer: Span, inner: Span, tol: number): boolean {
+	return outer.start <= inner.start + tol && outer.end >= inner.end - tol;
+}
+
+/**
+ * Resolve each item's container. Never throws, never drops an item: every
+ * index in, every index out, and anything it cannot place is a root.
+ */
+export function resolveContainment(
+	items: ContainableItem[],
+	opts: ContainmentOptions = {}
+): Containment {
+	const cap = Math.max(0, opts.maxDepth ?? DEFAULT_MAX_DEPTH);
+	const tol = Math.max(0, opts.toleranceMin ?? DEFAULT_TOLERANCE_MIN);
+	const byTime = opts.deriveFromTime !== false;
+	const n = items.length;
+
+	const spans: Span[] = items.map((it) => ({
+		start: it.start,
+		end: Math.max(it.end, it.start)
+	}));
+
+	// uid → index. First occurrence wins; blank uids are unreferenceable, which
+	// is what an unsaved or synthetic block has.
+	const byUid = new Map<string, number>();
+	for (let i = 0; i < n; i++) {
+		const uid = items[i].uid;
+		if (uid && !byUid.has(uid)) byUid.set(uid, i);
+	}
+
+	const parent: (number | null)[] = new Array(n).fill(null);
+	const via: (ContainmentVia | null)[] = new Array(n).fill(null);
+
+	for (let i = 0; i < n; i++) {
+		// 1. The declared container — honoured only while it is still true.
+		const declared = items[i].parentUid;
+		if (declared) {
+			const j = byUid.get(declared);
+			if (j != null && j !== i && encloses(spans[j], spans[i], tol)) {
+				parent[i] = j;
+				via[i] = 'declared';
+				continue;
+			}
+			// Parent missing, or the child drifted out of it. Not an error: fall
+			// through to time, then to sibling rendering.
+		}
+
+		// 2. Time. The TIGHTEST strictly-larger interval that encloses this one.
+		if (!byTime) continue;
+		let best = -1;
+		let bestDur = Infinity;
+		for (let j = 0; j < n; j++) {
+			if (j === i) continue;
+			if (!encloses(spans[j], spans[i], tol)) continue;
+			// Strictly larger: two identical spans are peers, not parent/child,
+			// and that is what keeps time-derived containment acyclic.
+			const dj = durationOf(spans[j]);
+			if (dj <= durationOf(spans[i])) continue;
+			if (dj < bestDur || (best >= 0 && dj === bestDur && spans[j].start < spans[best].start)) {
+				best = j;
+				bestDur = dj;
+			}
+		}
+		if (best >= 0) {
+			parent[i] = best;
+			via[i] = 'time';
+		}
+	}
+
+	// A declared chain can be circular (a and b naming each other with equal
+	// spans). Cut the edge at the lowest index in the cycle, deterministically.
+	for (let i = 0; i < n; i++) {
+		const seen = new Set<number>([i]);
+		let p = parent[i];
+		while (p != null) {
+			if (seen.has(p)) {
+				parent[i] = null;
+				via[i] = null;
+				break;
+			}
+			seen.add(p);
+			p = parent[p];
+		}
+	}
+
+	// Natural depth, then the cap. Capping RE-PARENTS rather than truncating:
+	// a level-5 item becomes a child of its level-(cap-1) ancestor, so it is
+	// still inside something true, just less precisely.
+	const natural: number[] = new Array(n).fill(0);
+	const depthOf = (i: number): number => {
+		let d = 0;
+		let p = parent[i];
+		while (p != null && d <= n) {
+			d += 1;
+			p = parent[p];
+		}
+		return d;
+	};
+	for (let i = 0; i < n; i++) natural[i] = depthOf(i);
+
+	if (cap >= 0) {
+		for (let i = 0; i < n; i++) {
+			if (natural[i] <= cap) continue;
+			let anc = parent[i];
+			while (anc != null && natural[anc] > cap - 1) anc = parent[anc];
+			parent[i] = anc;
+			if (anc == null) via[i] = null;
+		}
+	}
+
+	const depth: number[] = new Array(n).fill(0);
+	for (let i = 0; i < n; i++) depth[i] = Math.min(natural[i], cap);
+
+	const roots: number[] = [];
+	const children: number[][] = items.map(() => []);
+	for (let i = 0; i < n; i++) {
+		const p = parent[i];
+		if (p == null) roots.push(i);
+		else children[p].push(i);
+	}
+
+	return {
+		parent,
+		depth,
+		via,
+		roots,
+		children,
+		deepest: depth.length ? Math.max(...depth) : 0
+	};
+}
+
+export interface Placement extends Lane {
+	/** 0 for a root; each level is one indent step for the renderer. */
+	depth: number;
+	parent: number | null;
+	via: ContainmentVia | null;
+	/** Left edge as a fraction of the whole track, 0..1. */
+	left: number;
+	/** Width as a fraction of the whole track, 0..1. */
+	width: number;
+}
+
+/**
+ * Lay the resolved tree out horizontally. Siblings (including root-level ones)
+ * are packed against each other with the flat packer, inside their container's
+ * box — so a nested block can never widen past the thing it sits in, and two
+ * children of the same commitment still split it side by side when they
+ * genuinely overlap.
+ *
+ * `spans` may differ from the spans containment was resolved on: a `window`
+ * block renders wider than it nominally is (see `precision.ts`), and it must
+ * still lay out as the child it was resolved to be.
+ */
+export function packGeometry(spans: Span[], c: Containment): Placement[] {
+	const out: Placement[] = spans.map((_, i) => ({
+		col: 0,
+		cols: 1,
+		depth: c.depth[i] ?? 0,
+		parent: c.parent[i] ?? null,
+		via: c.via[i] ?? null,
+		left: 0,
+		width: 1
+	}));
+
+	const layoutGroup = (group: number[], left: number, width: number) => {
+		if (!group.length) return;
+		const lanes = lanePack(group.map((i) => spans[i]));
+		group.forEach((idx, k) => {
+			const lane = lanes[k] ?? { col: 0, cols: 1 };
+			out[idx].col = lane.col;
+			out[idx].cols = lane.cols;
+			out[idx].left = left + (width * lane.col) / lane.cols;
+			out[idx].width = width / lane.cols;
+		});
+		for (const idx of group) layoutGroup(c.children[idx] ?? [], out[idx].left, out[idx].width);
+	};
+	layoutGroup(c.roots, 0, 1);
+
+	return out;
+}
+
+/** Resolve and lay out in one call, when the rendered spans are the real ones. */
+export function packContained(
+	items: ContainableItem[],
+	opts: ContainmentOptions = {}
+): Placement[] {
+	return packGeometry(items, resolveContainment(items, opts));
+}
