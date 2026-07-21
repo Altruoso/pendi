@@ -34,6 +34,18 @@ export interface DiscordConfig {
 	updatedBy?: string;
 }
 
+/** Which illustration kit the signed-out welcome screen uses. */
+export type WelcomeKit = 'retro-warm' | 'pendulum';
+
+/** The brand/appearance config singleton. */
+export interface BrandConfig {
+	id: string;
+	welcomeKit?: WelcomeKit;
+	enabled: boolean;
+	updatedAt: string;
+	updatedBy?: string;
+}
+
 // ── Model hub (LLM provider/model routing + usage metrics) ───────────────────
 
 export interface LlmRouteOverride {
@@ -433,6 +445,14 @@ export const adminApi = {
 			body: JSON.stringify({ url, enabled })
 		}),
 	deleteDiscord: () => request<{ ok: true }>('/settings/discord', { method: 'DELETE' }),
+
+	// App settings — the welcome-screen illustration kit
+	getBrand: () => request<BrandConfig | null>('/settings/brand'),
+	setBrand: (welcomeKit: WelcomeKit) =>
+		request<BrandConfig>('/settings/brand', {
+			method: 'PUT',
+			body: JSON.stringify({ welcomeKit })
+		}),
 
 	// Model hub — per-feature provider/model routing + usage metrics
 	llmOverview: (days?: number) => request<LlmOverview>(`/llm/overview${qs({ days })}`),
