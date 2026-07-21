@@ -10,6 +10,10 @@ and the vendored sources live in [`docs/research/`](research/README.md#projects-
 with per-number extractions in
 [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
 
+> **Bullets marked NOT IMPLEMENTED / NOT SURFACED state intent, not behaviour.**
+> The reasoning and citations are kept because we still mean them; the marker is
+> there so nobody reads a formula in this document as a description of the code.
+
 > **Auto-archive is derived, never stored.** An active project whose
 > `targetDate` has passed presents on a "past their date" shelf
 > (`effectiveShelf` / `pastDue` in `engine/projects.ts`) and the engine stops
@@ -238,9 +242,10 @@ A serial fill (the user is one resource) walks working days from today:
   the 90-min ceiling doubles as the hyperfocus overrun cap
   (docs/ATTENTION_STYLE.md). After ~100 min of cognitively demanding
   same-project work the plan inserts a real break, not a micro one
-  (`macroBreakMin = 15`): micro-breaks restore vigor/fatigue (d ≈ 0.35) but
+  (a `macroBreakMin`-style constant, were it to exist): micro-breaks restore vigor/fatigue (d ≈ 0.35) but
   demonstrably NOT performance on cognitive work (d = −0.09 n.s., Albulescu 2022) — so break copy promises feeling better, never working better.
-  **NOT IMPLEMENTED.** No constant, no code path. Tracked in #180.
+  **NOT IMPLEMENTED.** No constant, no code path. Tracked in #180 — implement
+  in the fill, or delete this bullet.
 - **Pins beat gates.** A `dayBudgets` pin is the user's explicit call for a
   date: the fill allocates the pinned minutes VERBATIM — skipping the
   dependency gate, the `notBefore` gate, the session clamp, the shared daily

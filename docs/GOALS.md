@@ -152,23 +152,41 @@ wellbeing. Two literatures agree and the old model could express neither:
 - Deliberate practice is defined by _specific, well-defined tasks with
   immediate feedback_, explicitly not by accumulated hours — which explain
   ~5% of performance variance when measured by contemporaneous logs, i.e. the
-  way an app measures them. "240 hours into the piano" is close to the least
-  informative thing we could report.
-- A distal goal alone performed no better than **no goal at all**; decomposing
-  the identical work into near-term sub-goals produced mastery, self-efficacy
-  _and_ intrinsic interest (Bandura & Schunk 1981). Progress is what carries
-  the wellbeing (ρ = .43), and a practice that never completes anything
-  generates no progress events at all.
+  way an app measures them (Macnamara et al. 2014). "240 hours into the piano"
+  is close to the least informative thing we could report.
+- Decomposing work into near-term sub-goals produced mastery, self-efficacy
+  _and_ intrinsic interest, while distal goals alone were **statistically
+  indistinguishable from no goals at all** (Bandura & Schunk 1981). State that
+  study honestly: n = 40, children with arithmetic deficits, no effect sizes
+  reported, never replicated at scale — theoretically load-bearing, empirically
+  thin. The modern field test is far more sober: sub-goals raised the target
+  behaviour 8.4–9.2%, i.e. **d = 0.03–0.05** — commercially meaningful,
+  psychologically trivial (Rai et al. 2022, preregistered, N = 9,108).
+- Progress is what carries the wellbeing (ρ = .43), and a practice that never
+  completes anything generates no progress events at all. That is the
+  argument — not that decomposition is transformative.
 
-So a sub-goal is `terminal: true` and gets the full apparatus — goal distance,
-suggestion, finish push — computed **against the sub-goal, never the lifetime
-ledger**, which keeps its promise never to say "remaining". What the practice
+**How it is represented.** A sub-goal is its own `Pursuit`, `terminal: true`,
+pointing at the practice through `parentPursuitId`. It has to be a separate
+entity because a pursuit carries exactly one `progress`, and on a practice
+`progress.current` **is** the lifetime ledger — computing goal distance over it
+would compute against the ledger and make a lifelong practice read "almost
+done". The child holds the finish line; the parent holds the accumulation and
+never gains goal distance.
+
+The sub-goal then gets the full apparatus — goal distance, suggestion, finish
+push — computed **against the sub-goal, never the lifetime ledger**, which
+keeps its promise never to say "remaining". Surfaces must show the parent
+alongside the child: a sub-task severed from the purpose it serves is the one
+that gets delayed forever. What the practice
 records is what it _produced_: an `Achievement` per completed deliverable,
 user-authored, carrying no effort total.
 
-One nuance on wording: on novel or complex work, a specific difficult
-_outcome_ goal can be worse than "do your best" because it diverts attention
-from strategy discovery, while a _learning_ goal beats both (Seijts & Latham).
+One nuance on wording: on novel or complex work **in the skill-acquisition
+phase**, a specific difficult _outcome_ goal can be worse than "do your best"
+because it diverts attention from strategy discovery, while a _learning_ goal
+beats both (Seijts & Latham). Once the task is learned the effect goes away and
+outcome goals are fine.
 "Get the left-hand arpeggio clean" is the safer default over "play it at
 tempo". The field accepts either and must never force a metric.
 

@@ -182,25 +182,36 @@ master agent may parallelize instead of working through them serially:
   container workflow above) so the developer can review the result running live, and
   report what changed per system.
 
-### The gate wave: shared files land BEFORE anyone forks
+### The foundation wave: shared files land BEFORE anyone forks
+
+(Unrelated to "AI Is a Feature, Never a Gate" above — that rule is about never
+locking a capability behind the LLM. This is about sequencing a merge.)
 
 Some files are touched by every track — `packages/ts/types/src/index.ts`, the schema
 string in `packages/ts/data/src/schema.ts`, the purge lists, `docs/`. If tracks fork
 before those settle, every branch edits the same lines and the merge is exactly the
 conflict the territory split was meant to avoid.
 
-So when work needs shared vocabulary, run a **gate wave first**: one agent, no
-parallelism, merged into the integration branch before any worktree is created.
+So when work needs shared vocabulary, run a **foundation wave first**: one
+agent, no parallelism, merged into the integration branch before any worktree
+is created.
 
-**A gate is explicitly authorized to create the shared material the tracks will
-need, and is expected to** — not to defer it as somebody's later problem:
+**The foundation wave is explicitly authorized to create the shared material
+the tracks will need, and is expected to** — not to defer it as somebody's
+later problem:
 
 - **Types, enums and entity schemas**, keyed by an enum so a new variant is a value
   and not a schema change (see "Provider-agnostic data shapes").
 - **`DEFINE TABLE` / `DEFINE INDEX`** for every new entity, plus its rows in the
-  deletion purge. Dev compose runs without `--strict`, so an undeclared table works
-  locally and 500s in production; and the schema is one contiguous string literal
-  that several worktrees cannot append to independently.
+  deletion purge. Production SurrealDB serves only DEFINEd tables; the dev stack
+  does not enforce that, so an undeclared table passes locally and fails in
+  production (see #174, which fixed three tables warning on every prod sweep).
+  The schema is also one contiguous string literal that several worktrees cannot
+  append to independently. Two rules that go with it: a user-owned table needs a
+  `user` column and must be purged by it — purging through a parent row leaks
+  every orphan, permanently — and SurrealDB will not use a composite index whose
+  second column is a nested path, so denormalize a top-level scalar beside the
+  object, the way `project_step` stores `projectId`.
 - **Request DTOs** (`Create*Request` / `Update*Request`) for every new entity. These
   are the shared contract between a manual form and its LLM tool — "AI is a feature,
   never a gate" requires the two to map 1:1, and they can only drift if each surface
@@ -211,14 +222,25 @@ need, and is expected to** — not to defer it as somebody's later problem:
 
 Rules that make a gate safe:
 
-- **Additive by default.** Existing rows must parse unchanged. Note that a zod
-  `.default()` makes a field REQUIRED on the inferred output type and will break
-  every construction site — prefer `.optional()` with the absent case documented.
+- **Additive by default.** Existing rows must parse unchanged. Adding a
+  `.default()` to a NEW field on an EXISTING entity makes it required on the
+  inferred output type and breaks every construction site — use `.optional()`
+  there and document what absent means. (`.default()` stays correct on new
+  entities and new schemas, which is most of the file.) And state the fallback:
+  a field whose absent case the foundation leaves unstated gets its default
+  decided by whichever track reads it first.
 - **Beware refinements on entity schemas.** `.refine()`/`.check()` make `.omit()` and
   `.partial()` THROW at module evaluation, which takes the API down at import and is
   invisible to `tsc`. Prefer a discriminated union, or a free predicate the DTOs call.
-- **A gate gets the same two-adversary review as any other track, and needs it most**
-  — a defect here propagates into every branch that forks from it.
+- **It gets the same two-adversary review as any other track, and needs it
+  most** — a defect here propagates into every branch that forks from it. **No
+  worktree is created until both adversaries come back clean on it.**
+- **Prove back-compat, never assert it.** If the work claims a new
+  representation reproduces an existing one losslessly, it ships a test that
+  enumerates the live branches it must reproduce — and the strong form
+  (distinctness/injectivity) where the property allows, not hand-picked cases.
+  An author is the last person able to audit their own losslessness claim; that
+  is what the adversaries are for.
 - **Do not silently drop a checklist item.** If implementation shows a specified
   field or approach is wrong, say so in the thread and get agreement; changing the
   contract inside a commit message is how a downstream track ends up implementing

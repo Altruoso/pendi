@@ -343,6 +343,12 @@ export type TimeSliceTarget = z.infer<typeof TimeSliceTarget>;
  */
 export const TimeSlice = z.object({
   id: z.string(),
+  /** Persisted rows must ALSO carry a top-level `containerId` mirroring
+   *  `container.id`, and a `user`. SurrealDB's planner will not use a
+   *  composite index whose second column is a nested path — it falls back to
+   *  the `user` index and post-filters the whole table — so the flat column is
+   *  what `time_slice_container` actually indexes. Same pattern as
+   *  `project_step`, which stores a top-level `projectId` beside its object. */
   container: TimeSliceContainer,
   target: TimeSliceTarget,
   /** Renames the target in the timeline. Applies to REFERENCE targets only;
@@ -2098,6 +2104,11 @@ export const ProgressEvent = z.object({
    *  ledger has to be correctable and de-duplicable row by row. */
   id: z.string(),
   at: z.iso.datetime(),
+  /** Persisted rows mirror this to a top-level `subjectId` (plus `user`) for
+   *  the index; see the note on {@link TimeSlice}. This is the table most
+   *  exposed to unbounded growth — it generalises `Pursuit.log`, which was
+   *  capped at 100 entries, and inherits no cap — so its per-subject read MUST
+   *  hit an index rather than scanning a user's whole history. */
   subject: ProgressSubject,
   /** Signed delta in `unit`. */
   delta: z.number(),
@@ -2118,9 +2129,17 @@ export type ProgressEvent = z.infer<typeof ProgressEvent>;
 
 /** Recording contract. `at` is optional so a plain "I did this" records now;
  *  `id` is the server's. Corrections are negative deltas, never edits, so
- *  there is no update shape by design — the ledger is append-only. */
+ *  there is no update shape by design — the ledger is append-only.
+ *
+ *  `source` is omitted rather than accepted, for the same reason
+ *  {@link CreateAchievementRequest} omits it: provenance is stamped from the
+ *  authenticated channel. This one matters more — `GOALS.md` promises that
+ *  auto-detected progress is OFFERED and only logged once the user confirms,
+ *  and `source` is the field that makes that promise auditable. A caller able
+ *  to post `source: "user"` turns the audit into a fiction. */
 export const RecordProgressRequest = ProgressEvent.omit({
   id: true,
+  source: true,
 }).extend({ at: z.iso.datetime().optional() });
 export type RecordProgressRequest = z.infer<typeof RecordProgressRequest>;
 
@@ -2191,7 +2210,9 @@ export function sumProgressMinutes(
  */
 export const Achievement = z.object({
   id: z.string(),
-  /** The long-lived thing this belongs to — usually the pursuit. */
+  /** The long-lived thing this belongs to — usually the pursuit. Persisted
+   *  rows mirror this to a top-level `subjectId` (plus `user`) for the index;
+   *  see the note on {@link TimeSlice}. */
   subject: ProgressSubject,
   title: z.string().min(1).max(160),
   completedAt: z.iso.datetime(),
@@ -2269,6 +2290,25 @@ export const Pursuit = z.object({
    *  on it, because it does not yet drive behaviour and the live branches
    *  still key off `kind`. */
   shape: PursuitShape.optional(),
+  /**
+   * The long-lived pursuit this one is a deliverable OF — "the third movement
+   * by Friday" pointing at "perfect the piano".
+   *
+   * A sub-goal is a pursuit in its own right, with its own `progress`, and
+   * that separation is the whole point: a practice's `progress.current` IS its
+   * lifetime ledger, so computing goal distance over it would compute against
+   * the ledger and make a lifelong practice read "almost done" — exactly what
+   * docs/GOALS.md promises never to say. The child carries the finish line;
+   * the parent carries the accumulation, and never gains goal distance.
+   *
+   * Keyed by id, not by label, so renaming a practice — the ordinary case over
+   * a lifetime — cannot orphan its deliverables.
+   *
+   * Surfaces must show the parent ALONGSIDE the child: a sub-goal severed from
+   * the purpose it serves is the one that gets delayed forever
+   * (docs/WELLBEING_EVIDENCE.md §1, Höchli et al.).
+   */
+  parentPursuitId: z.string().optional(),
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
   mediaId: z.string().optional(),
   imageUrl: z.string().optional(),
@@ -2682,6 +2722,12 @@ export function cadenceWindowOk(c: { from?: string; to?: string }): boolean {
 export const ProjectStep = z
   .object({
     id: z.string(),
+    /** Persisted rows must ALSO carry `user`. A cadence reachable only through
+     *  its parent project is unreachable once that project is deleted, and
+     *  then survives account deletion carrying whatever free text the person
+     *  wrote in `title` — proven against the dev database, and unrecoverable
+     *  by any repair path afterwards. `project_step` carries both for exactly
+     *  this reason. */
     projectId: z.string(),
     title: z.string().min(1).max(160),
     note: z.string().max(500).optional(),
