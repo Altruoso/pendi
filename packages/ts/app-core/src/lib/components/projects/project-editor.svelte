@@ -24,9 +24,10 @@
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
+	import DateField from '@pendi/ui/date-field';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { PendiAiError } from '@pendi/client';
-	import { defaultPairTiming, PROJECT_TUNING } from '@pendi/engine';
+	import { defaultPairTiming } from '@pendi/engine';
 	import { api } from '$lib/api.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { COMMITMENT_LABEL } from '$lib/components/settings/labels.js';
@@ -402,7 +403,7 @@
 						<Form.Label>
 							Finish by <span class="text-muted-foreground">(optional)</span>
 						</Form.Label>
-						<Input {...props} type="date" bind:value={$formData.targetDate} />
+						<DateField {...props} bind:value={$formData.targetDate} />
 					{/snippet}
 				</Form.Control>
 				<Form.Description>No date means paced, not deadlined.</Form.Description>
