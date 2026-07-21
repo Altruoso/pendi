@@ -41,6 +41,12 @@ export function dayCutoffs(
   );
   const out: DayCutoff[] = [];
 
+  // The asymmetry here is deliberate, and it reads like a bug until you say it
+  // out loud: NOT EVERYONE DRINKS COFFEE, BUT EVERYONE EATS. Meals are seeded
+  // for every account, so the meal line is there from day one; caffeine is
+  // never assumed, so its line waits until the user has actually told us they
+  // drink some. Don't "fix" this by showing the caffeine line to everyone —
+  // that hands a permanent coffee warning to people who don't drink it.
   const drinksCaffeine =
     breaks.some((b) => b.kind === "drink" && (b.caffeineMg ?? 0) > 0) ||
     blocks.some((b) => (b.caffeineMg ?? 0) > 0);
