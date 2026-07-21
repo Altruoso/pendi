@@ -217,8 +217,8 @@ later problem:
   never a gate" requires the two to map 1:1, and they can only drift if each surface
   invents its own shape.
 - **Docs**, including reconciling any science-of-record document the new types
-  contradict. Shipping a gate whose docs disagree with its types hands five branches
-  a false spec.
+  contradict. Shipping a foundation whose docs disagree with its types hands every
+  branch a false spec.
 
 Rules that make a foundation wave safe:
 
@@ -246,7 +246,7 @@ Rules that make a foundation wave safe:
   contract inside a commit message is how a downstream track ends up implementing
   against a field that no longer exists.
 - **State in the hand-off** anything that would break a branch already forked from an
-  earlier revision of the gate.
+  earlier revision of the foundation.
 
 ## MarkItDown Preprocessing (required)
 
