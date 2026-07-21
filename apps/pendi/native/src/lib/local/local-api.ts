@@ -421,6 +421,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		setFriendSharing: () => serverOnly('Circle'),
 		getMutualAvailability: () => serverOnly('Circle'),
 		getAvailabilityMarks: async () => [],
+		getAvailabilityFree: async () => [],
 		saveAvailabilityMark: () => serverOnly('Circle'),
 		deleteAvailabilityMark: () => serverOnly('Circle'),
 		proposeMeetup: () => serverOnly('Circle'),

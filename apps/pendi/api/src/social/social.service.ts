@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
   Optional,
-} from '@nestjs/common';
+} from "@nestjs/common";
 import type {
   AvailabilityMark,
   FriendEdge,
@@ -12,32 +12,32 @@ import type {
   MutualFreeWindow,
   ProposeMeetupRequest,
   SaveAvailabilityMarkRequest,
-} from '@pendi/types';
+} from "@pendi/types";
 import {
   AvailabilityMarksRepository,
   CircleMembershipRepository,
-} from '@pendi/data';
+} from "@pendi/data";
 import {
   FriendshipRepository,
   MeetupRepository,
   type FriendshipRow,
   type MeetupRow,
-} from './social.repository';
-import { UserRepository } from '../auth/user.repository';
-import { PlansService, addDays, today } from '../plans/plans.service';
-import { AvailabilityService } from '../plans/availability.service';
-import { AvailabilityVisibilityService } from '../plans/availability-visibility.service';
-import { AvailabilityNotifierService } from '../plans/availability-notifier.service';
-import { RealtimeService } from '../realtime/realtime.service';
-import { NotificationsService } from '../notifications/notifications.service';
+} from "./social.repository";
+import { UserRepository } from "../auth/user.repository";
+import { PlansService, addDays, today } from "../plans/plans.service";
+import { AvailabilityService } from "../plans/availability.service";
+import { AvailabilityVisibilityService } from "../plans/availability-visibility.service";
+import { AvailabilityNotifierService } from "../plans/availability-notifier.service";
+import { RealtimeService } from "../realtime/realtime.service";
+import { NotificationsService } from "../notifications/notifications.service";
 import {
   notifyFriendChange,
   type FriendNoticeKind,
-} from '../notifications/friend-notice';
-import { formatPlanDate, formatPlanWhen } from '../notifications/when';
+} from "../notifications/friend-notice";
+import { formatPlanDate, formatPlanWhen } from "../notifications/when";
 
 const clock = (min: number): string =>
-  `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 
 /**
  * The pitch's social layer: friends + privacy-scoped free/busy sharing +
@@ -81,30 +81,30 @@ export class SocialService {
     // Non-revealing: same response whether or not someone else's account exists.
     if (!target) return { ok: true };
     const existing = await this.friendships.between(userId, target.id);
-    if (existing?.status === 'accepted') return { ok: true };
-    if (existing?.status === 'pending') {
+    if (existing?.status === "accepted") return { ok: true };
+    if (existing?.status === "pending") {
       if (existing.requester === target.id) {
         // They already asked us — that's mutual intent; accept.
-        await this.friendships.save({ ...existing, status: 'accepted' });
+        await this.friendships.save({ ...existing, status: "accepted" });
         this.realtime?.emitToUsers([userId, target.id], {
-          type: 'friends.changed',
+          type: "friends.changed",
         });
-        void this.pushFriend(target.id, userId, 'friendAccepted');
+        void this.pushFriend(target.id, userId, "friendAccepted");
       }
       return { ok: true };
     }
     await this.friendships.save({
       requester: userId,
       addressee: target.id,
-      status: 'pending',
+      status: "pending",
       shareByRequester: true, // sender opts in by asking
       shareByAddressee: true, // recipient's default-on; they can pause anytime
       createdAt: new Date().toISOString(),
     });
     this.realtime?.emitToUsers([userId, target.id], {
-      type: 'friends.changed',
+      type: "friends.changed",
     });
-    void this.pushFriend(target.id, userId, 'friendRequest');
+    void this.pushFriend(target.id, userId, "friendRequest");
     return { ok: true };
   }
 
@@ -134,11 +134,11 @@ export class SocialService {
       edges.push({
         user,
         status:
-          row.status === 'accepted'
-            ? 'accepted'
+          row.status === "accepted"
+            ? "accepted"
             : row.requester === userId
-              ? 'pending-out'
-              : 'pending-in',
+              ? "pending-out"
+              : "pending-in",
         // Visibility is grant-based: I share if I've granted them (or everyone /
         // a shared circle); they share if they've granted me.
         iShare: await this.visibility.canSee(userId, otherId),
@@ -151,19 +151,19 @@ export class SocialService {
 
   async accept(userId: string, otherId: string): Promise<void> {
     const row = await this.friendships.between(userId, otherId);
-    if (!row || row.status !== 'pending' || row.addressee !== userId) {
-      throw new NotFoundException('No pending request from them');
+    if (!row || row.status !== "pending" || row.addressee !== userId) {
+      throw new NotFoundException("No pending request from them");
     }
-    await this.friendships.save({ ...row, status: 'accepted' });
-    this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
-    void this.pushFriend(otherId, userId, 'friendAccepted');
+    await this.friendships.save({ ...row, status: "accepted" });
+    this.realtime?.emitToUsers([userId, otherId], { type: "friends.changed" });
+    void this.pushFriend(otherId, userId, "friendAccepted");
   }
 
   async remove(userId: string, otherId: string): Promise<void> {
     const row = await this.friendships.between(userId, otherId);
     if (!row) return;
     await this.friendships.remove(userId, otherId);
-    this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
+    this.realtime?.emitToUsers([userId, otherId], { type: "friends.changed" });
   }
 
   async setSharing(
@@ -172,14 +172,14 @@ export class SocialService {
     share: boolean,
   ): Promise<void> {
     if (userId === otherId) {
-      throw new BadRequestException('You cannot change sharing with yourself');
+      throw new BadRequestException("You cannot change sharing with yourself");
     }
     const row = await this.friendships.between(userId, otherId);
-    if (!row) throw new NotFoundException('Not friends');
+    if (!row) throw new NotFoundException("Not friends");
     // The toggle writes a person grant (no expiry); the grants UI adds expiry.
     await this.visibility.setPersonGrant(userId, otherId, share);
     // The other side's "they share with you" flips — refresh both friend lists.
-    this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
+    this.realtime?.emitToUsers([userId, otherId], { type: "friends.changed" });
   }
 
   /** Mutual free windows over the next `days` (both friends, both sharing). */
@@ -190,17 +190,17 @@ export class SocialService {
   ): Promise<MutualFreeWindow[]> {
     if (userId === otherId) {
       throw new BadRequestException(
-        'You cannot compare availability with yourself',
+        "You cannot compare availability with yourself",
       );
     }
     const row = await this.friendships.between(userId, otherId);
-    if (!row || row.status !== 'accepted') {
-      throw new NotFoundException('Not friends');
+    if (!row || row.status !== "accepted") {
+      throw new NotFoundException("Not friends");
     }
     // I can see our mutual windows only if they've granted me their free/busy.
     if (!(await this.visibility.canSee(otherId, userId))) {
       throw new ForbiddenException(
-        'They are not sharing their free time with you right now.',
+        "They are not sharing their free time with you right now.",
       );
     }
     const windows: MutualFreeWindow[] = [];
@@ -245,19 +245,19 @@ export class SocialService {
     if (scope.circle) {
       const membership = await this.circleMembers.get(scope.circle, userId);
       if (!membership) {
-        throw new ForbiddenException('You are not in this circle');
+        throw new ForbiddenException("You are not in this circle");
       }
       userIds = (await this.circleMembers.listByCircle(scope.circle)).map(
         (m) => m.user,
       );
     } else if (scope.friend) {
       const row = await this.friendships.between(userId, scope.friend);
-      if (!row || row.status !== 'accepted') {
-        throw new NotFoundException('Not friends');
+      if (!row || row.status !== "accepted") {
+        throw new NotFoundException("Not friends");
       }
       userIds = [userId, scope.friend];
     } else {
-      throw new BadRequestException('friend or circle is required');
+      throw new BadRequestException("friend or circle is required");
     }
     return this.marks.listByUsers(userIds, from, addDays(from, days - 1));
   }
@@ -276,6 +276,85 @@ export class SocialService {
     void this.availabilityNotifier.availabilityChanged(userId);
   }
 
+  /**
+   * Computed free time — the schedule gaps (within open hours) that back the
+   * matrix's base tint, as `AvailabilityMark`-shaped segments. Unlike the
+   * hand-drawn marks (an explicit "I'm free here", always shared), this is
+   * derived from a private day plan, so it is sharing-gated: a member's own
+   * free time always shows to themselves, another person's only when they
+   * share (the open-hours grant, per friend or per circle). Segments are
+   * clamped to the calendar day; pre-wake and past-midnight time is not "free".
+   */
+  async availabilityFree(
+    viewerId: string,
+    scope: { friend?: string; circle?: string },
+    from: string,
+    days: number,
+  ): Promise<AvailabilityMark[]> {
+    // Resolve whose computed free time the viewer may see.
+    let userIds: string[];
+    if (scope.circle) {
+      const membership = await this.circleMembers.get(scope.circle, viewerId);
+      if (!membership) {
+        throw new ForbiddenException("You are not in this circle");
+      }
+      const members = await this.circleMembers.listByCircle(scope.circle);
+      const visible = await Promise.all(
+        members.map(async (m) =>
+          m.user === viewerId ||
+          (await this.visibility
+            .sharesWithCircle(m.user, scope.circle!)
+            .catch(() => false))
+            ? m.user
+            : null,
+        ),
+      );
+      userIds = visible.filter((u): u is string => u != null);
+    } else if (scope.friend) {
+      const row = await this.friendships.between(viewerId, scope.friend);
+      if (!row || row.status !== "accepted") {
+        throw new NotFoundException("Not friends");
+      }
+      userIds = [viewerId];
+      if (
+        await this.visibility.canSee(scope.friend, viewerId).catch(() => false)
+      ) {
+        userIds.push(scope.friend);
+      }
+    } else {
+      throw new BadRequestException("friend or circle is required");
+    }
+
+    const out: AvailabilityMark[] = [];
+    for (let i = 0; i < days; i++) {
+      const date = addDays(from, i);
+      for (const uid of userIds) {
+        const ivs = await this.availabilityService
+          .windowedFreeIntervals(uid, date, scope.circle)
+          .catch(() => null);
+        if (!ivs) continue;
+        for (const [s, e] of ivs) {
+          // windowedFreeIntervals works in wake-unfolded minutes (a night owl's
+          // window can run past 1440). Keep only the portion on THIS calendar
+          // day: the next day's own computation covers its morning, and pre-wake
+          // hours aren't free time — so clamping here avoids double-counting.
+          const cs = Math.max(0, Math.min(1440, s));
+          const ce = Math.max(0, Math.min(1440, e));
+          if (ce > cs) {
+            // clock(1440) would wrap to 00:00; end-of-day is 23:59.
+            out.push({
+              user: uid,
+              date,
+              start: clock(cs),
+              end: ce >= 1440 ? "23:59" : clock(ce),
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   // ── Meetups ───────────────────────────────────────────────────────────────
 
   private async toWire(row: MeetupRow, userId: string): Promise<Meetup | null> {
@@ -285,7 +364,7 @@ export class SocialService {
     return {
       id: row.id,
       with: user,
-      direction: row.proposer === userId ? 'out' : 'in',
+      direction: row.proposer === userId ? "out" : "in",
       date: row.date,
       startLocal: row.startLocal,
       durationMin: row.durationMin,
@@ -297,11 +376,11 @@ export class SocialService {
 
   async propose(userId: string, req: ProposeMeetupRequest): Promise<Meetup> {
     if (userId === req.friendUserId) {
-      throw new BadRequestException('You cannot plan a meetup with yourself');
+      throw new BadRequestException("You cannot plan a meetup with yourself");
     }
     const row = await this.friendships.between(userId, req.friendUserId);
-    if (!row || row.status !== 'accepted') {
-      throw new BadRequestException('You can only plan with accepted friends');
+    if (!row || row.status !== "accepted") {
+      throw new BadRequestException("You can only plan with accepted friends");
     }
     const meetup = await this.meetupsRepo.createRow({
       proposer: userId,
@@ -310,13 +389,13 @@ export class SocialService {
       startLocal: req.start,
       durationMin: req.durationMin,
       title: req.title,
-      status: 'pending',
+      status: "pending",
       createdAt: new Date().toISOString(),
     });
     const wire = await this.toWire(meetup, userId);
-    if (!wire) throw new NotFoundException('Friend account missing');
+    if (!wire) throw new NotFoundException("Friend account missing");
     this.realtime?.emitToUsers([userId, req.friendUserId], {
-      type: 'meetups.changed',
+      type: "meetups.changed",
     });
     void this.pushMeetup(req.friendUserId, userId, meetup.id, {
       title: (who) => `${who} would like to plan something`,
@@ -343,16 +422,16 @@ export class SocialService {
       await this.notifications.notifyUsers(
         [recipientId],
         {
-          title: copy.title(actor?.name || 'Someone'),
+          title: copy.title(actor?.name || "Someone"),
           body: copy.body,
           data: {
-            kind: 'planTogether',
+            kind: "planTogether",
             actorId,
             entityId: meetupId,
             collapseKey: `meetup-${meetupId}`,
           },
         },
-        'planTogether',
+        "planTogether",
       );
     } catch {
       /* best-effort */
@@ -376,10 +455,10 @@ export class SocialService {
     accept: boolean,
   ): Promise<Meetup> {
     const row = await this.meetupsRepo.byId(meetupId);
-    if (!row || row.invitee !== userId || row.status !== 'pending') {
-      throw new NotFoundException('No such pending invite');
+    if (!row || row.invitee !== userId || row.status !== "pending") {
+      throw new NotFoundException("No such pending invite");
     }
-    const status = accept ? 'accepted' : 'declined';
+    const status = accept ? "accepted" : "declined";
     await this.meetupsRepo.setStatus(meetupId, status);
     if (accept) {
       const uid = `meetup-${row.id.slice(0, 8)}`;
@@ -389,24 +468,24 @@ export class SocialService {
         await this.plans.applyOverride(memberId, {
           date: row.date,
           uid,
-          op: 'add',
+          op: "add",
           patch: {
             title: row.title,
             startLocal: row.startLocal,
             durationMin: row.durationMin,
-            kind: 'connection',
-            activityType: 'leisure',
+            kind: "connection",
+            activityType: "leisure",
             recommendation: friend
               ? `Time with ${friend.name.split(/\s+/)[0]} — protect it like a meeting.`
-              : 'Time together — protect it like a meeting.',
+              : "Time together — protect it like a meeting.",
           },
         });
       }
     }
     const wire = await this.toWire({ ...row, status }, userId);
-    if (!wire) throw new NotFoundException('Friend account missing');
+    if (!wire) throw new NotFoundException("Friend account missing");
     this.realtime?.emitToUsers([row.proposer, row.invitee], {
-      type: 'meetups.changed',
+      type: "meetups.changed",
     });
     void this.pushMeetup(row.proposer, userId, row.id, {
       title: (who) => (accept ? `${who} is in` : `${who} cannot make that one`),

@@ -164,3 +164,72 @@ test('a stranger cannot read the pair, and a redraw replaces (never stacks)', as
 	);
 	expect(denied.status()).toBe(404);
 });
+
+test('computed free time is sharing-gated, and shows the friend free without anyone drawing', async ({
+	page,
+	request
+}) => {
+	const a = await mintSession(request, { name: 'Free A' });
+	const b = await mintSession(request, { name: 'Free B' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+
+	const date = localToday();
+	const freeFor = async (viewer: MintedSession) =>
+		(await (
+			await request.get(
+				`${API_URL}/social/availability-free?friend=${b.user.id}&from=${date}&days=1`,
+				{ headers: auth(viewer) }
+			)
+		).json()) as { user: string; date: string; start: string; end: string }[];
+
+	// Before B shares: A sees only their OWN computed free time, never B's.
+	const before = await freeFor(a);
+	expect(before.length).toBeGreaterThan(0);
+	expect(before.some((f) => f.user === b.user.id)).toBe(false);
+	expect(before.every((f) => f.user === a.user.id)).toBe(true);
+
+	// B turns on "share my open hours" → B's computed free becomes visible to A.
+	const shared = await request.patch(`${API_URL}/social/friends/${a.user.id}/sharing`, {
+		headers: { 'Content-Type': 'application/json', ...auth(b) },
+		data: { share: true }
+	});
+	expect(shared.ok()).toBe(true);
+	const after = await freeFor(a);
+	const bFree = after.filter((f) => f.user === b.user.id);
+	expect(bFree.length).toBeGreaterThan(0);
+
+	// In the UI, hovering inside one of B's computed-free windows names B — with
+	// zero manual marks drawn (the whole point: derived from the day plan).
+	const mid = bFree[0];
+	const midMin = (toMinutes(mid.start) + toMinutes(mid.end)) / 2;
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+	const column = page.getByRole('button', { name: `Drag to mark when you're free on ${date}` });
+	await column.scrollIntoViewIfNeeded();
+	// Wait for the computed layer to arrive (it generates day plans server-side).
+	const box = await column.boundingBox();
+	expect(box).not.toBeNull();
+	const y = box!.y + (midMin / 1440) * box!.height;
+	await expect
+		.poll(
+			async () => {
+				await page.mouse.move(box!.x + box!.width / 2, y);
+				await page.mouse.move(box!.x + box!.width / 2 + 1, y);
+				const texts = await page
+					.locator('.pointer-events-none')
+					.filter({ hasText: /·/ })
+					.allTextContents();
+				return texts.join(' ');
+			},
+			{ timeout: 15_000 }
+		)
+		.toContain('Free B');
+});
+
+function toMinutes(hhmm: string): number {
+	const [h, m] = hhmm.split(':').map(Number);
+	return h * 60 + m;
+}

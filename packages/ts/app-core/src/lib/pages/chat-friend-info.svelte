@@ -169,9 +169,11 @@
 		onLive('friends.changed', () => {
 			if (!auth.isLoggedIn) return;
 			void load();
+			// Their sharing may have flipped — refetch the matrix's computed free.
+			ganttVersion++;
 		}),
-		// The friend I'm viewing redrew their marks — refetch the hand-drawn
-		// availability graph.
+		// The friend I'm viewing reorganized their day or redrew a mark — refetch
+		// the availability graph.
 		onLive('availability.changed', (ev) => {
 			if (ev.userId !== id) return;
 			ganttVersion++;
@@ -267,6 +269,7 @@
 					others={[friend.user]}
 					version={ganttVersion}
 					load={(from, days) => api.getAvailabilityMarks({ friend: id }, from, days)}
+					loadFree={(from, days) => api.getAvailabilityFree({ friend: id }, from, days)}
 					save={(m) => api.saveAvailabilityMark(m)}
 					clear={(date) => api.deleteAvailabilityMark(date)}
 				/>

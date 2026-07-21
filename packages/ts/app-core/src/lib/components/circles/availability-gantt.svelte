@@ -1,15 +1,14 @@
 <script lang="ts">
 	// The availability heatmap: days as columns (x axis on top, three at a view,
 	// arrows to page), the day's 24 hours running down as a matrix of 15-minute
-	// cells. A cell's tint strengthens with how many people marked themselves
-	// free across it; planned hangouts wash their cells in the accent color
-	// underneath. My own mark still draws as one thin bar (avatar at its end, ×
-	// at its start) — drag empty space to draw it, drag the bar to move the
-	// whole window, tap a cell to pin who's free there. Keyboard works too:
-	// Enter/Space on a day plants a default evening mark, arrows nudge the bar,
-	// Delete clears it. Purely manual by contract: nothing here is computed
-	// from calendars, and nothing recomputes it — a mark exists exactly
-	// because someone drew it.
+	// cells. A cell's tint strengthens with how many people are free across it;
+	// planned hangouts wash their cells in the accent color underneath. Free time
+	// comes from two layers merged per person: each person's COMPUTED day-plan
+	// gaps (shown only for those who share their open hours) and anything they
+	// add BY HAND. My own hand-drawn mark is one thin draggable bar (avatar at
+	// its end, × at its start) — drag empty space to draw it, drag the bar to
+	// move it, tap a cell to pin who's free there. Keyboard works too: Enter/Space
+	// on a day plants a default evening mark, arrows nudge the bar, Delete clears.
 	import type { AvailabilityMark, PublicUser } from '@pendi/types';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
 	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
@@ -24,6 +23,7 @@
 		me,
 		others,
 		load,
+		loadFree,
 		save,
 		clear,
 		version = 0,
@@ -33,8 +33,14 @@
 		me: PublicUser;
 		/** Everyone else on this surface (the friend, or the circle's members). */
 		others: PublicUser[];
-		/** Fetch marks for [from, from+days) — the page owns the api + scope. */
+		/** Fetch the hand-drawn marks for [from, from+days) — the editable layer
+		 *  (my own drives the draggable bar). The page owns the api + scope. */
 		load: (from: string, days: number) => Promise<AvailabilityMark[]>;
+		/** Fetch each visible person's COMPUTED free time (schedule gaps within
+		 *  open hours) for the window — the base tint, shown only for people who
+		 *  share. Merged with the hand-drawn marks per person. Omit for a purely
+		 *  manual surface. */
+		loadFree?: (from: string, days: number) => Promise<AvailabilityMark[]>;
 		save: (mark: { date: string; start: string; end: string }) => Promise<void>;
 		clear: (date: string) => Promise<void>;
 		/** Bump to refetch (the page's availability.changed live handler). */
@@ -70,14 +76,19 @@
 		pinned = null;
 	}
 
-	// ── Marks (fetch on window/version change; optimistic on my edits) ────────
+	// ── Data (fetch on window/version change; optimistic on my edits) ─────────
+	// Two layers: hand-drawn `marks` (the editable layer — my own is the
+	// draggable bar) and computed `free` (each sharing person's schedule gaps).
+	// They merge per person for the tint and the chip; the bar stays manual.
 	let marks = $state<AvailabilityMark[]>([]);
+	let free = $state<AvailabilityMark[]>([]);
 	// A load that fails is NOT the same as "nobody's free": if we conflate them,
 	// a broken backend (e.g. a table that doesn't exist) reads as an empty
 	// schedule and the whole surface quietly lies. Track the failure so the UI
 	// can say "couldn't load" instead of painting a confident empty matrix.
 	let loadFailed = $state(false);
-	let loadSeq = 0;
+	let loadSeq = 0; // guards the editable marks (bumped by optimistic edits)
+	let freeSeq = 0; // guards the computed layer (independent of my edits)
 	$effect(() => {
 		const from = anchor;
 		void version; // live pokes refetch the same window
@@ -93,11 +104,29 @@
 				if (mine === loadSeq) loadFailed = true;
 			}
 		);
+		const mineFree = ++freeSeq;
+		if (loadFree) {
+			void loadFree(from, DAYS).then(
+				(rows) => {
+					if (mineFree === freeSeq) free = rows;
+				},
+				() => {
+					/* computed layer is best-effort; the manual layer still stands */
+				}
+			);
+		}
 	});
 
 	const people = $derived([me, ...others.filter((p) => p.id !== me.id)]);
 	const markOf = (userId: string, date: string) =>
 		marks.find((m) => m.user === userId && m.date === date);
+	// Every free segment (hand-drawn + computed) a person has on a date. The
+	// union is what the tint and chip read; overlap between the two layers must
+	// never count a person twice, so callers fold these into per-person cells.
+	const freeSegsOf = (userId: string, date: string) => [
+		...marks.filter((m) => m.user === userId && m.date === date),
+		...free.filter((m) => m.user === userId && m.date === date)
+	];
 
 	const toMin = (v: string) => {
 		const [h, m] = v.split(':').map(Number);
@@ -110,32 +139,31 @@
 
 	// ── The heatmap: per day, 96 cell alphas folded into contiguous runs ──────
 	// Free tint is a foreground mix (never literal white) so every theme reads:
-	// alpha scales with freeCount / people.length; a friend DM is binary — the
-	// friend's free cells get the full tint, my own window is already my bar.
+	// alpha scales with how many people are free / people.length. A friend DM is
+	// binary — the friend's free cells get the full tint (my own is my bar).
+	// Each person is folded into a per-cell boolean FIRST, so a hand-drawn mark
+	// overlapping their computed free time can never count them twice.
 	type HeatRun = { top: number; height: number; alpha: number };
 	const heat = $derived.by(() => {
 		const byDate = new Map<string, HeatRun[]>();
 		const binary = others.length === 1;
+		// DM: only the friend tints. Circle: everyone contributes a fraction.
+		const contributors = binary ? [others[0]] : people;
 		for (const date of dates) {
 			const alphas = new Array<number>(CELLS).fill(0);
-			if (binary) {
-				const friend = others[0].id;
-				for (const m of marks) {
-					if (m.date !== date || m.user !== friend) continue;
-					const s = cellOf(toMin(m.start));
-					const e = Math.min(CELLS, Math.ceil(toMin(m.end) / SNAP));
-					for (let c = s; c < e; c++) alphas[c] = ALPHA_MAX;
+			const counts = new Array<number>(CELLS).fill(0);
+			for (const p of contributors) {
+				const covered = new Array<boolean>(CELLS).fill(false);
+				for (const seg of freeSegsOf(p.id, date)) {
+					const s = cellOf(toMin(seg.start));
+					const e = Math.min(CELLS, Math.ceil(toMin(seg.end) / SNAP));
+					for (let c = s; c < e; c++) covered[c] = true;
 				}
-			} else {
-				const counts = new Array<number>(CELLS).fill(0);
-				for (const m of marks) {
-					if (m.date !== date) continue;
-					const s = cellOf(toMin(m.start));
-					const e = Math.min(CELLS, Math.ceil(toMin(m.end) / SNAP));
-					for (let c = s; c < e; c++) counts[c] += 1;
-				}
-				for (let c = 0; c < CELLS; c++)
-					if (counts[c] > 0) alphas[c] = Math.round((counts[c] / people.length) * ALPHA_MAX);
+				for (let c = 0; c < CELLS; c++) if (covered[c]) counts[c] += 1;
+			}
+			for (let c = 0; c < CELLS; c++) {
+				if (counts[c] === 0) continue;
+				alphas[c] = binary ? ALPHA_MAX : Math.round((counts[c] / people.length) * ALPHA_MAX);
 			}
 			const runs: HeatRun[] = [];
 			for (let i = 0; i < CELLS; ) {
@@ -451,10 +479,7 @@
 		const e = s + SNAP;
 		const names = people
 			.filter((p) =>
-				marks.some(
-					(m) =>
-						m.user === p.id && m.date === activeCell.date && toMin(m.start) < e && toMin(m.end) > s
-				)
+				freeSegsOf(p.id, activeCell.date).some((m) => toMin(m.start) < e && toMin(m.end) > s)
 			)
 			.map((p) => (p.id === me.id ? 'You' : p.name));
 		const ev = events.find(
@@ -465,7 +490,7 @@
 			top: Math.max(4, Math.min(activeCell.cell * ROW_PX + 10, DAY_PX - 36)),
 			text:
 				`${formatClock(toHHMM(s))}–${formatClock(toHHMM(Math.min(e, 1439)))} · ` +
-				(names.length ? names.join(', ') : "Nobody's marked free") +
+				(names.length ? names.join(', ') : 'Nobody free then') +
 				(ev ? ` · ${ev.label}` : '')
 		};
 	});
@@ -510,12 +535,11 @@
 		</Button>
 		<InfoHint side="bottom" align="end" label="How the availability graph works">
 			<ul class="list-disc space-y-1 pl-4">
-				<li>Drag on a day to draw when you're free; on touch, press and hold first.</li>
-				<li>Drag your bar to move it.</li>
-				<li>× clears the day.</li>
+				<li>A stronger tint means more people are free then.</li>
+				<li>Free time comes from each person's day, shared with the switch above.</li>
+				<li>Drag on a day to add your own free time by hand; on touch, press and hold first.</li>
+				<li>Drag your bar to move it; × clears the day.</li>
 				<li>With a keyboard: Enter plants a mark, arrows nudge it, Delete clears.</li>
-				<li>A stronger tint means more people are free.</li>
-				<li>Nothing is read from calendars, only what people draw.</li>
 			</ul>
 		</InfoHint>
 	</div>
