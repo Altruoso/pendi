@@ -270,6 +270,75 @@ export const Commitment = z.object({
 });
 export type Commitment = z.infer<typeof Commitment>;
 
+// ── Allocations: the declared split of time you already committed ────────────
+
+/** What an allocation is carved out of. A container is time the person has
+ *  ALREADY declared — the point of an allocation is to name what happens
+ *  inside it, never to claim new hours. */
+export const AllocationContainerKind = z.enum(["commitment", "pursuit"]);
+export type AllocationContainerKind = z.infer<typeof AllocationContainerKind>;
+
+export const AllocationContainer = z.object({
+  kind: AllocationContainerKind,
+  id: z.string(),
+});
+export type AllocationContainer = z.infer<typeof AllocationContainer>;
+
+/** What the carved-out time is FOR. `open` is reserved headspace with nothing
+ *  named in it yet — the "two hours of my workday that are not meetings" case,
+ *  which is a first-class answer and not a missing value. */
+export const AllocationTargetKind = z.enum([
+  "project",
+  "pursuit",
+  "practice",
+  "open",
+]);
+export type AllocationTargetKind = z.infer<typeof AllocationTargetKind>;
+
+export const AllocationTarget = z.object({
+  kind: AllocationTargetKind,
+  /** Absent for `open`. */
+  id: z.string().optional(),
+});
+export type AllocationTarget = z.infer<typeof AllocationTarget>;
+
+/**
+ * A declared split of a container's time — the middle layer of the timeline,
+ * between "a nine-hour workday" and "the task I am doing at 11am".
+ *
+ * One shape covers three things that were separate problems: reserved
+ * headspace (`open`), a project that belongs to the job it came from
+ * (`project`, the existing `during` pairing seen from the other side), and
+ * purposeful time with no entity behind it yet (`open` with a label — the
+ * three hours a founder spends on marketing).
+ *
+ * An allocation is NET-ZERO on the calendar by construction. It subdivides
+ * time the person already gave; it never invents evening hours for work they
+ * are already sitting in a building for.
+ *
+ * The engine clamps the sum of a container's allocations to its span: a
+ * one-hour class cannot hold three hours of work, whatever the budget says.
+ */
+export const Allocation = z.object({
+  id: z.string(),
+  container: AllocationContainer,
+  target: AllocationTarget,
+  /** What to call this slice. Required for `open` (it is the only thing
+   *  distinguishing "marketing" from "admin"), optional elsewhere — a project
+   *  allocation shows the project's own name unless overridden. */
+  label: z.string().max(80).optional(),
+  /** Minutes of the container's time this slice takes, per day it runs. */
+  minutesPerDay: z.number().int().min(5).max(1440),
+  /** Narrows the container's own days — never widens them. Unset = every day
+   *  the container runs. */
+  days: z.array(Weekday).optional(),
+  /** Manual ordering within the container (drag). */
+  sortOrder: z.number().int().min(0).optional(),
+  archived: z.boolean().default(false),
+  createdAt: z.iso.datetime(),
+});
+export type Allocation = z.infer<typeof Allocation>;
+
 /** Friendly goal category — fixes the icon, energy demand, and default time window
  *  (the placement science lives in @pendi/engine goal-config; docs/ENERGY_MODEL §6). */
 export const GoalCategory = z.enum([
@@ -746,6 +815,20 @@ export const PlanBlock = z.object({
   id: z.string(),
   /** The originating schedule/override block uid — the CRUD target. */
   uid: z.string().default(""),
+  /**
+   * The uid of the block this one sits INSIDE, when the placer knows it — a
+   * project session carved out of the commitment it is paired `during`, a task
+   * inside an allocation. Containment is what makes the timeline layered
+   * rather than flat: without it a session inside its commitment reads as two
+   * events colliding, which is what the flat lane packer renders today.
+   *
+   * A HINT, never an invariant. The renderer must also accept containment
+   * derived from time, and must degrade to a sibling when the parent is gone
+   * or the child has drifted outside it — the same stance `busyInside` takes
+   * in engine/src/projects.ts, where the container is identified by TIME and
+   * not by uid spelling.
+   */
+  parentUid: z.string().optional(),
   /** True if this came from the recurring schedule (vs a one-time `add` override). */
   recurring: z.boolean().default(false),
   title: z.string().min(1),
@@ -1749,6 +1832,60 @@ export const PursuitUnit = z.enum([
 export type PursuitUnit = z.infer<typeof PursuitUnit>;
 
 /**
+ * Where a total came from — which is what decides whether estimate
+ * uncertainty needs modelling at all, and therefore which pacing math applies.
+ *
+ * - `catalog`  a known fact (24 episodes, HLTB's main-story figure). Variance
+ *              is ~0, so PERT/buffer machinery would be noise.
+ * - `elicited` the person guessed it, so it carries planning-fallacy error and
+ *              wants a three-point range (docs/PROJECTS.md § Effort).
+ * - `none`     there is no scale — a single completable act, or a practice
+ *              with no finish line.
+ */
+export const TotalSource = z.enum(["catalog", "elicited", "none"]);
+export type TotalSource = z.infer<typeof TotalSource>;
+
+/**
+ * The orthogonal axes {@link PursuitKind} conflates. `kind` stays the wire
+ * contract and the default source; these are what the engine and the UI should
+ * branch on, so a lifelong practice can hold a dated deliverable and a show can
+ * legitimately be someone's job.
+ *
+ * Deliberately NOT an axis here: whether the thing is work or leisure. That is
+ * the person's call, it lives in `natures`, and inferring it from the activity
+ * is the one move the evidence directly forbids
+ * (docs/WELLBEING_EVIDENCE.md §3).
+ */
+export const PursuitShape = z.object({
+  /** Is there a finish line at all? `eternal` is the only kind where there
+   *  isn't — and even then its dated sub-goals are terminal (§2). */
+  terminal: z.boolean(),
+  totalSource: TotalSource,
+});
+export type PursuitShape = z.infer<typeof PursuitShape>;
+
+/** The lossless mapping from the legacy enum. Every existing row derives its
+ *  axes mechanically, so nothing needs migrating before this is useful. */
+const SHAPE_BY_KIND: Record<PursuitKind, PursuitShape> = {
+  "finish-game": { terminal: true, totalSource: "catalog" },
+  "finish-show": { terminal: true, totalSource: "catalog" },
+  "finish-book": { terminal: true, totalSource: "catalog" },
+  milestone: { terminal: true, totalSource: "elicited" },
+  "one-off": { terminal: true, totalSource: "none" },
+  eternal: { terminal: false, totalSource: "none" },
+};
+
+/** A pursuit's axes: its own `shape` when set, else derived from `kind`.
+ *  Read this instead of switching on `kind` — that enum is going away as a
+ *  branch point, not as a field. */
+export function pursuitShapeOf(p: {
+  kind: PursuitKind;
+  shape?: PursuitShape;
+}): PursuitShape {
+  return p.shape ?? SHAPE_BY_KIND[p.kind];
+}
+
+/**
  * Progress toward the finish line. `total` defaults from media metadata at
  * promote time (HLTB main-story hours, episode count) and stays editable.
  * Goal distance is proportional — `d_t = (total − current) / total` — the
@@ -1777,6 +1914,79 @@ export type PursuitLogEntry = z.infer<typeof PursuitLogEntry>;
 
 export const PursuitStatus = z.enum(["active", "done", "shelved"]);
 export type PursuitStatus = z.infer<typeof PursuitStatus>;
+
+// ── One ledger for "a piece of pending work moved" ───────────────────────────
+
+/** What a progress delta is counted in. The pursuit units plus `minutes`,
+ *  which is how project work has always been logged. */
+export const ProgressUnit = z.enum([...PursuitUnit.options, "minutes"]);
+export type ProgressUnit = z.infer<typeof ProgressUnit>;
+
+/** What the progress landed on. Keyed by an enum so a new kind of trackable
+ *  thing is a value, never a schema change. */
+export const ProgressSubjectKind = z.enum([
+  "pursuit",
+  "project",
+  "project-step",
+  "practice",
+]);
+export type ProgressSubjectKind = z.infer<typeof ProgressSubjectKind>;
+
+export const ProgressSubject = z.object({
+  kind: ProgressSubjectKind,
+  id: z.string(),
+});
+export type ProgressSubject = z.infer<typeof ProgressSubject>;
+
+/**
+ * One explicit recording that a piece of pending work moved — the single shape
+ * behind {@link PursuitLogEntry} and `ProjectLogEntry`, which were already
+ * identical apart from their unit and one enum member.
+ *
+ * Recording is deliberate and one-tap: explicit recording beats passive
+ * tracking (Harkin 2016, d 0.43 vs 0.29), and progress monitoring is the one
+ * mechanism in this whole domain with clean experimental backing for causing
+ * attainment (d⁺ = 0.40 across 138 randomised experiments) — larger when the
+ * information is physically recorded. Corrections are just negative deltas.
+ */
+export const ProgressEvent = z.object({
+  at: z.iso.datetime(),
+  subject: ProgressSubject,
+  /** Signed delta in `unit`. */
+  delta: z.number(),
+  unit: ProgressUnit,
+  note: z.string().max(200).optional(),
+  /** `media-sync` = credited from the watchlist after the user confirmed. */
+  source: z.enum(["user", "llm", "media-sync"]).default("user"),
+});
+export type ProgressEvent = z.infer<typeof ProgressEvent>;
+
+/**
+ * Something a pursuit or practice *produced* — the record a lifelong practice
+ * keeps instead of a pile of hours.
+ *
+ * This is the answer to the deliberate-practice critique: accumulated hours
+ * explain ~5% of performance variance when measured by contemporaneous logs
+ * (Macnamara et al. 2014), while a well-defined completed unit is exactly what
+ * the literature means by practice that works. Completion also carries a
+ * longitudinal wellbeing signal in its own right (β = .16 on life
+ * satisfaction, Helgeson 2019).
+ *
+ * Written by the user's own completion, never inferred, and attributed to
+ * them — a tool taking credit for the work drains the wellbeing return from it
+ * (docs/WELLBEING_EVIDENCE.md §8).
+ */
+export const Achievement = z.object({
+  id: z.string(),
+  /** The long-lived thing this belongs to — the practice, the pursuit. */
+  subject: ProgressSubject,
+  title: z.string().min(1).max(160),
+  completedAt: z.iso.datetime(),
+  /** Minutes logged against it, when known. Informational, never a score. */
+  effortMin: z.number().min(0).optional(),
+  note: z.string().max(500).optional(),
+});
+export type Achievement = z.infer<typeof Achievement>;
 
 /** A named clock window — an exam sitting time, a candidate slot. */
 export const ExamSlot = z.object({
@@ -1819,6 +2029,11 @@ export const Pursuit = z.object({
   id: z.string(),
   title: z.string().min(1).max(120),
   kind: PursuitKind,
+  /** The orthogonal axes, when they diverge from what `kind` implies — a
+   *  self-set total on a tracked show, a practice that has grown a finish
+   *  line. Absent means "exactly what the kind says"; read it through
+   *  {@link pursuitShapeOf}, never by switching on `kind`. */
+  shape: PursuitShape.optional(),
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
   mediaId: z.string().optional(),
   imageUrl: z.string().optional(),
@@ -2100,6 +2315,46 @@ const pertEffortNullable = {
   optimisticMin: z.number().int().min(5).max(4800).nullable(),
   pessimisticMin: z.number().int().min(5).max(9600).nullable(),
 };
+
+/**
+ * Work that repeats for as long as the project runs — sending the beta invites
+ * every Monday, the weekly changelog, the standing review.
+ *
+ * Deliberately NOT a {@link ProjectStep}. A step is a finite effort bucket, and
+ * the whole scheduling apparatus assumes that: `capacityFill` terminates on
+ * remaining effort reaching zero, `chainCompletePct` divides by a total, the
+ * CCPM buffer sums per-step safety, and CPM float is meaningless for a step
+ * with no finish. An unbounded step poisons all four.
+ *
+ * So a cadence is a STANDING CHARGE ON CAPACITY instead: it consumes the day's
+ * project minutes before the fill walks the chain. Recurring work therefore
+ * pushes the projected finish out — which is not a side effect, it is the
+ * truth. Every existing formula keeps working, untouched.
+ */
+export const ProjectCadence = z
+  .object({
+    id: z.string(),
+    projectId: z.string(),
+    title: z.string().min(1).max(160),
+    /** Minutes each occurrence takes. */
+    minutesPerOccurrence: z.number().int().min(5).max(1440),
+    /** Weekdays it runs on. Mutually exclusive with `everyNDays`. */
+    days: z.array(Weekday).optional(),
+    /** Or an interval, for things that don't sit on a weekday grid. */
+    everyNDays: z.number().int().min(1).max(365).optional(),
+    /** Defaults to the project's own life. An explicit window ends the cadence
+     *  without ending the project ("invites go out until launch"). */
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    /** Soft off-switch; keeps the history, stops the charge. */
+    archived: z.boolean().default(false),
+    createdAt: z.iso.datetime(),
+  })
+  .refine((c) => (c.days?.length ?? 0) > 0 || c.everyNDays != null, {
+    message: "a cadence needs either days or everyNDays",
+    path: ["days"],
+  });
+export type ProjectCadence = z.infer<typeof ProjectCadence>;
 
 export const ProjectStep = z
   .object({
