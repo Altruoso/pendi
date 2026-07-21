@@ -18,6 +18,7 @@ import {
   TimeSlice,
   cadenceWindowOk,
   precisionFor,
+  precisionForBlock,
   progressMinutes,
   sumProgressMinutes,
   pursuitShapeOf,
@@ -561,5 +562,41 @@ describe("precisionFor — one rule, two packages", () => {
     expect(precisionFor([])).toBeUndefined();
     expect(precisionFor(["personal"])).toBeUndefined();
     expect(precisionFor(["social"])).toBeUndefined();
+  });
+});
+
+describe("precisionForBlock — register first, then the one carve-out", () => {
+  it("gives an untagged break a window, since a break carries no natures", () => {
+    // The engine emits breaks with no register at all, so without the carve-out
+    // they fall through unstated and get rendered as a clock time — the exact
+    // failure §4.2 names.
+    expect(precisionForBlock({ kind: "break" })).toBe("window");
+    expect(precisionForBlock({ activityType: "break" })).toBe("window");
+  });
+
+  it("lets a DECLARED obligation beat the break carve-out", () => {
+    // The ordering contract. A rostered break is owed time, and the activity
+    // must never override what the person said about it.
+    expect(precisionForBlock({ kind: "break", natures: ["obligation"] })).toBe(
+      "slot",
+    );
+  });
+
+  it("still returns unstated for a block with neither", () => {
+    expect(precisionForBlock({ kind: "personal" })).toBeUndefined();
+    expect(precisionForBlock({})).toBeUndefined();
+  });
+
+  it("agrees with the register rule wherever the register speaks", () => {
+    for (const natures of [
+      ["obligation"],
+      ["leisure"],
+      ["obligation", "leisure"],
+      ["personal"],
+    ] as const) {
+      expect(precisionForBlock({ natures }), natures.join("+")).toBe(
+        precisionFor(natures),
+      );
+    }
   });
 });

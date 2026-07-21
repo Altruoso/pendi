@@ -140,6 +140,34 @@ export function precisionFor(
 }
 
 /**
+ * The whole answer for a block: the person's declared register first, then the
+ * one sanctioned activity carve-out.
+ *
+ * `precisionFor` deliberately refuses to look at the activity, so a break —
+ * which the engine emits with no `natures` at all — would fall through it
+ * unstated and be rendered as a slot by whatever resolves the absent case.
+ * §4.2 names that exact failure ("give a break a home, not a timestamp") and
+ * calls out the commit that introduced it, so the carve-out has to live
+ * somewhere. Here, composed, so every surface gets the same answer.
+ *
+ * **Order is the contract.** The register runs FIRST: someone who declares a
+ * break an obligation — a rostered break, a medication-with-food break — keeps
+ * their declaration, and the activity never overrides it. Reversing these two
+ * lines is the §3 violation, which is why they are one function rather than a
+ * convention each caller re-implements.
+ */
+export function precisionForBlock(block: {
+  natures?: readonly NatureTag[];
+  kind?: TimeKind;
+  activityType?: ActivityType;
+}): "slot" | "window" | undefined {
+  const declared = precisionFor(block.natures);
+  if (declared) return declared;
+  const isBreak = block.kind === "break" || block.activityType === "break";
+  return isBreak ? "window" : undefined;
+}
+
+/**
  * How a specific task sits with THIS person — their call, per task, never
  * assumed from a category (docs/ATTENTION_STYLE.md: engagement is
  * task-specific; interest drives hyperfocus, aversion drives avoidance —
@@ -969,9 +997,12 @@ export const PlanBlock = z.object({
    * `precision ?? "slot"` would resolve every block in existence — every
    * break, meal, rest and leisure block — to a precise time, which is the
    * harm §4.2 describes rather than the fix. Absent must fall back to the
-   * register: `block.precision ?? precisionFor(block.natures)` — the shared
-   * rule exported from this package, so the engine and the renderer cannot
-   * drift. An explicit
+   * register: `block.precision ?? precisionForBlock(block)` — the shared rule
+   * exported from this package, so the engine and the renderer cannot drift.
+   * Use `precisionForBlock`, not `precisionFor`: the former adds the one
+   * sanctioned break carve-out in the right ORDER, and a break carries no
+   * natures, so the register rule alone leaves every meal unstated and it gets
+   * a clock time from whatever resolves the absent case. An explicit
    * value is the person overriding that derivation, and the derivation is the
    * default because when in doubt the evidence says choose the unstructured
    * treatment (§8.1).
