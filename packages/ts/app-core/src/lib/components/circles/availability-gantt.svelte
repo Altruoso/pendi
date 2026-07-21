@@ -658,21 +658,19 @@
 
 	<!-- Three states the matrix must never conflate: still working, couldn't
 	     load, and genuinely nobody free. The first two both look exactly like
-	     the third if left unsaid. -->
+	     the third if left unsaid.
+	     The failure sits IN FLOW because it persists and the view under it is
+	     real (the last good one), so it deserves the room. "Still working" is
+	     transient and floats over the columns instead: in flow it pushed the
+	     whole graph down and let it snap back the moment the answer arrived —
+	     a jump on every load, to say something that is about to stop being
+	     true. There is nothing under it worth seeing yet anyway. -->
 	{#if loadFailed}
 		<p
 			class="mb-1 rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs text-muted-foreground"
 			role="status"
 		>
 			Couldn't load availability just now. This shows the last view, not who's free.
-		</p>
-	{:else if loading && stale}
-		<p
-			class="mb-1 flex items-center justify-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs text-muted-foreground"
-			role="status"
-		>
-			<Loader2 class="size-3.5 animate-spin" />
-			Working out when everyone's free…
 		</p>
 	{/if}
 
@@ -869,6 +867,19 @@
 					{/if}
 				</div>
 			{/each}
+
+			<!-- Still working: floats over the columns it is about, so the graph
+			     never moves when the answer arrives. Pointer-transparent, so a
+			     drag started over it still draws on the day underneath. -->
+			{#if loading && stale && !loadFailed}
+				<p
+					class="pointer-events-none absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-popover/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
+					role="status"
+				>
+					<Loader2 class="size-3.5 animate-spin" />
+					Working out when everyone's free…
+				</p>
+			{/if}
 
 			<!-- The who's-free chip: hover shows it, a tap pins it, clamped inside. -->
 			{#if chip}
