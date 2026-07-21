@@ -44,9 +44,14 @@
 	} = $props();
 
 	type Shape = ProjectCadenceRecurrence['kind'];
-	/** Order is the guidance: the flexible form first, and preselected. */
+	/** Order is the guidance: the flexible form first, and preselected.
+	 *
+	 *  Each `d` describes the SHAPE the person is recording, never what Pendi
+	 *  does with it. "Pendi finds the days for you" was a flat promise of
+	 *  scheduling that docs/PROJECTS.md marks NOT IMPLEMENTED, and it sat on the
+	 *  preselected arm, so it was the first thing most people read. */
 	const SHAPES: { v: Shape; l: string; d: string }[] = [
-		{ v: 'volume', l: 'So much time, whenever it suits', d: 'Pendi finds the days for you.' },
+		{ v: 'volume', l: 'So much time, whenever it suits', d: 'An amount, with no fixed days.' },
 		{ v: 'weekdays', l: 'On certain days', d: 'You pick which days it happens.' },
 		{ v: 'interval', l: 'Every so many days', d: 'A steady gap, whatever the weekday.' }
 	];
@@ -141,7 +146,7 @@
 <ResponsiveModal
 	bind:open
 	title={cadence ? 'Edit this recurring work' : 'Work that keeps coming round'}
-	description="Something with no finish line. It takes its time off the top, and never waits on a step."
+	description="Something with no finish line, like a weekly changelog or a standing review."
 >
 	<div class="space-y-4">
 		<div class="space-y-1">

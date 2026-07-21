@@ -1218,8 +1218,8 @@
 													This project is resting, so nothing here is claiming any time. It comes
 													back with the project.
 												{:else}
-													Kept here for now. Pendi does not shape your days around this yet, so
-													nothing below is taking time from the plan.
+													Written down and ready. Pendi does not shape your days around this yet, so
+													nothing here is taking time from your day.
 												{/if}
 											</p>
 										</Notice>

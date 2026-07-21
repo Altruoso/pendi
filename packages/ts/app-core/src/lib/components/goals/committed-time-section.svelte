@@ -23,6 +23,14 @@
 	 * who declares a split and watches nothing change has been misled by our
 	 * silence, not by a bug. Same standing, and the same treatment, as cadences.
 	 *
+	 * The `Notice` sits ABOVE the empty/populated branch, and the modal's own
+	 * description promises no mechanism either — because the failure mode worth
+	 * avoiding is not an unqualified list, it is an unqualified FORM. Guarding
+	 * only the list left a first-run person reading the invitation and filling
+	 * the fields with no caveat anywhere, meeting the retraction only after they
+	 * had already spent the effort. Promise at the point of commitment and
+	 * correction afterwards is the worst of the available orders.
+	 *
 	 * The internal words for all of this ("slice", "container", "target") appear
 	 * nowhere in the interface.
 	 */
@@ -253,8 +261,15 @@
 				// gesture did nothing. `natures` is a plain array here (not the
 				// transforming `NatureTags`), and every consumer guards with
 				// `?.length`, so `[]` reads identically to absent — "no override,
-				// follow the container". `openEdit` then reseeds from the container,
-				// so the clear round-trips visibly instead of appearing to fail.
+				// follow the container".
+				//
+				// Note the clear is not visibly distinguishable on reopen: `openEdit`
+				// reseeds from the container, so the chips light up again. That is the
+				// correct READING of `[]` (it does follow the container now), but it
+				// means the stored state and the never-overridden state look the same
+				// in the form. They behave the same too, so nothing is lost — the
+				// point of the change is that the save no longer silently keeps tags
+				// the person just removed.
 				//
 				// Only an `open` split carries its own tags: it has no entity behind
 				// it to inherit from. A project target keeps the register declared on
@@ -329,60 +344,69 @@
 			title="Nothing committed yet."
 			description="Add a commitment above and you can say what happens inside it."
 		/>
-	{:else if !mine.length}
-		<EmptyState
-			icon={CalendarClock}
-			title="Four hours on one thing, two on another?"
-			description="Say how a committed stretch actually breaks down, and keep the record in one place."
-		>
-			<Button size="sm" onclick={openCreate}>Split some time</Button>
-		</EmptyState>
 	{:else}
-		<!-- Said once, quietly, above the rows rather than on every one of them.
-		     The sibling surface (recurring work) carries the same sentence for the
-		     same reason; both are declared and neither is read by the fill yet. -->
+		<!-- ABOVE the empty/populated branch, not inside the populated one — which
+		     is where the sibling surface (recurring work) puts it, and the reason
+		     matters. Guarding only the list meant a first-run person met the
+		     invitation and the form with no caveat anywhere, and read the
+		     retraction only after they had already entered something. The promise
+		     at the moment of commitment and the correction afterwards is the worst
+		     of the available orders.
+		     Says what IS true before what is not: the record is kept and will be
+		     used, which is why spending a minute on it is worth it. "Kept here for
+		     now" alone is a shrug. -->
 		<Notice>
 			<p class="text-xs text-muted-foreground">
-				Kept here for now. Pendi does not divide your day by these yet, so nothing below is taking
-				time from your plan.
+				Written down and ready. Pendi does not divide your day by these yet, so nothing here is
+				taking time from your day.
 			</p>
 		</Notice>
-		<ul class="mt-3 space-y-1">
-			{#each mine as row (row.id)}
-				<li class="group flex min-h-11 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40">
-					<span class="min-w-0 flex-1">
-						<span class="block truncate text-sm">{nameOfTarget(row.target)}</span>
-						<span class="block truncate text-[11px] text-muted-foreground">
-							{formatDuration(row.minutesPerDay)} inside {insideOf(row.container.id)}
-							{#if row.days?.length}&nbsp;· {sayDays(row.days)}{/if}
+		{#if !mine.length}
+			<EmptyState
+				icon={CalendarClock}
+				title="Four hours on one thing, two on another?"
+				description="Say how a committed stretch actually breaks down, and keep the record in one place."
+			>
+				<Button size="sm" onclick={openCreate}>Split some time</Button>
+			</EmptyState>
+		{:else}
+			<ul class="mt-3 space-y-1">
+				{#each mine as row (row.id)}
+					<li class="group flex min-h-11 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40">
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-sm">{nameOfTarget(row.target)}</span>
+							<span class="block truncate text-[11px] text-muted-foreground">
+								{formatDuration(row.minutesPerDay)} inside {insideOf(row.container.id)}
+								{#if row.days?.length}&nbsp;· {sayDays(row.days)}{/if}
+							</span>
 						</span>
-					</span>
-					<button
-						type="button"
-						class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
-						aria-label="Edit {nameOfTarget(row.target)}"
-						onclick={() => openEdit(row)}
-					>
-						<Pencil class="size-3.5" />
-					</button>
-					<button
-						type="button"
-						class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-destructive focus-visible:opacity-100"
-						aria-label="Remove {nameOfTarget(row.target)}"
-						onclick={() => askRemove(row)}
-					>
-						<X class="size-3.5" />
-					</button>
-				</li>
-			{/each}
-		</ul>
+						<button
+							type="button"
+							class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
+							aria-label="Edit {nameOfTarget(row.target)}"
+							onclick={() => openEdit(row)}
+						>
+							<Pencil class="size-3.5" />
+						</button>
+						<button
+							type="button"
+							class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-destructive focus-visible:opacity-100"
+							aria-label="Remove {nameOfTarget(row.target)}"
+							onclick={() => askRemove(row)}
+						>
+							<X class="size-3.5" />
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
 	{/if}
 </LifeSection>
 
 <ResponsiveModal
 	bind:open={editorOpen}
 	title={editing ? 'Edit this' : 'Split some committed time'}
-	description="This takes its hours from the commitment it sits in. Your day does not get any longer."
+	description="Part of hours you have already given, not extra time on top of them."
 >
 	<div class="space-y-4">
 		<div class="space-y-1">
