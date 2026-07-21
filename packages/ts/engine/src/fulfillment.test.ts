@@ -206,3 +206,60 @@ describe("composeFulfillment — ordering, cap, suppression, keyless floor", () 
     ).toBe(true);
   });
 });
+
+describe("a reach row carries the seeding entity's register", () => {
+  /** A project past its target with one open step, so it reads at-risk/behind
+   *  and earns a reach row. */
+  const latishProject = (id: string, nature: string[]) =>
+    ({
+      id,
+      title: `Project ${id}`,
+      status: "active",
+      targetDate: "2026-06-01",
+      nature,
+      log: [],
+      createdAt: `${DATE}T00:00:00.000Z`,
+    }) as never;
+  const openStep = (projectId: string) =>
+    ({
+      id: `${projectId}-s1`,
+      projectId,
+      title: "A step",
+      order: 0,
+      dependsOn: [],
+      status: "todo",
+      loggedMin: 0,
+      estimateMin: 600,
+      createdAt: `${DATE}T00:00:00.000Z`,
+    }) as never;
+
+  it("gives a leisure project's prefill its natures, so the placed block is a window", () => {
+    // Without this the prefill has no natures, precisionForBlock reads the
+    // block as unstated, and one tap stamps a clock time on something the
+    // person declared leisure — the §4.2 harm, reached through the surface
+    // meant to help them.
+    const rows = composeFulfillment({
+      plan: planWith([], quota()),
+      profile: NO_PROFILE,
+      date: DATE,
+      projects: [latishProject("p-leisure", ["personal", "leisure"])],
+      projectSteps: { "p-leisure": [openStep("p-leisure")] },
+    });
+    const row = rows.find((r) => r.id === "reach-project-p-leisure");
+    expect(row, "the project should earn a reach row").toBeDefined();
+    expect(row?.prefill?.natures).toEqual(["personal", "leisure"]);
+  });
+
+  it("carries an obligation project's register just as faithfully", () => {
+    const rows = composeFulfillment({
+      plan: planWith([], quota()),
+      profile: NO_PROFILE,
+      date: DATE,
+      projects: [latishProject("p-work", ["obligation"])],
+      projectSteps: { "p-work": [openStep("p-work")] },
+    });
+    expect(
+      rows.find((r) => r.id === "reach-project-p-work")?.prefill?.natures,
+    ).toEqual(["obligation"]);
+  });
+});

@@ -1394,6 +1394,10 @@ describe("composeFulfillment — project keep & reach rows", () => {
       title: "A session on Portfolio site",
       kind: "work",
       activityType: "focus",
+      // The project's own register rides along. Without it the placed block
+      // reads as unstated and picks up a clock time, so a leisure-register
+      // project would get one from the surface offering to help.
+      natures: ["obligation"],
     });
     expect(row!.score).toBeGreaterThan(FULFILLMENT_TUNING.reachProjectBase);
     NO_EM_DASH(row!.reason);
