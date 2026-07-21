@@ -9,9 +9,10 @@
 	// to a glanceable, tappable journal summary (no room for the lists); rail/card/
 	// rich show the full digest with a height-aware per-section cap.
 	import type { WidgetProps } from '../../types.js';
-	import type { FeedItem, MediaRelease, Reminder } from '@pendi/types';
+	import type { FeedItem, MediaRelease, PlanBlock, Reminder } from '@pendi/types';
 	import { pixelDensity, shapeOf } from '../../sizes.js';
-	import { FolderKanban, NotebookPen, PenLine } from '@lucide/svelte';
+	import { resolvePrecision, windowFor, windowLabel } from '@pendi/ui/precision';
+	import { FolderKanban, Hourglass, NotebookPen, PenLine } from '@lucide/svelte';
 	import DayContext from './day-context.svelte';
 	import { filterDayContext, releaseWindow } from './digest-data.js';
 
@@ -86,6 +87,18 @@
 			? `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? 'am' : 'pm'}`
 			: `${m[1]}:${m[2]}`;
 	};
+	// A project can be a passion project: its register is the person's own
+	// declaration, so a leisure-tagged session gets a window here too rather than a
+	// clock range (docs/WELLBEING_EVIDENCE.md §4.2 — the register selects the
+	// vocabulary, never the activity).
+	const minOf = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
+	const spanOf = (b: PlanBlock) => {
+		const start = minOf(b.start);
+		const end = minOf(b.end);
+		return { start, end: end >= start ? end : end + 1440 };
+	};
+	const rough = (b: PlanBlock) => resolvePrecision(b) === 'window';
+	const roughLabel = (b: PlanBlock) => windowLabel(spanOf(b), windowFor(spanOf(b)));
 
 	// Glanceable counts for the collapsed shapes.
 	const remCount = $derived(data.reminders.length + data.dueTodos.length);
@@ -170,9 +183,18 @@
 						{#each projectBlocks as b (b.uid)}
 							<li class="flex items-center gap-2 text-sm">
 								<span class="min-w-0 flex-1 truncate">{b.title}</span>
-								<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-									{clockOf(b.start)}–{clockOf(b.end)}
-								</span>
+								{#if rough(b)}
+									<span
+										class="flex shrink-0 items-center gap-1 text-[11px] whitespace-nowrap text-muted-foreground"
+										title="Sometime in this stretch, not at a set time"
+									>
+										<Hourglass class="size-3" />{roughLabel(b)}
+									</span>
+								{:else}
+									<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+										{clockOf(b.start)}–{clockOf(b.end)}
+									</span>
+								{/if}
 							</li>
 						{/each}
 					</ul>

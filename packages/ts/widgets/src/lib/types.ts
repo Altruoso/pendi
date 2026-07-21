@@ -312,6 +312,12 @@ export interface WidgetContext {
 	/** Open the day timeline focused on a placed block (app-owned cross-surface nav
 	 *  — the Wellbeing detail's "Show on timeline"). */
 	focusBlock?: (uid: string) => void;
+	/** Open a project (optionally landing on one step) — app-owned cross-surface
+	 *  nav, the same shape as {@link focusBlock}. The project widget and the
+	 *  fulfillment rows use it so a step can lead back to the thing it serves
+	 *  instead of dead-ending in a sentence; absent, they fall back to the
+	 *  timeline (or simply don't offer the link). */
+	openProject?: (ref: { projectId: string; stepId?: string }) => void;
 	/** Ask the app to place a reversible one-time block and reveal it focused (the
 	 *  Wellbeing detail's "Plan & show"). The app owns the schedule mutation. */
 	requestPlanEvent?: (prefill: {

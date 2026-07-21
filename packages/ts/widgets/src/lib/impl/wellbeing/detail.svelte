@@ -12,8 +12,10 @@
 	import { composeFulfillment, cycleDonutModel, type FulfillmentRow } from '@pendi/engine';
 	import CycleSummary from '@pendi/ui/cycle-summary';
 	import { Button } from '@pendi/ui/button';
-	import { ChevronLeft, ChevronRight, Sparkles } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, FolderKanban, Sparkles } from '@lucide/svelte';
 	import type { WidgetDetailProps } from '../../types.js';
+	import { loggedMinOn, projectOfRow, shortDuration } from '../project/focal.js';
+	import { precisionFor } from '@pendi/types';
 
 	let { ctx, onClose }: WidgetDetailProps = $props();
 
@@ -63,11 +65,40 @@
 		}
 	});
 
+	// ── Projects, answered back ────────────────────────────────────────────────
+	// Projects feed this recommender (an at-risk one earns a row) and used to get
+	// nothing in return: the row named the project in a sentence and stopped
+	// there. Each project row now carries the step it is actually about — the
+	// sub-goal beside the parent that gives it its point — and what the person
+	// already put in today. Behaviour, never outcomes: minutes THEY logged, and no
+	// completion percentage, health grade or days-to-target, since self-monitoring
+	// of outcomes measured β = −0.47 in app trials (docs/WELLBEING_EVIDENCE.md
+	// §4.8). Nothing at all on a leisure-register project (§4.1).
+	function projectExtra(r: FulfillmentRow): {
+		stepTitle?: string;
+		did?: string;
+		ref?: { projectId: string; stepId?: string };
+	} | null {
+		const hit = projectOfRow(r, ctx.projects);
+		if (!hit) return null;
+		const measurable = precisionFor(hit.project.nature) !== 'window';
+		const min = measurable ? loggedMinOn(hit.project, ctx.date) : 0;
+		return {
+			...(hit.step ? { stepTitle: hit.step.title } : {}),
+			...(min > 0 ? { did: `You put in ${shortDuration(min)} on this already.` } : {}),
+			ref: { projectId: hit.project.id, ...(hit.step ? { stepId: hit.step.id } : {}) }
+		};
+	}
+
 	// "Show on timeline" / "Plan & show" close this detail and hand off to the app
 	// (which owns the timeline + the schedule mutation).
 	function focus(uid: string) {
 		onClose();
 		ctx.focusBlock?.(uid);
+	}
+	function openProject(ref: { projectId: string; stepId?: string }) {
+		onClose();
+		ctx.openProject?.(ref);
 	}
 	function plan(prefill: {
 		title: string;
@@ -119,8 +150,29 @@
 			</div>
 			<ul class="space-y-1.5">
 				{#each rows as r (r.id)}
+					{@const extra = projectExtra(r)}
 					<li class="flex items-center gap-2.5 rounded-lg border border-dashed px-3 py-2">
-						<span class="min-w-0 flex-1 text-sm text-muted-foreground">{r.reason}</span>
+						<span class="min-w-0 flex-1">
+							<span class="block text-sm text-muted-foreground">{r.reason}</span>
+							{#if extra?.stepTitle}
+								<span class="mt-0.5 flex items-center gap-1.5 text-xs text-foreground">
+									<FolderKanban class="size-3 shrink-0 text-primary" />
+									<span class="min-w-0 truncate">Next: {extra.stepTitle}</span>
+								</span>
+							{/if}
+							{#if extra?.did}
+								<span class="block text-xs text-muted-foreground">{extra.did}</span>
+							{/if}
+							{#if extra?.ref && ctx.openProject}
+								<button
+									type="button"
+									class="mt-0.5 text-xs font-medium text-primary hover:underline"
+									onclick={() => openProject(extra.ref!)}
+								>
+									Open the project
+								</button>
+							{/if}
+						</span>
 						{#if r.kind === 'keep' && r.blockUid}
 							<button
 								type="button"

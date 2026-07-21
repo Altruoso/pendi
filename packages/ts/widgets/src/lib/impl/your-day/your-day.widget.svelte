@@ -5,8 +5,10 @@
 	// grows to show as many rows as physically fit; only a genuinely tiny square stays
 	// a minimal centered doorway. The tile carries the `day-canvas`
 	// view-transition-name; tapping calls onOpen and the host morphs into the timeline.
+	import type { PlanBlock } from '@pendi/types';
 	import type { WidgetProps } from '../../types.js';
-	import { CalendarClock, ChevronRight, CircleHelp } from '@lucide/svelte';
+	import { resolvePrecision, windowFor, windowLabel, partOfDay } from '@pendi/ui/precision';
+	import { CalendarClock, ChevronRight, CircleHelp, Hourglass } from '@lucide/svelte';
 
 	let { ctx, editing, onOpen }: WidgetProps = $props();
 
@@ -22,6 +24,35 @@
 		return `${h12}:${m} ${period}`;
 	};
 	const blockMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
+
+	// ── Register-aware granularity (docs/WELLBEING_EVIDENCE.md §4.2) ───────────
+	// This tile is the FRONT PAGE of a person's day, so it is the surface where a
+	// clock time on leisure or a break does the most damage: a start time alone is
+	// enough to turn the thing into an errand and spend the enjoyment it exists for
+	// (Tonietto & Malkoc 2016, Study 4 — and Study 6b's manipulation was a timed
+	// coffee break). A `window` block therefore never wears a clock here either;
+	// it gets a home in the day and a rough length, exactly as the timeline draws
+	// it, so the two surfaces can never say different things about the same block.
+	const rough = (b: PlanBlock) => resolvePrecision(b) === 'window';
+	/** The block's own minutes, unfolded past midnight so a 23:20 → 01:00 block
+	 *  keeps a positive span. */
+	const spanOf = (b: PlanBlock) => {
+		const start = blockMin(b.start);
+		const end = blockMin(b.end);
+		return { start, end: end >= start ? end : end + 1440 };
+	};
+	// No `bounds`: the widened span is only ever read for its MIDPOINT (which names
+	// the part of day) and never drawn, so there is no geometry to clamp — and the
+	// midpoint of a symmetric widening is the block's own midpoint anyway.
+	const drawnOf = (b: PlanBlock) => windowFor(spanOf(b));
+	/** "midday · about 45m" — where it lives plus roughly how long, holding the
+	 *  person to neither end of it. */
+	const roughLabel = (b: PlanBlock) => windowLabel(spanOf(b), drawnOf(b));
+	/** Just the home, for rows too narrow for the whole phrase. */
+	const roughWhere = (b: PlanBlock) => {
+		const d = drawnOf(b);
+		return partOfDay((d.start + d.end) / 2);
+	};
 
 	let cw = $state(0);
 	let ch = $state(0);
@@ -126,7 +157,19 @@
 {#snippet blockRow(b: (typeof feedBlocks)[number])}
 	<li class="flex items-center gap-2 text-xs">
 		<span class="size-1.5 shrink-0 rounded-full" style="background: var(--kind-{b.kind})"></span>
-		<span class="w-14 shrink-0 text-muted-foreground tabular-nums">{clockOf(b.start)}</span>
+		{#if rough(b)}
+			<!-- A home, not a timestamp. The phrase sets its own width rather than
+			     being truncated into the clock column: "early morning" clipped to
+			     "early mo…" would be worse than the clock it replaces. -->
+			<span
+				class="flex shrink-0 items-center gap-1 whitespace-nowrap text-muted-foreground"
+				title="Sometime in this stretch, not at a set time"
+			>
+				<Hourglass class="size-3" />{roughWhere(b)}
+			</span>
+		{:else}
+			<span class="w-14 shrink-0 text-muted-foreground tabular-nums">{clockOf(b.start)}</span>
+		{/if}
 		<span class="truncate">{b.title}</span>
 	</li>
 {/snippet}
@@ -177,7 +220,18 @@
 							class="flex min-w-28 shrink-0 flex-col justify-center rounded-lg border-l-2 bg-muted/40 px-2.5 py-1.5"
 							style="border-color: var(--kind-{b.kind})"
 						>
-							<span class="text-[11px] text-muted-foreground tabular-nums">{clockOf(b.start)}</span>
+							{#if rough(b)}
+								<span
+									class="flex items-center gap-1 text-[11px] whitespace-nowrap text-muted-foreground"
+									title="Sometime in this stretch, not at a set time"
+								>
+									<Hourglass class="size-3" />{roughWhere(b)}
+								</span>
+							{:else}
+								<span class="text-[11px] text-muted-foreground tabular-nums"
+									>{clockOf(b.start)}</span
+								>
+							{/if}
 							<span class="line-clamp-2 text-xs font-medium text-foreground">{b.title}</span>
 						</li>
 					{/each}
@@ -228,9 +282,18 @@
 					<span class="mt-0.5 block truncate text-sm font-medium text-foreground"
 						>{headBlock.title}</span
 					>
-					<span class="block text-xs text-muted-foreground"
-						>{clockOf(headBlock.start)}–{clockOf(headBlock.end)}</span
-					>
+					{#if rough(headBlock)}
+						<span
+							class="flex items-center gap-1 text-xs text-muted-foreground"
+							title="Sometime in this stretch, not at a set time"
+						>
+							<Hourglass class="size-3" />{roughLabel(headBlock)}
+						</span>
+					{:else}
+						<span class="block text-xs text-muted-foreground"
+							>{clockOf(headBlock.start)}–{clockOf(headBlock.end)}</span
+						>
+					{/if}
 				</div>
 
 				{#if feedBlocks.length > 1}

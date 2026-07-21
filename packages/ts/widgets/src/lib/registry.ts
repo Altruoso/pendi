@@ -8,7 +8,8 @@ import {
 	Quote as QuoteIcon,
 	Sparkles,
 	NotebookPen,
-	Grid3x3
+	Grid3x3,
+	FolderKanban
 } from '@lucide/svelte';
 import type { WidgetType } from './types.js';
 import { ALL_SIZES } from './sizes.js';
@@ -24,6 +25,7 @@ import MotivatorWidget from './impl/motivator/motivator.widget.svelte';
 import MakeRoomWidget from './impl/make-room/make-room.widget.svelte';
 import DayDigestWidget from './impl/day-digest/day-digest.widget.svelte';
 import HeatmapWidget from './impl/heatmap/heatmap.widget.svelte';
+import ProjectWidget from './impl/project/project.widget.svelte';
 
 /**
  * The widget catalog. Adding a new widget type = one entry here + a component;
@@ -119,6 +121,18 @@ export const WIDGETS: Record<string, WidgetType> = {
 		allowedSizes: ALL_SIZES,
 		defaultSize: 'panel',
 		component: DayDigestWidget
+	},
+	project: {
+		id: 'project',
+		title: 'Project time',
+		// One project, deliberately: a concrete plan is a single-goal instrument,
+		// and a portfolio roll-up is the standing scoreboard the evidence rules
+		// out (docs/WELLBEING_EVIDENCE.md §4.3, §4.4).
+		description: "Today's one project session and the step it's for.",
+		icon: FolderKanban,
+		allowedSizes: ALL_SIZES,
+		defaultSize: 'wide',
+		component: ProjectWidget
 	},
 	heatmap: {
 		id: 'heatmap',

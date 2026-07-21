@@ -17,11 +17,14 @@
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import { Input } from '@pendi/ui/input';
+	import { resolvePrecision, windowFor, windowLabel } from '@pendi/ui/precision';
+	import type { PlanBlock } from '@pendi/types';
 	import {
 		ChevronDown,
 		ChevronLeft,
 		ChevronRight,
 		Clock,
+		Hourglass,
 		Sparkles,
 		Plus,
 		Sunrise
@@ -49,6 +52,21 @@
 	// first viewport; one tap unfolds the donut/lenses/needs. The wide right
 	// rail renders the same content permanently, so the strip hides on lg.
 	let summaryOpen = $state(false);
+
+	// "Up next" arrives pre-formatted from the app as a clock ("6:30 PM") plus a
+	// countdown ("in 40 min"). Both are start times, and a start time ALONE is the
+	// whole §4.2 harm, so a `window` block wears neither: the card says where in the
+	// day it lives instead. Resolved here from the block the uid points at — the
+	// timeline below already draws the same block roughly, and the two must agree.
+	const minOf = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
+	const spanOf = (b: PlanBlock) => {
+		const start = minOf(b.start);
+		const end = minOf(b.end);
+		return { start, end: end >= start ? end : end + 1440 };
+	};
+	const roughLabelOf = (b: PlanBlock) => windowLabel(spanOf(b), windowFor(spanOf(b)));
+	const blockOfUid = (uid: string): PlanBlock | undefined =>
+		view?.blocks.find((b) => b.uid === uid);
 
 	const hoursish = (min: number): string => {
 		const h = Math.round(min / 30) / 2;
@@ -212,7 +230,10 @@
 
 			{#if v.upNext}
 				{@const next = v.upNext}
-				<!-- One slim line, with the math done: "in 40 min", not just a clock. -->
+				{@const nextBlock = blockOfUid(next.uid)}
+				{@const nextRough = !!nextBlock && resolvePrecision(nextBlock) === 'window'}
+				<!-- One slim line, with the math done: "in 40 min", not just a clock —
+				     unless the block claims a window, which wears no clock at all. -->
 				<button
 					type="button"
 					class="mb-2 flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
@@ -221,10 +242,21 @@
 					<span
 						class="shrink-0 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
 					>
-						Up next{#if next.inLabel}&nbsp;· {next.inLabel}{/if}
+						Up next{#if next.inLabel && !nextRough}&nbsp;· {next.inLabel}{/if}
 					</span>
 					<span class="min-w-0 flex-1 truncate text-sm font-medium">{next.title}</span>
-					<span class="shrink-0 text-xs text-muted-foreground tabular-nums">{next.startLabel}</span>
+					{#if nextRough && nextBlock}
+						<span
+							class="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground"
+							title="Sometime in this stretch, not at a set time"
+						>
+							<Hourglass class="size-3" />{roughLabelOf(nextBlock)}
+						</span>
+					{:else}
+						<span class="shrink-0 text-xs text-muted-foreground tabular-nums"
+							>{next.startLabel}</span
+						>
+					{/if}
 					<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
 				</button>
 			{/if}
