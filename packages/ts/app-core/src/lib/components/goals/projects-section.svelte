@@ -26,7 +26,7 @@
 	import { effectiveShelf } from '@pendi/engine';
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import { lifeSignal, signalTouches } from '$lib/life-signal.svelte.js';
-	import { consumeLifeIntent } from '$lib/life-intent.svelte.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import ProjectEditor from '$lib/components/projects/project-editor.svelte';
 
@@ -56,6 +56,12 @@
 	// on their own page, so the honest landing is that page with the project
 	// expanded, rather than a half-editor with no steps around it.
 	$effect(() => {
+		// Gated on the list being here, matching pursuits-section. The consume is
+		// one-shot, so resolving against an empty `items` permanently dismisses
+		// the proposal and opens a blank create form — the exact failure this
+		// hand-off exists to avoid. `loaded` (success), never `settled`: an empty
+		// list because the fetch FAILED must not be read as "no such project".
+		if (!lifeIntent.current || !projectsData.loaded) return;
 		const intent = consumeLifeIntent('project');
 		if (!intent) return;
 		sectionOpen = true;
@@ -67,12 +73,19 @@
 		// A one-sided `=== label.trim()` is not the parity it looked like: the
 		// agent echoes a title the person typed, and one different capital sent
 		// the whole hand-off to the empty-form fallback.
-		const key = intent.label?.trim().toLowerCase();
-		const id =
-			intent.entityId ??
-			(key
-				? projectsData.items.find((li) => li.project.title.trim().toLowerCase() === key)?.project.id
-				: undefined);
+		//
+		// Exact first, THEN folded. Folding alone is strictly more permissive but
+		// it changes which project wins on a case collision: with "Report" and
+		// "REPORT" both present, the label "REPORT" resolved to "Report" — a
+		// silent navigation to the wrong project, which is worse than the miss
+		// this fold exists to fix. Exact-first keeps the fold as a fallback only.
+		const raw = intent.label?.trim();
+		const key = raw?.toLowerCase();
+		const byLabel = raw
+			? (projectsData.items.find((li) => li.project.title.trim() === raw) ??
+				projectsData.items.find((li) => li.project.title.trim().toLowerCase() === key))
+			: undefined;
+		const id = intent.entityId ?? byLabel?.project.id;
 		if (id) {
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
 			void goto(`${resolve('/projects')}?p=${encodeURIComponent(id)}`);

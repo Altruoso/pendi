@@ -9,7 +9,24 @@ import { api } from './api.js';
 class ProjectsData {
 	items = $state<ProjectListItem[]>([]);
 	steps = $state<Record<string, ProjectStep[]>>({});
+	/** The data is actually here, from a load that SUCCEEDED. Gates the retry
+	 *  and anything that would act on `items` being authoritative. */
 	loaded = $state(false);
+	/**
+	 * An attempt has finished, successfully or not. Gates SPINNERS, nothing else.
+	 *
+	 * Two flags because one was doing two contradictory jobs. Flipping `loaded`
+	 * in a `finally` fixed a skeleton that span forever after a failed fetch, and
+	 * broke something worse in the same move: `ensureLoaded` short-circuits on
+	 * `loaded`, so a single failed bootstrap left `items` empty for the rest of
+	 * the session with no path to a retry — on exactly the offline and on-device
+	 * paths where throwing is the expected case, not the rare one.
+	 *
+	 * "The attempt settled" and "we have the data" are different questions. A
+	 * spinner wants the first; a retry, and any code about to conclude something
+	 * from an empty list, wants the second.
+	 */
+	settled = $state(false);
 
 	/** Active project entities, the shape composeFulfillment wants. */
 	get active(): Project[] {
@@ -44,16 +61,14 @@ class ProjectsData {
 			const map: Record<string, ProjectStep[]> = {};
 			for (const d of details) if (d) map[d.project.id] = d.steps;
 			this.steps = map;
+			// Only on success: this is what `ensureLoaded` retries against.
+			this.loaded = true;
 		} catch {
 			/* the recommender simply sees no projects */
 		} finally {
-			// `finally`, not the end of the `try`: this flag is read as "the attempt
-			// has settled", and a throwing fetch that left it false stranded the
-			// achievements shelf on a pulsing skeleton forever instead of its empty
-			// state — worst on the offline and on-device paths, where throwing is
-			// the expected case rather than the rare one. `items` stays empty on
-			// failure, so nothing downstream reads stale data as fresh.
-			this.loaded = true;
+			// Always: a failed attempt is still a finished one, and a skeleton that
+			// waits for a load that already failed never stops spinning.
+			this.settled = true;
 		}
 	};
 }

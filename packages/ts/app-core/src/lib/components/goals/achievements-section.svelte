@@ -61,7 +61,11 @@
 	 * shared store). Gating that branch on the achievements fetch alone told a
 	 * returning user they had nothing, and hid the record they came to see.
 	 */
-	const subjectsReady = $derived(pursuits.length > 0 || projectsData.loaded);
+	// `settled`, not `loaded`: this gates a SKELETON, and the question a skeleton
+	// asks is "has the attempt finished", not "did it succeed". A failed fetch
+	// leaves `loaded` false forever by design (so the load can be retried), which
+	// would spin here indefinitely instead of showing the empty state.
+	const subjectsReady = $derived(pursuits.length > 0 || projectsData.settled);
 
 	const tz = getLocalTimeZone();
 	// Re-read whenever the form opens: captured once at init, a session left open

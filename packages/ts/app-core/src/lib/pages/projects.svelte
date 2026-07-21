@@ -49,7 +49,7 @@
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { lifeSignal, signalTouches } from '$lib/life-signal.svelte.js';
-	import { consumeLifeIntent } from '$lib/life-intent.svelte.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import BackButton from '$lib/components/back-button.svelte';
 	import ProjectEditor from '$lib/components/projects/project-editor.svelte';
 	import StepEditor from '$lib/components/projects/step-editor.svelte';
@@ -293,6 +293,22 @@
 	// or open the create form when it names none, so an AI-created project
 	// round-trips to the manual editor (AI.md — the form is the door).
 	$effect(() => {
+		// Wait for the list before consuming, exactly as pursuits-section,
+		// rhythms-section and exam-prep-section all do. `consumeLifeIntent` is
+		// one-shot: consuming while `items` is still empty resolves nothing,
+		// dismisses the proposal for good, and drops the person on a blank create
+		// form. That is unrecoverable here in particular, because the lookup below
+		// runs inside `untrack` and so cannot re-run when the list arrives.
+		//
+		// Reachable despite this page normally loading first: a `project` preview
+		// card is producible from the ONBOARDING chat, where neither this page nor
+		// the Life section is mounted, so the intent waits in `lifeIntent.current`
+		// and is consumed on the first mount after — with an empty list.
+		//
+		// `loaded`, not `settled`: a failed fetch must leave the intent unconsumed
+		// (the card stays, and a later successful load still honours it) rather
+		// than conclude from an empty list that the project does not exist.
+		if (!lifeIntent.current || !projectsData.loaded) return;
 		const intent = consumeLifeIntent('project');
 		if (!intent) return;
 		untrack(() => {
@@ -305,13 +321,16 @@
 			const byId = intent.entityId
 				? projectsData.items.find((li) => li.project.id === intent.entityId)
 				: undefined;
-			// Case-folded on both sides, as pursuits-section does — see the note in
-			// projects-section.svelte for why one-sided trimming was not parity.
-			const key = intent.label?.trim().toLowerCase();
+			// Exact, then case-folded — see the note in projects-section.svelte for
+			// why one-sided trimming was not parity, and why folding ALONE would
+			// silently pick the wrong project on a case collision.
+			const raw = intent.label?.trim();
+			const key = raw?.toLowerCase();
 			const target =
 				byId ??
-				(key
-					? projectsData.items.find((li) => li.project.title.trim().toLowerCase() === key)
+				(raw
+					? (projectsData.items.find((li) => li.project.title.trim() === raw) ??
+						projectsData.items.find((li) => li.project.title.trim().toLowerCase() === key))
 					: undefined);
 			if (target) void select(target.project.id);
 			else if (intent.entityId) void select(intent.entityId);

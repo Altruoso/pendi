@@ -4,6 +4,7 @@ import type { ToolCtx } from "./types";
 import { createProjectTool } from "./create-project.llm.tool";
 import { updateProjectTool } from "./update-project.llm.tool";
 import { updateProjectStepTool } from "./update-project-step.llm.tool";
+import { logProjectStepTool } from "./log-project-step.llm.tool";
 import { moveBlockTool } from "./move-block.llm.tool";
 import { removeBlockForDayTool } from "./remove-block-for-day.llm.tool";
 
@@ -270,5 +271,75 @@ describe("remove_block_for_day on a project session", () => {
       "evt-abc12345",
     );
     expect(applyOverride).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The preview card's LABEL is the "Edit in form" anchor.
+ *
+ * `previewCard()` has no `entityId` parameter at all, so the title is the only
+ * thing the two consumers (`goals/projects-section.svelte`,
+ * `pages/projects.svelte`) can resolve against — and both resolve it among
+ * PROJECT titles. `log_project_step` filed the STEP's title there, which
+ * matched nothing, so "Edit in form" dismissed the proposal (the chat dismisses
+ * the card BEFORE handing over) and then opened a blank New Project form.
+ *
+ * Pinned as a contract rather than a string: the assertion is that the label is
+ * findable among project titles, which is the property the hand-off needs.
+ */
+describe("log_project_step preview card anchors to the project", () => {
+  const PROJECT_TITLE = "Kitchen renovation";
+  const STEP_TITLE = "Tile the floor";
+
+  function previewCtx() {
+    const step = {
+      id: SID,
+      projectId: PID,
+      title: STEP_TITLE,
+      order: 0,
+      dependsOn: [],
+      status: "todo" as const,
+      loggedMin: 0,
+      createdAt: "2026-07-01T00:00:00Z",
+    };
+    return {
+      userId: "u1",
+      profile: {},
+      projects: {
+        detail: vi.fn(async () => ({
+          project: { id: PID, title: PROJECT_TITLE },
+          steps: [step],
+          schedule: { steps: [] },
+        })),
+      },
+    } as unknown as ToolCtx;
+  }
+
+  it("labels the card with the project, so the anchor resolves", async () => {
+    const out = await logProjectStepTool.run(previewCtx(), {
+      projectId: PID,
+      stepId: SID,
+      done: true,
+    });
+    const card = out.card as { title?: string; fields?: ChatCardField[] };
+    // What the consumers actually do: look the label up among project titles.
+    const projects = [{ title: PROJECT_TITLE }, { title: "Something else" }];
+    expect(projects.find((p) => p.title === card.title?.trim())).toBeDefined();
+    // The step must not be lost — it moved into a field, it did not vanish.
+    const stepField = card.fields?.find((f) => f.label === "Step");
+    expect(stepField?.value).toBe(STEP_TITLE);
+  });
+
+  it("never falls back to a step title when the step is missing", async () => {
+    // The old code's fallback was the literal "the step", which matched no
+    // project either. A card that cannot name its project is worse than one
+    // that names it without the step detail.
+    const out = await logProjectStepTool.run(previewCtx(), {
+      projectId: PID,
+      stepId: "no-such-step",
+      deltaMin: 30,
+    });
+    const card = out.card as { title?: string };
+    expect(card.title).toBe(PROJECT_TITLE);
   });
 });
