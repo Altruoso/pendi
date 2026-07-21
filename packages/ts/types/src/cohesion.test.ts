@@ -12,6 +12,7 @@ import {
   TimeSlice,
   cadenceWindowOk,
   progressMinutes,
+  sumProgressMinutes,
   pursuitShapeOf,
 } from "./index.js";
 
@@ -94,6 +95,31 @@ describe("pursuitShapeOf — the decomposition of PursuitKind", () => {
     });
   });
 
+  it("is injective, so EVERY kind branch is reproducible — not just the four above", () => {
+    // The strong property. Four hand-written reproductions only cover the
+    // branches someone remembered to look for; distinctness covers the ones
+    // they missed, and any future branch too. If two kinds ever collapse to
+    // one shape, some existing switch has become underivable.
+    const shapes = PursuitKind.options.map((k) =>
+      JSON.stringify(pursuitShapeOf({ kind: k })),
+    );
+    expect(new Set(shapes).size).toBe(PursuitKind.options.length);
+  });
+
+  it("lets an explicit shape override the kind — the pianist case", () => {
+    // A lifelong practice that has grown a dated deliverable. INERT today:
+    // engine/src/pursuits.ts still returns null goal-distance for `eternal`,
+    // and the API strips total/targetDate on write. This asserts the contract
+    // the engine and API tracks have to honour, so the DoD item has an
+    // executable statement rather than only a docstring.
+    const shape = pursuitShapeOf({
+      kind: "eternal",
+      shape: { terminal: true, totalSource: "elicited", medium: "none" },
+    });
+    expect(shape.terminal).toBe(true);
+    expect(shape.totalSource).toBe("elicited");
+  });
+
   it("degrades instead of throwing on a kind written by an older build", () => {
     // On-device rows outlive enum changes; a day plan must never die mid-render.
     const shape = pursuitShapeOf({ kind: "not-a-kind" as PursuitKind });
@@ -156,6 +182,28 @@ describe("ProgressEvent — one ledger over both old log shapes", () => {
       expect(progressMinutes({ delta: 3, unit }), unit).toBeNull();
     }
   });
+
+  it("converts the units pursuits actually log, given minPerUnit", () => {
+    // Without this the sanctioned helper answers null for nearly every real
+    // pursuit event, and callers rebuild the conversion by hand — which is
+    // exactly what it exists to prevent.
+    expect(progressMinutes({ delta: 3, unit: "episodes" }, 24)).toBe(72);
+  });
+
+  it("sums all-or-nothing, so a partial total cannot pass as a small one", () => {
+    expect(
+      sumProgressMinutes([
+        { delta: 45, unit: "minutes" },
+        { delta: 2, unit: "hours" },
+      ]),
+    ).toBe(165);
+    expect(
+      sumProgressMinutes([
+        { delta: 45, unit: "minutes" },
+        { delta: 3, unit: "episodes" },
+      ]),
+    ).toBeNull();
+  });
 });
 
 describe("TimeSlice — the declared split of time already committed", () => {
@@ -178,6 +226,16 @@ describe("TimeSlice — the declared split of time already committed", () => {
   it("rejects an open slice with no label — two of them would be indistinguishable", () => {
     expect(() =>
       TimeSlice.parse({ ...base, target: { kind: "open" } }),
+    ).toThrow();
+  });
+
+  it("rejects an empty days array, which would say 'unset' less clearly", () => {
+    expect(() =>
+      TimeSlice.parse({
+        ...base,
+        target: { kind: "open", label: "Marketing" },
+        days: [],
+      }),
     ).toThrow();
   });
 
@@ -236,6 +294,17 @@ describe("ProjectCadence — recurring work that never becomes a step", () => {
       recurrence: { kind: "volume", minutesPerPeriod: 480, periodDays: 14 },
     });
     expect(c.recurrence.kind).toBe("volume");
+  });
+
+  it("rejects a volume that cannot fit its own period", () => {
+    // A one-day period carrying a week of minutes drives the day's project
+    // budget to zero, and capacityFill then spins to its 10,000-day guard.
+    expect(() =>
+      ProjectCadence.parse({
+        ...base,
+        recurrence: { kind: "volume", minutesPerPeriod: 10080, periodDays: 1 },
+      }),
+    ).toThrow();
   });
 
   it("still allows weekday and interval forms", () => {
@@ -336,7 +405,10 @@ describe("Achievement — what a practice produced, not how long it ran", () => 
       completedAt: iso,
     });
     expect(a.subject.kind).toBe("pursuit");
-    expect(a.source).toBe("user");
+    // Optional, not defaulted — a zod default would make it required on the
+    // output type, the same trap `PlanBlock.precision` had to avoid.
+    expect(a.source).toBeUndefined();
+    expect(Achievement.parse({ ...a, source: "user" }).source).toBe("user");
   });
 
   it("stores no effort total — that number is one groupBy from a scoreboard", () => {

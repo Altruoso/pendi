@@ -280,6 +280,14 @@ export const Commitment = z.object({
    *
    * Unset means unknown, not zero — the engine falls back to the span it always
    * used, so no existing commitment changes behaviour by gaining this field.
+   *
+   * **Zero is legal and means something: nothing may be placed inside.** A
+   * shift with no penetrable minutes is a real answer, not a missing one. The
+   * engine must SHORT-CIRCUIT on it rather than clamp to it — feeding 0 into
+   * the budget makes `capacityFill`'s remaining total stop decreasing (it
+   * spins to the 10,000-day guard), and `remaining / budget` becomes `0/0`,
+   * which sorts as NaN. Treat `headspaceMin === 0` as "this container hosts no
+   * work", place nothing `during` it, and never divide by it.
    */
   headspaceMin: z.number().int().min(0).max(1440).optional(),
 });
@@ -337,14 +345,22 @@ export const TimeSlice = z.object({
   id: z.string(),
   container: TimeSliceContainer,
   target: TimeSliceTarget,
-  /** Overrides the target's own name in the timeline. Never needed for
-   *  `open`, which carries its label on the target. */
+  /** Renames the target in the timeline. Applies to REFERENCE targets only;
+   *  an `open` slice carries its name on the target and this field is ignored
+   *  for it rather than competing with it. */
   label: z.string().max(80).optional(),
-  /** Minutes of the container's time this slice takes, per day it runs. */
+  /** Minutes of the container's time this slice takes, per day it runs.
+   *
+   *  Where the target is a project, this and `Project.dailyBudgetMin` describe
+   *  the SAME number from two directions. The slice is the more specific
+   *  statement and wins for the days it covers; the project's own budget
+   *  governs every other day. They are alternatives, never summed — and both
+   *  are clamped by `Commitment.headspaceMin`. Surface one control, not two. */
   minutesPerDay: z.number().int().min(5).max(1440),
   /** Narrows the container's own days — never widens them. Unset = every day
-   *  the container runs. */
-  days: z.array(Weekday).optional(),
+   *  the container runs; an empty array would say the same thing far less
+   *  clearly, so it is rejected. */
+  days: z.array(Weekday).min(1).optional(),
   /** Whose time this is, and what character it has. Defaults from the
    *  container and stays user-overridable.
    *
@@ -875,8 +891,16 @@ export const PlanBlock = z.object({
    * Optional rather than defaulted on purpose: a zod `.default()` makes the
    * field REQUIRED on the inferred output type, which would force every one of
    * the engine's block-construction sites to set it and break this gate's
-   * additive promise. Absent means `slot`, which is what every block written
-   * before this field meant. Read it as `block.precision ?? "slot"`.
+   * additive promise.
+   *
+   * **Absent means UNSTATED, not `slot`.** Nothing writes this field yet, so
+   * `precision ?? "slot"` would resolve every block in existence — every
+   * break, meal, rest and leisure block — to a precise time, which is the
+   * harm §4.2 describes rather than the fix. Absent must fall back to the
+   * register: `block.precision ?? precisionFor(block.natures)`. An explicit
+   * value is the person overriding that derivation, and the derivation is the
+   * default because when in doubt the evidence says choose the unstructured
+   * treatment (§8.1).
    */
   precision: z.enum(["slot", "window"]).optional(),
   /** True if this came from the recurring schedule (vs a one-time `add` override). */
@@ -1895,24 +1919,32 @@ export type PursuitUnit = z.infer<typeof PursuitUnit>;
 export const TotalSource = z.enum(["catalog", "elicited", "none"]);
 export type TotalSource = z.infer<typeof TotalSource>;
 
-/**
- * The orthogonal axes {@link PursuitKind} conflates. `kind` stays the wire
- * contract and the default source; these are what the engine and the UI should
- * branch on, so a lifelong practice can hold a dated deliverable and a show can
- * legitimately be someone's job.
- *
- * Deliberately NOT an axis here: whether the thing is work or leisure. That is
- * the person's call, it lives in `Pursuit.nature`, and inferring it from the
- * activity
- * is the one move the evidence directly forbids
- * (docs/WELLBEING_EVIDENCE.md §3).
- */
 /** What the pursuit is made of. The axis that actually separates
  *  `finish-game` / `finish-show` / `finish-book`, which are identical on every
- *  other axis but drive different units, categories and placement. */
+ *  other axis but drive different units, categories and placement.
+ *
+ *  May SEED a default the person sees and can flip — a game arriving tagged
+ *  leisure is the safe direction. It must never decide the register at a
+ *  placement or presentation decision, and never override `Pursuit.nature`:
+ *  reading work-vs-leisure off the activity is the one move the evidence
+ *  directly forbids (docs/WELLBEING_EVIDENCE.md §3). */
 export const PursuitMedium = z.enum(["game", "screen", "text", "none"]);
 export type PursuitMedium = z.infer<typeof PursuitMedium>;
 
+/**
+ * The orthogonal axes {@link PursuitKind} conflates, so a lifelong practice can
+ * hold a dated deliverable and a show can legitimately be someone's job.
+ *
+ * `kind` stays the wire contract and the default source. These axes describe
+ * what a pursuit IS; read {@link pursuitShapeOf}'s docstring before branching
+ * on them, because the live engine and API sites still key off `kind` and
+ * moving one without the others is how a book ends up scheduled as play.
+ *
+ * Deliberately NOT an axis here: whether the thing is work or leisure. That is
+ * the person's call, it lives in `Pursuit.nature`, and inferring it from the
+ * activity is the one move the evidence directly forbids
+ * (docs/WELLBEING_EVIDENCE.md §3).
+ */
 export const PursuitShape = z.object({
   /** Is there a finish line at all? `eternal` is the only kind where there
    *  isn't — and even then its dated sub-goals are terminal (§2). */
@@ -2063,22 +2095,50 @@ export const ProgressEvent = z.object({
 });
 export type ProgressEvent = z.infer<typeof ProgressEvent>;
 
-/** Minutes a progress delta represents, or `null` when its unit has no fixed
- *  minute value (episodes, pages, percent — those need the subject's own
- *  `minPerUnit`, which a bare event does not carry). Returning null rather
- *  than guessing is deliberate: a silent 0 would quietly under-count a ledger. */
-export function progressMinutes(ev: {
-  delta: number;
-  unit: ProgressUnit;
-}): number | null {
+/**
+ * Minutes a progress delta represents, or `null` when it genuinely cannot be
+ * known.
+ *
+ * Most pursuits log in episodes, chapters or pages, so pass the subject's
+ * `progress.minPerUnit` and those convert too — without it this would return
+ * null for nearly every real pursuit event and callers would rebuild the
+ * conversion by hand, which is what it exists to prevent.
+ *
+ * Null rather than 0 is deliberate: a silent zero under-counts a ledger. Do
+ * NOT write `sum += progressMinutes(ev) ?? 0` — use {@link sumProgressMinutes},
+ * which refuses to answer at all rather than answer wrongly.
+ */
+export function progressMinutes(
+  ev: { delta: number; unit: ProgressUnit },
+  minPerUnit?: number,
+): number | null {
   if (ev.unit === "minutes") return ev.delta;
   if (ev.unit === "hours") return ev.delta * 60;
+  if (minPerUnit != null && minPerUnit > 0) return ev.delta * minPerUnit;
   return null;
 }
 
+/** Total minutes across a run of events, or `null` if ANY of them cannot be
+ *  converted. All-or-nothing on purpose: a partial sum is indistinguishable
+ *  from a small one, and it is the shape a reader will trust. */
+export function sumProgressMinutes(
+  events: { delta: number; unit: ProgressUnit }[],
+  minPerUnit?: number,
+): number | null {
+  let total = 0;
+  for (const ev of events) {
+    const mins = progressMinutes(ev, minPerUnit);
+    if (mins == null) return null;
+    total += mins;
+  }
+  return total;
+}
+
 /**
- * Something a pursuit or practice *produced* — the record a lifelong practice
- * keeps instead of a pile of hours.
+ * Something a pursuit *produced* — the record a lifelong practice keeps
+ * instead of a pile of hours. (A practice with a ledger is an `eternal`
+ * pursuit; see {@link ProgressSubjectKind} for why there is no separate
+ * `practice` subject.)
  *
  * This is the answer to the deliberate-practice critique: accumulated hours
  * explain ~5% of performance variance when measured by contemporaneous logs
@@ -2106,10 +2166,11 @@ export const Achievement = z.object({
   subject: ProgressSubject,
   title: z.string().min(1).max(160),
   completedAt: z.iso.datetime(),
-  /** Whose hand wrote it. `user` is the only value that should exist today;
-   *  the field is here so the "never inferred" promise is auditable per row
-   *  rather than living only in this comment. */
-  source: z.enum(["user"]).default("user"),
+  /** Whose hand wrote it. Only `user` exists, which is the point — an
+   *  achievement Pendi awarded itself would be the tool taking credit. Kept
+   *  optional rather than defaulted for the same reason `PlanBlock.precision`
+   *  is: a zod default makes the field required on the output type. */
+  source: z.enum(["user"]).optional(),
   note: z.string().max(500).optional(),
 });
 export type Achievement = z.infer<typeof Achievement>;
@@ -2158,7 +2219,9 @@ export const Pursuit = z.object({
   /** The orthogonal axes, when they diverge from what `kind` implies — a
    *  self-set total on a tracked show, a practice that has grown a finish
    *  line. Absent means "exactly what the kind says"; read it through
-   *  {@link pursuitShapeOf}, never by switching on `kind`. */
+   *  {@link pursuitShapeOf} — and read that helper's docstring before you act
+   *  on it, because it does not yet drive behaviour and the live branches
+   *  still key off `kind`. */
   shape: PursuitShape.optional(),
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
   mediaId: z.string().optional(),
@@ -2458,21 +2521,44 @@ const pertEffortNullable = {
  * truth. Every existing formula keeps working, untouched.
  */
 /**
- * How a cadence comes round. Three forms, and the FIRST is the default on
- * purpose: a volume across a period with the days left open beat a
- * weekday-pinned schedule in the largest field test in the canon — 8 hours
- * every two weeks outperformed 4 hours every week (Rai et al. 2022, N = 9,108;
- * docs/WELLBEING_EVIDENCE.md §8.3). Flexible cadence is not a fallback for
- * people who can't commit; it is the shape that works.
+ * How a cadence comes round. Three forms, ordered deliberately: a volume
+ * across a period with the days left open outperformed a weekday-pinned
+ * schedule in the largest field test in the canon — 8 hours every two weeks
+ * beat 4 hours every week (Rai et al. 2022, N = 9,108;
+ * docs/WELLBEING_EVIDENCE.md §8.3, which states it as a preference rather than
+ * a measured margin; the study's own headline effect is d = 0.03–0.05).
+ *
+ * Ordering is guidance, NOT a schema default — a discriminated union has no
+ * first-arm default, so `kind` is always required from the caller. The form
+ * that builds a cadence must preselect `volume`. Left to a component's own
+ * judgment, the one defaulting decision the evidence actually asked us to
+ * spend gets made by omission.
  */
 export const ProjectCadenceRecurrence = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("volume"),
-    /** Minutes to spend across each period, days unassigned. */
-    minutesPerPeriod: z.number().int().min(5).max(10080),
-    /** Length of the period in days (14 = "every fortnight"). */
-    periodDays: z.number().int().min(1).max(365),
-  }),
+  z
+    .object({
+      kind: z.literal("volume"),
+      /** Minutes to spend across each period, days unassigned. */
+      minutesPerPeriod: z.number().int().min(5).max(175_200),
+      /** Length of the period in days (14 = "every fortnight"). */
+      periodDays: z.number().int().min(1).max(365),
+    })
+    /**
+     * The volume must fit the period. Without this a one-day period can carry
+     * a week of minutes, the cadence charge exceeds the day's whole project
+     * budget, and `capacityFill` spins to its 10,000-day guard because its
+     * remaining total never decreases — the exact failure a cadence exists to
+     * avoid, relocated from the step to the charge.
+     *
+     * The bound is per-day realism, not the daily budget: someone may
+     * legitimately front-load a fortnight. `.refine()` sits on the ARM, which
+     * keeps the outer `ProjectCadence` a plain object that `.omit()` and
+     * `.partial()` can still slice.
+     */
+    .refine((r) => r.minutesPerPeriod <= r.periodDays * 1440, {
+      message: "That is more time than the period holds.",
+      path: ["minutesPerPeriod"],
+    }),
   z.object({
     kind: z.literal("weekdays"),
     days: z.array(Weekday).min(1),
