@@ -17,6 +17,7 @@ import {
   PursuitUnit,
   TimeSlice,
   cadenceWindowOk,
+  precisionFor,
   progressMinutes,
   sumProgressMinutes,
   pursuitShapeOf,
@@ -535,5 +536,30 @@ describe("request DTOs — the shared contract between a form and its tool", () 
     expect(Object.keys(UpdateProjectCadenceRequest.shape)).not.toContain(
       "projectId",
     );
+  });
+});
+
+describe("precisionFor — one rule, two packages", () => {
+  it("gives work-register blocks a slot", () => {
+    expect(precisionFor(["obligation"])).toBe("slot");
+  });
+
+  it("gives leisure-register blocks a window", () => {
+    expect(precisionFor(["leisure"])).toBe("window");
+  });
+
+  it("lets obligation win when a block is both", () => {
+    // A work meetup is social + obligation + leisure. It is still owed time,
+    // and owed time is scheduled.
+    expect(precisionFor(["obligation", "leisure", "social"])).toBe("slot");
+  });
+
+  it("returns UNSTATED rather than slot when the register says nothing", () => {
+    // The load-bearing case. Defaulting here is how every rest block acquires
+    // a clock time it was never meant to have.
+    expect(precisionFor(undefined)).toBeUndefined();
+    expect(precisionFor([])).toBeUndefined();
+    expect(precisionFor(["personal"])).toBeUndefined();
+    expect(precisionFor(["social"])).toBeUndefined();
   });
 });

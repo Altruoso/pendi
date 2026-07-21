@@ -99,6 +99,34 @@ const NatureTags = z
   });
 
 /**
+ * The register → time-precision rule, in ONE place because both the engine and
+ * the renderer need it and neither depends on the other.
+ *
+ * `obligation` → `slot`: precise scheduling costs a work-register task
+ * nothing. `leisure` → `window`: it costs a leisure-register one real
+ * enjoyment, and a start time alone is enough to do it. Anything else →
+ * `undefined`, meaning UNSTATED — not `slot`. Defaulting an untagged block to
+ * a clock time is how every rest block acquires one
+ * (docs/WELLBEING_EVIDENCE.md §4.2, §8.1).
+ *
+ * Reads only `natures`, which is the person's own declaration. It must never
+ * be extended to infer the register from the ACTIVITY — the same show is a job
+ * for one person and an evening off for another, and that inference is the one
+ * move the evidence directly forbids (§3). The single sanctioned exception is
+ * a break, which carries no natures and which §4.2 names outright ("give a
+ * break a home, not a timestamp"); callers handle that case explicitly rather
+ * than smuggling it in here.
+ */
+export function precisionFor(
+  natures: readonly NatureTag[] | undefined,
+): "slot" | "window" | undefined {
+  if (!natures?.length) return undefined;
+  if (natures.includes("obligation")) return "slot";
+  if (natures.includes("leisure")) return "window";
+  return undefined;
+}
+
+/**
  * How a specific task sits with THIS person — their call, per task, never
  * assumed from a category (docs/ATTENTION_STYLE.md: engagement is
  * task-specific; interest drives hyperfocus, aversion drives avoidance —
@@ -913,8 +941,8 @@ export const PlanBlock = z.object({
    * entirely, at a known cost in follow-through
    * (docs/WELLBEING_EVIDENCE.md §4.2).
    *
-   * Chosen from the person's declared register (`natures`), NEVER from the
-   * activity: the same show is a job for one person and an evening off for
+   * Chosen from the person's declared register (`natures`) by
+   * {@link precisionFor}, NEVER from the activity: the same show is a job for one person and an evening off for
    * another, and only they know which (§3). The engine may still reason about
    * a `window` block as a point when it has to place around it; the contract
    * is about what the person is shown and held to.
@@ -928,7 +956,9 @@ export const PlanBlock = z.object({
    * `precision ?? "slot"` would resolve every block in existence — every
    * break, meal, rest and leisure block — to a precise time, which is the
    * harm §4.2 describes rather than the fix. Absent must fall back to the
-   * register: `block.precision ?? precisionFor(block.natures)`. An explicit
+   * register: `block.precision ?? precisionFor(block.natures)` — the shared
+   * rule exported from this package, so the engine and the renderer cannot
+   * drift. An explicit
    * value is the person overriding that derivation, and the derivation is the
    * default because when in doubt the evidence says choose the unstructured
    * treatment (§8.1).
