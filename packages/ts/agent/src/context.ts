@@ -130,10 +130,26 @@ export async function buildContextBlock(
         label: a.label,
         tags: a.tags,
       })),
-      goals: profile.goals.map(
-        (g) =>
-          `${g.label} (${g.category}${g.appeal ? `, ${g.appeal === "love" ? "loves it" : "not their thing"}` : ""})`,
-      ),
+      // The user's practices, with the NUMBERS THEY CHOSE. A label and a
+      // category alone forced anything that needed a length or a slot to be
+      // invented — which is how a 45-minute piano practice came back as a
+      // made-up half hour at a time nobody picked. Every field the engine uses
+      // to place these is here, so nothing has to be guessed: durationMin is
+      // how long it actually runs, preferredWindow is when it belongs,
+      // cadencePerWeek/byDays is how often, commuteMin is travel reserved
+      // either side. Placement itself is still the engine's job, not yours.
+      goals: profile.goals.map((g) => ({
+        label: g.label,
+        category: g.category,
+        durationMin: g.durationMin,
+        preferredWindow: g.preferredWindow,
+        cadencePerWeek: g.cadencePerWeek,
+        ...(g.byDays?.length ? { byDays: g.byDays } : {}),
+        ...(g.commuteMin ? { commuteMin: g.commuteMin } : {}),
+        ...(g.appeal
+          ? { appeal: g.appeal === "love" ? "loves it" : "not their thing" }
+          : {}),
+      })),
       // Ids ride along so a project can be PAIRED to a real commitment
       // (create_project / update_project `commitment`) without a same-turn
       // lookup; `type` is what the pairing's default timing keys off.

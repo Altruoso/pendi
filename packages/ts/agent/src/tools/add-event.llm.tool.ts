@@ -26,7 +26,7 @@ export const addEventTool: LlmTool = {
   declaration: {
     name: "add_event",
     description:
-      "Add a one-off event to a specific date (a meeting, an errand, a workout, a funeral, a watch party). Call after get_day_plan confirms the slot makes sense. Overlaps with existing blocks are allowed when the user asks. `natures` are COMBINABLE tags the balance lenses read (funeral → ['social','obligation']; watch party → ['personal','social','leisure']) — set them when the nature is clear, ask when it isn't.",
+      "Add a NEW one-off event to a specific date (a meeting, an errand, a workout, a funeral, a watch party). Call after get_day_plan confirms the slot makes sense. NOT for putting back something that was removed — that is restore_block_for_day, which returns the block at its own time and length; recreating it here invents both. NOT for a practice the user already keeps (their `goals` carry the real durationMin/preferredWindow) — change the practice with upsert_practice and let the engine place it. Overlaps with existing blocks are allowed when the user asks. `natures` are COMBINABLE tags the balance lenses read (funeral → ['social','obligation']; watch party → ['personal','social','leisure']) — set them when the nature is clear, ask when it isn't.",
     input_schema: {
       type: "object",
       properties: {

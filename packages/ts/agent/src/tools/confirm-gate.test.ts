@@ -119,6 +119,7 @@ describe("COMMITTABLE_TOOLS — the /chat/commit allowlist", () => {
       "create_pursuit",
       "track_media",
       "add_event",
+      "restore_block_for_day", // the undo of remove_block_for_day
       "update_exam_plan", // apply-gated, still committable
     ])
       expect(COMMITTABLE_TOOLS.has(name)).toBe(true);

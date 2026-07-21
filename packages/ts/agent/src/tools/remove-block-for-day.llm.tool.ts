@@ -15,7 +15,7 @@ export const removeBlockForDayTool: LlmTool = {
   declaration: {
     name: "remove_block_for_day",
     description:
-      "Remove a block from ONE date (skip today's gym, drop a suggestion). Recurring blocks are excluded just for that day; one-off events are deleted; a project session (uid 'project-…') gets a REST DAY — the date is pinned to 0 minutes so the project timeline reflows around it, no guilt attached. For something the user MEANT to do but didn't, prefer set_block_outcome('fail') — it keeps the honest record visible.",
+      "Remove a block from ONE date (skip today's gym, drop a suggestion). Recurring blocks are excluded just for that day; one-off events are deleted; a project session (uid 'project-…') gets a REST DAY — the date is pinned to 0 minutes so the project timeline reflows around it, no guilt attached. For something the user MEANT to do but didn't, prefer set_block_outcome('fail') — it keeps the honest record visible. Undo this with restore_block_for_day.",
     input_schema: {
       type: "object",
       properties: {
