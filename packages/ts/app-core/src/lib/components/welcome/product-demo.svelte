@@ -214,13 +214,43 @@
 		const i = Math.max(0, Math.min(scenes.length - 1, Math.round(el.scrollLeft / el.clientWidth)));
 		if (i !== active) active = i;
 	}
+	// Only advance while the demo is actually on screen. A host can stack it below
+	// another full screen (the front door does), and a carousel that keeps turning
+	// out of sight means the visitor arrives partway through a story they never saw
+	// the start of. Distinct from `paused`, which is permanent once a person takes
+	// control; this resumes when they scroll back.
+	let onScreen = $state(true);
+
+	function startTimer() {
+		clearInterval(timer);
+		if (reducedMotion() || scenes.length <= 1) return;
+		timer = setInterval(() => {
+			if (!paused && onScreen) scrollToScene((active + 1) % scenes.length);
+		}, 6500);
+	}
+
 	onMount(() => {
-		if (!reducedMotion() && scenes.length > 1) {
-			timer = setInterval(() => {
-				if (!paused) scrollToScene((active + 1) % scenes.length);
-			}, 6500);
+		startTimer();
+
+		let io: IntersectionObserver | undefined;
+		if (strip && typeof IntersectionObserver !== 'undefined') {
+			io = new IntersectionObserver(
+				([entry]) => {
+					const nowVisible = entry.isIntersecting;
+					// Restart on arrival so the first scene gets its full turn rather
+					// than however much of the cycle happened to be left.
+					if (nowVisible && !onScreen) startTimer();
+					onScreen = nowVisible;
+				},
+				{ threshold: 0.4 }
+			);
+			io.observe(strip);
 		}
-		return () => clearInterval(timer);
+
+		return () => {
+			clearInterval(timer);
+			io?.disconnect();
+		};
 	});
 	$effect(() => {
 		title = scenes[active].title;
