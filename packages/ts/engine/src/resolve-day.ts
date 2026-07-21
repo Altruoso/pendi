@@ -40,13 +40,11 @@ export interface DayResolution {
   effectiveSleepMin: number;
 }
 
-const ANCHOR_UIDS = new Set([
-  "gentle-start",
-  "breakfast",
-  "lunch",
-  "dinner",
-  "wind-down",
-]);
+/** The day's fixed points: easing in, easing out, and every break. Breaks are
+ *  matched by uid PREFIX rather than by name — the list is the user's now, so
+ *  "breakfast, lunch, dinner" is no longer something this file can enumerate. */
+const isAnchor = (uid: string): boolean =>
+  uid === "gentle-start" || uid === "wind-down" || uid.startsWith("break-");
 const STEP = 15;
 /** Wind-down chases a late class at most this far past its ideal start. */
 const MAX_WIND_DOWN_SHIFT = 180;
@@ -146,7 +144,7 @@ export function resolveDayConflicts(
     )
     .map((f) => [guardedStart(f.block, f.s), guardedEnd(f.block, f.e)]);
   const anchorPlaced: Interval[] = [];
-  const freeForMeal = (s: number, e: number) =>
+  const freeForBreak = (s: number, e: number) =>
     !hardPlaced.some(([a, b]) => overlaps(s, e, a, b)) &&
     !anchorPlaced.some(([a, b]) => overlaps(s, e, a, b));
 
@@ -220,14 +218,14 @@ export function resolveDayConflicts(
   // the gentle start still avoids everything — easing in during a user-
   // placed event is meaningless.
   const anchors = mobiles
-    .filter((m) => ANCHOR_UIDS.has(m.block.uid))
+    .filter((m) => isAnchor(m.block.uid))
     .sort((a, b) => a.s - b.s);
   for (const a of anchors) {
     const dur = a.e - a.s;
-    const isMeal = a.block.uid !== "gentle-start";
-    const fits = isMeal ? freeForMeal : free;
+    const isBreak = a.block.uid !== "gentle-start";
+    const fits = isBreak ? freeForBreak : free;
     if (fits(a.s, a.e)) {
-      if (isMeal) anchorPlaced.push([a.s, a.e]);
+      if (isBreak) anchorPlaced.push([a.s, a.e]);
       emit(a);
       continue;
     }
@@ -243,7 +241,7 @@ export function resolveDayConflicts(
     const slot = findSlot(dur) ?? findSlot(Math.min(dur, 20));
     if (slot !== null) {
       const d = fits(slot, slot + dur) ? dur : Math.min(dur, 20);
-      if (isMeal) anchorPlaced.push([slot, slot + d]);
+      if (isBreak) anchorPlaced.push([slot, slot + d]);
       emit(a, slot, d);
     } else if (a.block.uid === "gentle-start") {
       notes.push("Straight into the day today — no room for a gentle start.");
@@ -256,7 +254,7 @@ export function resolveDayConflicts(
 
   // ── 3. Displaced goals find the nearest free slot or sit the day out ──────
   const goals = mobiles
-    .filter((m) => !ANCHOR_UIDS.has(m.block.uid))
+    .filter((m) => !isAnchor(m.block.uid))
     .sort((a, b) => a.s - b.s);
   for (const g of goals) {
     const dur = g.e - g.s;

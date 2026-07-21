@@ -120,7 +120,7 @@
 		rows: [
 			{
 				label: 'Meals',
-				color: 'var(--kind-meal)',
+				color: 'var(--kind-break)',
 				value: 85,
 				amount: '1h25 around food'
 			},

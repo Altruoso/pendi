@@ -95,14 +95,14 @@
 		{ v: 'connection', l: 'With people' },
 		{ v: 'movement', l: 'Movement' },
 		{ v: 'rest', l: 'Rest' },
-		{ v: 'meal', l: 'Meal' }
+		{ v: 'break', l: 'Break' }
 	];
 	const ACTS: { v: ActivityType; l: string }[] = [
 		{ v: 'focus', l: 'Deep focus — the mind at work' },
 		{ v: 'movement', l: 'Physical — the body at work' },
 		{ v: 'leisure', l: 'Leisure — restorative play' },
 		{ v: 'rest', l: 'Rest — winding down' },
-		{ v: 'meal', l: 'Meal' },
+		{ v: 'break', l: 'Break' },
 		{ v: 'other', l: 'Other' }
 	];
 	const NATURES: { v: NatureTag; l: string; d: string }[] = [

@@ -494,7 +494,7 @@ describe("quotas", () => {
     const durOf = (b: { start: string; end: string }) =>
       (Date.parse(b.end) - Date.parse(b.start)) / 60_000;
     const mealMin = plan.blocks
-      .filter((b) => b.kind === "meal")
+      .filter((b) => b.kind === "break")
       .reduce((n, b) => n + durOf(b), 0);
     // Social is its own category — carved OUT of you-time, reported beside it.
     expect(plan.balance!.connectionMin).toBeGreaterThanOrEqual(60);
@@ -710,7 +710,7 @@ describe("composeFinishPush", () => {
     expect(push.days.length).toBe(7);
     expect(push.pausedUids).toEqual([]);
     // Anchors all survive.
-    for (const uid of ["wind-down", "breakfast", "dinner"]) {
+    for (const uid of ["wind-down", "break-breakfast", "break-dinner"]) {
       expect(push.blocks.some((b) => b.uid === uid)).toBe(true);
     }
   });

@@ -43,7 +43,7 @@ export interface CycleDonutModel {
   lenses: CycleDonutSlice[];
   /** One bar per core need, value vs band/ceiling — for the detail/full view. */
   needRows: CycleNeedRow[];
-  /** Meals & easing remainder, surfaced for the "Meals & easing" line. */
+  /** Breaks & easing remainder, surfaced for the "Breaks & easing" line. */
   upkeepMin: number;
 }
 
@@ -106,7 +106,7 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
     { label: "Projects", minutes: projects, color: PROJECT_COLOR },
     { label: "You time", minutes: youTime, color: "var(--kind-personal)" },
     { label: "Social", minutes: social, color: "var(--kind-connection)" },
-    { label: "Meals & easing", minutes: upkeep, color: "var(--kind-meal)" },
+    { label: "Breaks & easing", minutes: upkeep, color: "var(--kind-break)" },
   ];
 
   // ── Ideal (the dashed ring) — targets wrapped around real obligations ─────
@@ -131,9 +131,9 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
     { label: "You time", minutes: idealYouTime, color: "var(--kind-personal)" },
     { label: "Social", minutes: socialTarget, color: "var(--kind-connection)" },
     {
-      label: "Meals & easing",
+      label: "Breaks & easing",
       minutes: idealUpkeep,
-      color: "var(--kind-meal)",
+      color: "var(--kind-break)",
     },
   ];
 

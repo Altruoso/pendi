@@ -4,7 +4,7 @@ import type { ToolCtx } from "./types";
 import { buildContextBlock } from "../context";
 import { updateUnderstandingTool } from "./update-understanding.llm.tool";
 import { setAboutYouTool } from "./set-about-you.llm.tool";
-import { setEssentialsTool } from "./set-essentials.llm.tool";
+import { setBreaksTool } from "./set-breaks.llm.tool";
 
 /**
  * The "You" surface tools: Pendi's read-on-you (update_understanding, the one
@@ -150,10 +150,13 @@ describe("set_about_you — confirm gate, identity off-limits", () => {
   });
 });
 
-describe("set_essentials — confirm gate + meal mapping", () => {
+describe("set_break — confirm gate + the break list", () => {
   it("previews without writing when confirm is unset", async () => {
     const { ctx, save } = fakeCtx();
-    const out = await setEssentialsTool.run(ctx, { breakfast: "skip" });
+    const out = await setBreaksTool.run(ctx, {
+      label: "Breakfast",
+      skip: true,
+    });
     expect(out.result).toMatchObject({
       ok: false,
       status: "needs_confirmation",
@@ -162,27 +165,76 @@ describe("set_essentials — confirm gate + meal mapping", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("maps time / skip / auto and rebuilds when confirm:true", async () => {
+  it("edits an existing break by name and rebuilds when confirm:true", async () => {
+    // A legacy profile still carries the three meal fields; matching by label
+    // has to see them, which is the migration doing its job.
     const { ctx, save, appendVersion, saved } = fakeCtx({
       ...BASE,
       essentials: { lunch: "13:00" },
     });
-    const out = await setEssentialsTool.run(ctx, {
-      breakfast: "08:00",
-      lunch: "skip",
-      dinner: "auto",
+    const out = await setBreaksTool.run(ctx, {
+      label: "lunch",
+      at: "13:30",
       confirm: true,
     });
     expect(out.result).toMatchObject({ ok: true });
     expect(save).toHaveBeenCalledTimes(1);
     expect(appendVersion).toHaveBeenCalledTimes(1);
-    const e = saved().essentials;
-    expect(e.breakfast).toBe("08:00");
-    expect(e.skipBreakfast).toBe(false);
-    expect(e.lunch).toBeUndefined();
-    expect(e.skipLunch).toBe(true);
-    expect(e.dinner).toBeUndefined();
-    expect(e.skipDinner).toBe(false);
+    const lunch = saved().essentials.breaks!.find((b) => b.id === "lunch")!;
+    expect(lunch.at).toBe("13:30");
+    expect(lunch.kind).toBe("meal");
+  });
+
+  it("adds a break nobody would call a meal", async () => {
+    const { ctx, saved } = fakeCtx();
+    await setBreaksTool.run(ctx, {
+      label: "Coffee",
+      kind: "drink",
+      at: "16:00",
+      caffeineMg: 130,
+      confirm: true,
+    });
+    const coffee = saved().essentials.breaks!.find(
+      (b) => b.label === "Coffee",
+    )!;
+    expect(coffee).toMatchObject({
+      kind: "drink",
+      at: "16:00",
+      caffeineMg: 130,
+    });
+  });
+
+  it("skips rather than deletes, and deletes only when asked", async () => {
+    const { ctx, saved } = fakeCtx();
+    await setBreaksTool.run(ctx, {
+      label: "Breakfast",
+      skip: true,
+      confirm: true,
+    });
+    expect(
+      saved().essentials.breaks!.find((b) => b.id === "breakfast")!.skip,
+    ).toBe(true);
+
+    const gone = fakeCtx();
+    await setBreaksTool.run(gone.ctx, {
+      label: "Breakfast",
+      remove: true,
+      confirm: true,
+    });
+    expect(
+      gone.saved().essentials.breaks!.some((b) => b.id === "breakfast"),
+    ).toBe(false);
+  });
+
+  it("won't remove a break that isn't there", async () => {
+    const { ctx, save } = fakeCtx();
+    const out = await setBreaksTool.run(ctx, {
+      label: "Second lunch",
+      remove: true,
+      confirm: true,
+    });
+    expect(out.result).toMatchObject({ ok: false, reason: "no-such-break" });
+    expect(save).not.toHaveBeenCalled();
   });
 });
 
@@ -205,7 +257,7 @@ describe("context block surfaces understanding + essentials", () => {
     } as unknown as ToolCtx;
   }
 
-  it("includes the understanding summary + tagged notes and the meal anchors", async () => {
+  it("includes the understanding summary + tagged notes and the breaks", async () => {
     const profile: OnboardingProfile = {
       ...BASE,
       essentials: { breakfast: "08:00", skipLunch: true },
@@ -229,8 +281,13 @@ describe("context block surfaces understanding + essentials", () => {
     expect(parsed.profile.understanding.notes).toContain(
       "prefers mornings for deep work [focus]",
     );
-    expect(parsed.profile.essentials.breakfast).toBe("08:00");
-    expect(parsed.profile.essentials.lunch).toBe("skipped");
-    expect(parsed.profile.essentials.dinner).toBe("auto");
+    // A legacy profile's meal fields reach the model as breaks, so the AI
+    // never re-asks something the user already answered years ago.
+    const byLabel = Object.fromEntries(
+      parsed.profile.breaks.map((b: { label: string }) => [b.label, b]),
+    );
+    expect(byLabel.Breakfast).toMatchObject({ kind: "meal", when: "08:00" });
+    expect(byLabel.Lunch).toMatchObject({ when: "skipped" });
+    expect(byLabel.Dinner).toMatchObject({ when: "auto · evening" });
   });
 });

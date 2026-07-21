@@ -30,6 +30,7 @@ import {
   wakeOverrideOf,
 } from '@pendi/engine';
 import type { ProjectAllocation, ProjectMember } from '@pendi/types';
+import { essentialsToBreaks } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
 import { ProfileRepository } from '../profile/profile.repository';
 import {
@@ -752,7 +753,9 @@ export class PlansService {
     if (!removed.length) return;
 
     let changed = false;
-    const essentials = { ...(profile.essentials ?? {}) };
+    // Normalized up front so a legacy profile (three meal fields, no list)
+    // gets migrated by the same write that skips one of them.
+    const breaks = [...essentialsToBreaks(profile.essentials)];
     for (const uid of removed) {
       if (uid.startsWith('commit-')) {
         // uid = commit-<slug>-<index>; match by slug (index may have shifted).
@@ -771,19 +774,20 @@ export class PlansService {
           profile.goals = next;
           changed = true;
         }
-      } else if (uid === 'breakfast' || uid === 'lunch' || uid === 'dinner') {
-        const key = `skip${uid[0].toUpperCase()}${uid.slice(1)}` as
-          | 'skipBreakfast'
-          | 'skipLunch'
-          | 'skipDinner';
-        if (essentials[key] !== true) {
-          essentials[key] = true;
+      } else if (uid.startsWith('break-')) {
+        // Removing a break from the day marks it skipped rather than deleting
+        // it: the configuration (its time, its length, how much caffeine is in
+        // it) survives, so putting it back is one switch and not a setup.
+        const id = uid.slice('break-'.length);
+        const idx = breaks.findIndex((b) => b.id === id);
+        if (idx !== -1 && breaks[idx].skip !== true) {
+          breaks[idx] = { ...breaks[idx], skip: true };
           changed = true;
         }
       }
     }
     if (changed) {
-      profile.essentials = essentials;
+      profile.essentials = { ...(profile.essentials ?? {}), breaks };
       await this.profiles.save(userId, profile);
     }
   }

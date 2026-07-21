@@ -7,7 +7,7 @@
 		{ label: 'Sleep', minutes: 480, color: 'var(--kind-rest)' },
 		{ label: 'Obligations', minutes: 450, color: 'var(--kind-work)' },
 		{ label: 'You-time', minutes: 210, color: 'var(--kind-personal)' },
-		{ label: 'Meals & easing', minutes: 150, color: 'var(--kind-meal)' },
+		{ label: 'Breaks & easing', minutes: 150, color: 'var(--kind-break)' },
 		{ label: 'Movement', minutes: 60, color: 'var(--kind-movement)' },
 		{ label: 'Connection', minutes: 90, color: 'var(--kind-connection)' }
 	];
@@ -17,7 +17,7 @@
 		{ label: 'Sleep', minutes: 480, color: 'var(--kind-rest)' },
 		{ label: 'Obligations', minutes: 480, color: 'var(--kind-work)' },
 		{ label: 'You-time', minutes: 240, color: 'var(--kind-personal)' },
-		{ label: 'Meals & easing', minutes: 120, color: 'var(--kind-meal)' },
+		{ label: 'Breaks & easing', minutes: 120, color: 'var(--kind-break)' },
 		{ label: 'Movement', minutes: 60, color: 'var(--kind-movement)' },
 		{ label: 'Connection', minutes: 60, color: 'var(--kind-connection)' }
 	];

@@ -523,7 +523,7 @@ export function quotaReportFor(
 ): QuotaReport {
   const sum = (kind: string) =>
     blocks.filter((b) => b.kind === kind).reduce((n, b) => n + durOf(b), 0);
-  const mealMin = sum("meal");
+  const breakMin = sum("break");
   const plannedSocial = balance.connectionMin ?? sum("connection");
   const sleepTarget = needMinFor(profile);
   const youTimeTarget = youTimeTargetFor(profile);
@@ -537,7 +537,7 @@ export function quotaReportFor(
     actuals?.youTimeMin ??
     Math.max(
       0,
-      balance.freeMin + balance.personalMin - mealMin - plannedSocial,
+      balance.freeMin + balance.personalMin - breakMin - plannedSocial,
     );
 
   // Recharge dial (docs/ATTENTION_STYLE.md §3): when `engaged`, minutes of

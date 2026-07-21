@@ -35,7 +35,7 @@
 	--kind-work: oklch(0.62 0.11 235);
 	--kind-rest: oklch(0.64 0.08 300);
 	--kind-movement: oklch(0.66 0.12 150);
-	--kind-meal: oklch(0.7 0.12 55);
+	--kind-break: oklch(0.7 0.12 55);
 	--kind-connection: oklch(0.68 0.13 20);
 	--kind-personal: oklch(0.66 0.09 110);
 	/* Cross-budget LENSES (character, not kinds of time) — hues deliberately
@@ -47,7 +47,7 @@
 	--chart-1: var(--primary);
 	--chart-2: var(--kind-movement);
 	--chart-3: var(--kind-work);
-	--chart-4: var(--kind-meal);
+	--chart-4: var(--kind-break);
 	--chart-5: var(--kind-rest);
 	--sidebar: var(--card);
 	--sidebar-foreground: var(--card-foreground);
@@ -116,7 +116,7 @@
 	--kind-work: oklch(0.7 0.12 235);
 	--kind-rest: oklch(0.72 0.09 300);
 	--kind-movement: oklch(0.73 0.12 150);
-	--kind-meal: oklch(0.76 0.12 55);
+	--kind-break: oklch(0.76 0.12 55);
 	--kind-connection: oklch(0.75 0.13 20);
 	--kind-personal: oklch(0.73 0.1 110);
 	--leisure: oklch(0.75 0.12 330);
@@ -179,7 +179,7 @@
 	--kind-work: oklch(0.7 0.12 235);
 	--kind-rest: oklch(0.72 0.09 300);
 	--kind-movement: oklch(0.73 0.12 150);
-	--kind-meal: oklch(0.76 0.12 55);
+	--kind-break: oklch(0.76 0.12 55);
 	--kind-connection: oklch(0.75 0.13 20);
 	--kind-personal: oklch(0.73 0.1 110);
 	--leisure: oklch(0.75 0.12 330);
@@ -218,7 +218,7 @@
 	--kind-work: oklch(0.48 0.13 235);
 	--kind-rest: oklch(0.5 0.12 300);
 	--kind-movement: oklch(0.48 0.13 150);
-	--kind-meal: oklch(0.52 0.13 55);
+	--kind-break: oklch(0.52 0.13 55);
 	--kind-connection: oklch(0.5 0.15 20);
 	--kind-personal: oklch(0.48 0.11 110);
 	--leisure: oklch(0.5 0.14 330);
@@ -336,7 +336,7 @@
 	--color-kind-work: var(--kind-work);
 	--color-kind-rest: var(--kind-rest);
 	--color-kind-movement: var(--kind-movement);
-	--color-kind-meal: var(--kind-meal);
+	--color-kind-break: var(--kind-break);
 	--color-kind-connection: var(--kind-connection);
 	--color-kind-personal: var(--kind-personal);
 	--color-leisure: var(--leisure);

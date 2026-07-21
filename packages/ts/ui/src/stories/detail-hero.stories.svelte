@@ -33,7 +33,7 @@
 			icon: Footprints
 		},
 		{
-			accent: 'var(--kind-meal)',
+			accent: 'var(--kind-break)',
 			title: 'Lunch away from the desk',
 			meta: ['12:30–1:15 pm', 'Meal · unhurried'],
 			icon: UtensilsCrossed

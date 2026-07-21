@@ -27,16 +27,20 @@ import type {
   ExamSlot,
   Weekday,
   Goal,
+  BreakAnchor,
+  DayBreak,
   GoalCategory,
   NatureTag,
   TimeWindow,
 } from "@pendi/types";
+import { breakDurationMin, essentialsToBreaks } from "@pendi/types";
 import {
   awakeWindow,
   parseClock,
   applyFocusWindow,
   baselineEnergy,
   applyActivityEffects,
+  applyCaffeine,
   applyWorkoutBoosts,
   healthAdjustedBaseline,
   healthAppliesOn,
@@ -49,7 +53,8 @@ import {
   SAMPLE_STEP,
 } from "./energy-model.js";
 import { requirementFor, defaultDelta } from "./activities.js";
-import { FOCUS_TUNING } from "./catalog.js";
+import { CAFFEINE_TUNING, FOCUS_TUNING } from "./catalog.js";
+import { dayCutoffs } from "./cutoffs.js";
 import { deadlineUrgency, dayReferenceMs, todoDeadlineMs } from "./urgency.js";
 import {
   activationCostOf,
@@ -121,6 +126,40 @@ const cap = (s: string): string =>
  *  `sitting` numbers additional day-group placements of the SAME goal (a
  *  weekday-evening piano and a weekend-morning piano are sittings 1 and 2);
  *  `sessDur` overrides the length for a shorter-varied burst. */
+/**
+ * The one thing a break gets warned about. Caffeine within ~6 h of bed still
+ * measurably cost sleep in a controlled trial — even for people who reported
+ * sleeping fine (Drake et al. 2013, J Clin Sleep Med), which is exactly why
+ * it is worth saying out loud rather than leaving to be noticed.
+ *
+ * Said once, for the latest dose only, and phrased as information rather than
+ * instruction: it is the user's coffee, and a planner that nags about it stops
+ * being a companion (PRODUCT.md). Nothing is moved or removed.
+ */
+function caffeineNotes(
+  blocks: PlanBlock[],
+  effectiveSleepMin: number,
+  profile: OnboardingProfile,
+): string[] {
+  const { wake, unfold } = awakeWindow(profile);
+  let latest: { title: string; start: number } | null = null;
+  for (const b of blocks) {
+    if (!b.caffeineMg) continue;
+    const start = unfold(parseClock(b.start.slice(11, 16)));
+    if (start < wake) continue;
+    if (!latest || start > latest.start) latest = { title: b.title, start };
+  }
+  if (!latest) return [];
+  const hoursToBed = (effectiveSleepMin - latest.start) / 60;
+  if (hoursToBed <= 0 || hoursToBed >= CAFFEINE_TUNING.sleepGuardMin / 60) {
+    return [];
+  }
+  const rounded = Math.max(1, Math.round(hoursToBed));
+  return [
+    `${latest.title} lands about ${rounded} ${rounded === 1 ? "hour" : "hours"} before bed — caffeine that close can shorten sleep even when falling asleep feels fine.`,
+  ];
+}
+
 function goalBlock(
   goal: Goal,
   startMin: number,
@@ -205,15 +244,12 @@ export function buildBaseSchedule(
     for (const d of days.length ? days : ORDER) busy[d].push([s, e]);
   };
 
-  // User-set essentials (Settings → Essentials) override the derived meal
-  // anchors; clamp into the waking day so a typo can't strand a meal at 3am.
+  // The day's breaks (Life › You → Breaks). A pinned time wins; a blank one is
+  // placed from its anchor. Clamped into the waking day either way, so a typo
+  // can't strand a break at 3am.
   const essentials = profile.essentials ?? {};
-  const skip = {
-    breakfast: essentials.skipBreakfast === true,
-    lunch: essentials.skipLunch === true,
-    dinner: essentials.skipDinner === true,
-  };
-  const mealAt = (
+  const breaks = essentialsToBreaks(essentials).filter((b) => b.skip !== true);
+  const breakAt = (
     pref: string | undefined,
     fallback: number,
     durationMin: number,
@@ -245,72 +281,102 @@ export function buildBaseSchedule(
   });
   markBusy(ORDER, gentleS, gentleS + 30);
 
-  // Breakfast (daily) — eating within ~2 h of waking supports circadian
-  // alignment (St-Onge et al. 2017, AHA statement).
-  const breakfastS = mealAt(essentials.breakfast, wake + 60, 30);
-  if (!skip.breakfast) {
-    blocks.push({
-      uid: "breakfast",
-      title: "Breakfast",
-      kind: "meal",
-      activityType: "meal",
-      rrule: "FREQ=DAILY",
-      startLocal: clock(breakfastS),
-      durationMin: 30,
-      energyRequirement: requirementFor("meal"),
-      value: 0.4,
-      recommendation:
-        "A real breakfast within a couple of hours of waking — it sets the day's metabolic clock.",
-    });
-    markBusy(ORDER, breakfastS, breakfastS + 30);
-  }
+  // ── Breaks ───────────────────────────────────────────────────────────────
+  // (see `caffeineNotes` below for the one thing a break can be warned about)
+  // Meals used to be three hardcoded blocks; they are now three seeded entries
+  // in a list anyone can add to, and the research that justified their timing
+  // is attached to the MEAL kind rather than to the words "breakfast" and
+  // "dinner". A coffee at 11 is placed and protected the same way — the engine
+  // only asks what kind of break it is, never what it's called.
 
-  // Lunch (daily, midday). lunchMin is computed even when lunch is skipped —
-  // the dinner fallback and the post-lunch-dip penalty anchor to nominal midday.
-  const lunchMin = mealAt(
-    essentials.lunch,
+  // Nominal midday, computed from the midday MEAL even when that meal is
+  // skipped: the commitment split and the post-lunch-dip penalty anchor to it,
+  // and both are about the shape of the afternoon, not about eating.
+  const allBreaks = essentialsToBreaks(essentials);
+  const middayMeal = allBreaks.find(
+    (b) => b.kind === "meal" && b.anchor === "midday",
+  );
+  const middayLen = middayMeal ? breakDurationMin(middayMeal) : 45;
+  const lunchMin = breakAt(
+    middayMeal?.at,
     Math.min(dayEnd - 90, Math.max(wake + 240, 12 * 60 + 30)),
-    45,
+    middayLen,
   );
-  if (!skip.lunch) {
-    blocks.push({
-      uid: "lunch",
-      title: "Lunch",
-      kind: "meal",
-      activityType: "meal",
-      rrule: "FREQ=DAILY",
-      startLocal: clock(lunchMin),
-      durationMin: 45,
-      energyRequirement: requirementFor("meal"),
-      value: 0.4,
-      recommendation:
-        "A proper lunch, away from screens — it pays off this afternoon.",
-    });
-    markBusy(ORDER, lunchMin, lunchMin + 45);
-  }
+  const splitsAroundMidday = middayMeal != null && middayMeal.skip !== true;
 
-  // Dinner (daily) — finishing ≥2–3 h before bed protects sleep and metabolic
-  // health (St-Onge 2017; Gu et al. 2020 on late dinners).
-  const dinnerS = mealAt(
-    essentials.dinner,
-    Math.min(Math.max(lunchMin + 45 + 120, sleep - 180), sleep - 105),
-    45,
-  );
-  if (!skip.dinner) {
+  /** Where an un-pinned break lands, by the part of day it belongs to. */
+  const anchorStart = (anchor: BreakAnchor): number => {
+    if (anchor === "morning") return wake + 60;
+    if (anchor === "evening") {
+      // Finishing ≥2–3 h before bed protects sleep and metabolic health
+      // (St-Onge 2017; Gu et al. 2020 on late dinners).
+      return Math.min(
+        Math.max(lunchMin + middayLen + 120, sleep - 180),
+        sleep - 105,
+      );
+    }
+    return lunchMin;
+  };
+
+  const recommendFor = (b: DayBreak): string => {
+    if (b.kind === "meal") {
+      // Eating within ~2 h of waking supports circadian alignment
+      // (St-Onge et al. 2017, AHA statement).
+      if (b.anchor === "morning")
+        return "Something real within a couple of hours of waking — it sets the day's metabolic clock.";
+      if (b.anchor === "evening")
+        return "Daylight between this and bed — your sleep will thank you.";
+      return "A proper meal, away from screens — it pays off this afternoon.";
+    }
+    if (b.kind === "drink" && (b.caffeineMg ?? 0) > 0) {
+      // Caffeine's alerting effect arrives in ~30–60 min (Institute of
+      // Medicine 2001); the curve picks it up from here.
+      return "Give it half an hour to land — that's when it actually helps.";
+    }
+    return "A few minutes properly away — short breaks pay for themselves.";
+  };
+
+  // Placed in day order so an auto-placed break can see what's already there.
+  // A PINNED time is left exactly where it was asked for, even if it collides:
+  // the user said that time, and quietly moving it would be the graph deciding
+  // it knows better. Only un-pinned breaks get nudged clear.
+  const placed: Interval[] = [];
+  const scheduledBreaks = breaks
+    .map((b) => {
+      const durationMin = breakDurationMin(b);
+      const pinned = b.at != null;
+      let start = breakAt(b.at, anchorStart(b.anchor), durationMin);
+      if (!pinned) {
+        for (let tries = 0; tries < 8; tries++) {
+          const clash = placed.some(
+            ([s, e]) => start < e && s < start + durationMin,
+          );
+          if (!clash) break;
+          start = Math.min(start + 15, dayEnd - durationMin);
+        }
+      }
+      placed.push([start, start + durationMin]);
+      return { b, start, durationMin };
+    })
+    .sort((x, y) => x.start - y.start);
+
+  for (const { b, start, durationMin } of scheduledBreaks) {
     blocks.push({
-      uid: "dinner",
-      title: "Dinner",
-      kind: "meal",
-      activityType: "meal",
+      uid: `break-${b.id}`,
+      title: cap(b.label),
+      kind: "break",
+      activityType: "break",
       rrule: "FREQ=DAILY",
-      startLocal: clock(dinnerS),
-      durationMin: 45,
-      energyRequirement: requirementFor("meal"),
-      value: 0.4,
-      recommendation:
-        "Dinner with daylight between it and bed — your sleep will thank you.",
+      startLocal: clock(start),
+      durationMin,
+      energyRequirement: requirementFor("break"),
+      value: b.kind === "meal" ? 0.4 : 0.3,
+      recommendation: recommendFor(b),
+      ...(b.kind === "drink" && b.caffeineMg
+        ? { caffeineMg: b.caffeineMg }
+        : {}),
     });
-    markBusy(ORDER, dinnerS, dinnerS + 45);
+    markBusy(ORDER, start, start + durationMin);
   }
 
   // Commitments (work / school / class …) — split around lunch when they span
@@ -322,10 +388,10 @@ export function buildBaseSchedule(
     if (ce <= cs) ce += 1440;
     const baseUid = `commit-${slug(c.label || c.type)}-${i}`;
     const segs: Interval[] =
-      !skip.lunch && cs < lunchMin && lunchMin + 45 < ce
+      splitsAroundMidday && cs < lunchMin && lunchMin + middayLen < ce
         ? [
             [cs, lunchMin],
-            [lunchMin + 45, ce],
+            [lunchMin + middayLen, ce],
           ]
         : [[cs, ce]];
     // A commitment is obligated by definition, but its tags can add social
@@ -725,6 +791,7 @@ function toPlanBlock(
     energyRequirement: rb.energyRequirement,
     expectedEnergyDelta: defaultDelta(rb.activityType),
     value: rb.value,
+    ...(rb.caffeineMg ? { caffeineMg: rb.caffeineMg } : {}),
     ...(rb.natures?.length ? { natures: rb.natures } : {}),
     ...(rb.appeal ? { appeal: rb.appeal } : {}),
     // Only ride along when actually asked for: the notification queue reads a
@@ -1285,11 +1352,11 @@ function applyDetectedWorkouts(
     if (b.activityType === "movement") {
       return b.outcome ? b : { ...b, outcome: "success" as const };
     }
-    // Meals and obligations survive a workout (people eat around it;
+    // Breaks and obligations survive a workout (people eat around it;
     // commitments aren't ours to contradict). The obligation nature carries
     // imported calendar anchors too — moving one would be Pendi rewriting the
     // user's real calendar, which it never does.
-    if (b.kind === "meal" || b.kind === "work") return b;
+    if (b.kind === "break" || b.kind === "work") return b;
     if (b.natures?.includes("obligation")) return b;
     displaced.push(b);
     return b;
@@ -1683,8 +1750,8 @@ function applyFocusStyleTouches(
   const neverScaffold = (b: PlanBlock): boolean =>
     b.uid === "gentle-start" ||
     b.uid === "wind-down" ||
-    b.kind === "meal" ||
-    b.activityType === "meal" ||
+    b.kind === "break" ||
+    b.activityType === "break" ||
     b.activityType === "rest";
 
   return blocks.map((b) => {
@@ -2069,8 +2136,10 @@ export function expandSchedule(
         suppressed.has(b.id) ? { ...b, expectedEnergyDelta: 0 } : b,
       )
     : blocks;
+  // Caffeine rides on top of the activity kernels: it is the one input whose
+  // effect outlasts the block that delivered it by hours.
   const withActivity = applyWorkoutBoosts(
-    applyActivityEffects(baseline, effectiveBlocks),
+    applyCaffeine(applyActivityEffects(baseline, effectiveBlocks), blocks),
     [
       ...workoutBoosts(opts.health, profile, date),
       ...napBoosts(opts.health, profile, date),
@@ -2094,11 +2163,13 @@ export function expandSchedule(
     blocks,
     balance,
     quota,
+    cutoffs: dayCutoffs(profile, resolution.effectiveSleepMin, blocks),
     conflictNotes: [
       ...resolution.conflictNotes,
       ...examPractice.notes,
       ...projectPlacement.notes,
       ...detected.notes,
+      ...caffeineNotes(blocks, resolution.effectiveSleepMin, profile),
       ...quotaNotes(profile, quota),
     ],
     wakeOverride,

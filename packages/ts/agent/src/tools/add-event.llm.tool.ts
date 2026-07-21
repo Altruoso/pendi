@@ -9,10 +9,10 @@ const Input = z.object({
   startLocal: z.string().regex(CLOCK),
   durationMin: z.number().int().min(5).max(720),
   kind: z
-    .enum(["work", "rest", "movement", "meal", "connection", "personal"])
+    .enum(["work", "rest", "movement", "break", "connection", "personal"])
     .default("personal"),
   activityType: z
-    .enum(["movement", "focus", "leisure", "rest", "meal", "other"])
+    .enum(["movement", "focus", "leisure", "rest", "break", "other"])
     .default("other"),
   natures: z
     .array(z.enum(["personal", "social", "obligation", "leisure"]))
@@ -36,11 +36,11 @@ export const addEventTool: LlmTool = {
         durationMin: { type: "integer" },
         kind: {
           type: "string",
-          enum: ["work", "rest", "movement", "meal", "connection", "personal"],
+          enum: ["work", "rest", "movement", "break", "connection", "personal"],
         },
         activityType: {
           type: "string",
-          enum: ["movement", "focus", "leisure", "rest", "meal", "other"],
+          enum: ["movement", "focus", "leisure", "rest", "break", "other"],
           description:
             "The time's character: 'focus' = the mind at work, 'movement' = the body, 'leisure' = restorative play.",
         },

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   GeneratedDayPlan,
+  essentialsToBreaks,
   type OnboardingProfile,
   type PlanBlock,
   type ScheduleVersion,
@@ -62,9 +63,9 @@ describe("essentials", () => {
     };
     const sched = buildBaseSchedule(pe);
     const at = (uid: string) => sched.find((b) => b.uid === uid)!.startLocal;
-    expect(at("breakfast")).toBe("09:15");
-    expect(at("lunch")).toBe("14:00");
-    expect(at("dinner")).toBe("20:30");
+    expect(at("break-breakfast")).toBe("09:15");
+    expect(at("break-lunch")).toBe("14:00");
+    expect(at("break-dinner")).toBe("20:30");
   });
 
   it("skipped meals are never scheduled, and lunch skip stops the workday split", () => {
@@ -73,13 +74,145 @@ describe("essentials", () => {
       essentials: { skipBreakfast: true, skipLunch: true },
     };
     const sched = buildBaseSchedule(pe);
-    expect(sched.find((b) => b.uid === "breakfast")).toBeUndefined();
-    expect(sched.find((b) => b.uid === "lunch")).toBeUndefined();
-    expect(sched.find((b) => b.uid === "dinner")).toBeDefined();
+    expect(sched.find((b) => b.uid === "break-breakfast")).toBeUndefined();
+    expect(sched.find((b) => b.uid === "break-lunch")).toBeUndefined();
+    expect(sched.find((b) => b.uid === "break-dinner")).toBeDefined();
     // Without lunch the commitment stays whole instead of splitting around it.
     const work = sched.filter((b) => b.uid.startsWith("commit-"));
     expect(work).toHaveLength(1);
     expect(work[0].durationMin).toBe(8 * 60);
+  });
+
+  it("migrates the legacy meal anchors into breaks, times and skips intact", () => {
+    // The three meals were once three fixed fields. Old rows still carry them,
+    // so reading one has to produce the same day it always did — the fields
+    // are gone from the UI, not from the database.
+    expect(essentialsToBreaks({ lunch: "13:15", skipBreakfast: true })).toEqual(
+      [
+        {
+          id: "breakfast",
+          label: "Breakfast",
+          kind: "meal",
+          anchor: "morning",
+          durationMin: 30,
+          skip: true,
+        },
+        {
+          id: "lunch",
+          label: "Lunch",
+          kind: "meal",
+          anchor: "midday",
+          durationMin: 45,
+          at: "13:15",
+        },
+        {
+          id: "dinner",
+          label: "Dinner",
+          kind: "meal",
+          anchor: "evening",
+          durationMin: 45,
+        },
+      ],
+    );
+    // Idempotent: a profile already on breaks is returned untouched.
+    const breaks = [
+      {
+        id: "c",
+        label: "Coffee",
+        kind: "drink" as const,
+        anchor: "morning" as const,
+      },
+    ];
+    expect(essentialsToBreaks({ breaks })).toBe(breaks);
+  });
+
+  it("schedules a break that is nobody's idea of a meal", () => {
+    const pe: OnboardingProfile = {
+      ...profile,
+      commitments: [],
+      essentials: {
+        breaks: [
+          {
+            id: "coffee",
+            label: "Coffee",
+            kind: "drink",
+            anchor: "morning",
+            at: "10:30",
+            caffeineMg: 130,
+          },
+          {
+            id: "smoke",
+            label: "Step outside",
+            kind: "pause",
+            anchor: "midday",
+            at: "15:00",
+          },
+        ],
+      },
+    };
+    const sched = buildBaseSchedule(pe);
+    const coffee = sched.find((b) => b.uid === "break-coffee")!;
+    const smoke = sched.find((b) => b.uid === "break-smoke")!;
+    expect(coffee.startLocal).toBe("10:30");
+    expect(coffee.durationMin).toBe(15); // the drink default
+    expect(coffee.caffeineMg).toBe(130);
+    expect(smoke.startLocal).toBe("15:00");
+    expect(smoke.durationMin).toBe(10); // the pause default
+    // Both are breaks, and neither is treated as less of one than a meal.
+    expect(coffee.kind).toBe("break");
+    expect(smoke.kind).toBe("break");
+    // No meals configured at all → no meal is invented on the user's behalf.
+    expect(sched.some((b) => b.uid === "break-lunch")).toBe(false);
+  });
+
+  it("nudges auto-placed breaks off each other instead of stacking them", () => {
+    const pe: OnboardingProfile = {
+      ...profile,
+      commitments: [],
+      essentials: {
+        breaks: [
+          { id: "a", label: "Tea", kind: "drink", anchor: "midday" },
+          { id: "b", label: "Coffee", kind: "drink", anchor: "midday" },
+          { id: "c", label: "Water", kind: "drink", anchor: "midday" },
+        ],
+      },
+    };
+    const sched = buildBaseSchedule(pe);
+    const starts = ["a", "b", "c"]
+      .map((id) => sched.find((x) => x.uid === `break-${id}`)!.startLocal)
+      .sort();
+    expect(new Set(starts).size).toBe(3);
+  });
+
+  it("a pinned break stays pinned even when it collides", () => {
+    // A time the user typed is a statement, not a suggestion — the engine
+    // never quietly relocates one, which is the whole reason auto and pinned
+    // are different things.
+    const pe: OnboardingProfile = {
+      ...profile,
+      commitments: [],
+      essentials: {
+        breaks: [
+          {
+            id: "a",
+            label: "Tea",
+            kind: "drink",
+            anchor: "midday",
+            at: "13:00",
+          },
+          {
+            id: "b",
+            label: "Coffee",
+            kind: "drink",
+            anchor: "midday",
+            at: "13:00",
+          },
+        ],
+      },
+    };
+    const sched = buildBaseSchedule(pe);
+    expect(sched.find((b) => b.uid === "break-a")!.startLocal).toBe("13:00");
+    expect(sched.find((b) => b.uid === "break-b")!.startLocal).toBe("13:00");
   });
 
   it("the newest of two same-day schedule versions wins", () => {
@@ -99,9 +232,9 @@ describe("essentials", () => {
     const older = mk("2026-06-10T08:00:00.000Z", "12:00");
     const newer = mk("2026-06-10T12:00:00.000Z", "14:30");
     const picked = resolveSchedule([older, newer], "2026-06-11");
-    expect(picked?.blocks.find((b) => b.uid === "lunch")?.startLocal).toBe(
-      "14:30",
-    );
+    expect(
+      picked?.blocks.find((b) => b.uid === "break-lunch")?.startLocal,
+    ).toBe("14:30");
     // Order in the array must not matter.
     const picked2 = resolveSchedule([newer, older], "2026-06-11");
     expect(picked2?.createdAt).toBe(newer.createdAt);
@@ -114,7 +247,7 @@ describe("essentials", () => {
       essentials: { breakfast: "03:00" }, // pre-wake → lands after midnight cap
     };
     const sched = buildBaseSchedule(pe);
-    const b = sched.find((x) => x.uid === "breakfast")!;
+    const b = sched.find((x) => x.uid === "break-breakfast")!;
     // 03:00 reads as after-midnight (wake 07:00 → +1440), clamped to day end - 30.
     expect(b.startLocal >= "07:30" || b.startLocal <= "23:59").toBe(true);
     const m =
@@ -689,7 +822,7 @@ describe("per-day conflict resolution (resolve-day)", () => {
     const plan = expandSchedule(sched, profile, DATE, undefined, overrides);
     const meeting = plan.blocks.find((b) => b.uid === "evt-meeting")!;
     expect(meeting.start.slice(11, 16)).toBe("08:00"); // user choice untouched
-    const breakfast = plan.blocks.find((b) => b.uid === "breakfast")!;
+    const breakfast = plan.blocks.find((b) => b.uid === "break-breakfast")!;
     // Eating while watching is a feature: the meal does NOT dodge a soft
     // user-placed block — both render side-by-side.
     expect(breakfast.start.slice(11, 16)).toBe("08:00");
@@ -715,7 +848,7 @@ describe("per-day conflict resolution (resolve-day)", () => {
     ];
     const plan = expandSchedule(sched, profile, DATE, undefined, overrides);
     const standup = plan.blocks.find((b) => b.uid === "evt-standup")!;
-    const breakfast = plan.blocks.find((b) => b.uid === "breakfast");
+    const breakfast = plan.blocks.find((b) => b.uid === "break-breakfast");
     if (breakfast) {
       const overlap =
         minutesOf(breakfast.start) < minutesOf(standup.end) &&
@@ -775,9 +908,9 @@ describe("anchors & day balance", () => {
   it("breakfast, lunch, dinner and a sleep-inertia buffer are part of every day", () => {
     const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
     for (const uid of [
-      "breakfast",
-      "lunch",
-      "dinner",
+      "break-breakfast",
+      "break-lunch",
+      "break-dinner",
       "gentle-start",
       "wind-down",
     ]) {
@@ -796,7 +929,7 @@ describe("anchors & day balance", () => {
 
   it("dinner ends well before bed (≥2 h of daylight between fork and pillow)", () => {
     const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
-    const dinner = plan.blocks.find((b) => b.uid === "dinner")!;
+    const dinner = plan.blocks.find((b) => b.uid === "break-dinner")!;
     expect(minutesOf(dinner.end)).toBeLessThanOrEqual(23 * 60 - 105);
   });
 

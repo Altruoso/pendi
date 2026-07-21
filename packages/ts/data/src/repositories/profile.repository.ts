@@ -1,4 +1,8 @@
-import { OnboardingProfile, profileAge } from "@pendi/types";
+import {
+  OnboardingProfile,
+  essentialsToBreaks,
+  profileAge,
+} from "@pendi/types";
 import { BaseRepository } from "../base.repository";
 import { base64ToBytes, bytesToBase64 } from "../internal/base64";
 
@@ -8,6 +12,25 @@ import { base64ToBytes, bytesToBase64 } from "../internal/base64";
 function withDerivedAge(p: OnboardingProfile): OnboardingProfile {
   return p.dob ? { ...p, age: profileAge(p) } : p;
 }
+
+/**
+ * The day's breaks used to be three fixed meal fields. Rows written before
+ * that changed still carry them, so they are folded into a break list at the
+ * same boundary the age is derived at — one place, so no consumer has to know
+ * two shapes, and none of them can disagree about what a stored profile means.
+ * Lazy by design: the migrated shape is written back the next time anything
+ * saves the profile, so no batch job and no downtime.
+ */
+function withBreaks(p: OnboardingProfile): OnboardingProfile {
+  if (p.essentials?.breaks) return p;
+  return {
+    ...p,
+    essentials: { ...p.essentials, breaks: essentialsToBreaks(p.essentials) },
+  };
+}
+
+const normalize = (p: OnboardingProfile): OnboardingProfile =>
+  withBreaks(withDerivedAge(p));
 
 /** Profiles are keyed by the user's id (`profile:⟨userId⟩` — one per account). */
 export class ProfileRepository extends BaseRepository {
@@ -20,7 +43,7 @@ export class ProfileRepository extends BaseRepository {
     );
     if (!rows?.[0]) return null;
     const parsed = OnboardingProfile.safeParse(rows[0]);
-    return parsed.success ? withDerivedAge(parsed.data) : null;
+    return parsed.success ? normalize(parsed.data) : null;
   }
 
   async save(
@@ -28,8 +51,9 @@ export class ProfileRepository extends BaseRepository {
     profile: OnboardingProfile,
   ): Promise<OnboardingProfile> {
     // Persist a fresh age so the stored row and the caller's return value (used
-    // to build the base schedule) both reflect the current dob-derived age.
-    const data = withDerivedAge(profile);
+    // to build the base schedule) both reflect the current dob-derived age —
+    // and the migrated break list, so a legacy row converts on its next write.
+    const data = normalize(profile);
     await this.db.query(`UPSERT type::record('profile', $uid) CONTENT $data;`, {
       uid: userId,
       data,

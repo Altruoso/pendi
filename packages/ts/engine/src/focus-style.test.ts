@@ -405,7 +405,7 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
       if (
         b.uid === "gentle-start" ||
         b.uid === "wind-down" ||
-        b.kind === "meal" ||
+        b.kind === "break" ||
         b.activityType === "rest"
       ) {
         expect(b.activation, b.uid).toBeUndefined();
@@ -530,7 +530,7 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
     );
     // Today: meals coexist with chosen leisure — dinner keeps its 20:00 slot.
     expect(
-      bare.blocks.find((b) => b.uid === "dinner")!.start.slice(11, 16),
+      bare.blocks.find((b) => b.uid === "break-dinner")!.start.slice(11, 16),
     ).toBe("20:00");
 
     const p: OnboardingProfile = {
@@ -544,7 +544,7 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
       undefined,
       overrides,
     );
-    const dinner = plan.blocks.find((b) => b.uid === "dinner")!;
+    const dinner = plan.blocks.find((b) => b.uid === "break-dinner")!;
     const showEnd = minutesOf(
       plan.blocks.find((b) => b.uid === "evt-show")!.end,
     );
@@ -623,7 +623,7 @@ describe("intra-block phases: ease in, focused core, land (§7)", () => {
       if (
         b.uid === "gentle-start" ||
         b.uid === "wind-down" ||
-        b.kind === "meal" ||
+        b.kind === "break" ||
         b.activityType === "rest"
       ) {
         expect(b.phases, b.uid).toBeUndefined();

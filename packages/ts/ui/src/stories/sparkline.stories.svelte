@@ -69,7 +69,7 @@
 		goal: 8,
 		height: 48,
 		markLast: true,
-		color: 'var(--kind-meal)',
+		color: 'var(--kind-break)',
 		ariaLabel: 'Cups of water each day this week against a goal of eight'
 	}}
 />

@@ -6,6 +6,7 @@
  * an identical block from their own data.
  */
 import type { Todo, TrackedMedia, MediaRelease, Rhythm } from "@pendi/types";
+import { essentialsToBreaks } from "@pendi/types";
 import {
   today,
   addDays,
@@ -115,19 +116,15 @@ export async function buildContextBlock(
       personality: profile.personality ?? undefined,
       wake: profile.wake,
       sleep: profile.sleep,
-      // Meal anchors — so you don't re-ask meal times before offering
-      // set_essentials. "auto" = engine places it from their rhythm.
-      essentials: {
-        breakfast: profile.essentials.skipBreakfast
-          ? "skipped"
-          : (profile.essentials.breakfast ?? "auto"),
-        lunch: profile.essentials.skipLunch
-          ? "skipped"
-          : (profile.essentials.lunch ?? "auto"),
-        dinner: profile.essentials.skipDinner
-          ? "skipped"
-          : (profile.essentials.dinner ?? "auto"),
-      },
+      // The day's breaks — so you don't re-ask before offering set_break.
+      // "auto" = the engine places it from their rhythm; a drink may carry mg
+      // of caffeine, which the energy curve reads.
+      breaks: essentialsToBreaks(profile.essentials).map((b) => ({
+        label: b.label,
+        kind: b.kind,
+        when: b.skip ? "skipped" : (b.at ?? `auto · ${b.anchor}`),
+        ...(b.caffeineMg ? { caffeineMg: b.caffeineMg } : {}),
+      })),
       location: profile.location.label,
       amenities: profile.amenities.map((a) => ({
         label: a.label,

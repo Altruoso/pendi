@@ -22,7 +22,7 @@ export const HEAT_COLORS: HeatColor[] = [
 	{ key: 'personal', label: 'You-time', base: 'var(--kind-personal)' },
 	{ key: 'rest', label: 'Rest', base: 'var(--kind-rest)' },
 	{ key: 'movement', label: 'Movement', base: 'var(--kind-movement)' },
-	{ key: 'meal', label: 'Warm', base: 'var(--kind-meal)' },
+	{ key: 'break', label: 'Warm', base: 'var(--kind-break)' },
 	{ key: 'leisure', label: 'Leisure', base: 'var(--leisure)' },
 	{ key: 'mind', label: 'Mind', base: 'var(--mind)' }
 ];

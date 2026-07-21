@@ -3,7 +3,14 @@ import { anchorCard, fmtList, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
 
-const ACTS = ["movement", "focus", "leisure", "rest", "meal", "other"] as const;
+const ACTS = [
+  "movement",
+  "focus",
+  "leisure",
+  "rest",
+  "break",
+  "other",
+] as const;
 const NATURES = ["personal", "social", "obligation", "leisure"] as const;
 
 const Input = z
@@ -29,7 +36,7 @@ export const reclassifyBlockTool: LlmTool = {
   declaration: {
     name: "reclassify_block",
     description:
-      "Relabel what a block IS for a day: its activityType (movement|focus|leisure|rest|meal|other — drives the energy curve and the time-of-day science) and/or its nature tags (personal|social|obligation|leisure — drive which budget the minutes count toward, e.g. obligation→work, social→connection). Call this when the user CORRECTS a block's character ('that study block is leisure for me', 'mark the run as movement', 'the team dinner counts as social+obligation'). The user's word is final — never auto-relabel without being asked. Same operation as editing the character/nature on the event editor form.",
+      "Relabel what a block IS for a day: its activityType (movement|focus|leisure|rest|break|other — drives the energy curve and the time-of-day science) and/or its nature tags (personal|social|obligation|leisure — drive which budget the minutes count toward, e.g. obligation→work, social→connection). Call this when the user CORRECTS a block's character ('that study block is leisure for me', 'mark the run as movement', 'the team dinner counts as social+obligation'). The user's word is final — never auto-relabel without being asked. Same operation as editing the character/nature on the event editor form.",
     input_schema: {
       type: "object",
       properties: {

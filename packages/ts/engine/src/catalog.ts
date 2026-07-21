@@ -38,10 +38,11 @@ export const ACTIVITY_META: Record<ActivityType, ActivityMeta> = {
     expectedDelta: 0.12,
     about: "restorative recovery (Attention Restoration Theory)",
   },
-  meal: {
+  break: {
     requirement: 0.2,
     expectedDelta: 0.03,
-    about: "small comfort lift; the post-lunch dip is circadian, not the food",
+    about:
+      "small comfort lift from stepping away; the post-lunch dip is circadian, not the food",
   },
   other: {
     requirement: 0.3,
@@ -55,6 +56,50 @@ export const OUTCOME_C = 0.18;
 
 /** Activity kernels decay with this half-life-ish constant (minutes). */
 export const BLOCK_KERNEL_DECAY_MIN = 75;
+
+/**
+ * Caffeine (docs/ENERGY_MODEL.md §3b). Absorption and elimination are
+ * genuinely different timescales, so it gets its own kernel rather than
+ * riding the 75-minute activity one: the lift arrives over an hour or so and
+ * is still measurably there hours later, which is the entire reason an
+ * afternoon coffee is a sleep question.
+ *
+ * The two pharmacokinetic constants come from the VENDORED measurement the
+ * repo already keeps — Lin et al. 2022, `docs/research/lin-2022-recover-caffeine.pdf`
+ * (Tmax ≈ 1.75 h, t½ ≈ 4.3 h, corroborated by IOM 2001, NBK223808) — rather
+ * than from any figure that can't be checked against a file in this tree.
+ *
+ * - `riseTauMin` — solved so the Bateman peak lands at Lin's Tmax of 105 min,
+ *   given the elimination rate below. Not a free parameter: change either one
+ *   and the peak moves off the measurement.
+ * - `halfLifeMin` — 258 min (4.3 h).
+ * - `maxLift` / `halfSatMg` — saturating dose response: the second cup does
+ *   much less than the first, so lift = maxLift · (1 − e^(−mg/halfSatMg))
+ *   rather than anything linear. ~130 mg (a flat white) lands near +0.12 on
+ *   the normalized curve; 400 mg approaches the ceiling. Amplitude is a design
+ *   choice calibrated to the workout (+0.05…0.12) and nap (+0.12) kernel
+ *   family, labeled as such — the same honesty the focus-window kernel uses.
+ * - `sleepGuardMin` — caffeine 6 h before bed still measurably cost sleep in a
+ *   controlled trial (Drake et al. 2013, PMC3805807), which is where the day
+ *   plan's note and the `caffeine` cutoff marker both come from.
+ */
+export const CAFFEINE_TUNING = {
+  riseTauMin: 43,
+  halfLifeMin: 258,
+  maxLift: 0.18,
+  halfSatMg: 120,
+  sleepGuardMin: 360,
+};
+
+/**
+ * How long before bed a heavy meal is worth having finished. The evening-meal
+ * anchor already targets 2–3 h (§6.1b); the marker takes the research's upper,
+ * unambiguous end — a 22:00 vs 18:00 dinner measurably worsened nocturnal
+ * glucose and fat oxidation (Gu et al. 2020, doi:10.1210/clinem/dgaa354;
+ * St-Onge et al. 2017 AHA statement). A light snack after it is not the thing
+ * being talked about.
+ */
+export const HEAVY_MEAL_GUARD_MIN = 180;
 
 // ── Observed workouts & naps (§2b) ──────────────────────────────────────────
 

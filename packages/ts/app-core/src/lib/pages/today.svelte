@@ -384,6 +384,7 @@
 					melatonin: dayPlan ? melatonin : undefined,
 					groggy: dayPlan ? groggy : [],
 					recBedtime: dayPlan ? recBedtime : undefined,
+					cutoffs: dayPlan?.cutoffs ?? [],
 					recWake: dayPlan ? recWake : undefined,
 					recWakeHint: dayPlan ? recWakeHint : undefined,
 					hour12: prefs.current.clock === '12h',
