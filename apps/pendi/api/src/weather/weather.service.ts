@@ -55,6 +55,20 @@ export class WeatherService {
   private readonly todayTtl = 10 * 60 * 1000;
   /** Failed lookups retry sooner — and never overwrite a known-good value. */
   private readonly negativeTtl = 5 * 60 * 1000;
+  /**
+   * label → coordinates, in flight or resolved. A place does not move, so this
+   * never expires; the reason it exists is that the weather cache is keyed by
+   * DATE, so a label-only profile re-geocoded the same city for every day and
+   * every person asking about it — a measurable share of a cold availability
+   * matrix, spent looking up an answer that cannot change. Promises are stored
+   * rather than values so concurrent askers share one lookup instead of racing
+   * (the fan-out that computes several days at once would otherwise send the
+   * same request several times over).
+   */
+  private readonly geoCache = new Map<
+    string,
+    Promise<{ lat: number; lon: number } | null>
+  >();
 
   /** Weather for a specific ISO date (YYYY-MM-DD): live `current` for today, the
    *  daily forecast for upcoming days, the historical archive for past days.
@@ -149,17 +163,39 @@ export class WeatherService {
     }
   }
 
-  private async geocode(
+  private geocode(label: string): Promise<{ lat: number; lon: number } | null> {
+    const key = label.trim().toLowerCase();
+    const hit = this.geoCache.get(key);
+    if (hit) return hit;
+    const lookup = this.lookupCoords(label).then((coords) => {
+      // A failure is not an answer — drop it so the next ask retries instead
+      // of caching "this place doesn't exist" forever.
+      if (!coords) this.geoCache.delete(key);
+      return coords;
+    });
+    this.geoCache.set(key, lookup);
+    return lookup;
+  }
+
+  private async lookupCoords(
     label: string,
   ): Promise<{ lat: number; lon: number } | null> {
     const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(label)}&count=1`;
-    const res = await fetchBounded(url);
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      results?: { latitude: number; longitude: number }[];
-    };
-    const r = data.results?.[0];
-    return r ? { lat: r.latitude, lon: r.longitude } : null;
+    try {
+      const res = await fetchBounded(url);
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        results?: { latitude: number; longitude: number }[];
+      };
+      const r = data.results?.[0];
+      return r ? { lat: r.latitude, lon: r.longitude } : null;
+    } catch (err) {
+      // Never leave a rejected promise in the cache for someone else to await.
+      this.logger.warn(
+        `Geocode failed for "${label}": ${(err as Error).message}`,
+      );
+      return null;
+    }
   }
 
   /** One call for dates within a day of now: live conditions when `isoDate`

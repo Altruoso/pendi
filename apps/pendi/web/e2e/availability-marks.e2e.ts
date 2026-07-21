@@ -270,17 +270,25 @@ test("a friend's drawn mark shows on MY screen as a bar with their face", async 
 	// of the ramp everywhere, including straight through B's bar. Setting time
 	// aside is its own signal; washing it into the heat would gloss over the one
 	// thing on this graph someone chose to do.
+	// The bar is drawn from the fast layer; the tint waits on day-plan
+	// generation, so read it only once that has actually landed.
 	const column = page.getByRole('button', { name: `Drag to mark when you're free on ${date}` });
-	const alphas = await column.evaluate((el) =>
-		[...el.querySelectorAll('div')]
-			.map((d) => {
-				const m = (d.getAttribute('style') || '').match(/foreground\) (\d+)%/);
-				return m ? Number(m[1]) : null;
-			})
-			.filter((x): x is number => x != null)
-	);
-	expect(alphas.length, 'my own open time still tints').toBeGreaterThan(0);
-	expect(new Set(alphas).size, 'one contributor means exactly one tint level').toBe(1);
+	const alphas = () =>
+		column.evaluate((el) =>
+			[...el.querySelectorAll('div')]
+				.map((d) => {
+					const m = (d.getAttribute('style') || '').match(/foreground\) (\d+)%/);
+					return m ? Number(m[1]) : null;
+				})
+				.filter((x): x is number => x != null)
+		);
+	await expect
+		.poll(async () => (await alphas()).length, {
+			timeout: 15_000,
+			message: 'my own open time still tints'
+		})
+		.toBeGreaterThan(0);
+	expect(new Set(await alphas()).size, 'one contributor means exactly one tint level').toBe(1);
 });
 
 test('my own free time tints the DM even when the friend does not share (half, not empty)', async ({
@@ -323,3 +331,56 @@ function toMinutes(hhmm: string): number {
 	const [h, m] = hhmm.split(':').map(Number);
 	return h * 60 + m;
 }
+
+test('a matrix that is still working says so, instead of looking empty', async ({
+	page,
+	request
+}) => {
+	// Computing the tint is the slow half: a day plan per person per day, each
+	// cold one waiting on a weather call. Bare columns during that window are
+	// indistinguishable from "nobody here is ever free", which is a lie the
+	// graph tells confidently. Held open here so the state is deterministic
+	// rather than a race against a warm cache.
+	const a = await mintSession(request, { name: 'Slow Watcher' });
+	const b = await mintSession(request, { name: 'Slow Friend' });
+	await seedProfile(request, a.token);
+	await seedProfile(request, b.token);
+	await makeFriends(request, a, b);
+
+	let release: (() => void) | null = null;
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/social/availability-free**', async (route) => {
+		await held;
+		await route.continue();
+	});
+
+	await formLogin(page, a.email, MOCK_PASSWORD);
+	await expectDayView(page);
+	await page.goto(`/social/f/${b.user.id}/info`);
+
+	const working = page.getByText("Working out when everyone's free");
+	await expect(working).toBeVisible();
+	// And the columns are visibly unanswered, not blank.
+	const column = page.getByRole('button', { name: /Drag to mark when you're free/ }).first();
+	await expect(column.locator('.animate-pulse').first()).toBeVisible();
+
+	// Hovering mid-load must not claim nobody is free — it doesn't know yet.
+	const box = await column.boundingBox();
+	await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height * 0.6);
+	await expect(page.getByText('Nobody free then')).toHaveCount(0);
+
+	release!();
+	await expect(working).toBeHidden();
+	await expect(column.locator('.animate-pulse')).toHaveCount(0);
+	// …and the answer it was waiting for actually lands.
+	await expect
+		.poll(async () =>
+			column.evaluate(
+				(el) =>
+					[...el.querySelectorAll('div')].filter((d) =>
+						(d.getAttribute('style') || '').includes('foreground)')
+					).length
+			)
+		)
+		.toBeGreaterThan(0);
+});

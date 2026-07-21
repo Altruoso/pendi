@@ -39,6 +39,34 @@ import { formatPlanDate, formatPlanWhen } from '../notifications/when';
 const clock = (min: number): string =>
   `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
+/** How many day plans the availability matrix computes at once. */
+const FREE_FANOUT = 6;
+
+/**
+ * `items.map(fn)` in parallel, at most `limit` in flight, results in order.
+ * The cap is the point: these tasks each make an upstream call, so unbounded
+ * fan-out over a large circle would trade one slow request for a thundering
+ * herd. Never rejects — `fn` owns its own error handling.
+ */
+async function gatherCapped<T, R>(
+  limit: number,
+  items: T[],
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return out;
+}
+
 /**
  * The pitch's social layer: friends + privacy-scoped free/busy sharing +
  * mutual free-window matching ("you and Priya are both free Saturday 4–6pm")
@@ -325,33 +353,41 @@ export class SocialService {
       throw new BadRequestException('friend or circle is required');
     }
 
+    // Every (person, day) is an independent read — generateForDate writes
+    // nothing — so they run together rather than one after another. It matters:
+    // a cold answer is dominated by ONE network call per (location, date) for
+    // weather, and serialized that is people × days round trips before the
+    // graph can paint. A DM measured 2.5s cold this way; a circle multiplies it.
+    // Capped so a big circle can't fan out into a burst of upstream calls.
+    const cells = Array.from({ length: days }, (_, i) =>
+      addDays(from, i),
+    ).flatMap((date) => userIds.map((uid) => ({ uid, date })));
+    const results = await gatherCapped(FREE_FANOUT, cells, ({ uid, date }) =>
+      this.availabilityService
+        .windowedFreeIntervals(uid, date, scope.circle)
+        .catch(() => null),
+    );
+
     const out: AvailabilityMark[] = [];
-    for (let i = 0; i < days; i++) {
-      const date = addDays(from, i);
-      for (const uid of userIds) {
-        const ivs = await this.availabilityService
-          .windowedFreeIntervals(uid, date, scope.circle)
-          .catch(() => null);
-        if (!ivs) continue;
-        for (const [s, e] of ivs) {
-          // windowedFreeIntervals works in wake-unfolded minutes (a night owl's
-          // window can run past 1440). Keep only the portion on THIS calendar
-          // day: the next day's own computation covers its morning, and pre-wake
-          // hours aren't free time — so clamping here avoids double-counting.
-          const cs = Math.max(0, Math.min(1440, s));
-          const ce = Math.max(0, Math.min(1440, e));
-          if (ce > cs) {
-            // clock(1440) would wrap to 00:00; end-of-day is 23:59.
-            out.push({
-              user: uid,
-              date,
-              start: clock(cs),
-              end: ce >= 1440 ? '23:59' : clock(ce),
-            });
-          }
+    cells.forEach(({ uid, date }, i) => {
+      for (const [s, e] of results[i] ?? []) {
+        // windowedFreeIntervals works in wake-unfolded minutes (a night owl's
+        // window can run past 1440). Keep only the portion on THIS calendar
+        // day: the next day's own computation covers its morning, and pre-wake
+        // hours aren't free time — so clamping here avoids double-counting.
+        const cs = Math.max(0, Math.min(1440, s));
+        const ce = Math.max(0, Math.min(1440, e));
+        if (ce > cs) {
+          // clock(1440) would wrap to 00:00; end-of-day is 23:59.
+          out.push({
+            user: uid,
+            date,
+            start: clock(cs),
+            end: ce >= 1440 ? '23:59' : clock(ce),
+          });
         }
       }
-    }
+    });
     return out;
   }
 
