@@ -2305,6 +2305,43 @@ export const Achievement = z.object({
 });
 export type Achievement = z.infer<typeof Achievement>;
 
+/**
+ * A ledger row with its subject's declared register projected onto it.
+ *
+ * The register decides whether a surface may show a number at all — no counter
+ * on a leisure-register item by default (docs/WELLBEING_EVIDENCE.md §4.1) — and
+ * a bare `Achievement` or `ProgressEvent` carries only a subject id. Without
+ * this, the first surface to render a ledger has to re-fetch every subject just
+ * to learn what it is allowed to display, which makes the cheap path (render
+ * everything) the non-compliant one. That is the wrong way round: the correct
+ * behaviour should be the one that costs nothing.
+ *
+ * Projected at read from whatever owns the subject; never stored, because the
+ * register lives on the subject and a copy would go stale the moment someone
+ * re-tags it.
+ */
+export const WithRegister = <T extends z.ZodTypeAny>(row: T) =>
+  z.object({
+    row,
+    /** The subject's `nature`. Absent when the subject is gone — a surface
+     *  should then show no number rather than guess. */
+    natures: z.array(NatureTag).optional(),
+  });
+
+export const AchievementView = WithRegister(Achievement);
+export type AchievementView = z.infer<typeof AchievementView>;
+
+export const ProgressEventView = WithRegister(ProgressEvent);
+export type ProgressEventView = z.infer<typeof ProgressEventView>;
+
+/** May a surface show a count or a tally for this ledger row? Absent register
+ *  means the subject is gone, and unstated means the person never said it was
+ *  owed time — both answer no, because §8.1's tie-break is that doubt chooses
+ *  the unstructured treatment. */
+export function mayShowTally(view: { natures?: NatureTag[] }): boolean {
+  return precisionFor(view.natures) === "slot";
+}
+
 /** Create contract for an achievement. `source` is omitted rather than
  *  accepted: the server stamps it, so no caller — form or tool — can claim a
  *  completion was the user's when it wasn't. */

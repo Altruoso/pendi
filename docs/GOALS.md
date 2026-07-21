@@ -206,6 +206,34 @@ See [WELLBEING_EVIDENCE.md](WELLBEING_EVIDENCE.md) §2.
   (d 0.43 vs 0.29); telling someone roughly triples the private effect — the
   weekly review chat moment (`quotas.weekAnchor`, default Monday — a fresh-start
   landmark, Dai 2014) makes Pendi the recipient.
+### One ledger, and which store is authoritative
+
+`progress_event` is the single shape behind what used to be `PursuitLogEntry`
+and `ProjectLogEntry`. Every path that writes an embedded log mirrors into it:
+`PursuitsService.logProgress`, `ProjectsService.logStep`, the watch-mark credit
+in `MediaController.mirrorToPursuit`, and the endowed head start at pursuit
+creation.
+
+**A reader takes one store or the other, never both.** `pursuit.log` is a
+capped tail (100 entries); the ledger is the uncapped, addressable superset.
+Summing them double-counts every minute. Recording against a pursuit or a step
+always goes through the service that owns that subject's log — a row that lands
+only in `progress_event` moves no goal distance, no quota, no pace line, and
+the person is told zero for work they did.
+
+An `Achievement` records what a practice *produced* and carries **no effort
+figure**, deliberately: minute deltas already live in the ledger against the
+same subject, so a stored total here would be one `groupBy` from ranking
+subjects by hours spent — the standing scoreboard §4.4 forbids, built from the
+metric §2 calls least informative. Achievements are user-authored and `source`
+is stamped server-side, never accepted.
+
+Deleting a pursuit or a project erases its ledger and its achievements;
+**shelving does not**, which is what makes letting something go lossless.
+Deleting a single step detaches rather than erases — its achievements re-home
+onto the parent project, because a step being tidied off a live project is an
+edit, not a death.
+
 - **Pace feedback** (Locke & Latham 2002): copy states the current trajectory
   ("at ~2 h a week you'll finish around Jul 5") and, when a target date exists,
   the required pace. Informational, never red, never a streak.

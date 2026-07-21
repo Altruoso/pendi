@@ -135,6 +135,11 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS time_slice_user_container ON time_slice FIELDS user, containerId;
     DEFINE INDEX IF NOT EXISTS project_cadence_user ON project_cadence FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_cadence_project ON project_cadence FIELDS projectId;
+    -- The user+col composite the other three cohesion tables already have.
+    -- Named _user_project so it sorts AFTER project_cadence_user: the planner
+    -- picks by name order, and project_cadence_project sorts first while
+    -- carrying no user column, so it is never chosen for a scoped read.
+    DEFINE INDEX IF NOT EXISTS project_cadence_user_project ON project_cadence FIELDS user, projectId;
     DEFINE INDEX IF NOT EXISTS achievement_user ON achievement FIELDS user;
     DEFINE INDEX IF NOT EXISTS achievement_user_subject ON achievement FIELDS user, subjectId;
     DEFINE INDEX IF NOT EXISTS progress_event_user ON progress_event FIELDS user;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   Achievement,
+  AchievementView,
   CreateAchievementRequest,
   CreateProjectCadenceRequest,
   CreateTimeSliceRequest,
@@ -17,6 +18,7 @@ import {
   PursuitUnit,
   TimeSlice,
   cadenceWindowOk,
+  mayShowTally,
   precisionFor,
   precisionForBlock,
   progressMinutes,
@@ -598,5 +600,35 @@ describe("precisionForBlock — register first, then the one carve-out", () => {
         precisionFor(natures),
       );
     }
+  });
+});
+
+describe("mayShowTally — the register decides whether a number may be shown", () => {
+  it("says yes only when the person declared the subject owed time", () => {
+    expect(mayShowTally({ natures: ["obligation"] })).toBe(true);
+  });
+
+  it("says no for leisure, for unstated, and for a subject that is gone", () => {
+    // All three are the same answer for the same reason: §8.1's tie-break is
+    // that doubt chooses the unstructured treatment, and a counter has no
+    // rendering excuse the way a clock does — "no number" is a real state.
+    expect(mayShowTally({ natures: ["leisure"] })).toBe(false);
+    expect(mayShowTally({ natures: ["personal"] })).toBe(false);
+    expect(mayShowTally({ natures: [] })).toBe(false);
+    expect(mayShowTally({})).toBe(false);
+  });
+
+  it("wraps a ledger row without altering it", () => {
+    const view = AchievementView.parse({
+      row: {
+        id: "a1",
+        subject: { kind: "pursuit", id: "piano" },
+        title: "Moonlight Sonata, 3rd movement",
+        completedAt: iso,
+      },
+      natures: ["personal", "leisure"],
+    });
+    expect(view.row.title).toBe("Moonlight Sonata, 3rd movement");
+    expect(mayShowTally(view)).toBe(false);
   });
 });

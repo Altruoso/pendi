@@ -229,11 +229,62 @@ float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
   work routes into high-float steps first, and "give it a push" suggestions
   are offered only for critical ones.
 
+
+### Cadences — recurring work that never becomes a step
+
+Some project work does not finish: the weekly changelog, the standing review,
+invites going out every Monday. A `ProjectCadence` models it, and it is
+deliberately **not** a `ProjectStep`, because the whole scheduling apparatus
+assumes a step is a finite effort bucket — `capacityFill` terminates on
+remaining effort reaching zero, `chainCompletePct` divides by a total, the CCPM
+buffer sums per-step safety, and CPM float is meaningless without a finish. An
+unbounded step poisons all four.
+
+A cadence is instead a **standing charge on capacity**: it consumes the day's
+project minutes *before* the fill walks the chain. It sits outside the DAG, the
+buffer, the Monte Carlo and `chainCompletePct` entirely.
+
+Three recurrence forms, ordered deliberately — `volume` (minutes across a
+period, days left open), `weekdays`, `interval`. **The form that builds a
+cadence must preselect `volume`**: a volume across a period with the days open
+beat a weekday-pinned schedule in the largest field test in the canon (Rai et
+al. 2022, N = 9,108; [WELLBEING_EVIDENCE.md](WELLBEING_EVIDENCE.md) §8.3). A
+discriminated union has no first-arm default, so left to a component's judgment
+the one defaulting decision the evidence asked us to spend gets made by
+omission.
+
+A cadence contributes nothing on a project that is not `active` — on the
+DERIVED shelf, not stored status, since this codebase never mutates status when
+a project stalls. A standing Monday block on something quietly abandoned is a
+re-engagement artefact, and those are the one nudge §4.5 asks us not to build.
+
+### Time slices — the declared split of committed time
+
+A `TimeSlice` is the middle layer of the timeline, between "a nine-hour
+workday" and "the task I am doing at 11am". It is **net-zero on the calendar by
+construction**: it subdivides time the person already gave, and never invents
+evening hours for work they are already sitting in a building for.
+
+It does not replace `Project.commitment`. That pairing carries a distinction a
+slice cannot express — `around` means "same calendar and context, but the work
+happens in ordinary free time", while a slice's container/target relation
+always means INSIDE. Where both describe the same project on the same
+container, **the slice is the finer statement and wins on minutes**;
+`Commitment.headspaceMin` remains the ceiling both are clamped to, and they are
+never summed. Surface one control, not two.
+
+`days` narrows the container's own days and never widens them. An `open` slice
+— purposeful time with no entity behind it, like three hours of marketing —
+carries its name on the target, because the name *is* the target.
+
 ## Capacity fill: which minutes land on which days
 
 A serial fill (the user is one resource) walks working days from today:
 
-- Day capacity = `dailyBudgetMin`. Unset, it is **the week's own forecast**
+- Day capacity = `dailyBudgetMin`, **minus the day's cadence charge**, minus
+  any `TimeSlice` claim on the same day. Cadence work is spent first because it
+  is already committed; what is left is what the chain can draw on.
+  Unset, `dailyBudgetMin` is **the week's own forecast**
   (`weeklyCapacity`, `engine/src/capacity.ts`): the median weekday's unclaimed
   daytime minutes, floored at one real session and capped at
   `defaultDailyBudgetMin = 60`. Median so one wide Saturday cannot speak for the
@@ -351,6 +402,11 @@ over-optimistic the copy says so plainly (the TCPI > CPI + 0.05 re-plan
 signal, GAO-20-195G, is future work once per-user logging matures).
 
 ## The projected finish is a range, not a date
+
+Recurring work reduces what is left for the chain, so a project carrying
+cadences projects a **later** finish than the same project without them. That
+is not pessimism, it is the arithmetic being honest about time that was already
+spoken for.
 
 The deterministic chain-sum date is an **optimistic floor** — PERT's
 calculated mean is always biased optimistically at path merges, with network
