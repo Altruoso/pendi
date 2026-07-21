@@ -76,6 +76,10 @@
 	// and never written back.
 	const viewTab = useSyncedTab(['steps', 'board', 'timeline'] as const, 'steps', 'tab');
 	const listTab = useSyncedTab(['active', 'resting', 'invites'] as const, 'active', 'shelf');
+	// Which step the timeline is descended INTO. `?s=` carries it, so a caller
+	// that knows the step (the focal-project widget, a notification) lands on the
+	// step's own days rather than on the whole run with the step to hunt for.
+	let timelineStep = $state<string | null>(null);
 	// Invites are the security boundary: nobody lands on a project roster
 	// without saying yes here first (hosted only; on-device has no groups).
 	let invites = $state<ProjectInvite[]>([]);
@@ -144,6 +148,7 @@
 			// expands that project straight onto the requested view. `tab` is
 			// already two-way through useSyncedTab; only `p` is read here.
 			const p = page.url.searchParams.get('p');
+			const step = page.url.searchParams.get('s');
 			// Someone with only pending invites came for the invites — land there.
 			if ((invites.length || handoffs.length) && !projectsData.items.length) {
 				listTab.value = 'invites';
@@ -155,7 +160,7 @@
 				if (['resting', 'done'].includes(effectiveShelf(target.project, todayISO))) {
 					listTab.value = 'resting';
 				}
-				await select(target.project.id);
+				await select(target.project.id, step);
 			} else if (p && invites.some((i) => i.projectId === p)) {
 				// A deep link to a project the user was only INVITED to: the
 				// invite strip is its one surface until they say yes.
@@ -186,18 +191,25 @@
 		};
 	});
 
-	/** Keep `?p=` in step with the expanded card, so a reload, a deep link and
-	 *  browser back/forward all keep the same project open. It used to be read
-	 *  once on mount and never written back. */
-	function writeSelectedToUrl(id: string | null) {
-		// Built by hand rather than through URLSearchParams, matching
-		// use-synced-tab.svelte.ts: the repo forbids the mutable built-in, and the
-		// two params on this page share one write path.
+	/**
+	 * The page's whole position lives in the URL: `?p=` (which card is open) and
+	 * `?s=` (which step the timeline is descended into), beside `?tab=`/`?shelf=`
+	 * from useSyncedTab. Both used to be read once on mount and never written
+	 * back, so a reload or a back/forward lost the place.
+	 *
+	 * Built by hand rather than through URLSearchParams, matching
+	 * use-synced-tab.svelte.ts: the repo forbids the mutable built-in, and every
+	 * param on this page shares one write path so two writers cannot drop each
+	 * other's key.
+	 */
+	function writeUrlState() {
 		const pairs: string[] = [];
 		for (const [k, v] of page.url.searchParams.entries()) {
-			if (k !== 'p') pairs.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+			if (k !== 'p' && k !== 's') pairs.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
 		}
-		if (id) pairs.push(`p=${encodeURIComponent(id)}`);
+		if (selected) pairs.push(`p=${encodeURIComponent(selected)}`);
+		// A step only means something inside its project, so `s` never outlives `p`.
+		if (selected && timelineStep) pairs.push(`s=${encodeURIComponent(timelineStep)}`);
 		const q = pairs.join('&');
 		if (q === page.url.search.replace(/^\?/, '')) return;
 		// `page.url.pathname` is already base-resolved; appending the query keeps
@@ -205,16 +217,25 @@
 		const target = `${page.url.pathname}${q ? `?${q}` : ''}` as ResolvedPathname;
 		void goto(target, { replaceState: true, keepFocus: true, noScroll: true });
 	}
+	// State → URL. Equality-guarded on both sides, so this and the URL → state
+	// effect below settle after one pass instead of trading writes.
+	$effect(() => {
+		void selected;
+		void timelineStep;
+		untrack(() => {
+			if (ready) writeUrlState();
+		});
+	});
 
-	async function select(id: string) {
+	async function select(id: string, step: string | null = null) {
 		if (selected === id) {
 			selected = null;
 			detail = null;
-			writeSelectedToUrl(null);
+			timelineStep = null;
 			return;
 		}
 		selected = id;
-		writeSelectedToUrl(id);
+		timelineStep = step;
 		detailLoading = true;
 		try {
 			// The roster + division proposal feed every view (board bars, gantt
@@ -233,17 +254,23 @@
 		}
 	}
 
-	// Back/forward (and the deep link the chat hands off) move `?p=`; follow it.
+	// URL → state: back/forward, and the deep links other surfaces hand off
+	// (a day block, a notification, the focal-project widget's "Open the project").
 	$effect(() => {
 		const p = page.url.searchParams.get('p');
+		const step = page.url.searchParams.get('s');
 		untrack(() => {
 			if (!ready) return;
-			if ((p ?? null) === selected) return;
-			if (p) void select(p);
-			else {
-				selected = null;
-				detail = null;
+			if ((p ?? null) !== selected) {
+				if (p) void select(p, step);
+				else {
+					selected = null;
+					detail = null;
+					timelineStep = null;
+				}
+				return;
 			}
+			if (p && (step ?? null) !== timelineStep) timelineStep = step;
 		});
 	});
 
@@ -911,6 +938,7 @@
 												targetDate={detail.project.targetDate ?? null}
 												refDate={todayISO}
 												natures={detail.project.nature}
+												bind:openStepId={timelineStep}
 												{isOwner}
 												{meId}
 												avatarUrls={memberAvatars}
