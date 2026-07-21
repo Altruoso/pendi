@@ -40,7 +40,14 @@ function harness(over: {
     undefined,
     undefined,
   );
-  return { svc, listByUsers, upsert, remove, availabilityChanged };
+  return {
+    svc,
+    listByUsers,
+    upsert,
+    remove,
+    availabilityChanged,
+    windowedFreeIntervals,
+  };
 }
 
 describe('manual availability marks', () => {
@@ -173,6 +180,54 @@ describe('computed free time (sharing-gated)', () => {
     );
     expect(rows).toEqual([
       { user: 'me', date: '2026-07-21', start: '23:00', end: '23:59' },
+    ]);
+  });
+
+  it('computes the window in parallel, bounded, and still in day order', async () => {
+    // Each cell is a day plan, and a cold one waits on a weather call — done one
+    // after another that is people × days round trips before anything paints.
+    // They overlap now, but not without limit: a big circle must not become a
+    // burst of upstream calls.
+    const { svc, windowedFreeIntervals } = harness({
+      membership: { user: 'me' },
+      members: [{ user: 'me' }, { user: 'a' }, { user: 'b' }],
+      sharesWithCircle: true,
+      freeIntervals: [[540, 600]],
+    });
+    let inFlight = 0;
+    let peak = 0;
+    windowedFreeIntervals.mockImplementation(async () => {
+      peak = Math.max(peak, ++inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      return [[540, 600]] as [number, number][];
+    });
+
+    const rows = await svc.availabilityFree(
+      'me',
+      { circle: 'c1' },
+      '2026-07-21',
+      4,
+    );
+
+    expect(windowedFreeIntervals).toHaveBeenCalledTimes(12); // 3 people × 4 days
+    expect(peak).toBeGreaterThan(1); // they really do overlap…
+    expect(peak).toBeLessThanOrEqual(6); // …up to the cap, never past it
+    // Order is part of the contract: the client reads these positionally per
+    // day, so parallelism must not shuffle them.
+    expect(rows.map((r) => `${r.date} ${r.user}`)).toEqual([
+      '2026-07-21 me',
+      '2026-07-21 a',
+      '2026-07-21 b',
+      '2026-07-22 me',
+      '2026-07-22 a',
+      '2026-07-22 b',
+      '2026-07-23 me',
+      '2026-07-23 a',
+      '2026-07-23 b',
+      '2026-07-24 me',
+      '2026-07-24 a',
+      '2026-07-24 b',
     ]);
   });
 });
