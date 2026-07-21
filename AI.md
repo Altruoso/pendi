@@ -182,6 +182,50 @@ master agent may parallelize instead of working through them serially:
   container workflow above) so the developer can review the result running live, and
   report what changed per system.
 
+### The gate wave: shared files land BEFORE anyone forks
+
+Some files are touched by every track — `packages/ts/types/src/index.ts`, the schema
+string in `packages/ts/data/src/schema.ts`, the purge lists, `docs/`. If tracks fork
+before those settle, every branch edits the same lines and the merge is exactly the
+conflict the territory split was meant to avoid.
+
+So when work needs shared vocabulary, run a **gate wave first**: one agent, no
+parallelism, merged into the integration branch before any worktree is created.
+
+**A gate is explicitly authorized to create the shared material the tracks will
+need, and is expected to** — not to defer it as somebody's later problem:
+
+- **Types, enums and entity schemas**, keyed by an enum so a new variant is a value
+  and not a schema change (see "Provider-agnostic data shapes").
+- **`DEFINE TABLE` / `DEFINE INDEX`** for every new entity, plus its rows in the
+  deletion purge. Dev compose runs without `--strict`, so an undeclared table works
+  locally and 500s in production; and the schema is one contiguous string literal
+  that several worktrees cannot append to independently.
+- **Request DTOs** (`Create*Request` / `Update*Request`) for every new entity. These
+  are the shared contract between a manual form and its LLM tool — "AI is a feature,
+  never a gate" requires the two to map 1:1, and they can only drift if each surface
+  invents its own shape.
+- **Docs**, including reconciling any science-of-record document the new types
+  contradict. Shipping a gate whose docs disagree with its types hands five branches
+  a false spec.
+
+Rules that make a gate safe:
+
+- **Additive by default.** Existing rows must parse unchanged. Note that a zod
+  `.default()` makes a field REQUIRED on the inferred output type and will break
+  every construction site — prefer `.optional()` with the absent case documented.
+- **Beware refinements on entity schemas.** `.refine()`/`.check()` make `.omit()` and
+  `.partial()` THROW at module evaluation, which takes the API down at import and is
+  invisible to `tsc`. Prefer a discriminated union, or a free predicate the DTOs call.
+- **A gate gets the same two-adversary review as any other track, and needs it most**
+  — a defect here propagates into every branch that forks from it.
+- **Do not silently drop a checklist item.** If implementation shows a specified
+  field or approach is wrong, say so in the thread and get agreement; changing the
+  contract inside a commit message is how a downstream track ends up implementing
+  against a field that no longer exists.
+- **State in the hand-off** anything that would break a branch already forked from an
+  earlier revision of the gate.
+
 ## MarkItDown Preprocessing (required)
 
 Before reading or reasoning about any non-text source file (PDF, DOCX, PPTX, XLSX,

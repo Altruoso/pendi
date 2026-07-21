@@ -26,8 +26,11 @@ with per-number extractions in
 
 - A **project** carries a title, an optional `targetDate`, nature tags
   (default `obligation` — deadline work draws from the obligated budget,
-  under the ceiling), an optional per-cycle `dailyBudgetMin`, optional
+  under the ceiling), an optional `dailyBudgetMin`, optional
   `workingDays`, and an optional **`commitment` pairing** (below).
+  `dailyBudgetMin` is **per working day**, not per cycle — the field's own
+  doc comment said "per-cycle" while `capacityFill` has always spent it inside
+  the per-day loop. The code was right; the wording was wrong.
 - A **step** is a leaf work package: three-point effort, optional
   `dependsOn` (a DAG; cycles rejected at the door), optional `targetDate`,
   a status (`todo | in-progress | done`), logged minutes, and three pieces
@@ -199,7 +202,9 @@ float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
 
 - Near-critical band: `TF ≤ max(1 day, 0.05 × remaining duration)`
   (synthesized from GAO-16-89G's horizon-tailoring examples — GAO gives
-  examples, not a formula).
+  examples, not a formula). **NOT SURFACED.** `nearCriticalFrac` exists in
+  `catalog.ts`, but `ProjectStepPlan` carries only a binary `critical`; no
+  near-critical state reaches any surface. Tracked in #180.
 - **Negative float is a first-class state**, "this deadline needs recovering
   or renegotiating" — never silent compression (GAO-16-89G BP7).
 - Float is shared along a chain, so the UI shows chain-level slack, never
@@ -219,8 +224,11 @@ A serial fill (the user is one resource) walks working days from today:
   at placement time the day's real obligated ceiling (`obligatedCeilingFor`,
   docs/GOALS.md) is watched as an honest NOTE, never a gate — reserved work
   is never silently dropped.
-- Steps fill in topological order (`dependsOn` first, then `order`), **one
-  step in progress at a time** (`wipStepsPerSession = 1`): interleaving
+- Steps fill in topological order (`dependsOn` first, then `order`), favouring
+  **one step at a time** — though `wipStepsPerSession` is **not a real tuning
+  key**, and the fill does let a later step take a day's leftover budget, so
+  more than one step can advance in a day. The switch-cost reasoning stands;
+  the absolute claim overstated the code. Interleaving
   cognitively distinct work burns real switch cost (Rubinstein 2001: 0.65–1.0 s
   per elementary switch, growing with complexity; Mark 2005: 25 min 26 s to
   resume a dropped thread). Little's Law (Little 1961: `L = λW`) is surfaced
@@ -232,6 +240,7 @@ A serial fill (the user is one resource) walks working days from today:
   same-project work the plan inserts a real break, not a micro one
   (`macroBreakMin = 15`): micro-breaks restore vigor/fatigue (d ≈ 0.35) but
   demonstrably NOT performance on cognitive work (d = −0.09 n.s., Albulescu 2022) — so break copy promises feeling better, never working better.
+  **NOT IMPLEMENTED.** No constant, no code path. Tracked in #180.
 - **Pins beat gates.** A `dayBudgets` pin is the user's explicit call for a
   date: the fill allocates the pinned minutes VERBATIM — skipping the
   dependency gate, the `notBefore` gate, the session clamp, the shared daily
@@ -253,6 +262,9 @@ A serial fill (the user is one resource) walks working days from today:
   pause stays what it always was: "let it rest" — the shelf.)
 - When two different projects must share a day, a
   `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005).
+  **NOT IMPLEMENTED.** The constant exists in `catalog.ts`; no code reads it.
+  Tracked in #180 — implement in the engine, or delete the constant and this
+  bullet. It is stated here as intent, not as behaviour.
 
 ## The pooled buffer and the health signal (CCPM)
 

@@ -75,6 +75,10 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS plan_block_notice SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS plan_notice_run SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS availability_mark SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS time_slice SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS project_cadence SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS achievement SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS progress_event SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -116,6 +120,13 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS pursuit_user_media ON pursuit FIELDS user, mediaId;
     DEFINE INDEX IF NOT EXISTS project_user ON project FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_step_project ON project_step FIELDS projectId;
+    DEFINE INDEX IF NOT EXISTS time_slice_user ON time_slice FIELDS user;
+    DEFINE INDEX IF NOT EXISTS time_slice_container ON time_slice FIELDS user, container.id;
+    DEFINE INDEX IF NOT EXISTS project_cadence_project ON project_cadence FIELDS projectId;
+    DEFINE INDEX IF NOT EXISTS achievement_user ON achievement FIELDS user;
+    DEFINE INDEX IF NOT EXISTS achievement_subject ON achievement FIELDS user, subject.id;
+    DEFINE INDEX IF NOT EXISTS progress_event_user ON progress_event FIELDS user;
+    DEFINE INDEX IF NOT EXISTS progress_event_subject ON progress_event FIELDS user, subject.id, at;
     DEFINE INDEX IF NOT EXISTS project_step_user ON project_step FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_member_project ON project_member FIELDS project;
     DEFINE INDEX IF NOT EXISTS project_member_user ON project_member FIELDS user;

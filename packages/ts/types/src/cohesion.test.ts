@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   Achievement,
+  CreateAchievementRequest,
+  CreateProjectCadenceRequest,
+  CreateTimeSliceRequest,
+  RecordProgressRequest,
+  UpdateProjectCadenceRequest,
   Commitment,
   PlanBlock,
   ProgressEvent,
@@ -420,5 +425,60 @@ describe("Achievement — what a practice produced, not how long it ran", () => 
       effortMin: 620,
     });
     expect(a).not.toHaveProperty("effortMin");
+  });
+});
+
+describe("request DTOs — the shared contract between a form and its tool", () => {
+  it("derive cleanly from their entities (the .refine() trap stays closed)", () => {
+    // A refinement anywhere on these entities makes .omit()/.partial() throw at
+    // module evaluation, taking the API down at import. This is the regression
+    // guard for that, exercised through the real DTOs rather than in isolation.
+    expect(() => CreateTimeSliceRequest.parse({})).toThrow();
+    expect(() => CreateProjectCadenceRequest.parse({})).toThrow();
+    expect(() => CreateAchievementRequest.parse({})).toThrow();
+    expect(() => RecordProgressRequest.parse({})).toThrow();
+  });
+
+  it("strip server-owned fields so a caller cannot forge them", () => {
+    const slice = CreateTimeSliceRequest.parse({
+      container: { kind: "commitment", id: "c1" },
+      target: { kind: "open", label: "Marketing" },
+      minutesPerDay: 180,
+      id: "forged",
+      createdAt: iso,
+    });
+    expect(slice).not.toHaveProperty("id");
+    expect(slice).not.toHaveProperty("createdAt");
+  });
+
+  it("will not let a caller claim an achievement was the user's own", () => {
+    const req = CreateAchievementRequest.parse({
+      subject: { kind: "pursuit", id: "piano" },
+      title: "Moonlight Sonata, 3rd movement",
+      completedAt: iso,
+      source: "user",
+    });
+    expect(req).not.toHaveProperty("source");
+  });
+
+  it("records progress without a timestamp, since 'I did this' means now", () => {
+    const req = RecordProgressRequest.parse({
+      subject: { kind: "pursuit", id: "p1" },
+      delta: 1,
+      unit: "episodes",
+    });
+    expect(req.at).toBeUndefined();
+  });
+
+  it("keeps a cadence tied to its project on create, and unmovable on update", () => {
+    expect(() =>
+      CreateProjectCadenceRequest.parse({
+        title: "Send beta invites",
+        recurrence: { kind: "volume", minutesPerPeriod: 480, periodDays: 14 },
+      }),
+    ).toThrow();
+    expect(Object.keys(UpdateProjectCadenceRequest.shape)).not.toContain(
+      "projectId",
+    );
   });
 });

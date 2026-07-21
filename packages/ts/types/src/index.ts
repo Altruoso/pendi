@@ -377,6 +377,27 @@ export const TimeSlice = z.object({
 });
 export type TimeSlice = z.infer<typeof TimeSlice>;
 
+/**
+ * The create/update contract for a slice — and, because `AI.md` requires every
+ * LLM tool to accept input that maps 1:1 to the manual form's fields, the
+ * shared shape the form and the tool both speak. Deriving them here rather
+ * than letting each surface invent its own is what stops the two paths
+ * drifting apart.
+ */
+export const CreateTimeSliceRequest = TimeSlice.omit({
+  id: true,
+  createdAt: true,
+  archived: true,
+});
+export type CreateTimeSliceRequest = z.infer<typeof CreateTimeSliceRequest>;
+
+/** Every field optional; `container` deliberately included so a slice can be
+ *  moved between containers without being recreated (and losing its id). */
+export const UpdateTimeSliceRequest = CreateTimeSliceRequest.partial().extend({
+  archived: z.boolean().optional(),
+});
+export type UpdateTimeSliceRequest = z.infer<typeof UpdateTimeSliceRequest>;
+
 /** Friendly goal category — fixes the icon, energy demand, and default time window
  *  (the placement science lives in @pendi/engine goal-config; docs/ENERGY_MODEL §6). */
 export const GoalCategory = z.enum([
@@ -2095,6 +2116,14 @@ export const ProgressEvent = z.object({
 });
 export type ProgressEvent = z.infer<typeof ProgressEvent>;
 
+/** Recording contract. `at` is optional so a plain "I did this" records now;
+ *  `id` is the server's. Corrections are negative deltas, never edits, so
+ *  there is no update shape by design — the ledger is append-only. */
+export const RecordProgressRequest = ProgressEvent.omit({
+  id: true,
+}).extend({ at: z.iso.datetime().optional() });
+export type RecordProgressRequest = z.infer<typeof RecordProgressRequest>;
+
 /**
  * Minutes a progress delta represents, or `null` when it genuinely cannot be
  * known.
@@ -2174,6 +2203,23 @@ export const Achievement = z.object({
   note: z.string().max(500).optional(),
 });
 export type Achievement = z.infer<typeof Achievement>;
+
+/** Create contract for an achievement. `source` is omitted rather than
+ *  accepted: the server stamps it, so no caller — form or tool — can claim a
+ *  completion was the user's when it wasn't. */
+export const CreateAchievementRequest = Achievement.omit({
+  id: true,
+  source: true,
+});
+export type CreateAchievementRequest = z.infer<typeof CreateAchievementRequest>;
+
+/** Only the wording and the note are editable. `subject` and `completedAt` are
+ *  what happened; correcting those is a delete plus a create. */
+export const UpdateAchievementRequest = z.object({
+  title: z.string().min(1).max(160).optional(),
+  note: z.string().max(500).optional(),
+});
+export type UpdateAchievementRequest = z.infer<typeof UpdateAchievementRequest>;
 
 /** A named clock window — an exam sitting time, a candidate slot. */
 export const ExamSlot = z.object({
@@ -2596,6 +2642,29 @@ export const ProjectCadence = z.object({
   createdAt: z.iso.datetime(),
 });
 export type ProjectCadence = z.infer<typeof ProjectCadence>;
+
+/** Create/update contract for a cadence. `projectId` stays required on create
+ *  (a cadence has no meaning without its project) and is absent from the
+ *  update shape — moving recurring work between projects is a new cadence, not
+ *  an edit. Callers must additionally check {@link cadenceWindowOk}, which
+ *  cannot live on the schema without breaking this derivation. */
+export const CreateProjectCadenceRequest = ProjectCadence.omit({
+  id: true,
+  createdAt: true,
+  archived: true,
+});
+export type CreateProjectCadenceRequest = z.infer<
+  typeof CreateProjectCadenceRequest
+>;
+
+export const UpdateProjectCadenceRequest = CreateProjectCadenceRequest.omit({
+  projectId: true,
+})
+  .partial()
+  .extend({ archived: z.boolean().optional() });
+export type UpdateProjectCadenceRequest = z.infer<
+  typeof UpdateProjectCadenceRequest
+>;
 
 /**
  * True when a cadence's optional window is coherent.

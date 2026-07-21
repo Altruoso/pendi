@@ -1,6 +1,6 @@
 # Pendi — Goals Model (pursuits, quotas & the leisure trichotomy)
 
-How Pendi models the finite things a person wants to *finish*, the time budgets
+How Pendi models the finite things a person wants to _finish_, the time budgets
 they want their cycles to respect, and the difference between a hobby, an
 amenity, and a goal. Sources live in
 [`docs/research/`](research/README.md#pursuits-quotas--leisure-goalsmd); the
@@ -13,14 +13,14 @@ itemized in [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.m
 Three different shapes of leisure, three different data shapes — completion
 semantics belong to exactly one of them:
 
-| SLP form | Pendi entity | Shape | Completion? |
-|---|---|---|---|
-| **Serious leisure** — systematic practice with a skill "career" | recurring `Goal` on the profile (settings → **Hobbies**) | cadence/week, duration, preferred window — schedule seeds | never — practices recur |
-| **Casual leisure** — immediately rewarding, no training, no terminal state | `Amenity` (sim rig + Gran Turismo, VR headset, park) | label + capability tags; sessions are repeatable need-satisfaction | never — no finish line exists |
-| **Project-based leisure** — short-term, moderately complicated, finite | **`Pursuit`** (Goals tab) | progress toward a total, optional target date | yes — that's the point |
+| SLP form                                                                   | Pendi entity                                             | Shape                                                              | Completion?                   |
+| -------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------- |
+| **Serious leisure** — systematic practice with a skill "career"            | recurring `Goal` on the profile (settings → **Hobbies**) | cadence/week, duration, preferred window — schedule seeds          | never — practices recur       |
+| **Casual leisure** — immediately rewarding, no training, no terminal state | `Amenity` (sim rig + Gran Turismo, VR headset, park)     | label + capability tags; sessions are repeatable need-satisfaction | never — no finish line exists |
+| **Project-based leisure** — short-term, moderately complicated, finite     | **`Pursuit`** (Goals tab)                                | progress toward a total, optional target date                      | yes — that's the point        |
 
-The game test (Przybylski 2010): an *open-ended* game (racing sim, sandbox,
-live-service) is a repeatable need-satisfaction engine → amenity; a *narrative*
+The game test (Przybylski 2010): an _open-ended_ game (racing sim, sandbox,
+live-service) is a repeatable need-satisfaction engine → amenity; a _narrative_
 game with a terminal state (Hollow Knight: Silksong, RDR2) → pursuit candidate.
 Amenity titles get no totals, no completion talk, and **no hour caps** —
 playtime volume is not the risk factor, obsessive motivational quality is, and
@@ -32,20 +32,48 @@ that grows from need-thwarted days, not from games. The LLM classifier
 
 ```
 Pursuit = { id, title, kind: finish-game | finish-show | finish-book | milestone | one-off | eternal,
+            shape? { terminal, totalSource, medium },
             mediaId? (TrackedMedia link), progress { unit, current, total?, minPerUnit? },
             targetDate?, linkedGoalLabel?, affordances?, sortOrder?, status: active | done | shelved,
             log: PursuitLogEntry[], createdAt, completedAt? }
 ```
 
+**`kind` is a shorthand for three orthogonal axes**, and those axes — not the
+enum — are what the model actually means (`PursuitShape`, `pursuitShapeOf`):
+
+| axis          | values                              | what it decides                                                                                          |
+| ------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `terminal`    | yes / no                            | is there a finish line at all                                                                            |
+| `totalSource` | `catalog` / `elicited` / `none`     | whether the total is a known fact or a guess, and therefore whether estimate uncertainty needs modelling |
+| `medium`      | `game` / `screen` / `text` / `none` | default unit, category, and the comfort-game test                                                        |
+
+The mapping from the six kinds is mechanical and **injective** — six kinds,
+six distinct shapes — so every existing row derives its axes with no migration,
+and every branch that keys off `kind` today is reproducible from the axes. That
+injectivity is the guarantee; it is asserted in `packages/ts/types`.
+
+`shape` is set only where a pursuit diverges from what its kind implies — a
+practice that has grown a finish line (below), a self-set total on a tracked
+show. **It does not yet drive behaviour:** the engine and API still branch on
+`kind`, and moving one site without the others is how a book ends up scheduled
+as play. Read the axes in new code; migrate the branches together.
+
+Deliberately not an axis: **whether the thing is work or leisure**. That is the
+person's call and lives in `nature`. A media critic watches shows for a living
+and a pianist may practise as their job; inferring the register from the
+activity is the one move the evidence directly forbids
+([WELLBEING_EVIDENCE.md](WELLBEING_EVIDENCE.md) §3). `medium` may seed a
+default the user sees and can flip — never decide it.
+
 Every pursuit, hobby, and commitment carries **nature tags** — a
 combinable set, never a single box: a funeral is `social + obligation`;
 community service is `social + obligation`; a work meetup is `social +
 obligation + leisure`; anime with friends is `personal + social +
-leisure`; the CAT exam is `obligation`. Three budget tags say *whose time
-it is* (self-concordance, Sheldon & Elliot 1999; want-to/have-to
+leisure`; the CAT exam is `obligation`. Three budget tags say _whose time
+it is_ (self-concordance, Sheldon & Elliot 1999; want-to/have-to
 motivation, Milyavskaya et al. 2015: want-to goals meet fewer temptations
 and obstacles and are likelier to be attained; have-to goals need
-scheduled structure). The fourth — `leisure` — is the time's *character*:
+scheduled structure). The fourth — `leisure` — is the time's _character_:
 restorative play rather than effortful work, wherever it lives
 (harmonious vs obsessive engagement, Vallerand 2003).
 
@@ -53,7 +81,7 @@ restorative play rather than effortful work, wherever it lives
 for most and genuine leisure for some. Forms show a mechanical default
 (category/kind-derived) the user can flip; the LLM asks one short
 question when ambiguous, unless the profile/bio settles it (a pro
-gamer's ranked grind is `personal`, *not* leisure).
+gamer's ranked grind is `personal`, _not_ leisure).
 
 Budget resolution from a tag set, in priority order:
 
@@ -71,9 +99,9 @@ connection), and `leisureMin` sums leisure-character minutes everywhere.
 
 **The leisure lens** (`QuotaReport.leisure`, band 1–5 h/cycle): a lens,
 never a quota. (With `focusStyle.recharge = "engaged"` set, mastery/create
-minutes count toward it at a discounted weight — [`ATTENTION_STYLE.md`](ATTENTION_STYLE.md) §3.) Leisure is simultaneously a *need* (recovery — Sonnentag
+minutes count toward it at a discounted weight — [`ATTENTION_STYLE.md`](ATTENTION_STYLE.md) §3.) Leisure is simultaneously a _need_ (recovery — Sonnentag
 2007; well-being rises with discretionary time to ~2 h — Sharif 2021), a
-*luxury* not every day can afford (time poverty — Giurge, Whillans &
+_luxury_ not every day can afford (time poverty — Giurge, Whillans &
 West 2020: thin leisure on a loaded day is circumstance, never a
 failing), and in persistent excess a quiet thief of health, wealth, and
 responsibility (Sharif 2021's decline past ~5 h when spent passively;
@@ -109,13 +137,42 @@ pinned to the exam's typical sitting slot (skill consolidation is
 time-of-day specific — train at the hour you must perform), re-pinned when
 the real slot is confirmed.
 
-An **eternal** pursuit ("perfect the piano") is a lifelong practice: no
-`total`, no `targetDate`, no goal distance — ever. It only accumulates;
-`applyProgressLog` never clamps or auto-completes it, no session suggestion
-or finish push can target it, and the AI speaks to accumulation and craft
-("240 hours into the piano"), never to remaining or "almost done". The
-*scheduling* of a recurring practice stays with hobbies (`profile.goals`);
+An **eternal** pursuit ("perfect the piano") is a lifelong practice: the
+practice ITSELF has no `total`, no `targetDate`, and no goal distance — ever.
+It only accumulates; `applyProgressLog` never clamps or auto-completes it, and
+Pendi speaks to accumulation and craft, never to remaining or "almost done".
+The _scheduling_ of a recurring practice stays with hobbies (`profile.goals`);
 the eternal pursuit is its lifetime ledger.
+
+**But a practice may CONTAIN dated deliverables, and this is the point.**
+"Perfect the piano" is a lifelong aim; "the third movement by Friday" is a
+terminal sub-goal inside it, and the second is what actually produces skill and
+wellbeing. Two literatures agree and the old model could express neither:
+
+- Deliberate practice is defined by _specific, well-defined tasks with
+  immediate feedback_, explicitly not by accumulated hours — which explain
+  ~5% of performance variance when measured by contemporaneous logs, i.e. the
+  way an app measures them. "240 hours into the piano" is close to the least
+  informative thing we could report.
+- A distal goal alone performed no better than **no goal at all**; decomposing
+  the identical work into near-term sub-goals produced mastery, self-efficacy
+  _and_ intrinsic interest (Bandura & Schunk 1981). Progress is what carries
+  the wellbeing (ρ = .43), and a practice that never completes anything
+  generates no progress events at all.
+
+So a sub-goal is `terminal: true` and gets the full apparatus — goal distance,
+suggestion, finish push — computed **against the sub-goal, never the lifetime
+ledger**, which keeps its promise never to say "remaining". What the practice
+records is what it _produced_: an `Achievement` per completed deliverable,
+user-authored, carrying no effort total.
+
+One nuance on wording: on novel or complex work, a specific difficult
+_outcome_ goal can be worse than "do your best" because it diverts attention
+from strategy discovery, while a _learning_ goal beats both (Seijts & Latham).
+"Get the left-hand arpeggio clean" is the safer default over "play it at
+tempo". The field accepts either and must never force a metric.
+
+See [WELLBEING_EVIDENCE.md](WELLBEING_EVIDENCE.md) §2.
 
 - **Goal distance** is proportional, not absolute (Kivetz 2006):
   `d_t = (total − current) / total`. People naturally accelerate ~20% as `d_t`
@@ -125,7 +182,7 @@ the eternal pursuit is its lifetime ledger.
   main-story estimate as the default game total. A started thing never renders
   at 0%.
 - **Explicit logging** (Harkin 2016): progress is recorded by a deliberate
-  one-tap act. Auto-detected progress (new watched episodes) is *offered* and
+  one-tap act. Auto-detected progress (new watched episodes) is _offered_ and
   only logged once the user confirms. Recording beats passive tracking
   (d 0.43 vs 0.29); telling someone roughly triples the private effect — the
   weekly review chat moment (`quotas.weekAnchor`, default Monday — a fresh-start
@@ -165,7 +222,7 @@ user-initiated only — from the pursuit card or the `plan_finish_push` chat too
   [SCHEDULING.md](SCHEDULING.md#append-only--immutable-history). When the range
   ends, resolution falls back to the base version automatically; nothing needs
   cleanup.
-- **Pause rules**: if the evening band can't fit the push, *discretionary*
+- **Pause rules**: if the evening band can't fit the push, _discretionary_
   recurring blocks are omitted from the push version — `goal-*` leisure blocks
   in categories play/read/create only. Never social, relax, or exercise; never
   anchors (meals, gentle start, wind-down); never commitments. Paused blocks
@@ -179,9 +236,9 @@ user-initiated only — from the pursuit card or the `plan_finish_push` chat too
   push and no next-pursuit suggestion — effort resets to baseline after a
   finish (Kivetz 2006); the win gets to breathe.
 
-**Known caveat — single-version shadowing.** Day resolution picks *one*
+**Known caveat — single-version shadowing.** Day resolution picks _one_
 effective version (highest priority covering the date, newest first). While a
-push range is active, a base-schedule edit made *during* the range stays hidden
+push range is active, a base-schedule edit made _during_ the range stays hidden
 until the range ends. Push confirmations and chat summaries therefore always
 state the range; this is accepted v1 behavior, documented here on purpose.
 
@@ -196,7 +253,7 @@ something — sleep — or the user logged it — social / you-time `CycleActual
 — that number speaks, not the plan) and **the
 user's definitions are canonical** (their targets widen any suggested band so
 their own number can never read as out-of-bounds; their schedule alone
-defines a *free day* — `obligated.loaded: false` — never the calendar, which
+defines a _free day_ — `obligated.loaded: false` — never the calendar, which
 means nothing to a retail worker's Saturday or a cram student's Sunday).
 
 - **Sleep**: default = the age-banded `sleepNeedMin()` already in
@@ -243,7 +300,7 @@ means nothing to a retail worker's Saturday or a cram student's Sunday).
 
 ### The social-battery modifier (`profile.personality`)
 
-Introvert / extrovert / unset — a *modifier, never a box*. It changes no
+Introvert / extrovert / unset — a _modifier, never a box_. It changes no
 target and no band; it only decides which reality Pendi invites the user to
 log on the Balance page, and how the words weigh it:
 
@@ -265,7 +322,7 @@ AI never names the trait back to the user.
 ## LLM seams (the science stays deterministic)
 
 Same doctrine as the [energy model](ENERGY_MODEL.md#core-principle-deterministic-science-warm-copy):
-the engine decides *what and when*; language models only classify and phrase.
+the engine decides _what and when_; language models only classify and phrase.
 
 - **Classifier** (`game-classifier.service`): amenity-vs-pursuit disposition
   with the SLP criterion in the system prompt; keyword heuristic floor so
