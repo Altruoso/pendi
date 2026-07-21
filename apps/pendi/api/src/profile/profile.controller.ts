@@ -33,6 +33,7 @@ import { ScheduleRepository } from '../plans/plans.repository';
 import { StorageService } from '../storage/storage.service';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { BETTER_AUTH, type AuthInstance } from '../auth/better-auth';
+import { TimeSlicesService } from '../time-slices/time-slices.service';
 
 /** What `POST /profile/sync` pulled from the provider (null = not provided). */
 interface SyncedProfile {
@@ -54,6 +55,7 @@ export class ProfileController {
     private readonly avatars: AvatarRepository,
     private readonly schedules: ScheduleRepository,
     private readonly storage: StorageService,
+    private readonly slices: TimeSlicesService,
     @Inject(BETTER_AUTH) private readonly auth: AuthInstance,
   ) {}
 
@@ -89,6 +91,17 @@ export class ProfileController {
         ? { ...parsed.data, consent: existing.consent }
         : parsed.data;
     const profile = await this.profiles.save(userId, toSave);
+
+    // A commitment that left the profile takes its time slices with it: a
+    // slice is a split of time the person already declared, so once the
+    // container is gone the row is unreachable from every surface and would
+    // otherwise sit in the table until account deletion (issue #180).
+    const dropped = (existing?.commitments ?? [])
+      .map((c) => c.id)
+      .filter((id) => !profile.commitments.some((c) => c.id === id));
+    for (const id of dropped) {
+      await this.slices.removeForContainer(userId, id).catch(() => undefined);
+    }
 
     // Append a fresh base schedule version effective from today (append-only —
     // past schedules stay immutable). docs/SCHEDULING.md.

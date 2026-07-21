@@ -140,6 +140,26 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 		}
 	};
 
+	/**
+	 * Drop everything that hangs off a deleted project or step by SUBJECT id:
+	 * the ledger (achievements + progress events) and any time slice that named
+	 * it as a target. Best-effort — the authoritative delete has already landed,
+	 * and failing here would tell the caller it hadn't.
+	 */
+	const cascadeSubject = async (ids: string[]): Promise<void> => {
+		for (const id of ids) {
+			try {
+				await Promise.all([
+					repos.achievements.removeBySubject(LOCAL_USER, id),
+					repos.progressEvents.removeBySubject(LOCAL_USER, id),
+					repos.timeSlices.removeByTarget(LOCAL_USER, id)
+				]);
+			} catch {
+				/* best-effort */
+			}
+		}
+	};
+
 	return {
 		getProjects: async (): Promise<ProjectListItem[]> => {
 			const [projects, allSteps] = await Promise.all([
@@ -199,6 +219,11 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			return buildDetail(project, created);
 		},
 
+		/** Every step the person owns, across every project, in ONE read — what
+		 *  the chat's per-turn context needs to name what comes NEXT
+		 *  (`projectContextFor`). Mirrors ProjectsService.listSteps. */
+		listProjectSteps: async (): Promise<ProjectStep[]> => repos.projectSteps.listByUser(LOCAL_USER),
+
 		getProject: async (id: string): Promise<ProjectDetail> => {
 			const project = await owned(id);
 			const steps = await repos.projectSteps.listByProject(LOCAL_USER, id);
@@ -223,11 +248,18 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 
 		deleteProject: async (id: string): Promise<void> => {
 			await owned(id);
+			// Everything hanging off the project goes with it (issue #180). A
+			// cadence orphaned by its parent's deletion was proven unrecoverable
+			// by every repair path, and a ledger row or a time slice pointing at a
+			// project nobody has is equally unreachable.
+			const stepIds = (await repos.projectSteps.listByProject(LOCAL_USER, id)).map((s) => s.id);
 			await repos.projectSteps.removeByProject(LOCAL_USER, id);
+			await repos.projectCadences.removeByProject(LOCAL_USER, id);
 			// Group membership is hosted-only, so this is a no-op locally — kept so
 			// the delete path mirrors ProjectsService.remove exactly.
 			await repos.projectMembers.removeByProject(id);
 			await repos.projects.remove(LOCAL_USER, id);
+			await cascadeSubject([id, ...stepIds]);
 		},
 
 		/** Persist a drag-to-reorder: each owned id's position becomes its
@@ -316,6 +348,9 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 					)
 			);
 			await reconcileStatus(project, remaining);
+			// The step's ledger history and any slice pointed at it have nothing
+			// left to hang off — the same cascade the project's own deletion runs.
+			await cascadeSubject([sid]);
 		},
 
 		/** Persist a drag-to-reorder of one project's steps. Topology still wins
@@ -365,6 +400,25 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			};
 			const log = [...project.log, entry].slice(-engine.PROJECT_TUNING.logCap);
 			const withLog = (await repos.projects.patch(LOCAL_USER, id, { log })) ?? project;
+			// Mirror into the one ledger (issue #180), as the hosted service does.
+			// `project.log` stays authoritative and capped; the `progress_event`
+			// row is the uncapped, addressable copy. A reader takes ONE of the
+			// two — never both. Recorded against the STEP, which is the subject
+			// the minutes actually moved.
+			if (req.deltaMin) {
+				try {
+					await repos.progressEvents.appendFor(LOCAL_USER, {
+						at,
+						subject: { kind: 'project-step', id: sid },
+						delta: req.deltaMin,
+						unit: 'minutes',
+						...(req.note ? { note: req.note } : {}),
+						source
+					});
+				} catch {
+					/* best-effort — the authoritative write already landed */
+				}
+			}
 			const steps = await repos.projectSteps.listByProject(LOCAL_USER, id);
 			const fresh = await reconcileStatus(withLog, steps);
 			return buildDetail(fresh, steps);

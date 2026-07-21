@@ -2,6 +2,10 @@ import type {
 	BalanceDay,
 	CreateCalendarSourceRequest,
 	CreatePursuitRequest,
+	CreateAchievementRequest,
+	CreateProjectCadenceRequest,
+	CreateTimeSliceRequest,
+	RecordProgressRequest,
 	ImportCalendarFileRequest,
 	UpdateCalendarSourceRequest,
 	FinishPushRequest,
@@ -29,6 +33,9 @@ import type {
 	ScheduleVersion,
 	TreeSpec,
 	UpdatePursuitRequest,
+	UpdateAchievementRequest,
+	UpdateProjectCadenceRequest,
+	UpdateTimeSliceRequest,
 	CreateRhythmRequest,
 	UpdateRhythmRequest
 } from '@pendi/types';
@@ -48,6 +55,7 @@ import { makeLocalChat } from './local-chat';
 import { makeLocalMedia } from './local-media';
 import { makeLocalExams } from './local-exams';
 import { makeLocalProjects } from './local-projects';
+import { makeLocalCohesion } from './local-cohesion';
 import { makeLocalReader } from './local-reader';
 import { makeLocalSuggest } from './local-suggest';
 
@@ -141,6 +149,11 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// Projects — multi-step, deadline-driven tracking, mirroring ProjectsService
 	// line for line (all schedule math is @pendi/engine). Fully on-device.
 	const projects = makeLocalProjects(repos, engine, core);
+	// Project cohesion (#180) — time slices, project cadences and the one ledger.
+	// All four entities are single-user, so they get full on-device parity; the
+	// hosted TimeSlicesService / LedgerService / cadence half of ProjectsService
+	// are mirrored method for method over the same repositories.
+	const cohesion = makeLocalCohesion(repos, core);
 	// RSS/Atom reader — the same @pendi/reader orchestration the server runs,
 	// wired to @pendi/data repos + a WebView DOMParser transport (rss-parser needs
 	// Node http, so native tokenizes the XML itself). Fully on-device, never gated.
@@ -583,6 +596,36 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		removeProjectMember: () => serverOnly('Group projects'),
 		assignProjectStep: () => serverOnly('Group projects'),
 
+		// ── Project cohesion: time slices, cadences, the one ledger (#180) ────
+		// Every one of these is the MANUAL door. No chat tool exists for them
+		// yet, and per AI.md none may until its form ships — the capability is
+		// the form; AI would only ever be a faster way to fill the same fields.
+		getTimeSlices: (containerId?: string) => cohesion.getTimeSlices(containerId),
+		createTimeSlice: (input: CreateTimeSliceRequest) => cohesion.createTimeSlice(input),
+		updateTimeSlice: (id: string, patch: UpdateTimeSliceRequest) =>
+			cohesion.updateTimeSlice(id, patch),
+		deleteTimeSlice: (id: string) => cohesion.deleteTimeSlice(id),
+		getProjectCadences: (projectId: string) => cohesion.getProjectCadences(projectId),
+		addProjectCadence: (projectId: string, input: CreateProjectCadenceRequest) =>
+			cohesion.addProjectCadence(projectId, input),
+		updateProjectCadence: (
+			projectId: string,
+			cadenceId: string,
+			patch: UpdateProjectCadenceRequest
+		) => cohesion.updateProjectCadence(projectId, cadenceId, patch),
+		deleteProjectCadence: (projectId: string, cadenceId: string) =>
+			cohesion.deleteProjectCadence(projectId, cadenceId),
+		getAchievements: (subjectId?: string) => cohesion.getAchievements(subjectId),
+		createAchievement: (input: CreateAchievementRequest) => cohesion.createAchievement(input),
+		updateAchievement: (id: string, patch: UpdateAchievementRequest) =>
+			cohesion.updateAchievement(id, patch),
+		deleteAchievement: (id: string) => cohesion.deleteAchievement(id),
+		getProgressEvents: (opts: { subjectId?: string; from?: string; to?: string; limit?: number }) =>
+			cohesion.getProgressEvents(opts ?? {}),
+		// `source` is deliberately not a parameter here: this is the manual door,
+		// and provenance is stamped, never accepted (docs/GOALS.md).
+		recordProgress: (input: RecordProgressRequest) => cohesion.recordProgress(input),
+
 		// ── RSS/Atom reader (shared @pendi/reader over a DOMParser transport) ──
 		...reader,
 
@@ -957,7 +1000,16 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		},
 		createPursuit: (input: CreatePursuitRequest) => core.createPursuit(input),
 		updatePursuit: (id: string, patch: UpdatePursuitRequest) => core.updatePursuit(id, patch),
-		deletePursuit: (id: string) => repos.pursuits.remove(LOCAL_USER, id),
+		deletePursuit: async (id: string) => {
+			await repos.pursuits.remove(LOCAL_USER, id);
+			// A pursuit is a ledger SUBJECT and a legal slice CONTAINER, so its
+			// deletion takes both with it (issue #180) — the same cascade the
+			// hosted PursuitsService.remove runs. Best-effort: the pursuit is
+			// already gone, and failing here would say otherwise.
+			await cohesion.removeLedgerForSubject(id).catch(() => undefined);
+			await cohesion.removeSlicesForContainer(id).catch(() => undefined);
+			await cohesion.removeSlicesForTarget(id).catch(() => undefined);
+		},
 		logPursuitProgress: (id: string, input: LogPursuitProgressRequest) =>
 			core.logPursuitProgress(id, input),
 		// The keyword heuristic runs on-device — same engine code the server

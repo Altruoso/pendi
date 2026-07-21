@@ -39,6 +39,8 @@ import { ScheduleRepository } from '../plans/plans.repository';
 import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService, addDays, today } from '../plans/plans.service';
 import { LibraryService } from '../library/library.service';
+import { LedgerService } from '../ledger/ledger.service';
+import { TimeSlicesService } from '../time-slices/time-slices.service';
 
 /**
  * Pursuits — the one mutation path for the Goals tab (REST and the chat tools
@@ -57,6 +59,11 @@ export class PursuitsService {
     private readonly hltb: HltbProvider,
     private readonly library: LibraryService,
     private readonly media: MediaService,
+    /** The one ledger both old log shapes collapse into (issue #180) — a
+     *  pursuit is also a legal slice CONTAINER and ledger SUBJECT, so deleting
+     *  one has to take both with it. */
+    private readonly ledger: LedgerService,
+    private readonly timeSlices: TimeSlicesService,
   ) {}
 
   /**
@@ -182,6 +189,12 @@ export class PursuitsService {
     // A linked cover is the user's own library item — deleting the pursuit
     // drops only the link; the image stays in their library.
     await this.pursuits.remove(userId, id);
+    // Its ledger, and any slice that named it as a container or a target, have
+    // nothing left to hang off. Best-effort: the pursuit is already gone, and
+    // failing here would only leave the caller thinking it wasn't.
+    await this.ledger.removeForSubject(userId, id).catch(() => undefined);
+    await this.timeSlices.removeForContainer(userId, id).catch(() => undefined);
+    await this.timeSlices.removeForTarget(userId, id).catch(() => undefined);
   }
 
   // ── Covers (docs/GOALS.md — especially standalone pursuits, which have
@@ -297,6 +310,21 @@ export class PursuitsService {
       ...(next.completedAt ? { completedAt: next.completedAt } : {}),
     });
     if (!updated) throw new NotFoundException('No such pursuit');
+    // Mirror into the one ledger (issue #180). `pursuit.log` stays
+    // authoritative and capped at 100; this row is the uncapped, addressable
+    // copy. A reader takes ONE of the two, never both. The delta is carried in
+    // the pursuit's OWN unit, which is why ProgressEvent stores a unit at all —
+    // hours and minutes both live in that table and differ by 60.
+    if (delta) {
+      await this.ledger.mirror(userId, {
+        at: next.log[next.log.length - 1]?.at ?? new Date().toISOString(),
+        subject: { kind: 'pursuit', id },
+        delta,
+        unit: next.progress.unit,
+        ...(req.note ? { note: req.note } : {}),
+        source,
+      });
+    }
     // A correction re-opened a done pursuit → unset the stamp explicitly.
     if (pursuit.completedAt && !next.completedAt) {
       await this.pursuits.clearCompletion(userId, id);

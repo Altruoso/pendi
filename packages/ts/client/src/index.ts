@@ -50,9 +50,20 @@ import {
   PursuitSuggestionsResponse,
   Project,
   ProjectDetail,
+  ProjectCadence,
   ProjectListItem,
   ProjectMembersDetail,
   ProjectStep,
+  Achievement,
+  ProgressEvent,
+  TimeSlice,
+  type CreateAchievementRequest,
+  type CreateProjectCadenceRequest,
+  type CreateTimeSliceRequest,
+  type RecordProgressRequest,
+  type UpdateAchievementRequest,
+  type UpdateProjectCadenceRequest,
+  type UpdateTimeSliceRequest,
   type AddProjectMembersRequest,
   type AssignProjectStepRequest,
   type CreateProjectRequest,
@@ -1788,6 +1799,139 @@ export class PendiClient {
     return SuggestProjectPlanResponse.parse(
       await this.post("/projects/suggest-plan", input),
     );
+  }
+
+  // ── Project cohesion: time slices, cadences, the ledger (issue #180) ──────
+
+  /**
+   * Every one of the methods in this block is a MANUAL door. No chat tool
+   * exists for any of these four entities, and per AI.md none may until its
+   * form ships: the form IS the capability, and AI is only ever a faster way to
+   * fill the same fields.
+   */
+
+  /** The declared split of time already committed. Pass `containerId` for one
+   *  commitment's or pursuit's slices; omit it for every slice they have. */
+  async getTimeSlices(containerId?: string): Promise<TimeSlice[]> {
+    const qs = containerId
+      ? `?containerId=${encodeURIComponent(containerId)}`
+      : "";
+    return z.array(TimeSlice).parse(await this.json(`/time-slices${qs}`));
+  }
+
+  async createTimeSlice(input: CreateTimeSliceRequest): Promise<TimeSlice> {
+    return TimeSlice.parse(await this.post(`/time-slices`, input));
+  }
+
+  async updateTimeSlice(
+    id: string,
+    patch: UpdateTimeSliceRequest,
+  ): Promise<TimeSlice> {
+    return TimeSlice.parse(
+      await this.patch(`/time-slices/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  async deleteTimeSlice(id: string): Promise<void> {
+    await this.del(`/time-slices/${encodeURIComponent(id)}`);
+  }
+
+  /** A project's recurring work — a standing charge on capacity, never a step
+   *  (docs/PROJECTS.md). Members may read; only the owner may change. */
+  async getProjectCadences(projectId: string): Promise<ProjectCadence[]> {
+    return z
+      .array(ProjectCadence)
+      .parse(
+        await this.json(`/projects/${encodeURIComponent(projectId)}/cadences`),
+      );
+  }
+
+  async addProjectCadence(
+    projectId: string,
+    input: CreateProjectCadenceRequest,
+  ): Promise<ProjectCadence> {
+    return ProjectCadence.parse(
+      await this.post(
+        `/projects/${encodeURIComponent(projectId)}/cadences`,
+        input,
+      ),
+    );
+  }
+
+  async updateProjectCadence(
+    projectId: string,
+    cadenceId: string,
+    patch: UpdateProjectCadenceRequest,
+  ): Promise<ProjectCadence> {
+    return ProjectCadence.parse(
+      await this.patch(
+        `/projects/${encodeURIComponent(projectId)}/cadences/${encodeURIComponent(cadenceId)}`,
+        patch,
+      ),
+    );
+  }
+
+  async deleteProjectCadence(
+    projectId: string,
+    cadenceId: string,
+  ): Promise<void> {
+    await this.del(
+      `/projects/${encodeURIComponent(projectId)}/cadences/${encodeURIComponent(cadenceId)}`,
+    );
+  }
+
+  /** What they have made — newest first, or one subject's shelf. */
+  async getAchievements(subjectId?: string): Promise<Achievement[]> {
+    const qs = subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : "";
+    return z
+      .array(Achievement)
+      .parse(await this.json(`/ledger/achievements${qs}`));
+  }
+
+  /** `source` is absent from the request by design: the server stamps it, so
+   *  nothing here can claim a completion was the user's when it wasn't. */
+  async createAchievement(
+    input: CreateAchievementRequest,
+  ): Promise<Achievement> {
+    return Achievement.parse(await this.post(`/ledger/achievements`, input));
+  }
+
+  async updateAchievement(
+    id: string,
+    patch: UpdateAchievementRequest,
+  ): Promise<Achievement> {
+    return Achievement.parse(
+      await this.patch(`/ledger/achievements/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  async deleteAchievement(id: string): Promise<void> {
+    await this.del(`/ledger/achievements/${encodeURIComponent(id)}`);
+  }
+
+  /** The one ledger both old log shapes collapse into. Bounded on purpose:
+   *  this table generalises a log that was capped at 100 and inherits no cap. */
+  async getProgressEvents(opts?: {
+    subjectId?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+  }): Promise<ProgressEvent[]> {
+    const params = new URLSearchParams();
+    if (opts?.subjectId) params.set("subjectId", opts.subjectId);
+    if (opts?.from) params.set("from", opts.from);
+    if (opts?.to) params.set("to", opts.to);
+    if (opts?.limit != null) params.set("limit", String(opts.limit));
+    const qs = params.size ? `?${params.toString()}` : "";
+    return z
+      .array(ProgressEvent)
+      .parse(await this.json(`/ledger/progress${qs}`));
+  }
+
+  /** Record that a piece of pending work moved. Corrections are negative
+   *  deltas, never edits, so there is no update counterpart. */
+  async recordProgress(input: RecordProgressRequest): Promise<ProgressEvent> {
+    return ProgressEvent.parse(await this.post(`/ledger/progress`, input));
   }
 
   // ── Rhythms (the "pick it back up" tracker — docs/GOALS.md) ───────────────

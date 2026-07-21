@@ -143,6 +143,11 @@ export interface RemindersPort {
 
 export interface ProjectsPort {
   list(userId: string): Promise<ProjectListItem[]>;
+  /** Every step the person owns, across every project, in ONE read. The
+   *  per-turn context needs steps to name what comes NEXT
+   *  (`projectContextFor`), and `detail()` per project would be N round-trips
+   *  that each recompute a whole schedule to throw it away. */
+  listSteps(userId: string): Promise<ProjectStep[]>;
   detail(userId: string, id: string): Promise<ProjectDetail>;
   create(userId: string, req: CreateProjectRequest): Promise<ProjectDetail>;
   update(

@@ -307,6 +307,27 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 			...(next.completedAt ? { completedAt: next.completedAt } : {})
 		});
 		if (!updated) throw new Error('No such pursuit');
+		// Mirror into the one ledger (issue #180), exactly as the hosted
+		// PursuitsService does. `pursuit.log` stays authoritative and capped at
+		// 100; the `progress_event` row is the uncapped, addressable copy. A
+		// reader takes ONE of the two, never both, or every minute counts twice.
+		// Best-effort: a ledger row records a change, it never gates one.
+		if (delta) {
+			try {
+				await repos.progressEvents.appendFor(LOCAL_USER, {
+					at: next.log[next.log.length - 1]?.at ?? nowIso(),
+					subject: { kind: 'pursuit', id },
+					delta,
+					// The pursuit's OWN unit — hours and minutes both live in that
+					// table and differ by 60, which is why the unit is stored.
+					unit: next.progress.unit,
+					...(input.note ? { note: input.note } : {}),
+					source
+				});
+			} catch {
+				/* best-effort — the authoritative write already landed */
+			}
+		}
 		if (pursuit.completedAt && !next.completedAt) {
 			await repos.pursuits.clearCompletion(LOCAL_USER, id);
 			return withCover({ ...updated, completedAt: undefined });

@@ -253,7 +253,7 @@ describe("context block surfaces understanding + essentials", () => {
       trackedMedia: { listByUser: reject },
       pursuits: { list: reject },
       rhythms: { listByUser: reject },
-      projects: { list: reject },
+      projects: { list: reject, listSteps: reject },
     } as unknown as ToolCtx;
   }
 

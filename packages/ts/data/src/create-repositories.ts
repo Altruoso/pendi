@@ -43,6 +43,12 @@ import {
   ProjectRepository,
   ProjectStepRepository,
 } from "./repositories/projects.repository";
+import {
+  AchievementRepository,
+  ProgressEventRepository,
+  ProjectCadenceRepository,
+  TimeSliceRepository,
+} from "./repositories/cohesion.repository";
 import { RhythmRepository } from "./repositories/rhythms.repository";
 import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { JournalRepository } from "./repositories/journal.repository";
@@ -107,6 +113,12 @@ export interface PendiRepositories {
   projects: ProjectRepository;
   projectSteps: ProjectStepRepository;
   projectMembers: ProjectMemberRepository;
+  /** Project cohesion (#180): the declared split of committed time, recurring
+   *  project work, and the one ledger both logs collapse into. */
+  timeSlices: TimeSliceRepository;
+  projectCadences: ProjectCadenceRepository;
+  achievements: AchievementRepository;
+  progressEvents: ProgressEventRepository;
   rhythms: RhythmRepository;
   cycleLogs: CycleLogRepository;
   journals: JournalRepository;
@@ -177,6 +189,10 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     projects: new ProjectRepository(handle),
     projectSteps: new ProjectStepRepository(handle),
     projectMembers: new ProjectMemberRepository(handle),
+    timeSlices: new TimeSliceRepository(handle),
+    projectCadences: new ProjectCadenceRepository(handle),
+    achievements: new AchievementRepository(handle),
+    progressEvents: new ProgressEventRepository(handle),
     rhythms: new RhythmRepository(handle),
     cycleLogs: new CycleLogRepository(handle),
     journals: new JournalRepository(handle),

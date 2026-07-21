@@ -5,7 +5,13 @@
  * reads ports + engine helpers, so the server and the on-device client produce
  * an identical block from their own data.
  */
-import type { Todo, TrackedMedia, MediaRelease, Rhythm } from "@pendi/types";
+import type {
+  Todo,
+  TrackedMedia,
+  MediaRelease,
+  ProjectStep,
+  Rhythm,
+} from "@pendi/types";
 import { essentialsToBreaks } from "@pendi/types";
 import {
   today,
@@ -13,6 +19,7 @@ import {
   computeBacklog,
   healthContextFor,
   hhmmOfMin,
+  projectContextFor,
   pursuitContextFor,
   rhythmContextFor,
   sleepGuidance,
@@ -47,6 +54,7 @@ export async function buildContextBlock(
     pursuits,
     rhythms,
     projects,
+    projectSteps,
   ] = await Promise.all([
     ctx.plans
       .generateForDate(userId, date, { profile, health })
@@ -64,6 +72,10 @@ export async function buildContextBlock(
     ctx.pursuits.list(userId).catch(() => []),
     ctx.rhythms.listByUser(userId).catch((): Rhythm[] => []),
     ctx.projects.list(userId).catch(() => []),
+    // Every step in one read, so `projectContextFor` can name what is NEXT.
+    // Per-project `detail()` calls would be N round-trips that each recompute
+    // a whole schedule; this is one query on both runtimes.
+    ctx.projects.listSteps(userId).catch((): ProjectStep[] => []),
   ]);
   const backlog = computeBacklog(
     tracked,
@@ -200,6 +212,13 @@ export async function buildContextBlock(
       ? {
           weather: plan.weather,
           conflictNotes: plan.conflictNotes,
+          // Where the day's 24 hours actually go. Dropping this was costing a
+          // whole get_day_plan round-trip before the model could answer "do I
+          // have room for an hour on this?" — `freeMin` is the answer, and
+          // `projectMin` is the "of which" slice already spoken for. Reported
+          // as TRUTH, never as a score: these are minutes, not a rating, and
+          // there is no target to fall short of (WELLBEING_EVIDENCE §4.4).
+          balance: plan.balance,
           blocks: plan.blocks.map((b) => ({
             uid: b.uid,
             title: b.title,
@@ -256,21 +275,39 @@ export async function buildContextBlock(
     }),
     // Multi-step, deadline-driven work (docs/PROJECTS.md); list_projects has
     // full step-level ids. Health is the CCPM fever verdict, never a guilt cue.
-    projects: projects.filter((li) => li.project.status === "active").length
-      ? projects
-          .filter((li) => li.project.status === "active")
-          .slice(0, 8)
-          .map((li) => ({
-            id: li.project.id,
-            title: li.project.title,
-            targetDate: li.project.targetDate,
-            health: li.health,
-            stepsDone: li.stepsDone,
-            stepsTotal: li.stepsTotal,
-            remainingMin: li.remainingMin,
-            projectedFinish: li.projectedFinish,
-          }))
-      : undefined,
+    //
+    // Built by the ENGINE's `projectContextFor`, not by re-deriving the list
+    // items here, because it already computes `nextStepTitle` — the one thing
+    // that lets the model say what comes next without a list_projects
+    // round-trip, and the thing WELLBEING_EVIDENCE §4.10 asks us to keep beside
+    // the parent so a sub-task is never severed from its purpose. The list
+    // items still carry the two forecast fields the engine entry has no room
+    // for, so they are merged back on by id rather than lost.
+    projects: (() => {
+      const byProject: Record<string, ProjectStep[]> = {};
+      for (const s of projectSteps) {
+        (byProject[s.projectId] ??= []).push(s);
+      }
+      const entries = projectContextFor(
+        projects.map((li) => li.project),
+        byProject,
+        date,
+        profile.commitments,
+        profile,
+      );
+      if (!entries.length) return undefined;
+      const listed = new Map(projects.map((li) => [li.project.id, li]));
+      return entries.map((e) => {
+        const li = listed.get(e.id);
+        return {
+          ...e,
+          ...(li?.projectedFinish
+            ? { projectedFinish: li.projectedFinish }
+            : {}),
+          ...(li?.nextSession ? { nextSession: li.nextSession } : {}),
+        };
+      });
+    })(),
     // Things they like coming back to that have gone quiet (overdue = days past
     // their cadence). Surfaced so chat can gently mention one if it fits —
     // never as a chore list. track_rhythm records/refreshes these.

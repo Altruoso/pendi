@@ -12,15 +12,18 @@ import {
 import {
   AddProjectMembersRequest,
   AssignProjectStepRequest,
+  CreateProjectCadenceRequest,
   CreateProjectRequest,
   CreateProjectStepRequest,
   LogProjectStepRequest,
   ReorderProjectStepsRequest,
   ReorderProjectsRequest,
+  UpdateProjectCadenceRequest,
   UpdateProjectMemberRequest,
   UpdateProjectRequest,
   UpdateProjectStepRequest,
   type Project,
+  type ProjectCadence,
   type ProjectDetail,
   type ProjectInvite,
   type ProjectHandoff,
@@ -199,6 +202,50 @@ export class ProjectsController {
     const parsed = LogProjectStepRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.projects.logStep(userId, id, sid, parsed.data);
+  }
+
+  // ── Cadences (recurring work — a standing charge on capacity, not a step) ──
+
+  /** The project's standing work. Members may look; only the owner may change. */
+  @Get(':id/cadences')
+  async cadences(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<ProjectCadence[]> {
+    return this.projects.listCadences(userId, id);
+  }
+
+  @Post(':id/cadences')
+  async addCadence(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ProjectCadence> {
+    const parsed = CreateProjectCadenceRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.projects.addCadence(userId, id, parsed.data);
+  }
+
+  @Patch(':id/cadences/:cid')
+  async updateCadence(
+    @Param('id') id: string,
+    @Param('cid') cid: string,
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+  ): Promise<ProjectCadence> {
+    const parsed = UpdateProjectCadenceRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.projects.updateCadence(userId, id, cid, parsed.data);
+  }
+
+  @Delete(':id/cadences/:cid')
+  async removeCadence(
+    @Param('id') id: string,
+    @Param('cid') cid: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    await this.projects.removeCadence(userId, id, cid);
+    return { ok: true };
   }
 
   // ── Group members (hosted layer — the division is engine math, never AI) ──
