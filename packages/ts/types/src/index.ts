@@ -2991,6 +2991,29 @@ export const Project = z.object({
    *  calendar (the days the commitment actually runs) and, for `during`
    *  pairings, the window its sessions are placed into. */
   commitment: ProjectCommitmentPairing.optional(),
+  /**
+   * The recurring profile Goal (by label) this project is a kind of — "Digital
+   * art" for a drawing project, "Piano" for a repertoire project.
+   *
+   * WHAT IT IS FOR. Placement is otherwise blind to what a block MEANS: every
+   * existing block is an opaque busy interval, so a drawing session and the
+   * user's own art hour are unrelated obstacles, and the session lands in the
+   * first free gap of the day — which is how project work ends up wedged
+   * against a coffee break while the block it belongs beside sits empty in the
+   * evening. Naming the goal is what lets sessions prefer to sit INSIDE that
+   * block rather than carve a second, unrelated slot for the same activity.
+   *
+   * Deliberately mirrors {@link Pursuit.linkedGoalLabel}, by label and not by
+   * id, because `profile.goals` are labelled rows rather than entities with
+   * stable ids. A label that no longer matches any goal degrades to "no link"
+   * and the project places exactly as it does today — the same
+   * hint-never-an-invariant stance as `parentUid` and the commitment pairing.
+   *
+   * ALWAYS the user's own statement, never inferred. Two different people can
+   * mean quite different things by a "drawing" project, and guessing this
+   * silently relocates their work.
+   */
+  linkedGoalLabel: z.string().max(80).optional(),
   /** WHOSE time sessions draw from. Default obligation — deadline-driven work
    *  under the obligated ceiling; a passion project can re-tag itself. */
   nature: NatureTags.default(["obligation"]),
@@ -3031,6 +3054,10 @@ export const CreateProjectRequest = z
     /** Pair to a commitment. The id is validated against the user's own
      *  commitments server-side; an unknown id is rejected at the door. */
     commitment: ProjectCommitmentPairing.optional(),
+    /** The recurring goal this project is a kind of — see
+     *  {@link Project.linkedGoalLabel}. Same field on the manual form and on
+     *  the LLM tool, 1:1, so the two paths cannot drift. */
+    linkedGoalLabel: z.string().max(80).optional(),
     /** Steps created with the project (the decomposition form / WBS prefill). */
     steps: z.array(CreateProjectStepInline).max(50).default([]),
   })
@@ -3050,6 +3077,11 @@ export const UpdateProjectRequest = z
     workingDays: z.array(Weekday).nullable(),
     /** `null` unpairs — the project goes back to drawing on free time. */
     commitment: ProjectCommitmentPairing.nullable(),
+    /** `null` unlinks — sessions stop preferring the goal's block and place
+     *  in free time exactly as an unlinked project does. Nullable for the
+     *  reason every clearable field here is: the update is a merge, so an
+     *  omitted key keeps the stored label and there would be no way back. */
+    linkedGoalLabel: z.string().max(80).nullable(),
     status: ProjectStatus,
   })
   .partial();

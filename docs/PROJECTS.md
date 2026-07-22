@@ -349,9 +349,9 @@ A serial fill (the user is one resource) walks working days from today:
   pause stays what it always was: "let it rest" — the shelf.)
 - When two different projects must share a day, a
   `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005).
-  **NOT IMPLEMENTED.** The constant exists in `catalog.ts`; no code reads it.
-  Tracked in #180 — implement in the engine, or delete the constant and this
-  bullet. It is stated here as intent, not as behaviour.
+  The same buffer separates a session from any block it would otherwise abut,
+  which is what stops project work landing on a coffee break's exact ending
+  minute.
 - **When several projects want the same day, the engine reports and does not
   act.** `reconcileProjectBudgets` computes per-weekday demand against the
   forecast — free time and `during` time as SEPARATE pools, because summing
@@ -436,6 +436,43 @@ Carlo** (`mcIterations = 5000`, within the 2.5k–10k industry band):
   and **P85** ("a safe promise") finish dates. P85 is the commitment
   percentile (GAO uses P80 as the conservative promise; agile practice
   standardizes P85).
+
+## What a project is a kind of
+
+A project may name the recurring profile Goal it belongs to —
+`Project.linkedGoalLabel`, by label, exactly as `Pursuit.linkedGoalLabel`
+does. "Digital art" on a drawing project; "Piano" on a repertoire project.
+
+**Why it has to exist.** Placement is otherwise blind to what a block MEANS.
+`busyIntervalsOf` maps every block on the day to a plain `[start, end)` — no
+kind, no category, no interest — and `firstFreeSlot` returns the FIRST gap
+that fits. So a person's own art hour and their drawing project are, to the
+placer, two unrelated obstacles, and a drawing session lands wedged against
+whatever the morning happened to leave open while the block it obviously
+belongs beside sits empty in the evening. There is no scoring subtlety to
+tune here: without a declared link there is nothing to match on at all.
+
+**What the link does.** A linked project's sessions prefer to sit INSIDE
+today's block for that goal, using the same host machinery a `during`
+commitment pairing already uses — the host is not an obstacle to its own
+guest (`busyInside`), the session gets a `parentUid` naming the host block so
+it renders nested rather than as a colliding lane, and the minutes come from
+the host's own span instead of inventing a second slot for the same activity.
+When the goal has no block today, or the session does not fit inside the one
+it has, placement degrades to ordinary free-time search. The link is a
+preference, never a constraint.
+
+**It is always declared, never inferred.** Two people mean different things
+by a "drawing" project, and guessing silently relocates someone's work. The
+field is on the manual project form and on the LLM tool 1:1, and the user's
+choice always wins (AI.md, "AI Is a Feature, Never a Gate"). A label that
+matches no current goal degrades to no link, the same
+hint-never-an-invariant stance `parentUid` and the commitment pairing take.
+
+**Capacity.** Minutes taken inside a host block are that block's own minutes,
+so they are not also counted as free time — the same separation
+`reconcileProjectBudgets` already keeps between free and `during` pools.
+Summing them would invent capacity nobody has.
 
 ## The day mirrors the ideal timeline
 

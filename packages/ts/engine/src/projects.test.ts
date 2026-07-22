@@ -994,13 +994,117 @@ describe("placeProjectBlocks", () => {
     expect(notes).toEqual([]);
   });
 
-  it("sweeps past busy time (a 9 to 5 pushes the session after work)", () => {
+  it("sweeps past busy time, clear of it by the context-switch buffer", () => {
     const work = block("commit-work-0", "Work", "09:00", "17:00");
     const { blocks: placed } = place([{ ...work, kind: "work" }], [project()], {
       P: [step("a")],
     });
     expect(placed).toHaveLength(1);
-    expect(placed[0].start).toBe(`${DATE}T17:00:00Z`);
+    // 17:25, not 17:00. This used to land on the workday's exact ending
+    // minute, which is the same reason project work turned up wedged against
+    // the end of a coffee break. `contextSwitchGapMin` is charged after any
+    // block a session would otherwise abut (Mark 2005; docs/PROJECTS.md).
+    expect(placed[0].start).toBe(
+      `${DATE}T${17 + Math.floor(PROJECT_TUNING.contextSwitchGapMin / 60)}:${String(
+        PROJECT_TUNING.contextSwitchGapMin % 60,
+      ).padStart(2, "0")}:00Z`,
+    );
+  });
+
+  it("gives up the buffer rather than the session when the day is tight", () => {
+    // Free time only just long enough for one minimum session. With the buffer
+    // treated as a requirement there would be no slot at all and the step
+    // would be dropped; breathing room is a preference, the work is the point.
+    // The band runs 10:12 (wake + 20% of the waking day) to 22:45 (the
+    // wind-down rim). One block covering all but the last 25 minutes leaves
+    // exactly one minimum session — and nothing at all once the buffer is
+    // charged, so the buffer has to yield.
+    const busy = {
+      ...block("commit-day", "All day", "10:12", "22:20"),
+      kind: "work" as const,
+    };
+    const { blocks: placed } = place([busy], [project()], { P: [step("a")] });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T22:20:00Z`);
+  });
+
+  /**
+   * The reported complaint, as a test.
+   *
+   * A drawing project used to land in the first free gap of the day — wedged
+   * against the end of a coffee break — while the person's own "Digital art"
+   * hour sat empty in the evening, because placement reads every block as an
+   * opaque busy interval and cannot see that the two are the same activity.
+   * `Project.linkedGoalLabel` is the declared link that makes them relatable.
+   */
+  describe("a project placed inside the goal it says it is a kind of", () => {
+    const artBlock = () =>
+      block("goal-digital-art", "Digital art", "20:55", "21:40");
+
+    it("sits inside the goal's block instead of the first free gap", () => {
+      const { blocks: placed } = place(
+        [artBlock()],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed).toHaveLength(1);
+      expect(placed[0].start).toBe(`${DATE}T20:55:00Z`);
+      // Named as a child, so the day renders it nested in the art hour rather
+      // than as a second block colliding beside it.
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+    });
+
+    it("matches a second sitting's block, but never a goal that merely starts the same", () => {
+      const second = block(
+        "goal-digital-art-2",
+        "Digital art",
+        "20:00",
+        "21:00",
+      );
+      const decoy = block(
+        "goal-digital-art-extra",
+        "Digital art extra",
+        "08:00",
+        "09:00",
+      );
+      const { blocks: placed } = place(
+        [decoy, second],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art-2");
+    });
+
+    it("falls back to free time when the goal has no block today", () => {
+      const { blocks: placed } = place(
+        [],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      // A preference, never a constraint: naming a goal must not be able to
+      // cost someone a session.
+      expect(placed).toHaveLength(1);
+      expect(placed[0].parentUid).toBeUndefined();
+    });
+
+    it("falls back when the goal's block is already full", () => {
+      const tiny = block("goal-digital-art", "Digital art", "20:55", "21:00");
+      const { blocks: placed } = place(
+        [tiny],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed).toHaveLength(1);
+      expect(placed[0].parentUid).toBeUndefined();
+      expect(placed[0].start).not.toBe(`${DATE}T20:55:00Z`);
+    });
+
+    it("leaves an unlinked project exactly where it was", () => {
+      const withArt = place([artBlock()], [project()], { P: [step("a")] });
+      const without = place([], [project()], { P: [step("a")] });
+      expect(withArt.blocks[0].start).toBe(without.blocks[0].start);
+      expect(withArt.blocks[0].parentUid).toBeUndefined();
+    });
   });
 
   it("skips a non-working day", () => {
@@ -1148,7 +1252,10 @@ describe("placeProjectBlocks", () => {
     });
     const byUid = new Map(placed.map((b) => [b.uid, b]));
     expect(byUid.get(projectUid("B", "b"))!.start).toBe(`${DATE}T10:12:00Z`);
-    expect(byUid.get(projectUid("A", "a"))!.start).toBe(`${DATE}T11:12:00Z`);
+    // 11:12 + the context-switch buffer: A's sweep skips past B's dragged
+    // block and then leaves it breathing room, rather than starting on the
+    // minute B ends.
+    expect(byUid.get(projectUid("A", "a"))!.start).toBe(`${DATE}T11:37:00Z`);
   });
 
   it("a past day re-renders the user's recorded hand, never fresh reservations", () => {
@@ -1657,6 +1764,25 @@ describe("placeProjectBlocks — projects paired to a commitment", () => {
   const commitBlock = (start = "09:00", end = "17:00") => ({
     ...block("commit-work-0", "Work", start, end),
     kind: "work" as const,
+  });
+
+  it("a `during` pairing wins over a goal link", () => {
+    // Whose hours the work spends is a stronger and more consequential claim
+    // than what kind of activity it resembles, so the commitment takes it.
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      linkedGoalLabel: "Digital art",
+    });
+    const art = block("goal-digital-art", "Digital art", "20:55", "21:40");
+    const { blocks: placed } = placeFor(
+      withCommitments(workCommitment),
+      [commitBlock(), art],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T09:00:00Z`);
+    expect(placed[0].parentUid).toBe("commit-work-0");
   });
 
   it("places a `during` session INSIDE the commitment, not after it", () => {

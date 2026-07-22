@@ -58,6 +58,7 @@ import {
   WEEKDAY_ORDER,
   addDaysISO,
   bandFor,
+  blockSlug,
   busyIntervalsOf,
   daysBetweenISO,
   firstFreeSlot,
@@ -1774,6 +1775,22 @@ export function placeProjectBlocks(
      *  paired `during`. Absent for personal and `around` work, which sweeps the
      *  ordinary free window. */
     inside?: Commitment;
+    /**
+     * The uid of a block on TODAY's plan this session prefers to sit inside —
+     * the block for the recurring goal the project named
+     * (`Project.linkedGoalLabel`).
+     *
+     * A PREFERENCE, not a window. `inside` above is a constraint: a `during`
+     * session that does not fit its commitment is dropped, because there is
+     * nowhere else it belongs. This one falls through to the ordinary free
+     * sweep whenever the goal has no block today or its block has no room, so
+     * naming a goal can only ever move work somewhere better — never lose it.
+     *
+     * The UID and not the span: the waking frame (`unfold`) is not built until
+     * the sweep, and a span measured in the wrong frame would place work in a
+     * plausible but wrong place rather than fail loudly.
+     */
+    insideBlockUid?: string;
   }
   const placements: Placement[] = [];
   // Earliest target date first — when the day is tight, the project that can
@@ -1839,6 +1856,32 @@ export function placeProjectBlocks(
       (pair.commitment.days ?? []).includes(weekdayOf(date))
         ? pair.commitment
         : undefined;
+    /**
+     * The block for the goal this project says it is a kind of, on this day.
+     *
+     * Matched on `PlanBlock.goal`, which carries the goal's LABEL — the same
+     * key `Pursuit.linkedGoalLabel` uses, because `profile.goals` are labelled
+     * rows and not entities with stable ids. Unmatched (renamed goal, no
+     * session today, project never linked) is the ordinary case and means
+     * "no host", never an error.
+     *
+     * A `during` pairing wins outright: it is a statement about whose hours
+     * the work spends, which is a stronger and more consequential claim than
+     * what kind of activity it resembles. Only unpaired work looks for a goal.
+     */
+    const insideBlockUid = (() => {
+      if (inside || !p.linkedGoalLabel) return undefined;
+      // Identified by UID, because `PlanBlock` does not carry the goal label —
+      // `goal` lives on the recurring template, not on the resolved block.
+      // A goal's block is `goal-<slug>` (or `goal-<slug>-<n>` for a second
+      // sitting), so the match is exact-or-numeric-suffix and never a bare
+      // prefix: "Digital art" would otherwise also claim "Digital art extra".
+      const base = `goal-${blockSlug(p.linkedGoalLabel)}`;
+      const suffixed = new RegExp(`^${base}-\\d+$`);
+      return blocks.find(
+        (b) => b.uid === base || (b.uid ? suffixed.test(b.uid) : false),
+      )?.uid;
+    })();
     // The fill is always computed: it is the per-step FALLBACK when the
     // allocation omitted a step (a skill nobody covers), mirroring the
     // detail view's overlay so the two surfaces list the same dates.
@@ -1867,6 +1910,7 @@ export function placeProjectBlocks(
               .map((d) => d.title)
           : [],
         ...(inside ? { inside } : {}),
+        ...(insideBlockUid ? { insideBlockUid } : {}),
       });
     }
   }
@@ -1884,6 +1928,17 @@ export function placeProjectBlocks(
   // counted in the commitment's own block, so the obligated-ceiling tally must
   // not bill them twice (see the note below).
   const insideUids = new Set<string>();
+  /**
+   * Sessions that landed inside a GOAL's block, session uid → host block uid.
+   *
+   * Same double-billing rule as `insideUids`: those minutes already belong to
+   * the goal's own block, so counting them again as free time would invent
+   * capacity nobody has. Carries the host uid as well because that IS the
+   * answer for `parentUid` — a single block identified by uid, so unlike a
+   * commitment (which may be split around lunch, and may share its label with
+   * another job) there is nothing to re-derive by time.
+   */
+  const hostedUids = new Map<string, string>();
 
   /** The commitment's own span on this date, in the waking frame. */
   const spanOf = (c: Commitment): [number, number] => {
@@ -2038,12 +2093,51 @@ export function placeProjectBlocks(
       dur = Math.min(wanted, slot[1] - slot[0]);
       insideUids.add(pl.uid);
     } else {
-      const slot = firstFreeSlot(
-        busyIntervalsOf([...blocks, ...placed], unfold),
+      const need = Math.min(PROJECT_TUNING.sessionMinMin, wanted);
+      const all = [...blocks, ...placed];
+      // Inside the goal's own block first, when the project named one. The
+      // host is not an obstacle to its own guest — the same rule `busyInside`
+      // applies to a paired commitment — but everything else on the day still
+      // is, so two sessions cannot stack on the same minutes.
+      const host = pl.insideBlockUid
+        ? all.find((b) => b.uid === pl.insideBlockUid)
+        : undefined;
+      const hosted = host
+        ? firstFreeSlot(
+            busyIntervalsOf(
+              all.filter((b) => b.uid !== host.uid),
+              unfold,
+            ),
+            unfold(minutesOfISO(host.start)),
+            Math.max(
+              unfold(minutesOfISO(host.start)) + 5,
+              unfold(minutesOfISO(host.end)),
+            ),
+            need,
+          )
+        : null;
+      // Otherwise the ordinary band, but charge the context-switch buffer so
+      // work stops landing on the exact minute another block ends (Mark 2005;
+      // docs/PROJECTS.md). Padding only the END of each busy interval is the
+      // whole claim: it buys breathing room AFTER something, without also
+      // reserving time before it and silently halving a tight day.
+      //
+      // Retried WITHOUT the buffer when nothing fits, because breathing room
+      // is a preference and the session is the point. A day that can only fit
+      // work by abutting is still a day the work should happen.
+      const gap = PROJECT_TUNING.contextSwitchGapMin;
+      const padded = firstFreeSlot(
+        busyIntervalsOf(all, unfold).map(
+          ([s, e]) => [s, e + gap] as [number, number],
+        ),
         from,
         until,
-        Math.min(PROJECT_TUNING.sessionMinMin, wanted),
+        need,
       );
+      const slot =
+        hosted ??
+        padded ??
+        firstFreeSlot(busyIntervalsOf(all, unfold), from, until, need);
       if (!slot) {
         dropped.push(pl.step.title);
         continue;
@@ -2051,6 +2145,8 @@ export function placeProjectBlocks(
       startMin = slot[0];
       if (slot[1] - slot[0] < wanted) trimmed = true;
       dur = Math.min(wanted, slot[1] - slot[0]);
+      // Only claim the host when the session actually landed in it.
+      if (hosted && host?.uid) hostedUids.set(pl.uid, host.uid);
     }
 
     // Containment: a `during` session is semantically INSIDE its commitment,
@@ -2064,7 +2160,9 @@ export function placeProjectBlocks(
           startMin,
           startMin + dur,
         )
-      : undefined;
+      : // A goal-hosted session names its host directly: it was placed inside
+        // that one block's span, so there is nothing to identify by time.
+        hostedUids.get(pl.uid);
 
     const natures: NatureTag[] = pl.project.nature?.length
       ? pl.project.nature
@@ -2129,18 +2227,19 @@ export function placeProjectBlocks(
       "The day couldn't hold every planned session at full size, so some project time got trimmed. Nothing is lost; the timeline recomputes around what actually happens.",
     );
   }
-  // A session placed INSIDE a commitment spends minutes the commitment's own
+  // A session placed INSIDE a container spends minutes that container's own
   // block already contributed — billing both would invent obligated hours the
   // user never works and fire the ceiling note on a perfectly ordinary day.
+  // True of a commitment's hours and of a goal's block alike; `hosted` folds
+  // in the goal case so the two cannot drift apart.
+  const hosted = (uid?: string): boolean =>
+    !!uid && (insideUids.has(uid) || hostedUids.has(uid));
   const obligated = [...blocks, ...placed]
-    .filter((b) => b.kind === "work" && !(b.uid && insideUids.has(b.uid)))
+    .filter((b) => b.kind === "work" && !hosted(b.uid))
     .reduce((n, b) => n + durOf(b), 0);
   if (
     obligated > obligatedCeilingFor(profile) &&
-    placed.some(
-      (b) =>
-        b.natures?.includes("obligation") && !(b.uid && insideUids.has(b.uid)),
-    )
+    placed.some((b) => b.natures?.includes("obligation") && !hosted(b.uid))
   ) {
     notes.push(
       `This day carries about ${Math.round(obligated / 6) / 10} hours of obligated work, past the point that usually feels sustainable. The plan holds; it's worth asking if one piece can breathe.`,

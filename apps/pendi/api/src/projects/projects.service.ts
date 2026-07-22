@@ -495,6 +495,10 @@ export class ProjectsService {
       targetDate: req.targetDate,
       status: 'active',
       commitment: req.commitment,
+      // What kind of activity this is, so its sessions can prefer the block
+      // that already exists for it (docs/PROJECTS.md, "What a project is a
+      // kind of"). Always the user's own statement, never inferred.
+      linkedGoalLabel: req.linkedGoalLabel,
       // Deadline work defaults to the obligated budget (docs/PROJECTS.md);
       // the user's tags win when given.
       nature: req.nature ?? ['obligation'],

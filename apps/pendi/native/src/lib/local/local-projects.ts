@@ -211,6 +211,9 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 				targetDate: req.targetDate,
 				status: 'active',
 				commitment: req.commitment,
+				// Mirrors the server: what kind of activity this is, so sessions can
+				// prefer the block that already exists for it.
+				linkedGoalLabel: req.linkedGoalLabel,
 				// Deadline work defaults to the obligated budget (docs/PROJECTS.md);
 				// the user's tags win when given.
 				nature: req.nature ?? ['obligation'],

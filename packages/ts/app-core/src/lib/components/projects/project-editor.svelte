@@ -80,6 +80,7 @@
 			dailyBudgetMin: project?.dailyBudgetMin,
 			workingDays: project?.workingDays,
 			commitment: project?.commitment,
+			linkedGoalLabel: project?.linkedGoalLabel,
 			steps: []
 		};
 	}
@@ -101,7 +102,9 @@
 						dailyBudgetMin: f.data.dailyBudgetMin ?? null,
 						workingDays: f.data.workingDays ?? null,
 						// null unpairs: the project goes back to drawing on free time.
-						commitment: f.data.commitment ?? null
+						commitment: f.data.commitment ?? null,
+						// null unlinks: sessions stop preferring the goal's block.
+						linkedGoalLabel: f.data.linkedGoalLabel ?? null
 					});
 					onSaved(null, updated);
 				} else {
@@ -160,15 +163,42 @@
 
 	let commitments = $state<Commitment[]>([]);
 	let commitmentsReady = $state(false);
+	/** The recurring things they already do — what a project can say it is a
+	 *  kind of. Same profile read as the commitments above, one request. */
+	let goals = $state<{ label: string }[]>([]);
 	$effect(() => {
 		if (!open || commitmentsReady) return;
 		void loadProfile()
 			.catch(() => null)
 			.then((p) => {
 				commitments = p?.commitments ?? [];
+				goals = p?.goals ?? [];
 				commitmentsReady = true;
 			});
 	});
+
+	// ── What kind of activity this is ─────────────────────────────────────────
+	// Naming the recurring thing this project belongs to lets its sessions sit
+	// INSIDE that block instead of carving a second slot for the same activity
+	// somewhere else in the day. Placement is otherwise blind to what a block
+	// means, so without this a drawing project and the person's own art hour
+	// are unrelated obstacles (docs/PROJECTS.md).
+	const UNLINKED = '__unlinked__';
+	const linkValue = $derived($formData.linkedGoalLabel ?? UNLINKED);
+	/** A label whose goal has since been renamed or removed still shows, because
+	 *  the stored value is what the engine will try to match — saying "not
+	 *  linked" while a dead label sits in the row would be a lie the user
+	 *  cannot act on. */
+	const linkLabel = $derived(
+		!$formData.linkedGoalLabel
+			? 'Not linked'
+			: !commitmentsReady
+				? 'Loading'
+				: goals.some((g) => g.label === $formData.linkedGoalLabel)
+					? $formData.linkedGoalLabel
+					: `${$formData.linkedGoalLabel} (no longer around)`
+	);
+	const showLink = $derived(goals.length > 0 || $formData.linkedGoalLabel != null);
 
 	/** The live commitment behind the pairing, or null when it's personal — or
 	 *  when the commitment was deleted out from under the project (the engine
@@ -322,6 +352,41 @@
 
 		<!-- Whose time it belongs to. Paired work rides its commitment's week, and
 		     `during` work rides its hours too; personal is the default. -->
+		{#if showLink}
+			<Form.Field {form} name="linkedGoalLabel">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							A kind of <span class="font-normal text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<Select.Root
+							type="single"
+							value={linkValue}
+							onValueChange={(v) => ($formData.linkedGoalLabel = v === UNLINKED ? undefined : v)}
+							name={props.name}
+						>
+							<Select.Trigger {...props}>{linkLabel}</Select.Trigger>
+							<Select.Content>
+								<Select.Item value={UNLINKED} label="Not linked" />
+								{#each goals as g (g.label)}
+									<Select.Item value={g.label} label={g.label} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+				<Form.Description>
+					{#if $formData.linkedGoalLabel}
+						Sessions will try to sit in your {$formData.linkedGoalLabel} time, instead of taking a separate
+						slot for the same thing.
+					{:else}
+						Say what this is a kind of, and its sessions can share the time you already keep for it.
+					{/if}
+				</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
+		{/if}
+
 		{#if showPairing}
 			<div class="space-y-3">
 				<Form.Field {form} name="commitment.id">

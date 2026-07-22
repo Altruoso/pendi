@@ -58,6 +58,11 @@ export const createProjectTool: LlmTool = {
           },
           description: "Only if the user restricts which days; omit = any day.",
         },
+        linkedGoalLabel: {
+          type: "string",
+          description:
+            "The recurring goal this project is a kind of, by EXACT label from the context's profile.goals (a drawing project -> 'Digital art'). Its sessions then prefer to sit inside the time they already keep for that, instead of taking a separate slot for the same activity. ONLY on the user's word or an obvious exact-label match they confirm: never infer it from a title, because guessing this silently relocates their work. Omit when unsure.",
+        },
         commitment: {
           type: "object",
           description:
