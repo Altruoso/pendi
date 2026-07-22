@@ -333,12 +333,33 @@
 	const layout = $derived(
 		applyHeaderGutter(nominal, containment, { gutter: GUTTER_MIN, minSpan: MIN_SPAN_MIN })
 	);
-	const boxes = $derived(layout.boxes);
+	/**
+	 * Every box is floored to the shortest span that can actually be DRAWN,
+	 * before packing — the same rule the gutter follows, and for the same reason.
+	 *
+	 * `applyHeaderGutter` already floors CHILDREN to `minSpan`; roots kept their
+	 * true span and were then clamped to `MIN_BLOCK_H_PX` at render time. Those
+	 * are different numbers, and the gap between them is drawn as an overlap: a
+	 * 15-minute coffee packs as 15 minutes, so the packer sees no collision with
+	 * a session starting the moment it ends and gives both the full width — then
+	 * paints the coffee 32px tall, which is ~24 minutes of the rail. The two
+	 * boxes land on top of each other at the seam, one covering the other's text.
+	 *
+	 * Flooring here instead means the packer sees the collision it really is and
+	 * lanes them side by side. Nothing moves: a block's START is untouched, so
+	 * the hour rail still pins where it always did; only the drawn end extends to
+	 * the height it was always going to be given.
+	 */
+	const boxes = $derived(
+		layout.boxes.map((b) => ({ start: b.start, end: Math.max(b.end, b.start + MIN_SPAN_MIN) }))
+	);
 	const drawable = $derived(layout.containment);
 	const places = $derived(packGeometry(boxes, drawable));
 
 	const firstBlock = $derived(blocks.length ? Math.min(...nominal.map((s) => s.start)) : 360);
-	const lastBlock = $derived(blocks.length ? Math.max(...nominal.map((s) => s.end)) : 1080);
+	// The floored end, not the nominal one: a short LAST block would otherwise be
+	// drawn past the bottom of the rail it is measured against, and clipped.
+	const lastBlock = $derived(blocks.length ? Math.max(...boxes.map((s) => s.end)) : 1080);
 	const dataStart = $derived.by(() => {
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
@@ -353,7 +374,9 @@
 	const dataEnd = $derived.by(() => {
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
-			...nominal.map((s) => s.end),
+			// Floored, for the same reason `lastBlock` is: the visible day has to
+			// reach the bottom of the last box as DRAWN, not as nominally timed.
+			...boxes.map((s) => s.end),
 			...(sunsetMin != null ? [sunsetMin] : []),
 			...(sleepMin != null ? [sleepMin] : []),
 			...(recBedMin != null ? [recBedMin] : []),

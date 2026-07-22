@@ -382,3 +382,59 @@ describe('applyHeaderGutter', () => {
 		expect(containment.roots).toEqual([0, 1, 2]);
 	});
 });
+
+/**
+ * The seam bug: a block too short to draw at its own span.
+ *
+ * `day-timeline` draws a box at `max(span * PX_PER_MIN - 4, MIN_BLOCK_H_PX)`,
+ * so anything under ~24 minutes is painted TALLER than it is timed. Packing on
+ * the nominal span then reports no collision between a 15-minute coffee and a
+ * session starting the minute it ends, both get the full width, and the coffee
+ * is painted straight over the top of the session's header.
+ *
+ * The timeline's fix is to floor every box to the minimum drawable span BEFORE
+ * packing. These pin the property that makes it work: the packer must split
+ * exactly when the DRAWN boxes touch, and must not split when they do not.
+ */
+describe('a short block is packed at the size it is drawn', () => {
+	const MIN_SPAN = 24;
+	const floor = (s: { start: number; end: number }) => ({
+		start: s.start,
+		end: Math.max(s.end, s.start + MIN_SPAN)
+	});
+
+	it('splits a 15-minute break from the session starting when it ends', () => {
+		const spans = [
+			{ start: 720, end: 735 }, // coffee, 12:00–12:15
+			{ start: 735, end: 767 } // the session, 12:15–12:47
+		].map(floor);
+		const c = resolveContainment(spans.map((s, i) => ({ uid: `b${i}`, ...s })));
+		const out = packGeometry(spans, c);
+		// Both full-width would mean one painted over the other.
+		expect(out[0]!.cols).toBe(2);
+		expect(out[1]!.cols).toBe(2);
+		expect(out[0]!.left).not.toBe(out[1]!.left);
+	});
+
+	it('leaves genuinely separated blocks alone', () => {
+		// Same coffee, but the next block starts well after the floored end, so
+		// there is nothing to split and the day keeps its single column.
+		const spans = [
+			{ start: 720, end: 735 },
+			{ start: 780, end: 840 }
+		].map(floor);
+		const c = resolveContainment(spans.map((s, i) => ({ uid: `b${i}`, ...s })));
+		const out = packGeometry(spans, c);
+		expect(out[0]).toMatchObject({ left: 0, width: 1, cols: 1 });
+		expect(out[1]).toMatchObject({ left: 0, width: 1, cols: 1 });
+	});
+
+	it('never moves a block start, only extends what is drawn', () => {
+		const original = { start: 720, end: 735 };
+		expect(floor(original).start).toBe(original.start);
+		expect(floor(original).end).toBe(744);
+		// A block already long enough is untouched in both directions.
+		const long = { start: 720, end: 840 };
+		expect(floor(long)).toEqual(long);
+	});
+});
