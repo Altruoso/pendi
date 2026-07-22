@@ -8,8 +8,15 @@
 // edit only recompiles the package that changed (and its dependents, via the
 // build graph), and unchanged runs are near-instant.
 import { spawnSync } from 'node:child_process';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+// Written once the first build lands, and read by this service's compose
+// healthcheck. It is what lets the API and web wait on THIS container instead
+// of on a separate one-shot builder: the one-shot ran the identical install and
+// build, so every `up` paid for both, and the second pair ran while the app
+// servers were booting and competed with them for CPU and bind-mount IO.
+const READY_FLAG = '/tmp/packages-ready';
 
 const ROOT = process.cwd();
 const PKG_DIR = join(ROOT, 'packages', 'ts');
@@ -72,6 +79,11 @@ function build() {
 
 console.log('[watch-packages] initial build of @pendi/* …');
 build();
+try {
+	writeFileSync(READY_FLAG, String(Date.now()));
+} catch {
+	/* the healthcheck simply keeps waiting */
+}
 let last = scan();
 console.log(`[watch-packages] watching packages/ts/* (polling every ${POLL_MS}ms)`);
 

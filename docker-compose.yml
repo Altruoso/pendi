@@ -61,30 +61,6 @@ x-app-volumes: &app-volumes
   - /app/apps/pendi/native/src-tauri/gen
 
 services:
-  # One-shot builder — compiles the shared @pendi/* packages into their dist/
-  # dirs (in the bind-mounted source) before the API and web start. Runs on
-  # every `docker compose up`; turbo's cache makes unchanged packages instant.
-  # The `./packages/ts/*` filter auto-discovers new packages — nothing to wire.
-  #
-  # Each service gets its OWN anonymous /app/node_modules volume (see app-volumes)
-  # which Docker reuses across `up`s — so it can drift from the lockfile after an
-  # image rebuild (e.g. a missing top-level symlink → `turbo: not found`). A cheap
-  # offline, frozen reconcile against the warm pnpm store self-heals the volume
-  # before building, so `turbo` (and every dep) is always linked.
-  packages:
-    container_name: pendi-packages
-    image: pendi-dev
-    build:
-      context: .
-      dockerfile: docker/dev/Dockerfile
-    command: sh -c "pnpm install --frozen-lockfile --offline && pnpm build:packages"
-    env_file: .env
-    environment:
-      # Non-interactive pnpm auto-install (no TTY in containers) — see api.
-      CI: "true"
-    volumes: *app-volumes
-    restart: "no"
-
   # Long-running watcher — keeps the shared @pendi/* dist/ dirs fresh as you
   # edit, so the API/web dev servers pick up package changes without a manual
   # rebuild. `turbo watch build` reruns each package's build (cached, and in
@@ -102,10 +78,16 @@ services:
     environment:
       CI: "true" # see api service — non-interactive pnpm auto-install
     volumes: *app-volumes
-    depends_on:
-      packages:
-        condition: service_completed_successfully
     restart: unless-stopped
+    # Healthy once the FIRST build has landed. Everything that used to wait on
+    # the one-shot builder waits on this instead — same guarantee, one container,
+    # one install, one build.
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/packages-ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 100
+      start_period: 5s
 
   # NestJS API — default hosted backend (also self-hostable).
   api:
@@ -153,8 +135,8 @@ services:
       - "${PENDI_API_PORT:-3000}:3000"
     volumes: *app-volumes
     depends_on:
-      packages:
-        condition: service_completed_successfully
+      packages-watch:
+        condition: service_healthy
       surrealdb:
         condition: service_started
       valkey:
@@ -188,8 +170,8 @@ services:
       - "${WEB_PORT:-5173}:5173"
     volumes: *app-volumes
     depends_on:
-      packages:
-        condition: service_completed_successfully
+      packages-watch:
+        condition: service_healthy
       api:
         condition: service_started
     restart: unless-stopped
@@ -242,8 +224,8 @@ services:
       - "${ADMIN_API_PORT:-3001}:3001"
     volumes: *app-volumes
     depends_on:
-      packages:
-        condition: service_completed_successfully
+      packages-watch:
+        condition: service_healthy
       surrealdb:
         condition: service_started
       valkey:
@@ -267,8 +249,8 @@ services:
       - "${ADMIN_WEB_PORT:-5174}:5174"
     volumes: *app-volumes
     depends_on:
-      packages:
-        condition: service_completed_successfully
+      packages-watch:
+        condition: service_healthy
       admin-api:
         condition: service_started
     restart: unless-stopped
