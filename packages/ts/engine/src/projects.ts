@@ -54,7 +54,7 @@ import {
   weeklyCapacity,
 } from "./capacity.js";
 import { energyAt, awakeWindow, parseClock } from "./energy-model.js";
-import { obligatedCeilingFor } from "./pursuits.js";
+import { kindForNatures, obligatedCeilingFor } from "./pursuits.js";
 import {
   WEEKDAY_ORDER,
   addDaysISO,
@@ -2314,7 +2314,15 @@ export function placeProjectBlocks(
       title: patch?.title ?? pl.step.title,
       start: isoAt(date, startMin),
       end: isoAt(date, startMin + dur),
-      kind: patch?.kind ?? "work",
+      // The project's own register decides the budget, exactly as it does for
+      // every other block (`kindForNatures`, docs/GOALS.md). Hardcoding "work"
+      // here meant a passion project retagged `personal + leisure` still spent
+      // obligated minutes and still counted against the obligated ceiling —
+      // while `computeBalance`'s own `projectMin` comment already promised the
+      // opposite ("a leisure-retagged passion project already lives in the
+      // personal share"). Default stays `work`, because a project defaults to
+      // `obligation`; what changes is that re-tagging one now means something.
+      kind: patch?.kind ?? kindForNatures(natures, "work"),
       energy: patch?.energy ?? bandFor(energyAt(curve, startMin % 1440)),
       recommendation,
       activityType: patch?.activityType ?? "focus",
