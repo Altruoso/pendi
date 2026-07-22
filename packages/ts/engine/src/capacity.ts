@@ -63,6 +63,10 @@ export interface DayCapacity {
    * this over-report by its whole span.
    */
   insideCommitment: Record<string, number>;
+  /** Minutes each GOAL block can host, keyed by its block uid (`goal-<slug>`).
+   *  A project that named that goal draws from here, not from `freeMin` —
+   *  those minutes were already subtracted out of `freeMin`. */
+  insideGoal: Record<string, number>;
 }
 
 export type WeeklyCapacity = Record<Weekday, DayCapacity>;
@@ -263,11 +267,49 @@ export function capacityFromSkeleton(
         c.headspaceMin != null ? Math.min(c.headspaceMin, span) : open;
     }
 
+    /**
+     * Minutes a GOAL's own block can host, by block uid.
+     *
+     * Exactly the `insideCommitment` shape and for the same reason: a project
+     * that named this goal takes its sessions from THIS block's span, not from
+     * free time. Without it, a linked project's demand was charged to the free
+     * pool — which `freeMin` computes by subtracting every skeleton block,
+     * goal blocks included, so those minutes are not in that pool at all. The
+     * contention report then named some OTHER project as squeezed by minutes
+     * the linked one never took, and §4.4's whole purpose is letting the
+     * person resolve that contention, so a wrong name is worse than a wrong
+     * total.
+     *
+     * Clipped to the placement band because the placer clips to it too: a goal
+     * at 07:30 offers the forecast nothing, since no session may land there.
+     */
+    const insideGoal: Record<string, number> = {};
+    for (const { block: b, span } of blocks) {
+      if (!b.uid?.startsWith("goal-")) continue;
+      const [gs, ge] = span;
+      const from = Math.max(gs, bandFrom);
+      const until = Math.min(ge, bandUntil);
+      if (until <= from) {
+        insideGoal[b.uid] = 0;
+        continue;
+      }
+      // Everything else the skeleton puts inside this block is occupied; the
+      // block itself is the container being carved up, not an obstacle to it.
+      const occupied = blocks
+        .filter((x) => x.block.uid !== b.uid)
+        .map((x) => x.span);
+      insideGoal[b.uid] = Math.max(
+        0,
+        until - from - coveredWithin(occupied, from, until),
+      );
+    }
+
     const bandLen = Math.max(0, bandUntil - bandFrom);
     week[day] = {
       weekday: day,
       freeMin: Math.max(0, bandLen - coveredWithin(busy, bandFrom, bandUntil)),
       insideCommitment,
+      insideGoal,
     };
   }
   return week;

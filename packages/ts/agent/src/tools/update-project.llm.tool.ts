@@ -48,6 +48,11 @@ export const updateProjectTool: LlmTool = {
                 enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
               },
             },
+            linkedGoalLabel: {
+              type: ["string", "null"],
+              description:
+                "The recurring goal this project is a kind of, by EXACT label from the context's profile.goals; null unlinks. Its sessions then prefer to sit inside the time already kept for that. ONLY on the user's word: never infer it, because changing this MOVES their work to a different part of the day.",
+            },
             nature: {
               type: "array",
               items: {

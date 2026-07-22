@@ -27,7 +27,7 @@
 	import DateField from '@pendi/ui/date-field';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { PendiAiError } from '@pendi/client';
-	import { defaultPairTiming } from '@pendi/engine';
+	import { blockSlug, defaultPairTiming } from '@pendi/engine';
 	import { api } from '$lib/api.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { COMMITMENT_LABEL } from '$lib/components/settings/labels.js';
@@ -184,6 +184,12 @@
 	// means, so without this a drawing project and the person's own art hour
 	// are unrelated obstacles (docs/PROJECTS.md).
 	const UNLINKED = '__unlinked__';
+	/** The engine matches a stored label to a block by SLUG (`goal-<slug>`), so
+	 *  the form has to ask the same question. On exact-label equality, renaming
+	 *  "Digital art" to "Digital Art" left the link working while this field
+	 *  announced "(no longer around)" — telling someone their setup is broken
+	 *  when it is fine is worse than saying nothing. */
+	const sameGoal = (a?: string, b?: string) => !!a && !!b && blockSlug(a) === blockSlug(b);
 	const linkValue = $derived($formData.linkedGoalLabel ?? UNLINKED);
 	/** A label whose goal has since been renamed or removed still shows, because
 	 *  the stored value is what the engine will try to match — saying "not
@@ -194,7 +200,7 @@
 			? 'Not linked'
 			: !commitmentsReady
 				? 'Loading'
-				: goals.some((g) => g.label === $formData.linkedGoalLabel)
+				: goals.some((g) => sameGoal(g.label, $formData.linkedGoalLabel))
 					? $formData.linkedGoalLabel
 					: `${$formData.linkedGoalLabel} (no longer around)`
 	);
@@ -228,6 +234,11 @@
 		paired ? defaultPairTiming(paired.type) : 'around'
 	);
 	const timing = $derived($formData.commitment?.timing ?? timingDefault);
+	/** A `during` pairing OVERRIDES the goal link on every day the commitment
+	 *  runs — the engine resolves no host at all in that case. Two selects
+	 *  sitting side by side with no hint that one silently wins is how a person
+	 *  ends up believing they set something they did not. */
+	const duringPaired = $derived(!!$formData.commitment && timing === 'during');
 	const timingIsDefault = $derived($formData.commitment?.timing == null);
 
 	/** Minutes the paired commitment actually spans (an overnight end unwraps:
@@ -350,8 +361,8 @@
 			<Form.FieldErrors />
 		</Form.Field>
 
-		<!-- Whose time it belongs to. Paired work rides its commitment's week, and
-		     `during` work rides its hours too; personal is the default. -->
+		<!-- What kind of activity this is, so its sessions can share the time
+		     already kept for it rather than taking a second slot elsewhere. -->
 		{#if showLink}
 			<Form.Field {form} name="linkedGoalLabel">
 				<Form.Control>
@@ -376,9 +387,12 @@
 					{/snippet}
 				</Form.Control>
 				<Form.Description>
-					{#if $formData.linkedGoalLabel}
+					{#if $formData.linkedGoalLabel && duringPaired}
+						On {paired?.label} days this work goes inside {paired?.label}. Any other day, it tries
+						to sit in your {$formData.linkedGoalLabel} time.
+					{:else if $formData.linkedGoalLabel}
 						Sessions will try to sit in your {$formData.linkedGoalLabel} time, instead of taking a separate
-						slot for the same thing.
+						stretch of the day for the same thing.
 					{:else}
 						Say what this is a kind of, and its sessions can share the time you already keep for it.
 					{/if}
@@ -387,6 +401,8 @@
 			</Form.Field>
 		{/if}
 
+		<!-- Whose time it belongs to. Paired work rides its commitment's week, and
+		     `during` work rides its hours too; personal is the default. -->
 		{#if showPairing}
 			<div class="space-y-3">
 				<Form.Field {form} name="commitment.id">

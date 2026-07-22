@@ -362,9 +362,6 @@ A serial fill (the user is one resource) walks working days from today:
   day plan never narrates it; the contract on the exported type is that a
   surface shows it ONCE at the moment of commitment, never as a standing
   scoreboard (docs/WELLBEING_EVIDENCE.md §4.4).
-  **NOT IMPLEMENTED.** The constant exists in `catalog.ts`; no code reads it.
-  Tracked in #180 — implement in the engine, or delete the constant and this
-  bullet. It is stated here as intent, not as behaviour.
 
 ## The pooled buffer and the health signal (CCPM)
 
@@ -453,14 +450,29 @@ belongs beside sits empty in the evening. There is no scoring subtlety to
 tune here: without a declared link there is nothing to match on at all.
 
 **What the link does.** A linked project's sessions prefer to sit INSIDE
-today's block for that goal, using the same host machinery a `during`
-commitment pairing already uses — the host is not an obstacle to its own
-guest (`busyInside`), the session gets a `parentUid` naming the host block so
-it renders nested rather than as a colliding lane, and the minutes come from
-the host's own span instead of inventing a second slot for the same activity.
-When the goal has no block today, or the session does not fit inside the one
-it has, placement degrades to ordinary free-time search. The link is a
+today's block for that goal, on the same principle a `during` commitment
+pairing uses: the host is not an obstacle to its own guest, so the sweep runs
+over the day's busy intervals with the host block filtered out. (Not
+`busyInside`, which is Commitment-typed and split-aware; a goal's block is a
+single block identified by uid, so it needs none of that.) The session then
+carries a `parentUid` naming the host, which is what lets the day render it
+nested inside the art hour rather than as a second block colliding beside it —
+and it inherits the host's PRECISION, so nesting work inside a leisure window
+cannot hand that window back the crisp clock its rendering exists to withhold
+(WELLBEING_EVIDENCE §4.2).
+When the goal has no block today, or its block cannot hold even a minimum
+session, placement degrades to ordinary free-time search. The link is a
 preference, never a constraint.
+
+A host that fits a MINIMUM session but not the whole one keeps the session and
+shortens it: a 45-minute art hour caps a 60-minute session at 45. That is the
+arrangement working rather than the day falling short, so it deliberately does
+NOT raise the "couldn't hold every planned session" note — a note driven by a
+standing preference would fire every day forever, which is manufactured
+pressure (PRODUCT.md) and unread by the second week. The cost is real and
+worth knowing: a small recurring block caps every session while the fill still
+plans against the full daily budget, so a linked project can run slower than
+its projection implies.
 
 **It is always declared, never inferred.** Two people mean different things
 by a "drawing" project, and guessing silently relocates someone's work. The
@@ -470,9 +482,24 @@ matches no current goal degrades to no link, the same
 hint-never-an-invariant stance `parentUid` and the commitment pairing take.
 
 **Capacity.** Minutes taken inside a host block are that block's own minutes,
-so they are not also counted as free time — the same separation
-`reconcileProjectBudgets` already keeps between free and `during` pools.
-Summing them would invent capacity nobody has.
+so the obligated-hours tally does not bill them twice: a session is excluded
+from it only when its host is itself counted (a `during` commitment's block is
+`kind: "work"` and is in the sum; a leisure goal's block is not, and excluding
+its guest would count those obligated minutes zero times).
+
+`reconcileProjectBudgets` buckets demand into THREE pools — free, `during`,
+and the goal's own block (`CapacityPool.kind: "goal"`, keyed by block uid) —
+with the same precedence the placer uses: a `during` pairing outranks a goal
+link, and a goal link outranks free time. A forecast that bucketed demand
+differently from the placer would be a number nobody could act on.
+
+The third pool is not a refinement, it is a correctness fix. `freeMin`
+subtracts every skeleton block, goal blocks included, so those minutes were
+never in the free pool; charging a linked project's demand there double-counted
+it and reported some OTHER project as the one being squeezed. §4.4 exists so a
+person can resolve contention, and a wrong name is worse than a wrong total.
+A goal that does not run on a given day contributes no pool, and its project
+falls back to free — which is exactly where the placer will put that session.
 
 ## The day mirrors the ideal timeline
 

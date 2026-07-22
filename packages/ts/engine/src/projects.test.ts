@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type {
   Commitment,
   DayOverride,
+  NatureTag,
   OnboardingProfile,
   Project,
   ProjectMember,
@@ -1000,15 +1001,12 @@ describe("placeProjectBlocks", () => {
       P: [step("a")],
     });
     expect(placed).toHaveLength(1);
-    // 17:25, not 17:00. This used to land on the workday's exact ending
-    // minute, which is the same reason project work turned up wedged against
-    // the end of a coffee break. `contextSwitchGapMin` is charged after any
-    // block a session would otherwise abut (Mark 2005; docs/PROJECTS.md).
-    expect(placed[0].start).toBe(
-      `${DATE}T${17 + Math.floor(PROJECT_TUNING.contextSwitchGapMin / 60)}:${String(
-        PROJECT_TUNING.contextSwitchGapMin % 60,
-      ).padStart(2, "0")}:00Z`,
-    );
+    // A LITERAL 17:25, never derived from the constant it is testing. Computed
+    // from `contextSwitchGapMin` this passed at any value including 0 — i.e.
+    // it passed with the feature reverted, which is no test at all.
+    expect(placed[0].start).toBe(`${DATE}T17:25:00Z`);
+    // And the constant is what the doc says it is, asserted once, here.
+    expect(PROJECT_TUNING.contextSwitchGapMin).toBe(25);
   });
 
   it("gives up the buffer rather than the session when the day is tight", () => {
@@ -1097,6 +1095,111 @@ describe("placeProjectBlocks", () => {
       expect(placed).toHaveLength(1);
       expect(placed[0].parentUid).toBeUndefined();
       expect(placed[0].start).not.toBe(`${DATE}T20:55:00Z`);
+    });
+
+    it("inherits the host's precision, so a leisure hour keeps its soft edges", () => {
+      // WELLBEING_EVIDENCE §4.2: a leisure block is drawn as a window with no
+      // clock precisely because a start time alone makes leisure feel like
+      // work. A `slot` child nested inside it puts a crisp, clocked box at the
+      // window's own start minute and hands back the exact number the
+      // treatment exists to withhold.
+      const art = {
+        ...block("goal-digital-art", "Digital art", "20:55", "21:40"),
+        natures: ["personal", "leisure"] as NatureTag[],
+      };
+      const { blocks: placed } = place(
+        [art],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+      expect(placed[0].precision).toBe("window");
+    });
+
+    it("keeps its own precision when the host has a clock anyway", () => {
+      // Only the container's softness is inherited, never invented: an
+      // obligation-tagged host is a `slot`, and the session stays one.
+      const art = {
+        ...block("goal-digital-art", "Digital art", "20:55", "21:40"),
+        natures: ["obligation"] as NatureTag[],
+      };
+      const { blocks: placed } = place(
+        [art],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+      expect(placed[0].precision).toBeUndefined();
+    });
+
+    it("does not blame the day for a trim the person chose by linking", () => {
+      // A 45-minute art hour capping a longer session is the arrangement
+      // working. Firing the shortfall note here would nag every day, forever,
+      // about a preference they set.
+      const art = block("goal-digital-art", "Digital art", "12:00", "12:45");
+      const { blocks: placed, notes } = place(
+        [art],
+        [project({ linkedGoalLabel: "Digital art", dailyBudgetMin: 120 })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+      expect(notes.join(" ")).not.toContain("trimmed");
+    });
+
+    it("will not pull work into the gentle start, even for a linked goal", () => {
+      // The band opens at wake + 20% of the waking day (10:12 here). A goal
+      // block is a preference, not somewhere the person has said they will be,
+      // so hosting must not buy minutes the band protects.
+      const early = block("goal-digital-art", "Digital art", "07:30", "09:00");
+      const { blocks: placed } = place(
+        [early],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed).toHaveLength(1);
+      expect(placed[0].start >= `${DATE}T10:12:00Z`).toBe(true);
+      expect(placed[0].parentUid).toBeUndefined();
+    });
+
+    it("will not place work on the sleep minute", () => {
+      const late = block("goal-digital-art", "Digital art", "23:00", "23:55");
+      const { blocks: placed } = place(
+        [late],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      // Wind-down rim is 22:45; sleep is 23:00.
+      for (const b of placed) expect(b.start < `${DATE}T22:45:00Z`).toBe(true);
+    });
+
+    it("never claims a goal that merely slugs the same", () => {
+      // "Digital art 2" is a real goal label, and slugs to exactly the
+      // second-sitting form of "Digital art". Claiming it would relocate work
+      // to a goal the person never named.
+      const other = block(
+        "goal-digital-art-2",
+        "Digital art 2",
+        "12:00",
+        "13:00",
+      );
+      const { blocks: placed } = place(
+        [other],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBeUndefined();
+    });
+
+    it("does not host on a label with no sluggable characters", () => {
+      // Every such label slugs to "", which would otherwise match the first
+      // goal block of any CJK/Cyrillic/Arabic user.
+      const jp = block("goal-", "日本語", "12:00", "14:00");
+      const { blocks: placed } = place(
+        [jp],
+        [project({ linkedGoalLabel: "日本語" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBeUndefined();
     });
 
     it("leaves an unlinked project exactly where it was", () => {
@@ -2584,6 +2687,57 @@ describe("cross-project reconciliation — truth, never a score", () => {
     B: [step("b", { projectId: "B" })],
     C: [step("c", { projectId: "C" })],
   };
+
+  it("charges a goal-linked project to the goal's own pool, not to free time", () => {
+    // A1's scenario. `freeMin` already subtracts every goal block, so charging
+    // a linked project's demand to the free pool double-counted it AND named
+    // an innocent project as the one being squeezed. §4.4 exists so the person
+    // can resolve contention; a wrong NAME is worse than a wrong total.
+    const prof: OnboardingProfile = {
+      ...profile,
+      goals: [
+        {
+          label: "Digital art",
+          category: "create",
+          cadencePerWeek: 7,
+          byDays: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
+          durationMin: 120,
+          preferredWindow: "anytime",
+          commuteMin: 0,
+        },
+      ],
+    } as OnboardingProfile;
+    const ctx = {
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    };
+    const linked = project({
+      id: "LINKED",
+      title: "Linked",
+      dailyBudgetMin: 400,
+      targetDate: "2026-07-01",
+      linkedGoalLabel: "Digital art",
+    });
+    const other = project({
+      id: "OTHER",
+      title: "Other",
+      dailyBudgetMin: 400,
+      targetDate: "2026-07-02",
+    });
+    const c = reconcileProjectBudgets([linked, other], ctx);
+    const mon = c.days.filter((d) => d.weekday === "MO");
+    const free = mon.find((d) => d.pool.kind === "free");
+    const goal = mon.find((d) => d.pool.kind === "goal");
+    // Two separate pools, and the linked project is in the goal one.
+    expect(goal).toBeDefined();
+    expect(goal!.shares.map((x) => x.projectId)).toEqual(["LINKED"]);
+    expect(free!.shares.map((x) => x.projectId)).toEqual(["OTHER"]);
+    // The unlinked project gets the whole free pool, undiminished.
+    expect(free!.grantedMin).toBe(Math.min(400, ctx.capacity.MO.freeMin));
+    // And the goal pool is bounded by the goal's own block, not by free time.
+    expect(goal!.capacityMin).toBeLessThanOrEqual(120);
+  });
 
   it("reports the shortfall as DATA when the day cannot hold the promises", () => {
     // A near-solid weekday: the free pool is far under 3 × 90.

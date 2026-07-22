@@ -43,6 +43,7 @@ import type {
   ProjectStepPlan,
   Weekday,
 } from "@pendi/types";
+import { precisionForBlock } from "@pendi/types";
 import { HOSTS_ITS_OWN_WORK, PROJECT_TUNING } from "./catalog.js";
 import { defaultDelta } from "./activities.js";
 import {
@@ -715,10 +716,37 @@ export const PROJECT_LEVERS: readonly ProjectLever[] = [
  */
 export type CapacityPool =
   | { kind: "free" }
-  | { kind: "commitment"; id: string };
+  | { kind: "commitment"; id: string }
+  /** A recurring goal's own block, by block uid — where a project that named
+   *  that goal (`Project.linkedGoalLabel`) takes its sessions from. Its own
+   *  pool because those minutes are NOT in `freeMin`: the free forecast
+   *  subtracts every skeleton block, goal blocks included. */
+  | { kind: "goal"; id: string };
 
 const poolKey = (p: CapacityPool): string =>
-  p.kind === "free" ? "free" : `commitment:${p.id}`;
+  p.kind === "free" ? "free" : `${p.kind}:${p.id}`;
+
+/**
+ * The goal block a linked project would draw from on a given day, or undefined.
+ *
+ * Only when that day's capacity actually carries the block: a goal that does
+ * not run today offers nothing, and bucketing demand into an empty pool would
+ * report a shortfall against capacity that was never there. Falling back to
+ * `free` in that case is right, because that is exactly where the placer will
+ * put the session.
+ */
+const goalPoolUid = (
+  p: Project,
+  day: { insideGoal: Record<string, number> },
+): string | undefined => {
+  if (!p.linkedGoalLabel) return undefined;
+  const slug = blockSlug(p.linkedGoalLabel);
+  if (!slug) return undefined;
+  const base = `goal-${slug}`;
+  if (base in day.insideGoal) return base;
+  const suffixed = new RegExp(`^${base}-\\d+$`);
+  return Object.keys(day.insideGoal).find((uid) => suffixed.test(uid));
+};
 
 /** One project's claim on one day's pool. */
 export interface ProjectDemandShare {
@@ -852,17 +880,26 @@ export function reconcileProjectBudgets(
       const set = workingSetFor(p, ctx);
       if (set != null && !set.has(weekday)) continue;
       const pair = pairingOf(p, ctx);
+      // Same precedence the placer uses: a `during` pairing outranks a goal
+      // link, and a goal link outranks free time. Mirroring it here is the
+      // point — a forecast that buckets demand differently from the placer is
+      // a number nobody can act on.
+      const goalUid = goalPoolUid(p, capacity[weekday]);
       const pool: CapacityPool =
         pair?.timing === "during"
           ? { kind: "commitment", id: pair.commitment.id }
-          : { kind: "free" };
+          : goalUid
+            ? { kind: "goal", id: goalUid }
+            : { kind: "free" };
       const key = poolKey(pool);
       let bucket = pools.get(key);
       if (!bucket) {
         const capacityMin =
           pool.kind === "free"
             ? capacity[weekday].freeMin
-            : (capacity[weekday].insideCommitment[pool.id] ?? 0);
+            : pool.kind === "commitment"
+              ? (capacity[weekday].insideCommitment[pool.id] ?? 0)
+              : (capacity[weekday].insideGoal[pool.id] ?? 0);
         bucket = { pool, capacityMin, left: capacityMin, shares: [] };
         pools.set(key, bucket);
       }
@@ -1876,10 +1913,27 @@ export function placeProjectBlocks(
       // A goal's block is `goal-<slug>` (or `goal-<slug>-<n>` for a second
       // sitting), so the match is exact-or-numeric-suffix and never a bare
       // prefix: "Digital art" would otherwise also claim "Digital art extra".
-      const base = `goal-${blockSlug(p.linkedGoalLabel)}`;
+      const slug = blockSlug(p.linkedGoalLabel);
+      // An empty slug matches every goal whose label has no Latin letters or
+      // digits at all — "日本語", "+++" — so for a CJK, Cyrillic or Arabic user
+      // EVERY goal block is `goal-`, and the link would grab whichever came
+      // first. No host is the honest answer; the path already degrades to
+      // ordinary placement. (The real fix belongs in `blockSlug`; this is the
+      // first code that matches on it, so it is the first that can be hurt.)
+      if (!slug) return undefined;
+      const base = `goal-${slug}`;
+      // EXACT first, suffixed only if no exact block exists. `goal-<slug>-<n>`
+      // is the second-sitting convention, but a goal LABELLED "Digital art 2"
+      // slugs to exactly that, so a link to "Digital art" would silently claim
+      // a different goal the person never named — the one thing this feature
+      // must never do. Preferring the exact block means the ambiguous form is
+      // consulted only when the unambiguous one is absent, and the title check
+      // keeps a same-slug impostor out even then.
+      const exact = blocks.find((b) => b.uid === base);
+      if (exact?.uid) return exact.uid;
       const suffixed = new RegExp(`^${base}-\\d+$`);
       return blocks.find(
-        (b) => b.uid === base || (b.uid ? suffixed.test(b.uid) : false),
+        (b) => !!b.uid && suffixed.test(b.uid) && blockSlug(b.title) === slug,
       )?.uid;
     })();
     // The fill is always computed: it is the per-step FALLBACK when the
@@ -2102,17 +2156,24 @@ export function placeProjectBlocks(
       const host = pl.insideBlockUid
         ? all.find((b) => b.uid === pl.insideBlockUid)
         : undefined;
+      // INTERSECTED with the band, never just the host's own span. A goal
+      // block is a preference, not a place the person has said they will be —
+      // unlike a `during` commitment, whose hours they genuinely are at, which
+      // is why that path may legitimately leave the band ("a 05:00 shift's
+      // work belongs at 05:00"). Hosting inside the host's raw span bought
+      // minutes the band exists to protect: an art hour at 07:30 pulled
+      // obligated work into the gentle start, and one at 23:00 placed it on
+      // the declared sleep minute itself. A too-small intersection simply
+      // yields no slot and falls through, so the preference contract holds.
+      const [hostFrom, hostUntil] = host ? blockSpan(host) : [0, 0];
       const hosted = host
         ? firstFreeSlot(
             busyIntervalsOf(
               all.filter((b) => b.uid !== host.uid),
               unfold,
             ),
-            unfold(minutesOfISO(host.start)),
-            Math.max(
-              unfold(minutesOfISO(host.start)) + 5,
-              unfold(minutesOfISO(host.end)),
-            ),
+            Math.max(from, hostFrom),
+            Math.min(until, hostUntil),
             need,
           )
         : null;
@@ -2143,8 +2204,16 @@ export function placeProjectBlocks(
         continue;
       }
       startMin = slot[0];
-      if (slot[1] - slot[0] < wanted) trimmed = true;
       dur = Math.min(wanted, slot[1] - slot[0]);
+      // A short session is only NEWS when the day failed to hold it. Landing
+      // in the goal's own block is what the person asked for by linking, so a
+      // 45-minute art hour capping a 60-minute session is their arrangement
+      // working, not the plan falling short — and the shortfall note would
+      // otherwise fire every single day, forever, blaming the day for a
+      // preference they set. Manufactured pressure from a setting is exactly
+      // what PRODUCT.md rules out, and a note that fires daily is one nobody
+      // reads by the second week.
+      if (slot[1] - slot[0] < wanted && !hosted) trimmed = true;
       // Only claim the host when the session actually landed in it.
       if (hosted && host?.uid) hostedUids.set(pl.uid, host.uid);
     }
@@ -2186,10 +2255,41 @@ export function placeProjectBlocks(
           ? `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and blocks like this keep ${pl.project.targetDate} comfortable.`
           : `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and steady beats heroic every time.`;
 
+    /**
+     * A child never draws FINER than the thing it sits in.
+     *
+     * A leisure block is `window` precision on purpose: the timeline dissolves
+     * its edges and swaps the clock for "evening, about 45m", because a start
+     * time alone is enough to make leisure feel like work and measurably
+     * reduce enjoyment of it (WELLBEING_EVIDENCE §4.2). Nesting a `slot`
+     * session inside it puts a crisp, clocked box at the window's own start
+     * minute — which hands the window back the exact number the whole
+     * treatment exists to withhold, and does it to the person's art hour.
+     *
+     * Choosing to do project work inside a leisure block is the person's own
+     * call and §0.0 says a capability they reached for needs no defence. How
+     * it is DRAWN is not their call, it is ours, and that is precisely what
+     * the vetoes constrain. So the session keeps its own register for every
+     * other purpose and inherits only its container's precision.
+     *
+     * Deliberately keyed on the parent's precision rather than on "is this
+     * goal-hosted": a `during` session inside a leisure-tagged commitment (a
+     * standing volunteer shift, a band practice) has the identical shape and
+     * would otherwise need the identical fix later.
+     */
+    const parentBlock = parentUid
+      ? [...blocks, ...placed].find((b) => b.uid === parentUid)
+      : undefined;
+    const inheritedPrecision =
+      parentBlock && precisionForBlock(parentBlock) === "window"
+        ? ("window" as const)
+        : undefined;
+
     placed.push({
       id: `${date}-${pl.uid}`,
       uid: pl.uid,
       ...(parentUid ? { parentUid } : {}),
+      ...(inheritedPrecision ? { precision: inheritedPrecision } : {}),
       recurring: false,
       title: patch?.title ?? pl.step.title,
       start: isoAt(date, startMin),
@@ -2227,19 +2327,37 @@ export function placeProjectBlocks(
       "The day couldn't hold every planned session at full size, so some project time got trimmed. Nothing is lost; the timeline recomputes around what actually happens.",
     );
   }
-  // A session placed INSIDE a container spends minutes that container's own
-  // block already contributed — billing both would invent obligated hours the
-  // user never works and fire the ceiling note on a perfectly ordinary day.
-  // True of a commitment's hours and of a goal's block alike; `hosted` folds
-  // in the goal case so the two cannot drift apart.
-  const hosted = (uid?: string): boolean =>
-    !!uid && (insideUids.has(uid) || hostedUids.has(uid));
-  const obligated = [...blocks, ...placed]
-    .filter((b) => b.kind === "work" && !hosted(b.uid))
+  /**
+   * A session placed inside a container spends minutes that container's own
+   * block ALREADY CONTRIBUTED — billing both would invent obligated hours the
+   * user never works and fire the ceiling note on an ordinary day.
+   *
+   * The test is whether the HOST is itself counted, not whether a host exists.
+   * A `during` commitment's block is `kind: "work"` and is in the sum, so
+   * excluding its child prevents a double count. A goal's block is not: a
+   * leisure hobby resolves to `kind: "personal"`, so excluding a session
+   * hosted there counted those obligated minutes ZERO times — the day quietly
+   * got an hour lighter, and the "this is more than usually feels
+   * sustainable" note went silent on exactly the day someone stacked
+   * obligated work into their art hour. That is a wellbeing signal failing
+   * closed, which is the one direction it must never fail.
+   */
+  const allNow = [...blocks, ...placed];
+  const doubleBilled = (uid?: string): boolean => {
+    if (!uid) return false;
+    if (insideUids.has(uid)) return true;
+    const hostUid = hostedUids.get(uid);
+    if (!hostUid) return false;
+    return allNow.find((b) => b.uid === hostUid)?.kind === "work";
+  };
+  const obligated = allNow
+    .filter((b) => b.kind === "work" && !doubleBilled(b.uid))
     .reduce((n, b) => n + durOf(b), 0);
   if (
     obligated > obligatedCeilingFor(profile) &&
-    placed.some((b) => b.natures?.includes("obligation") && !hosted(b.uid))
+    placed.some(
+      (b) => b.natures?.includes("obligation") && !doubleBilled(b.uid),
+    )
   ) {
     notes.push(
       `This day carries about ${Math.round(obligated / 6) / 10} hours of obligated work, past the point that usually feels sustainable. The plan holds; it's worth asking if one piece can breathe.`,

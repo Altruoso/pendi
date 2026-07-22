@@ -146,6 +146,10 @@ export const createProjectTool: LlmTool = {
           req.steps.length ? String(req.steps.length) : undefined,
         ),
         ...row("Part of", pairingLabel(pairing)),
+        // Named on the card because confirming is the ONLY gate on it, and
+        // this is the field that decides WHERE in the day the work happens.
+        // A value the user never sees is a value they cannot refuse.
+        ...row("A kind of", req.linkedGoalLabel),
         ...row("Target date", req.targetDate),
       ];
       return needsConfirmation(
@@ -187,6 +191,7 @@ export const createProjectTool: LlmTool = {
             "Part of",
             detail.project.commitment ? pairingLabel(pairing) : undefined,
           ),
+          ...row("A kind of", detail.project.linkedGoalLabel),
           ...row("Target date", detail.project.targetDate),
           ...row("Lands around", finish),
         ],
