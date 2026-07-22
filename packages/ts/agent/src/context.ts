@@ -5,7 +5,13 @@
  * reads ports + engine helpers, so the server and the on-device client produce
  * an identical block from their own data.
  */
-import type { Todo, TrackedMedia, MediaRelease, Rhythm } from "@pendi/types";
+import type {
+  Todo,
+  TrackedMedia,
+  MediaRelease,
+  ProjectStep,
+  Rhythm,
+} from "@pendi/types";
 import { essentialsToBreaks } from "@pendi/types";
 import {
   today,
@@ -13,6 +19,7 @@ import {
   computeBacklog,
   healthContextFor,
   hhmmOfMin,
+  projectContextFor,
   pursuitContextFor,
   rhythmContextFor,
   sleepGuidance,
@@ -47,6 +54,7 @@ export async function buildContextBlock(
     pursuits,
     rhythms,
     projects,
+    projectSteps,
   ] = await Promise.all([
     ctx.plans
       .generateForDate(userId, date, { profile, health })
@@ -64,6 +72,10 @@ export async function buildContextBlock(
     ctx.pursuits.list(userId).catch(() => []),
     ctx.rhythms.listByUser(userId).catch((): Rhythm[] => []),
     ctx.projects.list(userId).catch(() => []),
+    // Every step in one read, so `projectContextFor` can name what is NEXT.
+    // Per-project `detail()` calls would be N round-trips that each recompute
+    // a whole schedule; this is one query on both runtimes.
+    ctx.projects.listSteps(userId).catch((): ProjectStep[] => []),
   ]);
   const backlog = computeBacklog(
     tracked,
@@ -200,6 +212,31 @@ export async function buildContextBlock(
       ? {
           weather: plan.weather,
           conflictNotes: plan.conflictNotes,
+          // How much of the day is spare, and how much of it is already project
+          // work. Dropping these was costing a whole `get_day_plan` round-trip
+          // before the model could answer "do I have room for an hour on this?"
+          //
+          // TWO FIELDS, not the whole `DayBalance`, and the narrowing is the
+          // safety property rather than a size optimisation. `DayBalance` also
+          // carries `leisureMin` and `practice[{label, minutes}]` — per-activity
+          // counters over intrinsically enjoyable activity. Standing in the
+          // model's context every turn, those are exactly the counter
+          // docs/WELLBEING_EVIDENCE.md §4.1 forbids BY DEFAULT (Etkin 2016:
+          // enjoyment and subjective wellbeing both fell from a visible counter
+          // alone, and consent did not protect). Nothing in the persona stops
+          // "you've only got 40 minutes of leisure today" or "you did 90
+          // minutes of piano" once the numbers are in front of it, and a
+          // comment cannot constrain a reader that never sees the comment.
+          // `freeMin` and `projectMin` are neither: spare capacity and
+          // obligated work, both work-register, neither a score.
+          balance: plan.balance
+            ? {
+                freeMin: plan.balance.freeMin,
+                ...(plan.balance.projectMin != null
+                  ? { projectMin: plan.balance.projectMin }
+                  : {}),
+              }
+            : undefined,
           blocks: plan.blocks.map((b) => ({
             uid: b.uid,
             title: b.title,
@@ -256,21 +293,58 @@ export async function buildContextBlock(
     }),
     // Multi-step, deadline-driven work (docs/PROJECTS.md); list_projects has
     // full step-level ids. Health is the CCPM fever verdict, never a guilt cue.
-    projects: projects.filter((li) => li.project.status === "active").length
-      ? projects
-          .filter((li) => li.project.status === "active")
-          .slice(0, 8)
-          .map((li) => ({
-            id: li.project.id,
-            title: li.project.title,
-            targetDate: li.project.targetDate,
-            health: li.health,
-            stepsDone: li.stepsDone,
-            stepsTotal: li.stepsTotal,
-            remainingMin: li.remainingMin,
-            projectedFinish: li.projectedFinish,
-          }))
-      : undefined,
+    //
+    // **The vitals come off the LIST ITEM, and only `nextStepTitle` comes from
+    // the engine helper.** They are not interchangeable, and getting that
+    // backwards is a lie rather than a gap: `list()` includes projects shared
+    // WITH the person, whose steps live under their OWNER's user id, while
+    // `listSteps()` is deliberately owner-scoped. Deriving vitals from the
+    // steps we can see therefore reports a shared project as
+    // `stepsTotal: 0, remainingMin: 0, health: "on-track"` — "all fine, nothing
+    // left" about something that is behind with fifteen hours to go. The list
+    // item resolves each shared project through its owner and is correct for
+    // both cases, so it wins on every number.
+    //
+    // `nextStepTitle` is what the list item genuinely cannot carry, and it is
+    // the whole reason the steps are fetched: it lets the model name what comes
+    // next without a `list_projects` round-trip. Keeping the next step beside
+    // its parent is also what issue #180 §5 asks for ("Keep the parent visible
+    // next to the sub-goal"), on the reasoning in
+    // docs/WELLBEING_EVIDENCE.md §0.0's corollary and §1 — a sub-task severed
+    // from its purpose is the one that gets delayed forever. On a shared
+    // project it is simply absent, which is honest: we cannot see those steps.
+    projects: (() => {
+      const active = projects.filter((li) => li.project.status === "active");
+      if (!active.length) return undefined;
+      const byProject: Record<string, ProjectStep[]> = {};
+      for (const s of projectSteps) {
+        (byProject[s.projectId] ??= []).push(s);
+      }
+      const nextStep = new Map(
+        projectContextFor(
+          active.map((li) => li.project),
+          byProject,
+          date,
+          profile.commitments,
+          profile,
+        ).map((e) => [e.id, e.nextStepTitle]),
+      );
+      return active.slice(0, 8).map((li) => {
+        const next = nextStep.get(li.project.id);
+        return {
+          id: li.project.id,
+          title: li.project.title,
+          targetDate: li.project.targetDate,
+          health: li.health,
+          stepsDone: li.stepsDone,
+          stepsTotal: li.stepsTotal,
+          remainingMin: li.remainingMin,
+          projectedFinish: li.projectedFinish,
+          ...(li.nextSession ? { nextSession: li.nextSession } : {}),
+          ...(next ? { nextStepTitle: next } : {}),
+        };
+      });
+    })(),
     // Things they like coming back to that have gone quiet (overdue = days past
     // their cadence). Surfaced so chat can gently mention one if it fits —
     // never as a chore list. track_rhythm records/refreshes these.

@@ -14,6 +14,7 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import DateField from '@pendi/ui/date-field';
 	import Stepper from '@pendi/ui/stepper';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { ChevronDown } from '@lucide/svelte';
@@ -159,7 +160,7 @@
 						<Form.Label>
 							Done by <span class="text-muted-foreground">(optional)</span>
 						</Form.Label>
-						<Input {...props} type="date" bind:value={$formData.targetDate} />
+						<DateField {...props} bind:value={$formData.targetDate} />
 					{/snippet}
 				</Form.Control>
 				<Form.FieldErrors />
@@ -171,7 +172,7 @@
 						<Form.Label>
 							Not before <span class="text-muted-foreground">(optional)</span>
 						</Form.Label>
-						<Input {...props} type="date" bind:value={$formData.notBefore} />
+						<DateField {...props} bind:value={$formData.notBefore} />
 					{/snippet}
 				</Form.Control>
 				<Form.Description>

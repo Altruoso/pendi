@@ -36,6 +36,7 @@ import {
 import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
 import { LibraryService } from '../library/library.service';
+import { LedgerService } from '../ledger/ledger.service';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (iso: string, n: number) =>
@@ -53,6 +54,10 @@ export class MediaController {
     private readonly releaseSync: ReleaseSyncService,
     private readonly pursuitRepo: PursuitRepository,
     private readonly library: LibraryService,
+    /** The one ledger (issue #180). A watch mark credits a linked pursuit
+     *  through `syncPursuitFromMedia`, which writes `pursuit.log` directly —
+     *  so without this the ledger would show a person LESS than they did. */
+    private readonly ledger: LedgerService,
   ) {}
 
   /**
@@ -121,6 +126,27 @@ export class MediaController {
       status: mirrored.status,
       completedAt: mirrored.completedAt,
     });
+    // …and into the one ledger, so the two stores agree. This path writes
+    // `pursuit.log` itself rather than going through `PursuitsService`, so it
+    // is the one place a credited episode could otherwise land in the embedded
+    // log and nowhere else — a ledger that under-reports what the person did.
+    // Matched by (at, delta) because `syncPursuitFromMedia` stamps a fresh
+    // timestamp per appended entry and the log is capped, so index arithmetic
+    // would go wrong at the cap.
+    const before = new Set(pursuit.log.map((e) => `${e.at}|${e.delta}`));
+    for (const entry of mirrored.log) {
+      if (before.has(`${entry.at}|${entry.delta}`)) continue;
+      await this.ledger.mirror(userId, {
+        at: entry.at,
+        subject: { kind: 'pursuit', id: pursuit.id },
+        delta: entry.delta,
+        unit: mirrored.progress.unit,
+        ...(entry.note ? { note: entry.note } : {}),
+        // Credited from the watchlist after the user's own mark — which is
+        // exactly what `media-sync` means, and why the enum has it.
+        source: entry.source,
+      });
+    }
     // A shrink reopened it — MERGE ignores undefined, so clear explicitly.
     if (pursuit.completedAt && !mirrored.completedAt) {
       await this.pursuitRepo.clearCompletion(userId, pursuit.id);

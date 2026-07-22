@@ -19,12 +19,15 @@
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
-const STATEMENTS: readonly string[] = [
+export const STATEMENTS: readonly string[] = [
   `DELETE type::record('profile', $uid);`,
   `DELETE type::record('avatar', $uid);`,
   `DELETE schedule WHERE ${USER_WHERE};`,
   `DELETE override WHERE ${USER_WHERE};`,
   `DELETE tracked_media WHERE ${USER_WHERE};`,
+  `DELETE release_notice WHERE ${USER_WHERE};`,
+  `DELETE plan_block_notice WHERE ${USER_WHERE};`,
+  `DELETE plan_notice_run WHERE ${USER_WHERE};`,
   `DELETE todo WHERE ${USER_WHERE};`,
   `DELETE reminder WHERE ${USER_WHERE};`,
   `DELETE focus_session WHERE ${USER_WHERE};`,
@@ -34,7 +37,10 @@ const STATEMENTS: readonly string[] = [
      OR project IN (SELECT VALUE meta::id(id) FROM project WHERE ${USER_WHERE});`,
   `UPDATE project_step SET assignee = NONE WHERE assignee = $uid;`,
   `DELETE project_step WHERE ${USER_WHERE};`,
+  `DELETE project_cadence WHERE ${USER_WHERE};`,
   `DELETE project WHERE ${USER_WHERE};`,
+  `DELETE time_slice WHERE ${USER_WHERE};`,
+  `DELETE progress_event WHERE ${USER_WHERE};`,
   `DELETE rhythm WHERE ${USER_WHERE};`,
   `DELETE journal WHERE ${USER_WHERE};`,
   `DELETE cycle_log WHERE ${USER_WHERE};`,
@@ -106,6 +112,9 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "schedule",
   "override",
   "tracked_media",
+  "release_notice",
+  "plan_block_notice",
+  "plan_notice_run",
   "todo",
   "reminder",
   "focus_session",
@@ -113,7 +122,10 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "pursuit",
   "project_member",
   "project_step",
+  "project_cadence",
   "project",
+  "time_slice",
+  "progress_event",
   "rhythm",
   "journal",
   "cycle_log",

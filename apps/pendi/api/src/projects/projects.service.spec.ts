@@ -72,8 +72,15 @@ describe('ProjectsService.updateStep permissions', () => {
       {} as never, // profiles
       {} as never, // friendships
       {} as never, // userResolver
-      undefined,
-      undefined,
+      { removeByProject: jest.fn(async () => undefined) } as never, // cadences
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
+      undefined, // realtime
+      undefined, // notifications
     );
     return { svc, patched, steps };
   }
@@ -168,8 +175,15 @@ describe('ProjectsService invites', () => {
       {} as never,
       friendships as never,
       {} as never,
-      undefined,
-      undefined,
+      { removeByProject: jest.fn(async () => undefined) } as never, // cadences
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
+      undefined, // realtime
+      undefined, // notifications
     );
     return { svc, upserts, removed };
   }
@@ -293,8 +307,15 @@ describe('ProjectsService hand-offs', () => {
       { get: async () => null } as never,
       {} as never,
       { resolve: async () => new Map() } as never,
-      undefined,
-      undefined,
+      { removeByProject: jest.fn(async () => undefined) } as never, // cadences
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
+      undefined, // realtime
+      undefined, // notifications
     );
     return { svc, patches };
   }
@@ -448,8 +469,15 @@ describe('ProjectsService commitment pairing validation', () => {
       profiles as never,
       {} as never, // friendships
       {} as never, // userResolver
-      undefined,
-      undefined,
+      { removeByProject: jest.fn(async () => undefined) } as never, // cadences
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
+      undefined, // realtime
+      undefined, // notifications
     );
     return { svc, created, patched };
   }

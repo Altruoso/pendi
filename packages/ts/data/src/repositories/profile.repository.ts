@@ -4,6 +4,7 @@ import {
   profileAge,
 } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import type { DbHandle } from "../db-handle";
 import { base64ToBytes, bytesToBase64 } from "../internal/base64";
 
 /** `dob` is the source of truth for age; keep the stored/returned `age` a fresh
@@ -33,8 +34,25 @@ const normalize = (p: OnboardingProfile): OnboardingProfile =>
   withBreaks(withDerivedAge(p));
 
 /** Profiles are keyed by the user's id (`profile:⟨userId⟩` — one per account). */
+/**
+ * The one thing that hangs off a COMMITMENT from outside the profile row: the
+ * time slices carved out of it (issue #180). Declared as a narrow slice of
+ * {@link TimeSliceRepository}, like `TodoLinkedReminders` — see
+ * {@link ProfileRepository.save} for why the cascade lives this deep.
+ */
+export interface ProfileCommitmentDependents {
+  removeSlicesByContainer(userId: string, containerId: string): Promise<void>;
+}
+
 export class ProfileRepository extends BaseRepository {
   protected tableName = "profile";
+
+  constructor(
+    handle: DbHandle,
+    private readonly dependents?: ProfileCommitmentDependents,
+  ) {
+    super(handle);
+  }
 
   async get(userId: string): Promise<OnboardingProfile | null> {
     const [rows] = await this.db.query<[unknown[]]>(
@@ -54,11 +72,46 @@ export class ProfileRepository extends BaseRepository {
     // to build the base schedule) both reflect the current dob-derived age —
     // and the migrated break list, so a legacy row converts on its next write.
     const data = normalize(profile);
+    // A commitment that just left the profile takes its time slices with it.
+    //
+    // This is deep in the repository ON PURPOSE, and it is the same argument
+    // the todo/reminder lifecycle makes one file over: `save` is the ONE
+    // crossing point every door shares. The hosted controller, the on-device
+    // `saveProfile`, and the chat tool `remove_commitment` (which reaches
+    // `ctx.profiles.save`, i.e. exactly this method, on both runtimes) all
+    // arrive here. Enforced any higher and "drop my Tuesday class" in chat
+    // strands slices whose container no longer exists — reachable by nothing
+    // and cleared only by account deletion, which is the orphan class #180 set
+    // out to kill.
+    //
+    // Read-before-write, so it costs one extra SELECT on a save. Worth it: the
+    // profile is written on onboarding and on Life edits, not in a loop.
+    const dropped = await this.droppedCommitmentIds(userId, data);
     await this.db.query(`UPSERT type::record('profile', $uid) CONTENT $data;`, {
       uid: userId,
       data,
     });
+    for (const id of dropped) {
+      // Best-effort: the profile write is authoritative and has landed, and
+      // failing here would tell the caller their edit did not save.
+      await this.dependents
+        ?.removeSlicesByContainer(userId, id)
+        .catch(() => undefined);
+    }
     return data;
+  }
+
+  /** Commitment ids present before this save and absent after it. Empty (and
+   *  free of the read) when nothing is wired to care. */
+  private async droppedCommitmentIds(
+    userId: string,
+    next: OnboardingProfile,
+  ): Promise<string[]> {
+    if (!this.dependents) return [];
+    const existing = await this.get(userId).catch(() => null);
+    if (!existing) return [];
+    const kept = new Set(next.commitments.map((c) => c.id));
+    return existing.commitments.map((c) => c.id).filter((id) => !kept.has(id));
   }
 
   async remove(userId: string): Promise<void> {

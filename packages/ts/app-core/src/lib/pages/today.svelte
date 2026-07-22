@@ -5,6 +5,7 @@
 		GeneratedDayPlan,
 		OnboardingProfile,
 		PlanBlock,
+		NatureTag,
 		TimeKind,
 		Todo
 	} from '@pendi/types';
@@ -33,6 +34,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
+	import { resolvePrecision, windowFor, windowLabel } from '@pendi/ui/precision';
 	import { api } from '$lib/api.js';
 	import { subscription } from '$lib/subscription.svelte.js';
 	import { runtime } from '$lib/runtime.js';
@@ -129,6 +131,37 @@
 		if (d < 1) return null;
 		return d < 60 ? `in ${d} min` : `in ${formatDuration(d)}`;
 	});
+	/**
+	 * The "Up next" card's copy, RESOLVED BY REGISTER here rather than left for
+	 * each consumer to defend against.
+	 *
+	 * A `window` block wears no clock — and "in 40 min" is a start time in
+	 * relative clothing, so it goes with it: Tonietto & Malkoc's Study 4 found a
+	 * start time ALONE sufficient to cost real enjoyment, and a countdown to one
+	 * is the same claim said twice (docs/WELLBEING_EVIDENCE.md §4.2). It says
+	 * WHERE in the day instead, and how long the thing takes.
+	 *
+	 * Fixed at the source so nothing downstream inherits the leak: `startLabel`
+	 * is typed `string`, so any future consumer that renders it without checking
+	 * the register would have printed a clock time for a leisure block.
+	 */
+	const upNextLabels = $derived.by(() => {
+		const b = upNextBlock;
+		if (!b) return null;
+		if (resolvePrecision(b) !== 'window') {
+			return { startLabel: clockOf(b.start), inLabel: upNextIn };
+		}
+		const start = blockMin(b.start);
+		// A block unfolded past midnight ends at a SMALLER minute-of-day than it
+		// starts; without this the window would be zero-length and the duration a
+		// lie. The engine's own currency for a late night is unfolded minutes.
+		let end = blockMin(b.end);
+		if (end < start) end += 1440;
+		const nominal = { start, end };
+		// No `bounds`: this is a phrase, not geometry, and a hardcoded 0..1440
+		// ceiling is exactly what would clip an unfolded late-night window.
+		return { startLabel: windowLabel(nominal, windowFor(nominal)), inLabel: null };
+	});
 
 	// Widgets own their detail PAGE; the app routes to it via a `?w=<type>` query
 	// param so the board↔detail swap is a real navigation (the layout's onNavigate
@@ -192,12 +225,18 @@
 		title: string;
 		kind: TimeKind;
 		activityType: ActivityType;
+		natures?: NatureTag[];
 	}) {
 		try {
 			const uid = await addOneTime(dateStr, {
 				title: prefill.title,
 				kind: prefill.kind,
 				activityType: prefill.activityType,
+				// The seeding entity's register has to reach the saved block. A
+				// block placed without natures reads as unstated, and the absent
+				// case resolves to a clock — so planning a leisure-register
+				// project from a recommender row would stamp a start time on it.
+				...(prefill.natures?.length ? { natures: prefill.natures } : {}),
 				start: hhmm(defaultAddMin()),
 				durationMin: 60
 			});
@@ -330,6 +369,16 @@
 			rhythmNudge: prefs.current.rhythmNudge,
 			getRhythms: () => api.getRhythms(),
 			focusBlock: (uid) => focusBlockOnTimeline(uid),
+			// Deep-link into a project's own surface — the same shape
+			// event-details.svelte and the notification router already use. A named
+			// step lands the timeline ON that step, which is the whole reason the
+			// contract carries `stepId`.
+			openProject: (ref) => {
+				const step = ref.stepId ? `&s=${encodeURIComponent(ref.stepId)}` : '';
+				const href = `${resolve('/projects')}?p=${encodeURIComponent(ref.projectId)}&tab=timeline${step}`;
+				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in `href`
+				void goto(href);
+			},
 			requestPlanEvent: (prefill) => planAndFocus(prefill),
 			planActivity: (prefill) => openAdd(undefined, prefill),
 			dismissBlock: (uid) => {
@@ -389,12 +438,12 @@
 					recWakeHint: dayPlan ? recWakeHint : undefined,
 					hour12: prefs.current.clock === '12h',
 					upNext:
-						dayPlan && upNextBlock
+						dayPlan && upNextBlock && upNextLabels
 							? {
 									uid: upNextBlock.uid,
 									title: upNextBlock.title,
-									startLabel: clockOf(upNextBlock.start),
-									inLabel: upNextIn
+									startLabel: upNextLabels.startLabel,
+									inLabel: upNextLabels.inLabel
 								}
 							: null,
 					planDraftHref,
@@ -552,9 +601,12 @@
 	let editorBlock = $state<PlanBlock | null>(null);
 	let editorStart = $state(540);
 	// Seed for a fresh add (e.g. "Plan it" from a rhythm) — cleared on edit.
-	let addPrefill = $state<{ title?: string; kind?: TimeKind; activityType?: ActivityType } | null>(
-		null
-	);
+	let addPrefill = $state<{
+		title?: string;
+		kind?: TimeKind;
+		activityType?: ActivityType;
+		natures?: NatureTag[];
+	} | null>(null);
 	// Guard so the ?plan= deep-link (a rhythm "Plan it today") opens once.
 	let planConsumed = false;
 
@@ -575,7 +627,12 @@
 
 	function openAdd(
 		min?: number,
-		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType }
+		prefill?: {
+			title?: string;
+			kind?: TimeKind;
+			activityType?: ActivityType;
+			natures?: NatureTag[];
+		}
 	) {
 		editorBlock = null;
 		addPrefill = prefill ?? null;

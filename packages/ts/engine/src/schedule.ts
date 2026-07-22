@@ -99,6 +99,7 @@ import {
   quotaReportFor,
 } from "./pursuits.js";
 import { placeProjectBlocks } from "./projects.js";
+import { capacityFromSkeleton } from "./capacity.js";
 import { freshnessFromSessions } from "./retention.js";
 
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
@@ -381,7 +382,7 @@ export function buildBaseSchedule(
 
   // Commitments (work / school / class …) — split around lunch when they span
   // it (no lunch, no split).
-  profile.commitments.forEach((c, i) => {
+  (profile.commitments ?? []).forEach((c, i) => {
     if (!c.days.length) return;
     const cs = parseClock(c.start);
     let ce = parseClock(c.end);
@@ -499,7 +500,7 @@ export function buildBaseSchedule(
 
   // The end of the longest obligation (≥6 h) — leisure prefers landing after it
   // on working days (don't spend scarce pre-work minutes on optional fun).
-  const longDayEnd = profile.commitments.reduce((acc, c) => {
+  const longDayEnd = (profile.commitments ?? []).reduce((acc, c) => {
     const cs = parseClock(c.start);
     let ce = parseClock(c.end);
     if (ce <= cs) ce += 1440;
@@ -507,7 +508,12 @@ export function buildBaseSchedule(
   }, 0);
 
   // Place goals most-constrained first (specific window, higher demand, longer).
-  const sorted = [...profile.goals].sort((a, b) => {
+  // `?? []` throughout this function: the fields carry zod defaults, but the
+  // engine also runs against on-device rows written by older builds, and a
+  // profile missing `goals` must degrade to a day with no goals rather than
+  // throw in the middle of building one. Reachable through the exported
+  // `weeklyCapacity` / `placeProjectBlocks`, not only through expandSchedule.
+  const sorted = [...(profile.goals ?? [])].sort((a, b) => {
     const aw = effectiveWindow(a) !== "anytime" ? 1 : 0;
     const bw = effectiveWindow(b) !== "anytime" ? 1 : 0;
     if (aw !== bw) return bw - aw;
@@ -2029,6 +2035,11 @@ export function expandSchedule(
       mine: opts.myProjectStep,
       allocWindows: opts.projectAllocWindows,
       patches: projectPatches,
+      // The capacity forecast, from the schedule THIS caller resolved rather
+      // than from a freshly derived base: a user-edited schedule version is
+      // the truer statement of their week, and we already hold it, so the
+      // placer never has to rebuild a skeleton to find out what a day holds.
+      capacity: capacityFromSkeleton(schedule, profile),
     },
   );
   blocks.push(...projectPlacement.blocks);
@@ -2127,6 +2138,35 @@ export function expandSchedule(
     return 0;
   };
   blocks = applyFocusStyleTouches(blocks, profile, urgencyOf);
+  // NOTE ON `PlanBlock.precision` — the engine does not write it HERE, and
+  // writes it in exactly one other place.
+  //
+  // The exception, added deliberately: `placeProjectBlocks` stamps `window` on
+  // a session it nests INSIDE a window-precision container, because a child
+  // drawn finer than the thing it sits in hands that container back the crisp
+  // clock the whole treatment exists to withhold (§4.2). Containment is a
+  // property of the PLAN — which block sits in which — so only the placer
+  // knows it; the renderer would have to re-derive containment in two separate
+  // components to do the same job. It is narrow (only an inherited `window`,
+  // never a `slot`) and it never contradicts a person's own value, because it
+  // reads `precision ?? precisionForBlock(...)` on the parent and only ever
+  // makes a child rougher.
+  //
+  // Scheduling granularity (docs/WELLBEING_EVIDENCE.md §4.2: leisure gets a
+  // window, work keeps its slot) is real and load-bearing, but the field is
+  // reserved: its contract in @pendi/types says "an explicit value is THE
+  // PERSON overriding that derivation". Stamping every block here would make
+  // "carries a precision" mean "the engine guessed", and no surface could ever
+  // tell an override apart from a derivation again — the one distinction the
+  // field exists to hold.
+  //
+  // Every block already carries the `natures` the rule reads, so deriving at
+  // READ costs nothing and keeps the override meaningful:
+  // `block.precision ?? precisionFor(block.natures)`, using the shared
+  // `precisionFor` exported from @pendi/types so the engine and the renderer
+  // cannot drift. Breaks carry no natures and are the one activity §4.2 names
+  // outright; per that helper's docstring, callers handle them explicitly
+  // rather than smuggling an activity inference into the register rule.
   // Observed workouts replace the expected kernel of any planned movement
   // block they already cover (≥50% overlap) — no double-counted boost; naps
   // contribute their own recovery kernels.

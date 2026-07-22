@@ -9,6 +9,7 @@
 		CreateProjectRequest,
 		Weekday,
 		type Commitment,
+		type Goal,
 		type NatureTag,
 		type Project,
 		type ProjectDetail,
@@ -23,10 +24,12 @@
 	import * as Select from '@pendi/ui/select';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { Button } from '@pendi/ui/button';
+	import Notice from '@pendi/ui/notice';
 	import { Input } from '@pendi/ui/input';
+	import DateField from '@pendi/ui/date-field';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { PendiAiError } from '@pendi/client';
-	import { defaultPairTiming, PROJECT_TUNING } from '@pendi/engine';
+	import { blockSlug, defaultPairTiming, natureDefaultsForCategory } from '@pendi/engine';
 	import { api } from '$lib/api.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { COMMITMENT_LABEL } from '$lib/components/settings/labels.js';
@@ -79,6 +82,7 @@
 			dailyBudgetMin: project?.dailyBudgetMin,
 			workingDays: project?.workingDays,
 			commitment: project?.commitment,
+			linkedGoalLabel: project?.linkedGoalLabel,
 			steps: []
 		};
 	}
@@ -100,7 +104,9 @@
 						dailyBudgetMin: f.data.dailyBudgetMin ?? null,
 						workingDays: f.data.workingDays ?? null,
 						// null unpairs: the project goes back to drawing on free time.
-						commitment: f.data.commitment ?? null
+						commitment: f.data.commitment ?? null,
+						// null unlinks: sessions stop preferring the goal's block.
+						linkedGoalLabel: f.data.linkedGoalLabel ?? null
 					});
 					onSaved(null, updated);
 				} else {
@@ -159,15 +165,95 @@
 
 	let commitments = $state<Commitment[]>([]);
 	let commitmentsReady = $state(false);
+	/** The recurring things they already do — what a project can say it is a
+	 *  kind of. Same profile read as the commitments above, one request. */
+	let goals = $state<Goal[]>([]);
 	$effect(() => {
 		if (!open || commitmentsReady) return;
 		void loadProfile()
 			.catch(() => null)
 			.then((p) => {
 				commitments = p?.commitments ?? [];
+				goals = p?.goals ?? [];
 				commitmentsReady = true;
 			});
 	});
+
+	// ── What kind of activity this is ─────────────────────────────────────────
+	// Naming the recurring thing this project belongs to lets its sessions sit
+	// INSIDE that block instead of carving a second slot for the same activity
+	// somewhere else in the day. Placement is otherwise blind to what a block
+	// means, so without this a drawing project and the person's own art hour
+	// are unrelated obstacles (docs/PROJECTS.md).
+	const UNLINKED = '__unlinked__';
+	/** The engine matches a stored label to a block by SLUG (`goal-<slug>`), so
+	 *  the form has to ask the same question. On exact-label equality, renaming
+	 *  "Digital art" to "Digital Art" left the link working while this field
+	 *  announced "(no longer around)" — telling someone their setup is broken
+	 *  when it is fine is worse than saying nothing. */
+	const sameGoal = (a?: string, b?: string) => !!a && !!b && blockSlug(a) === blockSlug(b);
+	const linkValue = $derived($formData.linkedGoalLabel ?? UNLINKED);
+	/** A label whose goal has since been renamed or removed still shows, because
+	 *  the stored value is what the engine will try to match — saying "not
+	 *  linked" while a dead label sits in the row would be a lie the user
+	 *  cannot act on. */
+	const linkLabel = $derived(
+		!$formData.linkedGoalLabel
+			? 'Nothing in particular'
+			: !commitmentsReady
+				? 'Loading'
+				: goals.some((g) => sameGoal(g.label, $formData.linkedGoalLabel))
+					? $formData.linkedGoalLabel
+					: `${$formData.linkedGoalLabel} (no longer around)`
+	);
+	const showLink = $derived(goals.length > 0 || $formData.linkedGoalLabel != null);
+
+	/**
+	 * Obligated work about to claim restorative time.
+	 *
+	 * A project defaults to `obligation`; a practice like "Digital art" defaults
+	 * to `personal`. So the neutral-looking pairing of the two is work eating
+	 * the hour someone keeps for themselves — and nothing on the form said so.
+	 *
+	 * Said, not prevented. Whether a drawing project is obligated work or the
+	 * person's own creative time is theirs to declare, and Pendi's job is to
+	 * enable rather than to judge. What it must not do is present the clash as
+	 * unremarkable, so the note names it and points at the register toggle
+	 * lower down the same form, which is the one field that resolves it.
+	 */
+	const linkedGoal = $derived(
+		goals.find((g) => sameGoal(g.label, $formData.linkedGoalLabel)) ?? null
+	);
+	const goalNatures = $derived(
+		linkedGoal
+			? linkedGoal.natures?.length
+				? linkedGoal.natures
+				: natureDefaultsForCategory(linkedGoal.category)
+			: []
+	);
+	/**
+	 * Narrow on purpose, and this is the whole judgment.
+	 *
+	 * `natureDefaultsForCategory` returns `["personal"]` for its default arm, so
+	 * a bare personal-or-leisure test trips on `create` and `practice` — a
+	 * drawing project's "Digital art", a repertoire project's "Piano", the two
+	 * worked examples in the docs. That is a warning on the feature's most
+	 * likely first use, about a register nobody chose, and a note that fires
+	 * every time is one nobody reads by the second week.
+	 *
+	 * So it fires only where somebody actually said something: an EXPLICIT
+	 * register on the goal, or a category whose default is `leisure` outright
+	 * (play, read, relax, social) rather than the bare `personal` fallback.
+	 * A declared clash, never a derived one.
+	 */
+	const goalDeclaredOwnRegister = $derived(!!linkedGoal?.natures?.length);
+	const registerClash = $derived(
+		!!linkedGoal &&
+			($formData.nature ?? ['obligation']).every((n) => n === 'obligation') &&
+			(goalDeclaredOwnRegister
+				? goalNatures.some((n) => n === 'personal' || n === 'leisure')
+				: goalNatures.includes('leisure'))
+	);
 
 	/** The live commitment behind the pairing, or null when it's personal — or
 	 *  when the commitment was deleted out from under the project (the engine
@@ -197,6 +283,11 @@
 		paired ? defaultPairTiming(paired.type) : 'around'
 	);
 	const timing = $derived($formData.commitment?.timing ?? timingDefault);
+	/** A `during` pairing OVERRIDES the goal link on every day the commitment
+	 *  runs — the engine resolves no host at all in that case. Two selects
+	 *  sitting side by side with no hint that one silently wins is how a person
+	 *  ends up believing they set something they did not. */
+	const duringPaired = $derived(!!$formData.commitment && timing === 'during');
 	const timingIsDefault = $derived($formData.commitment?.timing == null);
 
 	/** Minutes the paired commitment actually spans (an overnight end unwraps:
@@ -395,6 +486,55 @@
 			</div>
 		{/if}
 
+		<!-- What kind of activity this is, so its sessions can share the time
+		     already kept for it rather than taking a second slot elsewhere. -->
+		{#if showLink}
+			<Form.Field {form} name="linkedGoalLabel">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							A kind of <span class="font-normal text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<Select.Root
+							type="single"
+							value={linkValue}
+							onValueChange={(v) => ($formData.linkedGoalLabel = v === UNLINKED ? undefined : v)}
+							name={props.name}
+						>
+							<Select.Trigger {...props}>{linkLabel}</Select.Trigger>
+							<Select.Content>
+								<Select.Item value={UNLINKED} label="Nothing in particular" />
+								{#each goals as g (g.label)}
+									<Select.Item value={g.label} label={g.label} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+				{#if registerClash}
+					<Notice variant="warning" class="mt-1">
+						<p class="text-xs">
+							This project is set as work you owe, and {linkedGoal?.label} is time you keep for yourself.
+							Linking them spends that time on the work. If it is your own thing rather than something
+							owed, change "What kind of time is it?" further down.
+						</p>
+					</Notice>
+				{/if}
+				<Form.Description>
+					{#if $formData.linkedGoalLabel && duringPaired}
+						On {paired?.label} days this work goes inside {paired?.label}. Any other day, it tries
+						to sit in your {$formData.linkedGoalLabel} time.
+					{:else if $formData.linkedGoalLabel}
+						Sessions will try to sit in your {$formData.linkedGoalLabel} time, instead of taking a separate
+						stretch of the day for the same thing.
+					{:else}
+						Say what this is a kind of, and its sessions can share the time you already keep for it.
+					{/if}
+				</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
+		{/if}
+
 		<div class="grid grid-cols-2 gap-3">
 			<Form.Field {form} name="targetDate">
 				<Form.Control>
@@ -402,7 +542,7 @@
 						<Form.Label>
 							Finish by <span class="text-muted-foreground">(optional)</span>
 						</Form.Label>
-						<Input {...props} type="date" bind:value={$formData.targetDate} />
+						<DateField {...props} bind:value={$formData.targetDate} />
 					{/snippet}
 				</Form.Control>
 				<Form.Description>No date means paced, not deadlined.</Form.Description>

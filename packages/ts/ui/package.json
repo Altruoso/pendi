@@ -11,6 +11,8 @@
 		"build:in-place": "svelte-kit sync && svelte-package -o .dist-staging && node ../../../scripts/replace-dist.mjs",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"test": "vitest run --passWithNoTests",
+		"test:watch": "vitest",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
@@ -153,10 +155,25 @@
 			"svelte": "./dist/internal/activity-style.js",
 			"default": "./dist/internal/activity-style.js"
 		},
+		"./containment": {
+			"types": "./dist/internal/containment.d.ts",
+			"svelte": "./dist/internal/containment.js",
+			"default": "./dist/internal/containment.js"
+		},
+		"./precision": {
+			"types": "./dist/internal/precision.d.ts",
+			"svelte": "./dist/internal/precision.js",
+			"default": "./dist/internal/precision.js"
+		},
 		"./info-hint": {
 			"types": "./dist/components/info-hint.svelte.d.ts",
 			"svelte": "./dist/components/info-hint.svelte",
 			"default": "./dist/components/info-hint.svelte"
+		},
+		"./layered-timeline": {
+			"types": "./dist/components/layered-timeline.svelte.d.ts",
+			"svelte": "./dist/components/layered-timeline.svelte",
+			"default": "./dist/components/layered-timeline.svelte"
 		},
 		"./list-row": {
 			"types": "./dist/components/list-row.svelte.d.ts",
@@ -331,7 +348,8 @@
 		"tailwindcss": "^4.2.2",
 		"typescript": "^6.0.2",
 		"typescript-eslint": "^8.58.1",
-		"vite": "^8.0.7"
+		"vite": "^8.0.7",
+		"vitest": "^4.0.18"
 	},
 	"keywords": [
 		"svelte"

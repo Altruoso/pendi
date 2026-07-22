@@ -89,6 +89,13 @@ describe('ProjectsService project notices', () => {
       { get: jest.fn(async () => null) } as never, // profiles
       { between: jest.fn(async () => ({ status: 'accepted' })) } as never,
       userResolver as never,
+      { removeByProject: jest.fn(async () => undefined) } as never, // cadences
+      {
+        removeForSubject: jest.fn(async () => undefined),
+        releaseSubject: jest.fn(async () => undefined),
+        mirror: jest.fn(async () => undefined),
+      } as never, // ledger
+      { removeForTarget: jest.fn(async () => undefined) } as never, // timeSlices
       undefined, // realtime
       notifications as never,
     );

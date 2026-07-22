@@ -57,14 +57,25 @@ export const logProjectStepTool: LlmTool = {
       before.steps.find((s) => s.id === req.stepId)?.title ?? "the step";
     if (!req.confirm) {
       const fields = [
+        ...row("Step", stepTitle),
         ...row(
           "Logged",
           req.deltaMin != null ? `${req.deltaMin} min` : undefined,
         ),
         ...row("Done", req.done ? "Yes" : undefined),
       ];
+      // The card is labelled with the PROJECT, and the step moves into a field.
+      //
+      // Not cosmetic: `previewCard` files only `label`, never an `entityId`, so
+      // the label IS the anchor both "Edit in form" consumers resolve against —
+      // and both resolve it among PROJECT titles. Labelling the card with the
+      // step's title (or the literal "the step") matched nothing, so choosing
+      // "Edit in form" dismissed the proposal and then opened a blank New
+      // Project form, losing the work. `add_project_steps` names the project
+      // here for exactly the same reason. Naming the container is also the
+      // better card: it says where the work sits.
       return needsConfirmation(
-        previewCard("project", "update", stepTitle, fields),
+        previewCard("project", "update", before.project.title, fields),
         req.done
           ? `Mark "${stepTitle}" done?`
           : `Log ${req.deltaMin} min on "${stepTitle}"?`,

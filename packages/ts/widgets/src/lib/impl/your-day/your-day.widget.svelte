@@ -6,7 +6,8 @@
 	// a minimal centered doorway. The tile carries the `day-canvas`
 	// view-transition-name; tapping calls onOpen and the host morphs into the timeline.
 	import type { WidgetProps } from '../../types.js';
-	import { CalendarClock, ChevronRight, CircleHelp } from '@lucide/svelte';
+	import { roughReader, ROUGH_HINT } from '../../rough.js';
+	import { CalendarClock, ChevronRight, CircleHelp, Hourglass } from '@lucide/svelte';
 
 	let { ctx, editing, onOpen }: WidgetProps = $props();
 
@@ -23,6 +24,19 @@
 	};
 	const blockMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
 
+	// ── Register-aware granularity (docs/WELLBEING_EVIDENCE.md §4.2) ───────────
+	// This tile is the FRONT PAGE of a person's day, so it is the surface where a
+	// clock time on leisure or a break does the most damage: a start time alone is
+	// enough to turn the thing into an errand and spend the enjoyment it exists for
+	// (Tonietto & Malkoc 2016, Study 4 — and Study 6b's manipulation was a timed
+	// coffee break). A `window` block therefore never wears a clock here either;
+	// it gets a home in the day and a rough length, exactly as the timeline draws
+	// it, so the two surfaces can never say different things about the same block.
+	// The reader is built over the WHOLE day (see rough.ts): a window's phrase is
+	// clamped to the same container the timeline clamps it to, so the tile and the
+	// surface it is a doorway into cannot name different parts of the day.
+	const say = $derived(roughReader(ctx.plan?.blocks ?? []));
+
 	let cw = $state(0);
 	let ch = $state(0);
 	let bw = $state(0);
@@ -31,6 +45,9 @@
 	// cell goes horizontal; everything else stacks and fills the height.
 	const tiny = $derived(cw > 0 && cw < 150 && ch < 150);
 	const wideShort = $derived(cw > 0 && ch > 0 && cw / ch > 1.9 && ch < 200);
+	// A tall, narrow cell (the `column` tile on a phone board) has no room for a
+	// rough phrase AND a title on one line — the rows stack there instead.
+	const narrowRows = $derived(bw > 0 && bw < 220);
 
 	const todayStr = new Date().toISOString().slice(0, 10);
 	const isFuture = $derived(!ctx.isToday && ctx.date > todayStr);
@@ -124,11 +141,38 @@
 </script>
 
 {#snippet blockRow(b: (typeof feedBlocks)[number])}
-	<li class="flex items-center gap-2 text-xs">
-		<span class="size-1.5 shrink-0 rounded-full" style="background: var(--kind-{b.kind})"></span>
-		<span class="w-14 shrink-0 text-muted-foreground tabular-nums">{clockOf(b.start)}</span>
-		<span class="truncate">{b.title}</span>
-	</li>
+	{#if say.isRough(b) && narrowRows}
+		<!-- A narrow column: the phrase sets its own width, so side by side it would
+		     eat the title's room and the TITLE is what would truncate. Stacked, both
+		     survive whole. -->
+		<li class="flex items-start gap-2 text-xs">
+			<span class="mt-1 size-1.5 shrink-0 rounded-full" style="background: var(--kind-{b.kind})"
+			></span>
+			<span class="min-w-0 flex-1">
+				<span class="block truncate">{b.title}</span>
+				<span class="flex items-center gap-1 text-[10px] text-muted-foreground">
+					<Hourglass class="size-2.5 shrink-0" />{say.where(b)}
+					<span class="sr-only">, {ROUGH_HINT}</span>
+				</span>
+			</span>
+		</li>
+	{:else}
+		<li class="flex items-center gap-2 text-xs">
+			<span class="size-1.5 shrink-0 rounded-full" style="background: var(--kind-{b.kind})"></span>
+			{#if say.isRough(b)}
+				<!-- A home, not a timestamp. The phrase sets its own width rather than
+				     being truncated into the clock column: "early morning" clipped to
+				     "early mo…" would be worse than the clock it replaces. -->
+				<span class="flex shrink-0 items-center gap-1 whitespace-nowrap text-muted-foreground">
+					<Hourglass class="size-3" />{say.where(b)}
+					<span class="sr-only">, {ROUGH_HINT}</span>
+				</span>
+			{:else}
+				<span class="w-14 shrink-0 text-muted-foreground tabular-nums">{clockOf(b.start)}</span>
+			{/if}
+			<span class="truncate">{b.title}</span>
+		</li>
+	{/if}
 {/snippet}
 
 <div
@@ -177,7 +221,18 @@
 							class="flex min-w-28 shrink-0 flex-col justify-center rounded-lg border-l-2 bg-muted/40 px-2.5 py-1.5"
 							style="border-color: var(--kind-{b.kind})"
 						>
-							<span class="text-[11px] text-muted-foreground tabular-nums">{clockOf(b.start)}</span>
+							{#if say.isRough(b)}
+								<span
+									class="flex items-center gap-1 text-[11px] whitespace-nowrap text-muted-foreground"
+								>
+									<Hourglass class="size-3" />{say.where(b)}
+									<span class="sr-only">, {ROUGH_HINT}</span>
+								</span>
+							{:else}
+								<span class="text-[11px] text-muted-foreground tabular-nums"
+									>{clockOf(b.start)}</span
+								>
+							{/if}
 							<span class="line-clamp-2 text-xs font-medium text-foreground">{b.title}</span>
 						</li>
 					{/each}
@@ -228,9 +283,16 @@
 					<span class="mt-0.5 block truncate text-sm font-medium text-foreground"
 						>{headBlock.title}</span
 					>
-					<span class="block text-xs text-muted-foreground"
-						>{clockOf(headBlock.start)}–{clockOf(headBlock.end)}</span
-					>
+					{#if say.isRough(headBlock)}
+						<span class="flex items-center gap-1 text-xs text-muted-foreground">
+							<Hourglass class="size-3" />{say.label(headBlock)}
+							<span class="sr-only">, {ROUGH_HINT}</span>
+						</span>
+					{:else}
+						<span class="block text-xs text-muted-foreground"
+							>{clockOf(headBlock.start)}–{clockOf(headBlock.end)}</span
+						>
+					{/if}
 				</div>
 
 				{#if feedBlocks.length > 1}

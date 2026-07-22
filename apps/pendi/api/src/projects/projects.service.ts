@@ -8,10 +8,12 @@ import {
 import type {
   AddProjectMembersRequest,
   AssignProjectStepRequest,
+  CreateProjectCadenceRequest,
   CreateProjectRequest,
   CreateProjectStepRequest,
   LogProjectStepRequest,
   Project,
+  ProjectCadence,
   ProjectCommitmentPairing,
   ProjectDetail,
   ProjectListItem,
@@ -24,10 +26,12 @@ import type {
   ProjectStep,
   PublicUser,
   RealtimeEvent,
+  UpdateProjectCadenceRequest,
   UpdateProjectMemberRequest,
   UpdateProjectRequest,
   UpdateProjectStepRequest,
 } from '@pendi/types';
+import { cadenceWindowOk } from '@pendi/types';
 import type { ProjectCapacityCtx } from '@pendi/engine';
 import {
   applyStepLog,
@@ -36,10 +40,15 @@ import {
   computeProjectSchedule,
   sortSteps,
   todayInTz,
+  weeklyCapacity,
   wouldCreateCycle,
   PROJECT_TUNING,
 } from '@pendi/engine';
-import { FriendshipRepository, type ProjectMemberRow } from '@pendi/data';
+import {
+  FriendshipRepository,
+  ProjectCadenceRepository,
+  type ProjectMemberRow,
+} from '@pendi/data';
 import {
   ProjectMemberRepository,
   ProjectRepository,
@@ -49,6 +58,8 @@ import { ProfileRepository } from '../profile/profile.repository';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UserResolver } from '../db/user-resolver.service';
+import { LedgerService } from '../ledger/ledger.service';
+import { TimeSlicesService } from '../time-slices/time-slices.service';
 
 /** Fresh member rows start at the ProjectMember default: an hour a cycle. */
 const MEMBER_DEFAULT_CAPACITY_MIN = 60;
@@ -92,6 +103,18 @@ export class ProjectsService {
     private readonly profiles: ProfileRepository,
     private readonly friendships: FriendshipRepository,
     private readonly userResolver: UserResolver,
+    /** Recurring project work — a standing charge on capacity, never a step
+     *  (docs/PROJECTS.md, issue #180 §5). */
+    private readonly cadences: ProjectCadenceRepository,
+    /** The one ledger both old log shapes collapse into. REQUIRED, not
+     *  `@Optional()`: an optional collaborator makes a lost module import a
+     *  silent regression — deletion would quietly stop cascading while every
+     *  spec passing `undefined` in this slot still went green. The individual
+     *  CALLS stay best-effort; the wiring does not. */
+    private readonly ledger: LedgerService,
+    /** Slices of time pointed AT a project, so deleting the project takes its
+     *  orphans with it. Required for the same reason. */
+    private readonly timeSlices: TimeSlicesService,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
@@ -295,6 +318,11 @@ export class ProjectsService {
     return {
       refDate: todayInTz(profile?.location?.timezone),
       commitments: profile?.commitments ?? [],
+      // The weekly forecast, for the same reason the commitments are here: the
+      // day plan already paces projects against it, and a detail view that
+      // paced against the old flat default would disagree with the day by
+      // days, on exactly the heavily-committed week the forecast exists for.
+      ...(profile ? { capacity: weeklyCapacity(profile) } : {}),
     };
   }
 
@@ -427,6 +455,19 @@ export class ProjectsService {
       .map((e) => computeProjectListItem(e.project, e.steps, ctx));
   }
 
+  /**
+   * Every step the caller OWNS, across every project, in one read — the shape
+   * the chat's per-turn context needs to name what comes next without a
+   * per-project detail call.
+   *
+   * Deliberately owner-scoped: steps of a project shared WITH me live under
+   * its owner's user id, and pulling those here would mean a roster walk per
+   * project on a hot path. The context block is a summary, not the board.
+   */
+  async listSteps(userId: string): Promise<ProjectStep[]> {
+    return this.steps.listByUser(userId);
+  }
+
   /** Load a project I'm invited to (entity + steps) through its owner row. */
   private async sharedEntry(
     projectId: string,
@@ -454,6 +495,10 @@ export class ProjectsService {
       targetDate: req.targetDate,
       status: 'active',
       commitment: req.commitment,
+      // What kind of activity this is, so its sessions can prefer the block
+      // that already exists for it (docs/PROJECTS.md, "What a project is a
+      // kind of"). Always the user's own statement, never inferred.
+      linkedGoalLabel: req.linkedGoalLabel,
       // Deadline work defaults to the obligated budget (docs/PROJECTS.md);
       // the user's tags win when given.
       nature: req.nature ?? ['obligation'],
@@ -522,9 +567,39 @@ export class ProjectsService {
     const roster = new Set(
       (await this.members.listByProject(id)).map((r) => r.user),
     );
+    // A single-user project has no member rows at all, so the owner has to be
+    // added explicitly or the cascade below would run over an empty set.
+    const ledgerHolders = new Set([userId, ...roster]);
+    // Everything that hangs off this project goes with it. A cadence orphaned
+    // by its parent's deletion was proven unrecoverable by any repair path
+    // (see ProjectCadence's docstring), and a ledger row or a time slice
+    // pointing at a project nobody has is equally unreachable.
+    //
+    // Deleting is an explicit erase, and the product already offers the
+    // lossless alternative: shelving a project ("I'm letting this go") cascades
+    // nothing at all (docs/WELLBEING_EVIDENCE.md §4.5).
+    const stepIds = (await this.steps.listByProject(userId, id)).map(
+      (s) => s.id,
+    );
     await this.steps.removeByProject(userId, id);
+    await this.cadences.removeByProject(userId, id);
     await this.members.removeByProject(id);
     await this.projects.remove(userId, id);
+    // Over the WHOLE roster, not just the owner. Members log their own reality
+    // on a shared project and the mirror records it under THEIR user id, so an
+    // owner-only cascade leaves every member's rows behind with a `subjectId`
+    // that resolves to nothing — still showing up in their own ledger read.
+    // They carry `user`, so account deletion still reaches them; that makes
+    // this an orphan rather than a leak, and orphans are what this whole
+    // commit set out to stop creating.
+    for (const holder of ledgerHolders) {
+      for (const sid of [id, ...stepIds]) {
+        await this.ledger.removeForSubject(holder, sid).catch(() => undefined);
+        await this.timeSlices
+          .removeForTarget(holder, sid)
+          .catch(() => undefined);
+      }
+    }
     if (this.realtime && roster.size >= 2) {
       this.realtime.emitToUsers(roster, {
         type: 'project.changed',
@@ -669,6 +744,18 @@ export class ProjectsService {
         ),
     );
     await this.reconcileStatus(userId, project, remaining);
+    // NOT the project's cascade. Removing a step is a routine edit on a LIVE
+    // project — tidying a list — so its progress events and slices go: a delta
+    // or a slice with no subject means nothing. Over the roster, for the same
+    // reason the project cascade is.
+    const holders = new Set(await this.memberIds(projectId, userId));
+    holders.add(userId);
+    for (const holder of holders) {
+      await this.ledger
+        .releaseSubject(holder, sid, { kind: 'project', id: projectId })
+        .catch(() => undefined);
+      await this.timeSlices.removeForTarget(holder, sid).catch(() => undefined);
+    }
     await this.notifyProject(projectId, {
       type: 'project.changed',
       projectId,
@@ -734,6 +821,22 @@ export class ProjectsService {
     const log = [...project.log, entry].slice(-PROJECT_TUNING.logCap);
     const withLog =
       (await this.projects.patch(ownerId, projectId, { log })) ?? project;
+    // Mirror into the one ledger (issue #180). The embedded `project.log` stays
+    // authoritative and capped; this row is the uncapped, addressable copy the
+    // unified ledger reads. A reader takes ONE of the two — never both, or
+    // every minute counts twice. Recorded under the person who did the work,
+    // not the project's owner, and against the STEP, which is the subject the
+    // minutes actually moved.
+    if (req.deltaMin) {
+      await this.ledger?.mirror(userId, {
+        at,
+        subject: { kind: 'project-step', id: sid },
+        delta: req.deltaMin,
+        unit: 'minutes',
+        ...(req.note ? { note: req.note } : {}),
+        source,
+      });
+    }
     const steps = await this.steps.listByProject(ownerId, projectId);
     const fresh = await this.reconcileStatus(ownerId, withLog, steps);
     await this.notifyProject(projectId, {
@@ -742,6 +845,114 @@ export class ProjectsService {
       stepId: sid,
     });
     return this.buildDetail(userId, fresh, steps);
+  }
+
+  // ── Cadences: recurring work that never becomes a step ────────────────────
+
+  /**
+   * A cadence is a STANDING CHARGE ON CAPACITY, not a `ProjectStep`: the whole
+   * scheduling apparatus assumes a step is a finite effort bucket
+   * (`capacityFill` terminates on remaining effort reaching zero,
+   * `chainCompletePct` divides by a total, the CCPM buffer sums per-step
+   * safety, CPM float is meaningless without a finish), and an unbounded step
+   * poisons all four. Recurring work therefore consumes the day's project
+   * minutes before the fill walks the chain, which pushes the projected finish
+   * out — not a side effect, the truth.
+   *
+   * Structure, so owner-only, like every other project mutation.
+   */
+  async listCadences(
+    userId: string,
+    projectId: string,
+  ): Promise<ProjectCadence[]> {
+    // Members may look at the board, so they may look at its standing work.
+    const { ownerId } = await this.requireMemberOrOwner(userId, projectId);
+    return this.cadences.listByProject(ownerId, projectId);
+  }
+
+  async addCadence(
+    userId: string,
+    projectId: string,
+    req: CreateProjectCadenceRequest,
+  ): Promise<ProjectCadence> {
+    await this.requireOwner(userId, projectId);
+    // The path names the project; a body that names a different one is a
+    // client bug, and silently preferring either would be worse than saying so.
+    if (req.projectId !== projectId) {
+      throw new BadRequestException(
+        "This belongs to a different project — try reopening the one you're editing.",
+      );
+    }
+    this.assertCadenceWindow(req);
+    const cadence = await this.cadences.createFor(userId, projectId, {
+      title: req.title,
+      recurrence: req.recurrence,
+      ...(req.from ? { from: req.from } : {}),
+      ...(req.to ? { to: req.to } : {}),
+      archived: false,
+      createdAt: new Date().toISOString(),
+    });
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
+    return cadence;
+  }
+
+  async updateCadence(
+    userId: string,
+    projectId: string,
+    cadenceId: string,
+    patch: UpdateProjectCadenceRequest,
+  ): Promise<ProjectCadence> {
+    await this.requireOwner(userId, projectId);
+    const existing = await this.cadences.get(userId, cadenceId);
+    if (!existing || existing.projectId !== projectId) {
+      throw new NotFoundException('No such cadence');
+    }
+    // Validate the RESULTING window: a patch that moves only `to` is still
+    // capable of putting it before a `from` that was already stored.
+    this.assertCadenceWindow({ ...existing, ...patch });
+    const updated = await this.cadences.patch(userId, cadenceId, patch);
+    if (!updated) throw new NotFoundException('No such cadence');
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
+    return updated;
+  }
+
+  async removeCadence(
+    userId: string,
+    projectId: string,
+    cadenceId: string,
+  ): Promise<void> {
+    await this.requireOwner(userId, projectId);
+    const existing = await this.cadences.get(userId, cadenceId);
+    if (!existing || existing.projectId !== projectId) return; // idempotent
+    await this.cadences.remove(userId, cadenceId);
+    await this.notifyProject(projectId, {
+      type: 'project.changed',
+      projectId,
+    });
+  }
+
+  /**
+   * `cadenceWindowOk` cannot live on the schema — a `.refine()` there makes the
+   * `.omit()`/`.partial()` derivations at the top level of @pendi/types THROW
+   * at module evaluation, taking the API down at import time, invisibly to
+   * `tsc`. So every door that accepts a window calls it by hand; this is that
+   * call for both of the project's.
+   */
+  private assertCadenceWindow(c: {
+    from?: string | null;
+    to?: string | null;
+  }): void {
+    if (!cadenceWindowOk(c)) {
+      throw new BadRequestException(
+        'Those dates are the wrong way round: the end comes before the start.',
+      );
+    }
   }
 
   // ── Group members (hosted layer — division is engine math, never AI) ───────

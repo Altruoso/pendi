@@ -60,7 +60,12 @@
 		block?: PlanBlock | null;
 		defaultStartMin?: number;
 		/** Seed a fresh add (e.g. "Plan it today" from a rhythm) — title + kind. */
-		prefill?: { title?: string; kind?: TimeKind; activityType?: ActivityType } | null;
+		prefill?: {
+			title?: string;
+			kind?: TimeKind;
+			activityType?: ActivityType;
+			natures?: NatureTag[];
+		} | null;
 		/** The user's usual sleep time ("HH:mm") — powers the gentle past-wind-down note. */
 		sleep?: string | null;
 		/** The user's usual wake ("HH:mm") — powers the honest "that lands before
@@ -305,6 +310,11 @@
 					title: prefill?.title ?? '',
 					kind: prefill?.kind ?? ('personal' as TimeKind),
 					activityType: prefill?.activityType ?? ('leisure' as ActivityType),
+					// Seeded from whatever proposed this block. The register is the
+					// person's declaration, so a session proposed for a project they
+					// called leisure must arrive tagged that way — otherwise the
+					// saved block reads as unstated and picks up a clock time.
+					natures: prefill?.natures,
 					start: hhmm(defaultStartMin),
 					durationMin: 45,
 					goal: undefined

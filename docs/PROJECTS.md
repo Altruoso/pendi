@@ -10,6 +10,10 @@ and the vendored sources live in [`docs/research/`](research/README.md#projects-
 with per-number extractions in
 [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
 
+> **Bullets marked NOT IMPLEMENTED / NOT SURFACED state intent, not behaviour.**
+> The reasoning and citations are kept because we still mean them; the marker is
+> there so nobody reads a formula in this document as a description of the code.
+
 > **Auto-archive is derived, never stored.** An active project whose
 > `targetDate` has passed presents on a "past their date" shelf
 > (`effectiveShelf` / `pastDue` in `engine/projects.ts`) and the engine stops
@@ -26,8 +30,11 @@ with per-number extractions in
 
 - A **project** carries a title, an optional `targetDate`, nature tags
   (default `obligation` — deadline work draws from the obligated budget,
-  under the ceiling), an optional per-cycle `dailyBudgetMin`, optional
+  under the ceiling), an optional `dailyBudgetMin`, optional
   `workingDays`, and an optional **`commitment` pairing** (below).
+  `dailyBudgetMin` is **per working day**, not per cycle — the field's own
+  doc comment said "per-cycle" while `capacityFill` has always spent it inside
+  the per-day loop. The code was right; the wording was wrong.
 - A **step** is a leaf work package: three-point effort, optional
   `dependsOn` (a DAG; cycles rejected at the door), optional `targetDate`,
   a status (`todo | in-progress | done`), logged minutes, and three pieces
@@ -120,12 +127,21 @@ What a pairing changes, in the engine:
   runs, for BOTH timings (the coursework rides the class's week). The project's
   own `workingDays` still narrow it — picking Fridays out of a Mon–Fri job means
   Fridays, never Fridays plus the rest — they never widen it.
-- **The daily budget**, for `during` only: capped at the commitment's own span,
-  because a one-hour class cannot hold three hours of work whatever the budget
-  says. `around` work draws on free time, which the commitment's length says
-  nothing about. The editor surfaces the clamp under "Time per day" whenever the
-  effective budget (the user's pick, or the default when they have not picked)
-  exceeds the span, so the cap is never silent.
+- **The daily budget**, for `during` only: capped at the commitment's
+  **headspace** — `Commitment.headspaceMin`, the minutes inside it that are not
+  meetings — falling back to the whole span when that is unset. A one-hour class
+  cannot hold three hours of work whatever the budget says, and an eight-hour job
+  cannot hold eight hours of side work either, which the span-only cap used to
+  imply. `around` work draws on free time, which the commitment's length says
+  nothing about. **The cap is never silent**: the engine emits a note naming both
+  numbers whenever it bites.
+- **Headspace zero means the container hosts no work**, and it is a real answer
+  rather than a missing one — a shift with nothing penetrable in it. The engine
+  short-circuits it: nothing places `during`, and nothing divides by it, because
+  a zero budget makes the fill's remaining total stop decreasing and turns
+  `remaining / budget` into NaN in the candidate sort. The note lives on the
+  project, said once — repeating it every morning would be a nudge to undo a
+  decision the person made (docs/WELLBEING_EVIDENCE.md §4.5).
 - **A calendar that comes out empty.** The project's own working days can
   intersect its commitment's to NOTHING (pair to a Mon–Fri job, then narrow the
   project to weekends). The fill refuses to walk such a calendar — it would
@@ -199,7 +215,9 @@ float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
 
 - Near-critical band: `TF ≤ max(1 day, 0.05 × remaining duration)`
   (synthesized from GAO-16-89G's horizon-tailoring examples — GAO gives
-  examples, not a formula).
+  examples, not a formula). **NOT SURFACED.** `nearCriticalFrac` exists in
+  `catalog.ts`, but `ProjectStepPlan` carries only a binary `critical`; no
+  near-critical state reaches any surface. Tracked in #180.
 - **Negative float is a first-class state**, "this deadline needs recovering
   or renegotiating" — never silent compression (GAO-16-89G BP7).
 - Float is shared along a chain, so the UI shows chain-level slack, never
@@ -211,16 +229,92 @@ float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
   work routes into high-float steps first, and "give it a push" suggestions
   are offered only for critical ones.
 
+
+### Cadences — recurring work that never becomes a step
+
+Some project work does not finish: the weekly changelog, the standing review,
+invites going out every Monday. A `ProjectCadence` models it, and it is
+deliberately **not** a `ProjectStep`, because the whole scheduling apparatus
+assumes a step is a finite effort bucket — `capacityFill` terminates on
+remaining effort reaching zero, `chainCompletePct` divides by a total, the CCPM
+buffer sums per-step safety, and CPM float is meaningless without a finish. An
+unbounded step poisons all four.
+
+A cadence is instead designed as a **standing charge on capacity**: it should
+consume the day's project minutes *before* the fill walks the chain, sitting
+outside the DAG, the buffer, the Monte Carlo and `chainCompletePct` entirely.
+
+**NOT IMPLEMENTED.** The entity, its routes, its persistence and its form all
+exist; `capacityFill` does not read it. A cadence someone declares today is
+recorded and changes no schedule. Tracked in #180 — this paragraph states the
+contract, not the behaviour, and the two must not be confused while a form is
+offering the declaration.
+
+Three recurrence forms, ordered deliberately — `volume` (minutes across a
+period, days left open), `weekdays`, `interval`. **The form that builds a
+cadence must preselect `volume`**: a volume across a period with the days open
+beat a weekday-pinned schedule in the largest field test in the canon (Rai et
+al. 2022, N = 9,108; [WELLBEING_EVIDENCE.md](WELLBEING_EVIDENCE.md) §8.3). A
+discriminated union has no first-arm default, so left to a component's judgment
+the one defaulting decision the evidence asked us to spend gets made by
+omission.
+
+When it lands, a cadence must contribute nothing on a project that is not
+`active` — on the DERIVED shelf, not stored status, since this codebase never
+mutates status when a project stalls. A standing Monday block on something
+quietly abandoned is a re-engagement artefact, and those are the one nudge §4.5
+asks us not to build.
+
+### Time slices — the declared split of committed time
+
+A `TimeSlice` is the middle layer of the timeline, between "a nine-hour
+workday" and "the task I am doing at 11am". It is **net-zero on the calendar by
+construction**: it subdivides time the person already gave, and never invents
+evening hours for work they are already sitting in a building for.
+
+It does not replace `Project.commitment`. That pairing carries a distinction a
+slice cannot express — `around` means "same calendar and context, but the work
+happens in ordinary free time", while a slice's container/target relation
+always means INSIDE. Where both describe the same project on the same
+container, **the slice is the finer statement and wins on minutes**;
+`Commitment.headspaceMin` remains the ceiling both are clamped to, and they are
+never summed. Surface one control, not two.
+
+`days` narrows the container's own days and never widens them. An `open` slice
+— purposeful time with no entity behind it, like three hours of marketing —
+carries its name on the target, because the name *is* the target.
+
+**NOT IMPLEMENTED in the fill.** Slices are declared, persisted and editable,
+and the precedence rule above is the contract the engine owes them — but
+`capacityFill` does not read a slice yet, so declaring one changes no schedule
+today. Same standing as cadences, tracked in #180.
+
 ## Capacity fill: which minutes land on which days
 
 A serial fill (the user is one resource) walks working days from today:
 
-- Day capacity = `dailyBudgetMin` (default `defaultDailyBudgetMin = 60`);
-  at placement time the day's real obligated ceiling (`obligatedCeilingFor`,
+- Day capacity = `dailyBudgetMin`. Unset, it is **the week's own forecast**
+  (`weeklyCapacity`, `engine/src/capacity.ts`): the median weekday's unclaimed
+  daytime minutes, floored at one real session and capped at
+  `defaultDailyBudgetMin = 60`. Median so one wide Saturday cannot speak for the
+  week; capped because a wide-open week is not a licence for Pendi to plan more
+  on its own initiative (§0.0); floored because a fully-booked week returning
+  zero is the spin hazard above. A budget the person set themselves always wins
+  outright — the forecast only ever replaces the default.
+  At placement time the day's real obligated ceiling (`obligatedCeilingFor`,
   docs/GOALS.md) is watched as an honest NOTE, never a gate — reserved work
   is never silently dropped.
-- Steps fill in topological order (`dependsOn` first, then `order`), **one
-  step in progress at a time** (`wipStepsPerSession = 1`): interleaving
+- **The forecast is derived from the base schedule, never the day plan.** The
+  day places project blocks, which needs the fill, which would need the day —
+  so capacity comes from the weekly skeleton (sleep, commitments, breaks,
+  wind-down, goals), which is project-independent and already computed. Every
+  surface that shows a project's dates resolves the same forecast, so the day
+  and the timeline cannot disagree about how much time exists.
+- Steps fill in topological order (`dependsOn` first, then `order`), favouring
+  **one step at a time** — though `wipStepsPerSession` is **not a real tuning
+  key**, and the fill does let a later step take a day's leftover budget, so
+  more than one step can advance in a day. The switch-cost reasoning stands;
+  the absolute claim overstated the code. Interleaving
   cognitively distinct work burns real switch cost (Rubinstein 2001: 0.65–1.0 s
   per elementary switch, growing with complexity; Mark 2005: 25 min 26 s to
   resume a dropped thread). Little's Law (Little 1961: `L = λW`) is surfaced
@@ -230,8 +324,10 @@ A serial fill (the user is one resource) walks working days from today:
   the 90-min ceiling doubles as the hyperfocus overrun cap
   (docs/ATTENTION_STYLE.md). After ~100 min of cognitively demanding
   same-project work the plan inserts a real break, not a micro one
-  (`macroBreakMin = 15`): micro-breaks restore vigor/fatigue (d ≈ 0.35) but
+  (a `macroBreakMin`-style constant, were it to exist): micro-breaks restore vigor/fatigue (d ≈ 0.35) but
   demonstrably NOT performance on cognitive work (d = −0.09 n.s., Albulescu 2022) — so break copy promises feeling better, never working better.
+  **NOT IMPLEMENTED.** No constant, no code path. Tracked in #180 — implement
+  in the fill, or delete this bullet.
 - **Pins beat gates.** A `dayBudgets` pin is the user's explicit call for a
   date: the fill allocates the pinned minutes VERBATIM — skipping the
   dependency gate, the `notBefore` gate, the session clamp, the shared daily
@@ -252,7 +348,26 @@ A serial fill (the user is one resource) walks working days from today:
   back up the day after, recomputed like everything else. (A whole-project
   pause stays what it always was: "let it rest" — the shelf.)
 - When two different projects must share a day, a
-  `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005).
+  `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005). The
+  same buffer separates a session from any block it would otherwise abut — it
+  is what stops project work landing on a coffee break's exact ending minute.
+  **Best effort, in three named ways.** The free sweep retries WITHOUT the
+  buffer when nothing fits, because breathing room is a preference and the
+  session is the point; a goal-hosted session takes its host's own span
+  unpadded; and the `during` path applies no buffer at all, since a
+  commitment's hours are the window. It also pads only the END of a busy
+  stretch, so a session can still finish on the minute the next block starts.
+- **When several projects want the same day, the engine reports and does not
+  act.** `reconcileProjectBudgets` computes per-weekday demand against the
+  forecast — free time, `during` time and a linked goal's own time as SEPARATE
+  pools (see "What a project is a kind of"), because summing them invents
+  capacity nobody has — and returns the shortfall as data with
+  the three levers attached. It deliberately does not rescale: three projects
+  declared at ninety minutes a day is the person's declaration, and quietly
+  scaling them would move every projected finish without anyone asking. The
+  day plan never narrates it; the contract on the exported type is that a
+  surface shows it ONCE at the moment of commitment, never as a standing
+  scoreboard (docs/WELLBEING_EVIDENCE.md §4.4).
 
 ## The pooled buffer and the health signal (CCPM)
 
@@ -300,6 +415,12 @@ signal, GAO-20-195G, is future work once per-user logging matures).
 
 ## The projected finish is a range, not a date
 
+Once cadences reach the fill, recurring work will reduce what is left for the
+chain, so a project carrying them will project a **later** finish than the same
+project without. That is not pessimism, it is the arithmetic being honest about
+time already spoken for — but it does not happen yet (see § Cadences), and a
+finish date today ignores them entirely.
+
 The deterministic chain-sum date is an **optimistic floor** — PERT's
 calculated mean is always biased optimistically at path merges, with network
 errors of 10–30% of the range (MacCrimmon & Ryavec 1962; GAO-16-89G: two
@@ -318,6 +439,88 @@ Carlo** (`mcIterations = 5000`, within the 2.5k–10k industry band):
   and **P85** ("a safe promise") finish dates. P85 is the commitment
   percentile (GAO uses P80 as the conservative promise; agile practice
   standardizes P85).
+
+## What a project is a kind of
+
+A project may name the recurring profile Goal it belongs to —
+`Project.linkedGoalLabel`, by label, exactly as `Pursuit.linkedGoalLabel`
+does. "Digital art" on a drawing project; "Piano" on a repertoire project.
+
+**Why it has to exist.** Placement is otherwise blind to what a block MEANS.
+`busyIntervalsOf` maps every block on the day to a plain `[start, end)` — no
+kind, no category, no interest — and `firstFreeSlot` returns the FIRST gap
+that fits. So a person's own art hour and their drawing project are, to the
+placer, two unrelated obstacles, and a drawing session lands wedged against
+whatever the morning happened to leave open while the block it obviously
+belongs beside sits empty in the evening. There is no scoring subtlety to
+tune here: without a declared link there is nothing to match on at all.
+
+**What the link does.** A linked project's sessions prefer to sit INSIDE
+today's block for that goal, on the same principle a `during` commitment
+pairing uses: the host is not an obstacle to its own guest, so the sweep runs
+over the day's busy intervals with the host block filtered out. (Not
+`busyInside`, which is Commitment-typed and split-aware; a goal's block is a
+single block identified by uid, so it needs none of that.) The session then
+carries a `parentUid` naming the host, which is what lets the day render it
+nested inside the art hour rather than as a second block colliding beside it —
+and it inherits the host's RESOLVED precision (`precision ?? the register
+rule`), so nesting work inside a leisure window cannot hand that window back
+the crisp clock its rendering exists to withhold (WELLBEING_EVIDENCE §4.2).
+This is the one place other than the person that writes `PlanBlock.precision`,
+and it can only ever make a block rougher.
+When the goal has no block today, or its block cannot hold even a minimum
+session, placement degrades to ordinary free-time search. The link is a
+preference, never a constraint.
+
+A host that fits a MINIMUM session but not the whole one keeps the session and
+shortens it: a 45-minute art hour caps a 60-minute session at 45. That is the
+arrangement working rather than the day falling short, so it deliberately does
+NOT raise the "couldn't hold every planned session" note — a note driven by a
+standing preference would fire every day forever, which is manufactured
+pressure (PRODUCT.md) and unread by the second week. The cost is real and
+worth knowing: a small recurring block caps every session while the fill still
+plans against the full daily budget, so a linked project can run slower than
+its projection implies.
+
+**It is always declared, never inferred.** Two people mean different things
+by a "drawing" project, and guessing silently relocates someone's work. The
+field is on the manual project form and on the LLM tool 1:1, and the user's
+choice always wins (AI.md, "AI Is a Feature, Never a Gate"). A label that
+matches no current goal degrades to no link, the same
+hint-never-an-invariant stance `parentUid` and the commitment pairing take.
+
+**Capacity.** Minutes taken inside a host block are that block's own minutes,
+so the obligated-hours tally does not bill them twice. On the GOAL path a
+session is excluded only when its host is itself counted — a leisure goal's
+block is `kind: "personal"`, not `"work"`, so excluding its guest would count
+those obligated minutes zero times and quietly lighten the day.
+
+The `during` path still excludes unconditionally, which is right for the
+ordinary case (a commitment's block is `kind: "work"` and contributes its own
+minutes) and **wrong for a leisure-tagged commitment** — a standing volunteer
+shift, a band practice — where the same zero-count applies. Known, narrow, and
+not yet fixed: stated here rather than left for someone to rediscover.
+
+`reconcileProjectBudgets` buckets demand into THREE pools — free, `during`,
+and the goal's own time (`CapacityPool.kind: "goal"`, keyed by
+`blockSlug(label)` and summed across the day's sittings) — with the same
+precedence the placer uses: a `during` pairing outranks a goal link, and a
+goal link outranks free time. A forecast that bucketed demand differently from
+the placer would be a number nobody could act on, so the goal pool is used
+only when it holds at least what the placer needs for one session; below that
+the demand goes to free, which is where the placer will put it.
+
+The third pool is not a refinement, it is a correctness fix. `freeMin`
+subtracts every skeleton block, goal blocks included, so those minutes were
+never in the free pool; charging a linked project's demand there double-counted
+it and reported some OTHER project as the one being squeezed. §4.4 exists so a
+person can resolve contention, and a wrong name is worse than a wrong total.
+A goal that does not run on a given day, runs entirely outside the placement
+band, or cannot hold one session contributes no pool at all, and its project
+falls back to free — which is exactly where the placer will put that session.
+No key rather than a key worth zero: a zero still reads as "there is a pool"
+to a presence test, which reported a project wholly squeezed on days its work
+schedules without trouble.
 
 ## The day mirrors the ideal timeline
 

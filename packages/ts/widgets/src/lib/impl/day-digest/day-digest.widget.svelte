@@ -11,7 +11,8 @@
 	import type { WidgetProps } from '../../types.js';
 	import type { FeedItem, MediaRelease, Reminder } from '@pendi/types';
 	import { pixelDensity, shapeOf } from '../../sizes.js';
-	import { FolderKanban, NotebookPen, PenLine } from '@lucide/svelte';
+	import { roughReader, ROUGH_HINT } from '../../rough.js';
+	import { FolderKanban, Hourglass, NotebookPen, PenLine } from '@lucide/svelte';
 	import DayContext from './day-context.svelte';
 	import { filterDayContext, releaseWindow } from './digest-data.js';
 
@@ -86,6 +87,12 @@
 			? `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? 'am' : 'pm'}`
 			: `${m[1]}:${m[2]}`;
 	};
+	// A project can be a passion project: its register is the person's own
+	// declaration, so a leisure-tagged session gets a window here too rather than a
+	// clock range (docs/WELLBEING_EVIDENCE.md §4.2 — the register selects the
+	// vocabulary, never the activity). Read over the whole day so the phrase is
+	// clamped exactly as the timeline clamps it.
+	const say = $derived(roughReader(ctx.plan?.blocks ?? []));
 
 	// Glanceable counts for the collapsed shapes.
 	const remCount = $derived(data.reminders.length + data.dueTodos.length);
@@ -170,9 +177,18 @@
 						{#each projectBlocks as b (b.uid)}
 							<li class="flex items-center gap-2 text-sm">
 								<span class="min-w-0 flex-1 truncate">{b.title}</span>
-								<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-									{clockOf(b.start)}–{clockOf(b.end)}
-								</span>
+								{#if say.isRough(b)}
+									<span
+										class="flex shrink-0 items-center gap-1 text-[11px] whitespace-nowrap text-muted-foreground"
+									>
+										<Hourglass class="size-3" />{say.label(b)}
+										<span class="sr-only">, {ROUGH_HINT}</span>
+									</span>
+								{:else}
+									<span class="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+										{clockOf(b.start)}–{clockOf(b.end)}
+									</span>
+								{/if}
 							</li>
 						{/each}
 					</ul>

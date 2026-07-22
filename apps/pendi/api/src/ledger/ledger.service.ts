@@ -1,0 +1,189 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  type ProgressEvent,
+  type ProgressSubject,
+  type RecordProgressRequest,
+} from '@pendi/types';
+import {
+  ProgressEventRepository,
+  ProjectRepository,
+  ProjectStepRepository,
+  PursuitRepository,
+  TodoRepository,
+} from '@pendi/data';
+
+/**
+ * The ledger (issue #180): what moved (`progress_event`), over one
+ * `ProgressSubject` shape.
+ *
+ * **Provenance is stamped here, never accepted.** `RecordProgressRequest`
+ * omits `source` on purpose. docs/GOALS.md
+ * promises that auto-detected progress is OFFERED and only recorded once the
+ * person confirms, and `source` is the field that makes the promise auditable;
+ * a caller able to post `source: "user"` turns the audit into a fiction. The
+ * REST doors below therefore always stamp `user`, and the internal
+ * {@link recordProgress} overload is the ONLY way `llm` or `media-sync` can
+ * ever reach a row.
+ *
+ * **The ledger is a superset store, not a second source of truth.** Wave 0 kept
+ * `Pursuit.log` and `Project.log` exactly as they were, and every write path
+ * that maintains them mirrors into this table (best-effort, never blocking the
+ * write it follows). A reader must therefore pick one — the ledger OR the
+ * embedded log — and never sum both, or every minute counts twice.
+ *
+ * The superset claim is only worth anything if it is COMPLETE, so here is the
+ * closed list of writers, all four of which mirror:
+ *   1. `PursuitsService.logProgress` — the pursuit door and its chat tool.
+ *   2. `ProjectsService.logStep` — the step door and its chat tool.
+ *   3. `MediaController.mirrorToPursuit` — a watch mark crediting a linked
+ *      pursuit. It writes `pursuit.log` directly rather than through (1), so it
+ *      is the one that would otherwise make the ledger UNDER-report.
+ *   4. `PursuitsService.create`'s endowed head start — a promoted pursuit whose
+ *      log opens at six episodes must not have a ledger that opens at zero.
+ * `ProgressRecorderService` adds no fifth writer: it delegates into (1) or (2)
+ * precisely so it cannot.
+ *
+ * Adding a fifth place that writes an embedded log without mirroring is the way
+ * this invariant breaks, and nothing in the type system will stop you.
+ *
+ * This service once also owned an `achievement` table — what a practice
+ * produced, as opposed to how long it ran. It was removed with the surface
+ * that read it; see docs/GOALS.md for what it was and what would have to come
+ * back with it.
+ */
+@Injectable()
+export class LedgerService {
+  constructor(
+    private readonly progress: ProgressEventRepository,
+    private readonly pursuits: PursuitRepository,
+    private readonly projects: ProjectRepository,
+    private readonly steps: ProjectStepRepository,
+    private readonly todos: TodoRepository,
+  ) {}
+
+  // ── Progress events ────────────────────────────────────────────────────────
+
+  async listProgress(
+    userId: string,
+    opts: { subjectId?: string; from?: string; to?: string; limit?: number },
+  ): Promise<ProgressEvent[]> {
+    return opts.subjectId
+      ? this.progress.listBySubject(userId, opts.subjectId, opts.limit)
+      : this.progress.listByUser(
+          userId,
+          {
+            ...(opts.from ? { from: opts.from } : {}),
+            ...(opts.to ? { to: opts.to } : {}),
+          },
+          opts.limit,
+        );
+  }
+
+  /**
+   * Record that a piece of pending work moved. `source` is a parameter rather
+   * than a request field precisely so the HTTP door cannot set it: the
+   * controller never passes one, and the mirroring call sites pass the truth.
+   */
+  async recordProgress(
+    userId: string,
+    req: RecordProgressRequest,
+    source: ProgressEvent['source'] = 'user',
+  ): Promise<ProgressEvent> {
+    await this.assertSubject(userId, req.subject);
+    return this.progress.appendFor(userId, {
+      ...req,
+      // "I did this" with no timestamp means now.
+      at: req.at ?? new Date().toISOString(),
+      source,
+    });
+  }
+
+  /**
+   * Mirror a write that already happened elsewhere into the ledger. Swallows
+   * everything: a ledger row is a record OF a change, never a precondition for
+   * one, so a failure here must not roll back the minutes the person logged.
+   */
+  async mirror(
+    userId: string,
+    event: Omit<ProgressEvent, 'id'>,
+  ): Promise<void> {
+    try {
+      await this.progress.appendFor(userId, event);
+    } catch {
+      /* best-effort — the authoritative write already landed */
+    }
+  }
+
+  /**
+   * Erase the ledger for a subject the person is deliberately deleting — a
+   * whole project, a pursuit. Both tables go, because deleting the parent is an
+   * explicit erase and the product already offers a lossless alternative:
+   * `shelved` / "I'm letting this go" cascades nothing
+   * (docs/WELLBEING_EVIDENCE.md §4.5).
+   *
+   * NOT for removing a child of something still alive — see
+   * {@link releaseSubject}.
+   */
+  async removeForSubject(userId: string, subjectId: string): Promise<void> {
+    await this.progress.removeBySubject(userId, subjectId);
+  }
+
+  /**
+   * Detach a subject whose PARENT is carrying on — a step tidied off a live
+   * project. Its progress events go: a delta with no subject means nothing.
+   *
+   * Kept distinct from {@link removeForSubject} even though the two now do the
+   * same thing. They answer different questions — "this died" versus "this was
+   * tidied away from something still alive" — and the second used to preserve
+   * a row the first erased. That row is gone, so the asymmetry has nothing
+   * left to express; the seam stays because the callers still mean different
+   * things by it.
+   */
+  async releaseSubject(
+    userId: string,
+    subjectId: string,
+    _reparentTo: ProgressSubject,
+  ): Promise<void> {
+    await this.progress.removeBySubject(userId, subjectId);
+  }
+
+  // ── Referential checks ─────────────────────────────────────────────────────
+
+  /** A ledger row against something the person does not own is either a bug or
+   *  a probe; either way it never persists. */
+  private async assertSubject(
+    userId: string,
+    subject: ProgressSubject,
+  ): Promise<void> {
+    const exists = await this.subjectExists(userId, subject);
+    if (!exists) {
+      // Almost always a stale client, so it reads as one rather than as an
+      // accusation.
+      throw new BadRequestException(
+        "We couldn't find that. It may have been deleted somewhere else, so try reloading.",
+      );
+    }
+  }
+
+  private async subjectExists(
+    userId: string,
+    subject: ProgressSubject,
+  ): Promise<boolean> {
+    switch (subject.kind) {
+      case 'pursuit':
+        return !!(await this.pursuits.get(userId, subject.id));
+      case 'project':
+        return !!(await this.projects.get(userId, subject.id));
+      case 'project-step':
+        return !!(await this.steps.get(userId, subject.id));
+      case 'todo': {
+        const todos = await this.todos.listByUser(userId).catch(() => []);
+        return todos.some((t) => t.id === subject.id);
+      }
+    }
+  }
+}

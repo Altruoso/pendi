@@ -12,8 +12,15 @@
 	import { composeFulfillment, cycleDonutModel, type FulfillmentRow } from '@pendi/engine';
 	import CycleSummary from '@pendi/ui/cycle-summary';
 	import { Button } from '@pendi/ui/button';
-	import { ChevronLeft, ChevronRight, Sparkles } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, FolderKanban, Sparkles } from '@lucide/svelte';
 	import type { WidgetDetailProps } from '../../types.js';
+	import {
+		focalProjectFor,
+		isMeasurable,
+		loggedMinOn,
+		projectOfRow,
+		shortDuration
+	} from '../project/focal.js';
 
 	let { ctx, onClose }: WidgetDetailProps = $props();
 
@@ -63,11 +70,72 @@
 		}
 	});
 
+	// ── Projects, answered back — for ONE row, and only one ────────────────────
+	// Projects feed this recommender and used to get nothing in return: the row
+	// named the project in a sentence and stopped there. A project row now carries
+	// the step it is actually about (the sub-goal beside the parent that gives it
+	// its point) and what the person already put in.
+	//
+	// Exactly one row, though. `composeFulfillment` can emit up to three project
+	// rows, score-ranked, each already carrying a "Plan & show" that places a
+	// concrete block — and enriching all of them would build, in a surface people
+	// open daily, the ranked portfolio with concrete plans that §4.3 measures as
+	// WORSE than doing nothing ("planning helped at one goal, nothing at three;
+	// the threshold is three") and §4.4 rules out as a standing scoreboard. The
+	// remaining rows keep the plain sentence they have always had.
+	//
+	// Which one: the day's focal project — the same `focalProjectFor` answer the
+	// project tile shows, so the two surfaces cannot disagree about which project
+	// today is about. No focal project, no enrichment.
+	const focal = $derived(
+		focalProjectFor({
+			projects: ctx.projects,
+			plan: ctx.plan,
+			profile: ctx.profile,
+			date: ctx.date
+		})
+	);
+	/** The one row allowed to carry detail: the first row about the focal project
+	 *  (a project with two placed sessions yields two keep rows; only one of them
+	 *  is enriched). */
+	const enrichedRowId = $derived.by(() => {
+		if (!focal) return null;
+		for (const r of rows) {
+			const hit = projectOfRow(r, ctx.projects);
+			if (hit?.project.id === focal.project.id) return r.id;
+		}
+		return null;
+	});
+
+	// Behaviour, never outcomes: minutes THEY logged, and no completion
+	// percentage, health grade or days-to-target, since self-monitoring of
+	// outcomes measured β = −0.47 in app trials (§4.8). Nothing numeric at all
+	// unless the person declared this project work-register (§4.1, §8.1).
+	function projectExtra(r: FulfillmentRow): {
+		stepTitle?: string;
+		did?: string;
+		ref?: { projectId: string; stepId?: string };
+	} | null {
+		if (r.id !== enrichedRowId) return null;
+		const hit = projectOfRow(r, ctx.projects);
+		if (!hit) return null;
+		const min = isMeasurable(hit.project) ? loggedMinOn(hit.project, ctx.date) : 0;
+		return {
+			...(hit.step ? { stepTitle: hit.step.title } : {}),
+			...(min > 0 ? { did: `You put in ${shortDuration(min)} on this already.` } : {}),
+			ref: { projectId: hit.project.id, ...(hit.step ? { stepId: hit.step.id } : {}) }
+		};
+	}
+
 	// "Show on timeline" / "Plan & show" close this detail and hand off to the app
 	// (which owns the timeline + the schedule mutation).
 	function focus(uid: string) {
 		onClose();
 		ctx.focusBlock?.(uid);
+	}
+	function openProject(ref: { projectId: string; stepId?: string }) {
+		onClose();
+		ctx.openProject?.(ref);
 	}
 	function plan(prefill: {
 		title: string;
@@ -119,8 +187,29 @@
 			</div>
 			<ul class="space-y-1.5">
 				{#each rows as r (r.id)}
+					{@const extra = projectExtra(r)}
 					<li class="flex items-center gap-2.5 rounded-lg border border-dashed px-3 py-2">
-						<span class="min-w-0 flex-1 text-sm text-muted-foreground">{r.reason}</span>
+						<span class="min-w-0 flex-1">
+							<span class="block text-sm text-muted-foreground">{r.reason}</span>
+							{#if extra?.stepTitle}
+								<span class="mt-0.5 flex items-center gap-1.5 text-xs text-foreground">
+									<FolderKanban class="size-3 shrink-0 text-primary" />
+									<span class="min-w-0 truncate">Next: {extra.stepTitle}</span>
+								</span>
+							{/if}
+							{#if extra?.did}
+								<span class="block text-xs text-muted-foreground">{extra.did}</span>
+							{/if}
+							{#if extra?.ref && ctx.openProject}
+								<button
+									type="button"
+									class="mt-0.5 text-xs font-medium text-primary hover:underline"
+									onclick={() => openProject(extra.ref!)}
+								>
+									Open the project
+								</button>
+							{/if}
+						</span>
 						{#if r.kind === 'keep' && r.blockUid}
 							<button
 								type="button"

@@ -139,6 +139,28 @@ export function makeLocalMedia(
 			status: mirrored.status,
 			completedAt: mirrored.completedAt
 		});
+		// …and into the one ledger, as the hosted MediaController does. This path
+		// writes `pursuit.log` itself rather than going through the shared
+		// progress door, so it is the one place a credited episode could land in
+		// the embedded log and nowhere else — a ledger that under-reports what
+		// the person did (issue #180). Matched by (at, delta) because the log is
+		// capped, so index arithmetic would go wrong at the cap.
+		const before = new Set(pursuit.log.map((e) => `${e.at}|${e.delta}`));
+		for (const entry of mirrored.log) {
+			if (before.has(`${entry.at}|${entry.delta}`)) continue;
+			try {
+				await repos.progressEvents.appendFor(LOCAL_USER, {
+					at: entry.at,
+					subject: { kind: 'pursuit', id: pursuit.id },
+					delta: entry.delta,
+					unit: mirrored.progress.unit,
+					...(entry.note ? { note: entry.note } : {}),
+					source: entry.source
+				});
+			} catch {
+				/* best-effort — the authoritative write already landed */
+			}
+		}
 		// A shrink reopened it — MERGE ignores undefined, so clear explicitly.
 		if (pursuit.completedAt && !mirrored.completedAt) {
 			await repos.pursuits.clearCompletion(LOCAL_USER, pursuit.id);

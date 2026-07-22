@@ -58,6 +58,11 @@ export const createProjectTool: LlmTool = {
           },
           description: "Only if the user restricts which days; omit = any day.",
         },
+        linkedGoalLabel: {
+          type: "string",
+          description:
+            "The recurring goal this project is a kind of, by EXACT label from the context's profile.goals (a drawing project -> 'Digital art'). Its sessions then prefer to sit inside the time they already keep for that, instead of taking a separate slot for the same activity. ONLY on the user's word or an obvious exact-label match they confirm: never infer it from a title, because guessing this silently relocates their work. Omit when unsure.",
+        },
         commitment: {
           type: "object",
           description:
@@ -141,6 +146,10 @@ export const createProjectTool: LlmTool = {
           req.steps.length ? String(req.steps.length) : undefined,
         ),
         ...row("Part of", pairingLabel(pairing)),
+        // Named on the card because confirming is the ONLY gate on it, and
+        // this is the field that decides WHERE in the day the work happens.
+        // A value the user never sees is a value they cannot refuse.
+        ...row("A kind of", req.linkedGoalLabel),
         ...row("Target date", req.targetDate),
       ];
       return needsConfirmation(
@@ -182,6 +191,7 @@ export const createProjectTool: LlmTool = {
             "Part of",
             detail.project.commitment ? pairingLabel(pairing) : undefined,
           ),
+          ...row("A kind of", detail.project.linkedGoalLabel),
           ...row("Target date", detail.project.targetDate),
           ...row("Lands around", finish),
         ],

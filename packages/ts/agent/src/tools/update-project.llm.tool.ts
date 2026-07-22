@@ -48,6 +48,11 @@ export const updateProjectTool: LlmTool = {
                 enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
               },
             },
+            linkedGoalLabel: {
+              type: ["string", "null"],
+              description:
+                "The recurring goal this project is a kind of, by EXACT label from the context's profile.goals; null unlinks. Its sessions then prefer to sit inside the time already kept for that. ONLY on the user's word: never infer it, because changing this MOVES their work to a different part of the day.",
+            },
             nature: {
               type: "array",
               items: {
@@ -109,6 +114,16 @@ export const updateProjectTool: LlmTool = {
       ...row(
         "Part of",
         req.patch.commitment === null ? "Not paired" : pairingLabel(pairing),
+      ),
+      // Shown for the same reason the create card shows it: confirming is the
+      // only gate on this field, and it decides WHERE in the day the work
+      // happens. A value the user never sees is a value they cannot refuse.
+      // An explicit unlink has to read as one, like the unpair above.
+      ...row(
+        "A kind of",
+        req.patch.linkedGoalLabel === null
+          ? "Nothing in particular"
+          : next.linkedGoalLabel,
       ),
       ...row("Target date", next.targetDate),
       ...row(

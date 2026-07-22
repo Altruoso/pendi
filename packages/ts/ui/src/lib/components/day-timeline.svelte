@@ -23,12 +23,24 @@
 		CloudLightning,
 		Wind,
 		Coffee,
+		Hourglass,
 		UtensilsCrossed
 	} from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON, GOAL_ICON } from '$lib/internal/activity-style.js';
-	import { lanePack } from '$lib/internal/lane-pack.js';
+	import {
+		applyHeaderGutter,
+		floorToDrawable,
+		packGeometry,
+		resolveContainment
+	} from '$lib/internal/containment.js';
+	import {
+		resolvePrecision,
+		windowFor,
+		windowLabel,
+		type BlockPrecision
+	} from '$lib/internal/precision.js';
 	import EnergyCurve from './energy-curve.svelte';
 
 	let {
@@ -53,7 +65,9 @@
 		onAdd,
 		onRemove,
 		hour12 = false,
-		focusedUid
+		focusedUid,
+		precisionOf,
+		nesting = true
 	}: {
 		blocks: PlanBlock[];
 		energyCurve?: EnergyPoint[];
@@ -99,6 +113,14 @@
 		/** uid of a block to scroll into view + briefly highlight (e.g. from a
 		 *  recommendation). Auto-reveals the collapsed early/late hours if needed. */
 		focusedUid?: string;
+		/** Override how a block's time granularity is decided. Default: the
+		 *  block's own `precision`, falling back to its declared register
+		 *  (`@pendi/ui/precision`). Pass this when the caller has a better
+		 *  derivation than the register alone (e.g. the engine's). */
+		precisionOf?: (block: PlanBlock) => BlockPrecision;
+		/** Draw a block that sits inside another one as a nested child. Off
+		 *  restores the flat side-by-side packing for every overlap. */
+		nesting?: boolean;
 	} = $props();
 
 	/** Reveal the hours before wake / after sleep (off by default). */
@@ -236,16 +258,111 @@
 		)
 	);
 
-	const firstBlock = $derived(
-		blocks.length ? Math.min(...blocks.map((b) => startMinute(b.start))) : 360
+	// ── Containment + register granularity ───────────────────────────────────
+	// Everything geometric happens on NOMINAL minutes:
+	//
+	//  1. Containment resolves on them — a project session paired `during` its
+	//     commitment is a child of it, and so is a coffee that simply falls
+	//     inside the workday. Declared parent first, time second, sibling when
+	//     neither holds (see internal/containment.ts).
+	//  2. Lanes pack them, so a day of strictly sequential blocks still renders
+	//     as one column, the way it always has.
+	//
+	// A `window` block's roughness is a LABELLING property, not a geometric one:
+	// it gets a dashed edge, a part-of-day phrase and no clock, plus a soft halo
+	// drawn BEHIND everything showing the stretch it really lives in. Widening
+	// the box itself and then computing collisions against the widened box turns
+	// a 40-minute lunch into a 2.5-hour obstacle and columns the whole afternoon
+	// for nothing — so the halo never touches the packing, and never moves the
+	// visible day either (it is clipped to it).
+	/** Horizontal indent per nesting level, per side. */
+	const NEST_PX = 10;
+	/** A window block's fill, faded out over its first and last few pixels so it
+	 *  has no crisp horizontal edge for the hour rail to pin a start time to.
+	 *  The text starts 8px in (`py-2`), so the fade never touches it. */
+	const WINDOW_FILL =
+		'background: linear-gradient(to bottom, transparent 0px, color-mix(in oklch, var(--card) 82%, transparent) 6px, color-mix(in oklch, var(--card) 82%, transparent) calc(100% - 6px), transparent 100%)';
+	/** The indent may never eat more than this share of a block's own slot, so a
+	 *  nested block can shrink but can never invert, vanish, or grow past the
+	 *  thing it sits in. See the geometry note on the `<article>` below. */
+	const MAX_INDENT_SHARE = 0.3;
+	/** Shortest a block may be drawn. */
+	const MIN_BLOCK_H_PX = 32;
+	/** The strip at a container's top that its own header needs. A child never
+	 *  starts above this: a sub-goal severed from its parent is the one that
+	 *  gets delayed forever (WELLBEING_EVIDENCE §5, "keep the parent visible").
+	 *  The arithmetic, so it can be re-derived when the header changes: 1px
+	 *  border + 8px of `py-2` + a 24px `size-6` icon row = 33, rounded up so the
+	 *  title's descenders and the chips' rounded bottoms clear too. */
+	const PARENT_HEADER_PX = 36;
+	/** The same two in minutes, because the gutter has to be applied to the SPANS
+	 *  and not to the pixels: lanes pack whatever spans they are given, so a
+	 *  gutter that exists only at render time lets two children that no longer
+	 *  overlap in pixels keep a single shared lane and cover each other. */
+	const GUTTER_MIN = PARENT_HEADER_PX / PX_PER_MIN;
+	const MIN_SPAN_MIN = (MIN_BLOCK_H_PX + 4) / PX_PER_MIN;
+	const nominal = $derived(
+		blocks.map((b) => ({
+			uid: b.uid,
+			parentUid: b.parentUid,
+			start: startMinute(b.start),
+			end: startMinute(b.end)
+		}))
 	);
-	const lastBlock = $derived(
-		blocks.length ? Math.max(...blocks.map((b) => startMinute(b.end))) : 1080
+	const containment = $derived(
+		resolveContainment(nominal, nesting ? {} : { maxDepth: 0, deriveFromTime: false })
 	);
+	const precisions = $derived(
+		blocks.map((b) => (precisionOf ? precisionOf(b) : resolvePrecision(b)))
+	);
+	/**
+	 * The spans blocks are actually DRAWN at, and the containment that survived
+	 * being drawable.
+	 *
+	 * A child is pushed below its container's header row so the container stays
+	 * identifiable — but the shift has to happen HERE, before packing, not at
+	 * render time. Lanes pack the spans they are handed: shift only the pixels
+	 * and two children starting minutes apart both land on the same clamped top
+	 * with `cols: 1`, one covering the other completely. Shift the spans and the
+	 * packer sees the collision it now really is, and splits them.
+	 *
+	 * A container too short to spare a header AND a legible child cannot nest at
+	 * all, so that edge is DROPPED and the child renders as a sibling. That is
+	 * the same degradation the module takes everywhere else: containment is a
+	 * hint, and a hint that cannot be drawn honestly is not drawn.
+	 */
+	const layout = $derived(
+		applyHeaderGutter(nominal, containment, { gutter: GUTTER_MIN, minSpan: MIN_SPAN_MIN })
+	);
+	/**
+	 * Every box is floored to the shortest span that can actually be DRAWN,
+	 * before packing — the same rule the gutter follows, and for the same reason.
+	 *
+	 * `applyHeaderGutter` already floors CHILDREN to `minSpan`; roots kept their
+	 * true span and were then clamped to `MIN_BLOCK_H_PX` at render time. Those
+	 * are different numbers, and the gap between them is drawn as an overlap: a
+	 * 15-minute coffee packs as 15 minutes, so the packer sees no collision with
+	 * a session starting the moment it ends and gives both the full width — then
+	 * paints the coffee 32px tall, which is ~24 minutes of the rail. The two
+	 * boxes land on top of each other at the seam, one covering the other's text.
+	 *
+	 * Flooring here instead means the packer sees the collision it really is and
+	 * lanes them side by side. Nothing moves: a block's START is untouched, so
+	 * the hour rail still pins where it always did; only the drawn end extends to
+	 * the height it was always going to be given.
+	 */
+	const boxes = $derived(floorToDrawable(layout.boxes, MIN_SPAN_MIN));
+	const drawable = $derived(layout.containment);
+	const places = $derived(packGeometry(boxes, drawable));
+
+	const firstBlock = $derived(blocks.length ? Math.min(...nominal.map((s) => s.start)) : 360);
+	// The floored end, not the nominal one: a short LAST block would otherwise be
+	// drawn past the bottom of the rail it is measured against, and clipped.
+	const lastBlock = $derived(blocks.length ? Math.max(...boxes.map((s) => s.end)) : 1080);
 	const dataStart = $derived.by(() => {
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
-			...blocks.map((b) => startMinute(b.start)),
+			...nominal.map((s) => s.start),
 			...(sunriseMin != null ? [sunriseMin] : []),
 			...(recBedMin != null ? [recBedMin] : []),
 			...(recWakeMin != null ? [recWakeMin] : []),
@@ -256,7 +373,9 @@
 	const dataEnd = $derived.by(() => {
 		const mins = [
 			...energyCurve.map((p) => p.minutes),
-			...blocks.map((b) => startMinute(b.end)),
+			// Floored, for the same reason `lastBlock` is: the visible day has to
+			// reach the bottom of the last box as DRAWN, not as nominally timed.
+			...boxes.map((s) => s.end),
 			...(sunsetMin != null ? [sunsetMin] : []),
 			...(sleepMin != null ? [sleepMin] : []),
 			...(recBedMin != null ? [recBedMin] : []),
@@ -456,11 +575,6 @@
 		};
 	});
 
-	// Side-by-side columns for overlapping blocks (calendar day-view).
-	const lanes = $derived(
-		lanePack(blocks.map((b) => ({ start: startMinute(b.start), end: startMinute(b.end) })))
-	);
-
 	// ── Drag (move / resize), snapped to the 15-minute grid ──────────────────
 	let drag = $state<null | {
 		id: string;
@@ -482,6 +596,62 @@
 				: { s: s0, e: s0 + drag.cur };
 		}
 		return { s: s0, e: s0 + dur0 };
+	}
+
+	/**
+	 * Horizontal geometry for a placement: the indent that makes nesting legible,
+	 * capped so it can never take more than `MAX_INDENT_SHARE` of the block's own
+	 * slot.
+	 *
+	 * The cap is what makes containment PROVABLE rather than hoped for. A flat
+	 * pixel floor (`max(W% - 24px, 44px)`) fails at narrow widths in both
+	 * directions at once: it can hand back a negative width, and it can hand back
+	 * a width wider than the parent it is supposed to sit inside. With
+	 * `min(indent, share·W)` on the left and `min(2·indent, 2·share·W)` off the
+	 * width, both mins saturate together (they cross at the same indent), so a
+	 * child's left is never left of its parent's, its width never exceeds its
+	 * parent's, and its right edge never passes its parent's — at any track width,
+	 * at any depth. The block shrinks instead, which is the honest failure.
+	 */
+	function xStyle(place: { left: number; width: number; depth: number }, gap = 0): string {
+		const l = place.left * 100;
+		const w = place.width * 100;
+		const indent = place.depth * NEST_PX;
+		const capL = place.width * MAX_INDENT_SHARE * 100;
+		const capW = place.width * MAX_INDENT_SHARE * 2 * 100;
+		return (
+			`left:calc(${l}% + min(${indent}px, ${capL}%) + ${gap}px); ` +
+			`width:calc(${w}% - min(${indent * 2}px, ${capW}%) - ${gap * 2}px)`
+		);
+	}
+
+	/**
+	 * The span a block is DRAWN across: its pre-computed box, or the live pointer
+	 * position while it is being dragged (the gutter is not re-derived mid-drag,
+	 * so the block follows the finger exactly).
+	 */
+	function boxSpan(i: number, block: PlanBlock): { s: number; e: number } {
+		if (drag?.id === block.id) return span(block);
+		const b = boxes[i];
+		return b ? { s: b.start, e: b.end } : span(block);
+	}
+
+	/**
+	 * The soft stretch a `window` block really lives in, drawn as a tint BEHIND
+	 * the blocks. Clipped to the visible day and to the block's own container, so
+	 * it can neither move the axis nor escape its parent — and it is not part of
+	 * any lane calculation, which is the whole point (see the note above the
+	 * containment block).
+	 */
+	function haloSpan(i: number, block: PlanBlock): { start: number; end: number } {
+		const live = boxSpan(i, block);
+		const p = drawable.parent[i];
+		const pb = p == null ? null : boxes[p];
+		const bounds = pb
+			? { start: Math.max(win.start, pb.start), end: Math.min(win.end, pb.end) }
+			: { start: win.start, end: win.end };
+		const w = windowFor({ start: live.s, end: live.e }, { bounds });
+		return { start: Math.max(win.start, w.start), end: Math.min(win.end, w.end) };
 	}
 
 	// Touch needs intent disambiguation: the timeline fills the screen, so an
@@ -757,21 +927,70 @@
 					class:cursor-copy={!!onAdd}
 					onclick={addAt}
 				>
+					<!-- Window halos: the rough stretch a leisure or break block lives
+					     in, drawn behind everything and out of every calculation. It
+					     says "somewhere in here" without the box below it ever claiming
+					     a start time (WELLBEING_EVIDENCE §4.2).
+
+					     A TINT, with no border. A dashed rounded rectangle is this
+					     component's own grammar for "this contains that", and a lunch
+					     halo happens to enclose whatever the afternoon put next to it —
+					     which would be a containment claim nobody made. -->
+					{#each blocks as block, i (block.id)}
+						{#if precisions[i] === 'window'}
+							{@const halo = haloSpan(i, block)}
+							{@const place = places[i] ?? { col: 0, cols: 1, depth: 0, left: 0, width: 1 }}
+							{#if halo.end - halo.start >= 15}
+								<div
+									class="pointer-events-none absolute rounded-lg"
+									style="top:{y(halo.start)}px; height:{(halo.end - halo.start) *
+										PX_PER_MIN}px; {xStyle(
+										place
+									)}; background: color-mix(in oklch, var(--muted) 45%, transparent); z-index:0"
+									aria-hidden="true"
+								></div>
+							{/if}
+						{/if}
+					{/each}
+
 					{#each blocks as block, i (block.id)}
 						{@const Icon = block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]}
-						{@const sp = span(block)}
-						{@const lane = lanes[i] ?? { col: 0, cols: 1 }}
+						{@const nom = span(block)}
+						{@const place = places[i] ?? { col: 0, cols: 1, depth: 0, left: 0, width: 1 }}
+						{@const rough = precisions[i] === 'window'}
+						{@const kids = drawable.children[i]?.length ?? 0}
 						{@const missed = block.outcome === 'fail'}
 						{@const fact = block.uid.startsWith('workout-')}
-						{@const blockH = Math.max((sp.e - sp.s) * PX_PER_MIN - 4, 32)}
+						{@const bx = boxSpan(i, block)}
+						{@const blockTop = y(bx.s)}
+						{@const blockH = Math.max((bx.e - bx.s) * PX_PER_MIN - 4, MIN_BLOCK_H_PX)}
 						{@const warmPx = (block.phases?.warmUpMin ?? 0) * PX_PER_MIN}
 						{@const wrapPx = (block.phases?.wrapUpMin ?? 0) * PX_PER_MIN}
-						{@const showPhases = !!block.phases && blockH >= 56 && warmPx + wrapPx <= 0.5 * blockH}
+						{@const showPhases =
+							!!block.phases && !rough && blockH >= 56 && warmPx + wrapPx <= 0.5 * blockH}
+						<!-- Room for prose: only when this block owns its column AND
+						     nothing is nested on top of it. -->
+						{@const roomy = place.cols < 2 && kids === 0}
 						<article
 							data-uid={block.uid}
+							data-depth={place.depth}
+							data-via={place.via ?? undefined}
+							title={place.parent != null
+								? place.via === 'declared'
+									? `Part of ${blocks[place.parent]?.title ?? 'the block around it'}`
+									: `Falls inside ${blocks[place.parent]?.title ?? 'the block around it'}`
+								: undefined}
 							class={cn(
-								'bg-card group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
+								'group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 								ENERGY_BORDER[block.energy],
+								// A window block wears a dashed edge, and its TOP AND BOTTOM
+								// edges are dissolved on purpose: on a 15-minute rail with
+								// labelled gridlines, a crisp horizontal edge IS a start time,
+								// and a start time alone is the whole §4.2 harm. The only
+								// rectangle here with readable horizontal bounds is the halo
+								// behind it, whose edges are the rounded rough ones.
+								rough ? 'border-y-transparent border-dashed' : 'bg-card',
+								place.depth > 0 && 'shadow-sm',
 								missed && 'opacity-55',
 								block.blockedBy && 'border-dashed opacity-80',
 								block.id === currentId && 'ring-primary ring-2 ring-inset',
@@ -781,11 +1000,10 @@
 									!fact &&
 									'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 							)}
-							style="top:{y(sp.s)}px; height:{Math.max(
-								(sp.e - sp.s) * PX_PER_MIN - 4,
-								32
-							)}px; left:calc({(lane.col * 100) / lane.cols}% + 1px); width:calc({100 /
-								lane.cols}% - 2px)"
+							style="top:{blockTop}px; height:{blockH}px; {xStyle(place, 1)}; z-index:{drag?.id ===
+							block.id
+								? 20
+								: 1 + place.depth}{rough ? `; ${WINDOW_FILL}` : ''}"
 							onpointerdown={(e) => {
 								if (!fact) startDrag(e, block, 'move');
 							}}
@@ -795,9 +1013,9 @@
 								<div
 									class="border-border bg-muted/60 pointer-events-none absolute inset-x-0 top-0 border-b border-dashed"
 									style="height:{warmPx}px"
-									title="Easing in until {hhmm(sp.s + (block.phases?.warmUpMin ?? 0))}"
+									title="Easing in until {hhmm(nom.s + (block.phases?.warmUpMin ?? 0))}"
 								>
-									{#if warmPx >= 12 && lane.cols < 2}
+									{#if warmPx >= 12 && roomy}
 										<span
 											class="text-muted-foreground absolute right-2 bottom-0.5 text-[9px] tracking-wide uppercase"
 										>
@@ -811,9 +1029,9 @@
 								<div
 									class="border-border bg-muted/60 pointer-events-none absolute inset-x-0 bottom-0 border-t border-dashed"
 									style="height:{wrapPx}px"
-									title="Wrapping up from {hhmm(sp.e - (block.phases?.wrapUpMin ?? 0))}"
+									title="Wrapping up from {hhmm(nom.e - (block.phases?.wrapUpMin ?? 0))}"
 								>
-									{#if wrapPx >= 12 && lane.cols < 2}
+									{#if wrapPx >= 12 && roomy}
 										<span
 											class="text-muted-foreground absolute top-0.5 right-2 text-[9px] tracking-wide uppercase"
 										>
@@ -831,13 +1049,42 @@
 								>
 									<Icon class="size-3.5" />
 								</span>
-								<span class="text-muted-foreground text-[11px] tabular-nums"
-									>{hhmm(sp.s)}–{hhmm(sp.e)}</span
-								>
+								{#if rough}
+									<!-- A window never wears a clock time. A start time alone is
+									     enough to turn the thing into an errand and cost the
+									     enjoyment it exists for (WELLBEING_EVIDENCE §4.2), so this
+									     says WHERE in the day it lives and roughly how long it
+									     takes, and holds the person to neither end. -->
+									<span
+										class="text-muted-foreground flex shrink-0 items-center gap-1 text-[11px] whitespace-nowrap"
+										title="Sometime in this stretch, not at a set time"
+									>
+										<Hourglass class="size-3" />
+										{windowLabel({ start: nom.s, end: nom.e }, haloSpan(i, block))}
+									</span>
+								{:else}
+									<span class="text-muted-foreground text-[11px] tabular-nums"
+										>{hhmm(nom.s)}–{hhmm(nom.e)}</span
+									>
+								{/if}
 								<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
 									{block.title}
 								</h3>
 								<span class="ml-auto flex shrink-0 items-center gap-1">
+									{#if kids > 0 && !rough}
+										<!-- This block contains others. They are drawn nested on top of
+										     it, so its own prose is suppressed; the count says what is
+										     in there rather than leaving the silence unexplained.
+										     Never on a window container: a count on leisure-register
+										     time is exactly the ungated counter §4.1 rules out of the
+										     default. -->
+										<span
+											class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] tabular-nums"
+											title="{kids} {kids === 1 ? 'thing sits' : 'things sit'} inside this"
+										>
+											{kids} inside
+										</span>
+									{/if}
 									{#if block.blockedBy}
 										<span
 											class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px]"
@@ -880,7 +1127,7 @@
 									{/if}
 								</span>
 							</div>
-							{#if lane.cols < 2}
+							{#if roomy}
 								<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
 									{block.recommendation}
 								</p>
@@ -902,7 +1149,14 @@
 									</p>
 								{/if}
 							{/if}
-							{#if interactive && onResize && !fact}
+							{#if interactive && onResize && !fact && !rough}
+								<!-- No resize handle on a window. Moving one is fine and stays:
+								     it relocates WHERE IN THE DAY the thing lives, which is the
+								     affordance §4.2 endorses, and the block still renders as a
+								     window afterwards, so Pendi never shows or holds anyone to a
+								     start time. Resizing differs in kind — the edge you would be
+								     dragging is the halo's rounded guess, not a real end. The
+								     editor still changes its length. -->
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
 								<div
 									class="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"

@@ -16,6 +16,20 @@ export interface TodoLinkedReminders {
 }
 
 /**
+ * The rows that hang off a todo from OUTSIDE it (issue #180): a `time_slice`
+ * whose target is this todo, and its ledger.
+ *
+ * A slice of the cohesion repositories, declared here for the same reason
+ * {@link TodoLinkedReminders} is — see {@link TodoRepository.remove}. Optional
+ * on the constructor so a read-only caller need not wire it, but every runtime
+ * that can DELETE a todo passes it.
+ */
+export interface TodoDependents {
+  removeSlicesByTarget(userId: string, targetId: string): Promise<void>;
+  removeLedgerBySubject(userId: string, subjectId: string): Promise<void>;
+}
+
+/**
  * A todo patch, plus the one field that must be able to say "cleared".
  * `remindAt` is re-declared rather than intersected: an intersection would
  * narrow `string | null` back to `string`, which is the whole bug.
@@ -36,6 +50,8 @@ export class TodoRepository extends BaseRepository {
   constructor(
     handle: DbHandle,
     private readonly reminders?: TodoLinkedReminders,
+    /** Time slices targeting this todo, and its ledger — see {@link remove}. */
+    private readonly dependents?: TodoDependents,
   ) {
     super(handle);
   }
@@ -73,6 +89,19 @@ export class TodoRepository extends BaseRepository {
     // A deleted todo's reminder has nothing left to point at, and would fire
     // naming something that no longer exists.
     await this.reminders?.removeByEntity(userId, "todo", id);
+    // Same argument, two more tables (issue #180). `TimeSliceTarget` has a
+    // `todo` arm and `ProgressSubjectKind` has a `todo` member, both checked at
+    // write, so these rows are routinely real. Deleting a todo is an explicit
+    // erase with no parent to re-home to — unlike a project STEP, whose
+    // its rows are detached rather than dying with it.
+    //
+    // This lives in the repository, not the controller, for exactly the reason
+    // the reminder lifecycle above does: the chat tool `remove_todo` writes
+    // straight through here on BOTH runtimes, so a rule enforced one level up
+    // would be bypassed by "Pendi, I did that one" and leave a slice pointing
+    // at nothing.
+    await this.dependents?.removeSlicesByTarget(userId, id);
+    await this.dependents?.removeLedgerBySubject(userId, id);
   }
 
   /**

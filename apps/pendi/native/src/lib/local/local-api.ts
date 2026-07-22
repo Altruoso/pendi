@@ -2,6 +2,9 @@ import type {
 	BalanceDay,
 	CreateCalendarSourceRequest,
 	CreatePursuitRequest,
+	CreateProjectCadenceRequest,
+	CreateTimeSliceRequest,
+	RecordProgressRequest,
 	ImportCalendarFileRequest,
 	UpdateCalendarSourceRequest,
 	FinishPushRequest,
@@ -29,6 +32,8 @@ import type {
 	ScheduleVersion,
 	TreeSpec,
 	UpdatePursuitRequest,
+	UpdateProjectCadenceRequest,
+	UpdateTimeSliceRequest,
 	CreateRhythmRequest,
 	UpdateRhythmRequest
 } from '@pendi/types';
@@ -48,6 +53,7 @@ import { makeLocalChat } from './local-chat';
 import { makeLocalMedia } from './local-media';
 import { makeLocalExams } from './local-exams';
 import { makeLocalProjects } from './local-projects';
+import { makeLocalCohesion } from './local-cohesion';
 import { makeLocalReader } from './local-reader';
 import { makeLocalSuggest } from './local-suggest';
 
@@ -141,6 +147,11 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// Projects — multi-step, deadline-driven tracking, mirroring ProjectsService
 	// line for line (all schedule math is @pendi/engine). Fully on-device.
 	const projects = makeLocalProjects(repos, engine, core);
+	// Project cohesion (#180) — time slices, project cadences and the one ledger.
+	// All four entities are single-user, so they get full on-device parity; the
+	// hosted TimeSlicesService / LedgerService / cadence half of ProjectsService
+	// are mirrored method for method over the same repositories.
+	const cohesion = makeLocalCohesion(repos, core);
 	// RSS/Atom reader — the same @pendi/reader orchestration the server runs,
 	// wired to @pendi/data repos + a WebView DOMParser transport (rss-parser needs
 	// Node http, so native tokenizes the XML itself). Fully on-device, never gated.
@@ -150,6 +161,116 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	// No key → the deterministic floor (empty / null / keyword tags), never a gate.
 	const suggestAI = makeLocalSuggest(fetchImpl, byok, engine, () => repos.profiles.get(LOCAL_USER));
 	const { todayStr, nowIso, planFor, requireProfile } = core;
+
+	/**
+	 * The project-cohesion door, on device (#180) — time slices, project
+	 * cadences and the one ledger.
+	 *
+	 * Every one of these is the MANUAL path. No chat tool exists for any of the
+	 * four entities, and per AI.md none may until its form ships: the form IS the
+	 * capability, and AI is only ever a faster way to fill the same fields.
+	 *
+	 * Lifted out of the returned object and `satisfies`-checked against the
+	 * CLIENT's own signatures on purpose. `makeLocalApi` hands its implementation
+	 * back through `as unknown as PendiApi`, which type-checks nothing — so a
+	 * native method whose shape drifts from the hosted one compiles happily and
+	 * fails at runtime on a device. This block cannot: change an argument or a
+	 * return type on either side and the build breaks here.
+	 */
+	const cohesionApi = {
+		getTimeSlices: (containerId?: string) => cohesion.getTimeSlices(containerId),
+		createTimeSlice: (input: CreateTimeSliceRequest) => cohesion.createTimeSlice(input),
+		updateTimeSlice: (id: string, patch: UpdateTimeSliceRequest) =>
+			cohesion.updateTimeSlice(id, patch),
+		deleteTimeSlice: (id: string) => cohesion.deleteTimeSlice(id),
+		getProjectCadences: (projectId: string) => cohesion.getProjectCadences(projectId),
+		addProjectCadence: (projectId: string, input: CreateProjectCadenceRequest) =>
+			cohesion.addProjectCadence(projectId, input),
+		updateProjectCadence: (
+			projectId: string,
+			cadenceId: string,
+			patch: UpdateProjectCadenceRequest
+		) => cohesion.updateProjectCadence(projectId, cadenceId, patch),
+		deleteProjectCadence: (projectId: string, cadenceId: string) =>
+			cohesion.deleteProjectCadence(projectId, cadenceId),
+		getProgressEvents: (opts?: {
+			subjectId?: string;
+			from?: string;
+			to?: string;
+			limit?: number;
+		}) => cohesion.getProgressEvents(opts ?? {}),
+		/**
+		 * Record that a piece of pending work moved — the on-device twin of
+		 * `ProgressRecorderService`, and DELEGATING for the same reason.
+		 *
+		 * A recording that only lands in `progress_event` moves nothing the
+		 * person can see: goal distance, quotas, the finish push, the pace line
+		 * and the day plan all read `Pursuit.progress`/`log`, and every project
+		 * surface reads `Project.log` / `ProjectStep.loggedMin`. Someone logs
+		 * forty minutes and Pendi reports zero — a silent failure of progress
+		 * monitoring, which docs/WELLBEING_EVIDENCE.md §4.8 calls the strongest
+		 * experimental finding in the whole review. So the owning service writes,
+		 * and its existing mirror produces the ledger row.
+		 *
+		 * `source` is deliberately not a parameter: this is the manual door, and
+		 * provenance is stamped, never accepted (docs/GOALS.md).
+		 */
+		recordProgress: async (input: RecordProgressRequest) => {
+			const startedAt = nowIso();
+			if (input.subject.kind === 'pursuit') {
+				const pursuit = await repos.pursuits.get(LOCAL_USER, input.subject.id);
+				if (!pursuit) throw new Error('No such pursuit');
+				// Refuse rather than convert: `minPerUnit` is optional, so a
+				// conversion is not always even possible, and a silent one would
+				// land 30 "minutes" as 30 episodes.
+				if (input.unit !== pursuit.progress.unit)
+					throw new Error(
+						`That is counted in ${pursuit.progress.unit}, so send the amount in ${pursuit.progress.unit}.`
+					);
+				await core.logPursuitProgress(
+					pursuit.id,
+					{ delta: input.delta, ...(input.note ? { note: input.note } : {}) },
+					'user'
+				);
+			} else if (input.subject.kind === 'project-step') {
+				const step = await repos.projectSteps.get(LOCAL_USER, input.subject.id);
+				if (!step) throw new Error('No such step');
+				if (input.unit !== 'minutes')
+					throw new Error('Project work is counted in minutes, so send the amount in minutes.');
+				await projects.logProjectStep(
+					step.projectId,
+					step.id,
+					{ deltaMin: input.delta, ...(input.note ? { note: input.note } : {}) },
+					'user'
+				);
+			} else {
+				// A project-level note and a todo have no owning log — nothing else
+				// stores them, so the ledger is the record rather than a duplicate.
+				return cohesion.recordProgress(input);
+			}
+			const [latest] = await cohesion.getProgressEvents({
+				subjectId: input.subject.id,
+				limit: 1
+			});
+			if (latest && latest.at >= startedAt) return latest;
+			// Nothing to mirror (a zero delta), or the best-effort mirror was
+			// swallowed. The caller was promised a row and the ledger is
+			// append-only, so write the missing one rather than return a stale event.
+			return cohesion.recordProgress(input);
+		}
+	} satisfies Pick<
+		PendiApi,
+		| 'getTimeSlices'
+		| 'createTimeSlice'
+		| 'updateTimeSlice'
+		| 'deleteTimeSlice'
+		| 'getProjectCadences'
+		| 'addProjectCadence'
+		| 'updateProjectCadence'
+		| 'deleteProjectCadence'
+		| 'getProgressEvents'
+		| 'recordProgress'
+	>;
 
 	// ── On-device tracker derivation ──
 	// The expand / dispatch / fold / clamp ORCHESTRATION is the shared engine
@@ -583,6 +704,12 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		removeProjectMember: () => serverOnly('Group projects'),
 		assignProjectStep: () => serverOnly('Group projects'),
 
+		// ── Project cohesion: time slices, cadences, the one ledger (#180) ────
+		// Structurally checked against the client above (`cohesionApi`), because
+		// this whole object is returned through `as unknown as PendiApi` and so
+		// nothing else here type-checks the native twin against the hosted API.
+		...cohesionApi,
+
 		// ── RSS/Atom reader (shared @pendi/reader over a DOMParser transport) ──
 		...reader,
 
@@ -957,7 +1084,16 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		},
 		createPursuit: (input: CreatePursuitRequest) => core.createPursuit(input),
 		updatePursuit: (id: string, patch: UpdatePursuitRequest) => core.updatePursuit(id, patch),
-		deletePursuit: (id: string) => repos.pursuits.remove(LOCAL_USER, id),
+		deletePursuit: async (id: string) => {
+			await repos.pursuits.remove(LOCAL_USER, id);
+			// A pursuit is a ledger SUBJECT and a legal slice CONTAINER, so its
+			// deletion takes both with it (issue #180) — the same cascade the
+			// hosted PursuitsService.remove runs. Best-effort: the pursuit is
+			// already gone, and failing here would say otherwise.
+			await cohesion.removeLedgerForSubject(id).catch(() => undefined);
+			await cohesion.removeSlicesForContainer(id).catch(() => undefined);
+			await cohesion.removeSlicesForTarget(id).catch(() => undefined);
+		},
 		logPursuitProgress: (id: string, input: LogPursuitProgressRequest) =>
 			core.logPursuitProgress(id, input),
 		// The keyword heuristic runs on-device — same engine code the server

@@ -5,6 +5,7 @@
 	 * the deterministic division, and one-tap application of its proposals.
 	 * The engine owns the split; a person's manual assignment always wins.
 	 */
+	import { formatCalendarDate } from '@pendi/types';
 	import type { ProjectMembersDetail, ProjectStep, PublicUser } from '@pendi/types';
 	import { toast } from 'svelte-sonner';
 	import { UserRoundPlus, X } from '@lucide/svelte';
@@ -70,7 +71,6 @@
 		try {
 			await api.removeProjectMember(projectId, userId);
 			onChanged();
-			onChanged();
 		} catch {
 			toast.error("Couldn't update the roster.");
 		}
@@ -78,7 +78,6 @@
 	async function applyProposal(stepId: string, userId: string) {
 		try {
 			await api.assignProjectStep(projectId, stepId, { assignee: userId });
-			onChanged();
 			onChanged();
 		} catch {
 			toast.error("Couldn't assign that.");
@@ -144,7 +143,7 @@
 							{#if per && per.assignedMin > 0}
 								<span class="block text-[11px] text-muted-foreground">
 									carrying {fmtMin(per.assignedMin)}{per.projectedFinish
-										? `, lands ${per.projectedFinish}`
+										? `, lands ${formatCalendarDate(per.projectedFinish)}`
 										: ''}
 								</span>
 							{/if}

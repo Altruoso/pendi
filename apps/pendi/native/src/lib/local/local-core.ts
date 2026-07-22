@@ -252,24 +252,44 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		return (await coverDataUrl(itemId)) != null;
 	}
 
-	function createPursuit(input: CreatePursuitRequest): Promise<Pursuit> {
-		return repos.pursuits.createFor(LOCAL_USER, {
+	async function createPursuit(input: CreatePursuitRequest): Promise<Pursuit> {
+		const now = nowIso();
+		// Endowed progress is recorded as an explicit log entry, not a silent
+		// starting number, so it can be corrected and audited like any other.
+		const endowed: PursuitLogEntry | undefined =
+			input.progress.current > 0
+				? {
+						at: now,
+						delta: input.progress.current,
+						note: 'credited at creation',
+						source: 'media-sync' as const
+					}
+				: undefined;
+		const created = await repos.pursuits.createFor(LOCAL_USER, {
 			...input,
 			nature: input.nature?.length ? input.nature : engine.natureDefaultsForKind(input.kind),
 			status: 'active',
-			log:
-				input.progress.current > 0
-					? [
-							{
-								at: nowIso(),
-								delta: input.progress.current,
-								note: 'credited at creation',
-								source: 'media-sync' as const
-							}
-						]
-					: [],
-			createdAt: nowIso()
+			log: endowed ? [endowed] : [],
+			createdAt: now
 		});
+		// …and into the one ledger, exactly as the hosted PursuitsService does —
+		// otherwise a promoted pursuit's ledger opens at zero while its own log
+		// opens at six episodes (issue #180).
+		if (endowed) {
+			try {
+				await repos.progressEvents.appendFor(LOCAL_USER, {
+					at: endowed.at,
+					subject: { kind: 'pursuit', id: created.id },
+					delta: endowed.delta,
+					unit: created.progress.unit,
+					...(endowed.note ? { note: endowed.note } : {}),
+					source: endowed.source
+				});
+			} catch {
+				/* best-effort — the authoritative write already landed */
+			}
+		}
+		return created;
 	}
 
 	async function logPursuitProgress(
@@ -307,6 +327,27 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 			...(next.completedAt ? { completedAt: next.completedAt } : {})
 		});
 		if (!updated) throw new Error('No such pursuit');
+		// Mirror into the one ledger (issue #180), exactly as the hosted
+		// PursuitsService does. `pursuit.log` stays authoritative and capped at
+		// 100; the `progress_event` row is the uncapped, addressable copy. A
+		// reader takes ONE of the two, never both, or every minute counts twice.
+		// Best-effort: a ledger row records a change, it never gates one.
+		if (delta) {
+			try {
+				await repos.progressEvents.appendFor(LOCAL_USER, {
+					at: next.log[next.log.length - 1]?.at ?? nowIso(),
+					subject: { kind: 'pursuit', id },
+					delta,
+					// The pursuit's OWN unit — hours and minutes both live in that
+					// table and differ by 60, which is why the unit is stored.
+					unit: next.progress.unit,
+					...(input.note ? { note: input.note } : {}),
+					source
+				});
+			} catch {
+				/* best-effort — the authoritative write already landed */
+			}
+		}
 		if (pursuit.completedAt && !next.completedAt) {
 			await repos.pursuits.clearCompletion(LOCAL_USER, id);
 			return withCover({ ...updated, completedAt: undefined });

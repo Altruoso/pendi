@@ -63,7 +63,14 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 	 *  commitment runs — exactly the hosted service's `capacityCtxFor`. */
 	const capacityCtx = async () => {
 		const profile = await repos.profiles.get(LOCAL_USER).catch(() => null);
-		return { refDate: core.todayStr(), commitments: profile?.commitments ?? [] };
+		return {
+			refDate: core.todayStr(),
+			commitments: profile?.commitments ?? [],
+			// The weekly forecast, for the same reason the commitments are here:
+			// the day plan paces projects against it, and a detail view pacing
+			// against the old flat default would disagree with the day by days.
+			...(profile ? { capacity: engine.weeklyCapacity(profile) } : {})
+		};
 	};
 
 	/** A pairing may only name one of the user's own commitments — the same
@@ -133,6 +140,42 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 		}
 	};
 
+	/**
+	 * ERASE everything hanging off a subject the person deliberately deleted —
+	 * a whole project. Both ledger tables go, because deleting is an explicit
+	 * erase and shelving ("I'm letting this go") cascades nothing at all
+	 * (docs/WELLBEING_EVIDENCE.md §4.5). Mirrors LedgerService.removeForSubject.
+	 *
+	 * Best-effort: the authoritative delete has already landed, and failing here
+	 * would tell the caller it hadn't.
+	 */
+	const eraseSubjects = async (ids: string[]): Promise<void> => {
+		for (const id of ids) {
+			try {
+				await Promise.all([
+					repos.progressEvents.removeBySubject(LOCAL_USER, id),
+					repos.timeSlices.removeByTarget(LOCAL_USER, id)
+				]);
+			} catch {
+				/* best-effort */
+			}
+		}
+	};
+
+	/**
+	 * DETACH a subject whose parent is carrying on — a step tidied off a live
+	 * project. Its progress events and time slices go: a delta with no subject
+	 * means nothing. Mirrors LedgerService.releaseSubject.
+	 */
+	const releaseSubject = async (id: string, _projectId: string): Promise<void> => {
+		try {
+			await repos.progressEvents.removeBySubject(LOCAL_USER, id);
+			await repos.timeSlices.removeByTarget(LOCAL_USER, id);
+		} catch {
+			/* best-effort */
+		}
+	};
+
 	return {
 		getProjects: async (): Promise<ProjectListItem[]> => {
 			const [projects, allSteps] = await Promise.all([
@@ -159,6 +202,9 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 				targetDate: req.targetDate,
 				status: 'active',
 				commitment: req.commitment,
+				// Mirrors the server: what kind of activity this is, so sessions can
+				// prefer the block that already exists for it.
+				linkedGoalLabel: req.linkedGoalLabel,
 				// Deadline work defaults to the obligated budget (docs/PROJECTS.md);
 				// the user's tags win when given.
 				nature: req.nature ?? ['obligation'],
@@ -192,6 +238,11 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			return buildDetail(project, created);
 		},
 
+		/** Every step the person owns, across every project, in ONE read — what
+		 *  the chat's per-turn context needs to name what comes NEXT
+		 *  (`projectContextFor`). Mirrors ProjectsService.listSteps. */
+		listProjectSteps: async (): Promise<ProjectStep[]> => repos.projectSteps.listByUser(LOCAL_USER),
+
 		getProject: async (id: string): Promise<ProjectDetail> => {
 			const project = await owned(id);
 			const steps = await repos.projectSteps.listByProject(LOCAL_USER, id);
@@ -216,11 +267,18 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 
 		deleteProject: async (id: string): Promise<void> => {
 			await owned(id);
+			// Everything hanging off the project goes with it (issue #180). A
+			// cadence orphaned by its parent's deletion was proven unrecoverable
+			// by every repair path, and a ledger row or a time slice pointing at a
+			// project nobody has is equally unreachable.
+			const stepIds = (await repos.projectSteps.listByProject(LOCAL_USER, id)).map((s) => s.id);
 			await repos.projectSteps.removeByProject(LOCAL_USER, id);
+			await repos.projectCadences.removeByProject(LOCAL_USER, id);
 			// Group membership is hosted-only, so this is a no-op locally — kept so
 			// the delete path mirrors ProjectsService.remove exactly.
 			await repos.projectMembers.removeByProject(id);
 			await repos.projects.remove(LOCAL_USER, id);
+			await eraseSubjects([id, ...stepIds]);
 		},
 
 		/** Persist a drag-to-reorder: each owned id's position becomes its
@@ -309,6 +367,10 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 					)
 			);
 			await reconcileStatus(project, remaining);
+			// NOT the project's cascade: removing a step is a routine edit on a
+			// LIVE project, so its rows are detached rather than
+			// dying with it.
+			await releaseSubject(sid, id);
 		},
 
 		/** Persist a drag-to-reorder of one project's steps. Topology still wins
@@ -358,6 +420,25 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			};
 			const log = [...project.log, entry].slice(-engine.PROJECT_TUNING.logCap);
 			const withLog = (await repos.projects.patch(LOCAL_USER, id, { log })) ?? project;
+			// Mirror into the one ledger (issue #180), as the hosted service does.
+			// `project.log` stays authoritative and capped; the `progress_event`
+			// row is the uncapped, addressable copy. A reader takes ONE of the
+			// two — never both. Recorded against the STEP, which is the subject
+			// the minutes actually moved.
+			if (req.deltaMin) {
+				try {
+					await repos.progressEvents.appendFor(LOCAL_USER, {
+						at,
+						subject: { kind: 'project-step', id: sid },
+						delta: req.deltaMin,
+						unit: 'minutes',
+						...(req.note ? { note: req.note } : {}),
+						source
+					});
+				} catch {
+					/* best-effort — the authoritative write already landed */
+				}
+			}
 			const steps = await repos.projectSteps.listByProject(LOCAL_USER, id);
 			const fresh = await reconcileStatus(withLog, steps);
 			return buildDetail(fresh, steps);

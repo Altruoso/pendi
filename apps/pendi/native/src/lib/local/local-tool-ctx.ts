@@ -17,6 +17,7 @@ import { byok } from '../byok.svelte';
 import { LOCAL_USER, type LocalCore } from './local-core';
 import { makeLocalExams } from './local-exams';
 import { makeLocalProjects } from './local-projects';
+import { makeLocalCohesion } from './local-cohesion';
 
 type Engine = typeof import('@pendi/engine');
 
@@ -63,6 +64,11 @@ export function makeLocalToolCtx(
 	// The same on-device projects service the manual Projects page uses — one
 	// door for the form and the chat tool (docs/PROJECTS.md).
 	const projects = makeLocalProjects(repos, engine, core);
+	// Project cohesion (#180): the tools don't reach it directly yet — no chat
+	// tool may exist before its manual form — but `remove_pursuit` has to run
+	// the same cascade the manual delete does, or a deleted pursuit strands its
+	// ledger and every slice carved out of it.
+	const cohesion = makeLocalCohesion(repos, core);
 	return {
 		userId: LOCAL_USER,
 		profile,
@@ -87,10 +93,19 @@ export function makeLocalToolCtx(
 			logProgress: (_userId, id, req, source) => core.logPursuitProgress(id, req, source),
 			planFinishPush: (_userId, id, req, source) => core.planFinishPush(id, req, source),
 			cancelFinishPush: (_userId, id) => core.cancelFinishPush(id),
-			remove: (_userId, id) => repos.pursuits.remove(LOCAL_USER, id)
+			remove: async (_userId, id) => {
+				await repos.pursuits.remove(LOCAL_USER, id);
+				await cohesion.removeLedgerForSubject(id).catch(() => undefined);
+				await cohesion.removeSlicesForContainer(id).catch(() => undefined);
+				await cohesion.removeSlicesForTarget(id).catch(() => undefined);
+			}
 		},
 		projects: {
 			list: (_userId) => projects.getProjects(),
+			// Every step in one read — the per-turn context needs them to name
+			// what comes NEXT (`projectContextFor`), and a detail() per project
+			// would recompute a whole schedule each time to throw it away.
+			listSteps: (_userId) => projects.listProjectSteps(),
 			detail: (_userId, id) => projects.getProject(id),
 			create: (_userId, req) => projects.createProject(req),
 			update: (_userId, id, req) => projects.updateProject(id, req),

@@ -8,43 +8,57 @@
 	 * AI keys.
 	 */
 	import {
+		formatCalendarDate,
 		formatDuration,
+		precisionFor,
 		type Project,
 		type ProjectDetail,
 		type ProjectStep,
 		type ProjectStepPlan,
+		type ProjectCadence,
 		type ProjectMembersDetail,
 		type ProjectInvite,
 		type ProjectHandoff
 	} from '@pendi/types';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { getLocalTimeZone, parseDate, today, DateFormatter } from '@internationalized/date';
-	import { FolderKanban, Pencil, Plus, X } from '@lucide/svelte';
+	import type { ResolvedPathname } from '$app/types';
+	import { getLocalTimeZone, today } from '@internationalized/date';
+	import { FolderKanban, Pencil, Plus, Repeat, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Input } from '@pendi/ui/input';
 	import { Progress } from '@pendi/ui/progress';
 	import * as Popover from '@pendi/ui/popover';
-	import * as Dialog from '@pendi/ui/dialog';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import DateField from '@pendi/ui/date-field';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
+	import EmptyState from '@pendi/ui/empty-state';
+	import ListRow from '@pendi/ui/list-row';
+	import Notice from '@pendi/ui/notice';
+	import SectionHeader from '@pendi/ui/section-header';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
 	import { onLive } from '$lib/live.js';
 	import { isLoggedInOrLocal, auth } from '$lib/auth.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
+	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
+	import { lifeSignal, signalTouches } from '$lib/life-signal.svelte.js';
+	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import BackButton from '$lib/components/back-button.svelte';
 	import ProjectEditor from '$lib/components/projects/project-editor.svelte';
 	import StepEditor from '$lib/components/projects/step-editor.svelte';
 	import HealthChip from '$lib/components/projects/health-chip.svelte';
 	import MembersSection from '$lib/components/projects/members-section.svelte';
 	import KanbanView from '$lib/components/projects/kanban-view.svelte';
-	import GanttView from '$lib/components/projects/gantt-view.svelte';
+	import ProjectTimeline from '$lib/components/projects/project-timeline.svelte';
+	import CadenceEditor from '$lib/components/projects/cadence-editor.svelte';
+	import { describeRecurrence } from '$lib/components/projects/cadence-copy.js';
 	import * as Tabs from '@pendi/ui/tabs';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { ChevronDown } from '@lucide/svelte';
@@ -59,8 +73,16 @@
 	let detail = $state<ProjectDetail | null>(null);
 	let membersDetail = $state<ProjectMembersDetail | null>(null);
 	let detailLoading = $state(false);
-	// The expanded card's view. One preference shared across cards.
-	let viewTab = $state<'steps' | 'board' | 'timeline'>('steps');
+	// The expanded card's view, and the page's top-level lens. BOTH ride the URL
+	// (`?tab=` / `?shelf=`), so a reload, a deep link and browser back/forward all
+	// land where the person was — the query params used to be read once on mount
+	// and never written back.
+	const viewTab = useSyncedTab(['steps', 'board', 'timeline'] as const, 'steps', 'tab');
+	const listTab = useSyncedTab(['active', 'resting', 'invites'] as const, 'active', 'shelf');
+	// Which step the timeline is descended INTO. `?s=` carries it, so a caller
+	// that knows the step (the focal-project widget, a notification) lands on the
+	// step's own days rather than on the whole run with the step to hunt for.
+	let timelineStep = $state<string | null>(null);
 	// Invites are the security boundary: nobody lands on a project roster
 	// without saying yes here first (hosted only; on-device has no groups).
 	let invites = $state<ProjectInvite[]>([]);
@@ -91,14 +113,12 @@
 		}
 	}
 	let pastDueOpen = $state(false);
-	// The page's top-level lens: what's in motion, what rests, who's asking.
 	// Resting and Invites only render when they hold something (no dead chrome);
 	// answering the last invite bounces back to Active.
-	let listTab = $state<'active' | 'resting' | 'invites'>('active');
 	const pendingCount = $derived(invites.length + handoffs.length);
 	$effect(() => {
-		if (listTab === 'invites' && !pendingCount) listTab = 'active';
-		if (listTab === 'resting' && !resting.length) listTab = 'active';
+		if (listTab.value === 'invites' && !pendingCount) listTab.value = 'active';
+		if (listTab.value === 'resting' && !resting.length) listTab.value = 'active';
 	});
 
 	let editorOpen = $state(false);
@@ -106,6 +126,11 @@
 	let stepEditorOpen = $state(false);
 	let editorStep = $state<ProjectStep | null>(null);
 	let confirmDelete = $state<Project | null>(null);
+	let confirmDeleteOpen = $state(false);
+	function askDelete(p: Project) {
+		confirmDelete = p;
+		confirmDeleteOpen = true;
+	}
 
 	// Labels for the commitment a project is paired to, so a card can read "part
 	// of Work" without opening it. A pairing whose commitment is gone simply has
@@ -123,26 +148,26 @@
 			);
 			ready = true;
 			// Deep link from a day's project block: ?p=<projectId>&tab=timeline
-			// expands that project straight onto the requested view.
+			// expands that project straight onto the requested view. `tab` is
+			// already two-way through useSyncedTab; only `p` is read here.
 			const p = page.url.searchParams.get('p');
-			const tab = page.url.searchParams.get('tab');
-			if (tab === 'steps' || tab === 'board' || tab === 'timeline') viewTab = tab;
+			const step = page.url.searchParams.get('s');
 			// Someone with only pending invites came for the invites — land there.
 			if ((invites.length || handoffs.length) && !projectsData.items.length) {
-				listTab = 'invites';
+				listTab.value = 'invites';
 			}
 			const target = p ? projectsData.items.find((li) => li.project.id === p) : undefined;
 			if (target) {
 				pastDueOpen = true; // in case it lives on the collapsed shelf
 				// A resting/done project lives on the Resting tab — land there.
 				if (['resting', 'done'].includes(effectiveShelf(target.project, todayISO))) {
-					listTab = 'resting';
+					listTab.value = 'resting';
 				}
-				await select(target.project.id);
+				await select(target.project.id, step);
 			} else if (p && invites.some((i) => i.projectId === p)) {
 				// A deep link to a project the user was only INVITED to: the
 				// invite strip is its one surface until they say yes.
-				listTab = 'invites';
+				listTab.value = 'invites';
 			}
 		})();
 		if (!serverBacked()) return;
@@ -169,13 +194,51 @@
 		};
 	});
 
-	async function select(id: string) {
+	/**
+	 * The page's whole position lives in the URL: `?p=` (which card is open) and
+	 * `?s=` (which step the timeline is descended into), beside `?tab=`/`?shelf=`
+	 * from useSyncedTab. Both used to be read once on mount and never written
+	 * back, so a reload or a back/forward lost the place.
+	 *
+	 * Built by hand rather than through URLSearchParams, matching
+	 * use-synced-tab.svelte.ts: the repo forbids the mutable built-in, and every
+	 * param on this page shares one write path so two writers cannot drop each
+	 * other's key.
+	 */
+	function writeUrlState() {
+		const pairs: string[] = [];
+		for (const [k, v] of page.url.searchParams.entries()) {
+			if (k !== 'p' && k !== 's') pairs.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+		}
+		if (selected) pairs.push(`p=${encodeURIComponent(selected)}`);
+		// A step only means something inside its project, so `s` never outlives `p`.
+		if (selected && timelineStep) pairs.push(`s=${encodeURIComponent(timelineStep)}`);
+		const q = pairs.join('&');
+		if (q === page.url.search.replace(/^\?/, '')) return;
+		// `page.url.pathname` is already base-resolved; appending the query keeps
+		// it resolved, so it must NOT pass through resolve() again.
+		const target = `${page.url.pathname}${q ? `?${q}` : ''}` as ResolvedPathname;
+		void goto(target, { replaceState: true, keepFocus: true, noScroll: true });
+	}
+	// State → URL. Equality-guarded on both sides, so this and the URL → state
+	// effect below settle after one pass instead of trading writes.
+	$effect(() => {
+		void selected;
+		void timelineStep;
+		untrack(() => {
+			if (ready) writeUrlState();
+		});
+	});
+
+	async function select(id: string, step: string | null = null) {
 		if (selected === id) {
 			selected = null;
 			detail = null;
+			timelineStep = null;
 			return;
 		}
 		selected = id;
+		timelineStep = step;
 		detailLoading = true;
 		try {
 			// The roster + division proposal feed every view (board bars, gantt
@@ -193,6 +256,93 @@
 			detailLoading = false;
 		}
 	}
+
+	// URL → state: back/forward, and the deep links other surfaces hand off
+	// (a day block, a notification, the focal-project widget's "Open the project").
+	$effect(() => {
+		const p = page.url.searchParams.get('p');
+		const step = page.url.searchParams.get('s');
+		untrack(() => {
+			if (!ready) return;
+			if ((p ?? null) !== selected) {
+				if (p) void select(p, step);
+				else {
+					selected = null;
+					detail = null;
+					timelineStep = null;
+				}
+				return;
+			}
+			if (p && (step ?? null) !== timelineStep) timelineStep = step;
+		});
+	});
+
+	// An AI edit must land here without a reload. The SSE channel above only
+	// carries a CO-MEMBER's change, so a project the chat created or renamed
+	// never reached this page; `lifeSignal` is the in-app counterpart every other
+	// Life anchor already listens to.
+	$effect(() => {
+		void lifeSignal.version;
+		const touched = signalTouches('project');
+		untrack(() => {
+			if (touched) void refresh();
+		});
+	});
+
+	// A chat card's "Edit in form" hands off here: expand the project it names,
+	// or open the create form when it names none, so an AI-created project
+	// round-trips to the manual editor (AI.md — the form is the door).
+	$effect(() => {
+		// Wait for the list before consuming, exactly as pursuits-section,
+		// rhythms-section and exam-prep-section all do. `consumeLifeIntent` is
+		// one-shot: consuming while `items` is still empty resolves nothing,
+		// dismisses the proposal for good, and drops the person on a blank create
+		// form. That is unrecoverable here in particular, because the lookup below
+		// runs inside `untrack` and so cannot re-run when the list arrives.
+		//
+		// Reachable despite this page normally loading first: a `project` preview
+		// card is producible from the ONBOARDING chat, where neither this page nor
+		// the Life section is mounted, so the intent waits in `lifeIntent.current`
+		// and is consumed on the first mount after — with an empty list.
+		//
+		// `settled`, then always consume. Waiting for `loaded` (success) instead
+		// left the intent parked for the whole session after a failed fetch, and
+		// any later successful load woke it — navigating out of whatever the
+		// person was doing, or opening a create modal on its own, long after the
+		// moment had passed. An unrequested action is worse than a failed one.
+		if (!lifeIntent.current || !projectsData.settled) return;
+		const intent = consumeLifeIntent('project');
+		if (!intent) return;
+		if (!projectsData.loaded) {
+			toast.error("Couldn't load your projects just now. Ask again in a moment.");
+			return;
+		}
+		untrack(() => {
+			// The preview card files `label` and never `entityId` (`previewCard()`
+			// has no id parameter at all), so branching on the id alone dropped
+			// every hand-off this button actually produces — and it arrives AFTER
+			// the card has been durably dismissed, so an empty create form in its
+			// place loses the proposal for good. Every other anchor in
+			// FORM_EDIT_ANCHORS falls back to the title; this one now does too.
+			const byId = intent.entityId
+				? projectsData.items.find((li) => li.project.id === intent.entityId)
+				: undefined;
+			// Exact, then case-folded — see the note in projects-section.svelte for
+			// why one-sided trimming was not parity, and why folding ALONE would
+			// silently pick the wrong project on a case collision.
+			const raw = intent.label?.trim();
+			const key = raw?.toLowerCase();
+			const target =
+				byId ??
+				(raw
+					? (projectsData.items.find((li) => li.project.title.trim() === raw) ??
+						projectsData.items.find((li) => li.project.title.trim().toLowerCase() === key))
+					: undefined);
+			if (target) void select(target.project.id);
+			else if (intent.entityId) void select(intent.entityId);
+			else openCreate();
+		});
+	});
 
 	async function refresh(keepDetail = true) {
 		await projectsData.load();
@@ -218,13 +368,65 @@
 		editorProject = p;
 		editorOpen = true;
 	}
-	async function onProjectSaved(created: ProjectDetail | null) {
+	// The editor reports BOTH shapes: a freshly created detail, or the updated
+	// project row from an edit. Taking only the first argument silently dropped
+	// the edit, so a rename sat stale until the next refetch.
+	async function onProjectSaved(created: ProjectDetail | null, updated: Project | null) {
 		await projectsData.load();
 		if (created) {
 			selected = created.project.id;
 			detail = created;
-		} else if (selected) {
-			detail = await api.getProject(selected).catch(() => detail);
+			return;
+		}
+		if (updated && detail && detail.project.id === updated.id) {
+			// Paint the new title/date immediately, then reconcile the schedule
+			// (a new target date moves the forecast, which only the server knows).
+			detail = { ...detail, project: updated };
+		}
+		if (selected) detail = await api.getProject(selected).catch(() => detail);
+	}
+
+	// ── Recurring work: a standing charge on capacity, never a step. It has no
+	// finish, so the DAG, the buffer, the Monte Carlo and the completion figure
+	// all leave it alone (docs/PROJECTS.md). Loaded per project alongside the
+	// detail; a failure just means the list is empty, never a broken card.
+	let cadences = $state<ProjectCadence[]>([]);
+	let cadenceEditorOpen = $state(false);
+	let editorCadence = $state<ProjectCadence | null>(null);
+	let confirmCadence = $state<ProjectCadence | null>(null);
+	let confirmCadenceOpen = $state(false);
+	async function loadCadences(projectId: string | null) {
+		if (!projectId) {
+			cadences = [];
+			return;
+		}
+		cadences = await api.getProjectCadences(projectId).catch(() => []);
+	}
+	$effect(() => {
+		const id = detail?.project.id ?? null;
+		untrack(() => void loadCadences(id));
+	});
+	function openAddCadence() {
+		editorCadence = null;
+		cadenceEditorOpen = true;
+	}
+	function openEditCadence(c: ProjectCadence) {
+		editorCadence = c;
+		cadenceEditorOpen = true;
+	}
+	function askRemoveCadence(c: ProjectCadence) {
+		confirmCadence = c;
+		confirmCadenceOpen = true;
+	}
+	async function removeCadence() {
+		const c = confirmCadence;
+		if (!c || !detail) return;
+		confirmCadence = null;
+		try {
+			await api.deleteProjectCadence(detail.project.id, c.id);
+			await Promise.all([loadCadences(detail.project.id), refresh()]);
+		} catch {
+			toast.error("Couldn't remove that just now.");
 		}
 	}
 
@@ -292,9 +494,22 @@
 	}
 
 	// ── formatting ─────────────────────────────────────────────────────────
+	// One date vocabulary for the whole page, locale-aware and calendar-safe
+	// (`formatCalendarDate` is @internationalized/date under the hood). The chart
+	// inside a card renders the SAME string, so nothing says "Jul 21" above a
+	// chart saying "07/21".
 	const tz = getLocalTimeZone();
-	const dfmt = new DateFormatter('en', { month: 'short', day: 'numeric' });
-	const fmtDate = (iso?: string) => (iso ? dfmt.format(parseDate(iso).toDate(tz)) : null);
+	const fmtDate = (iso?: string | null) => (iso ? formatCalendarDate(iso) : null);
+	/**
+	 * A project the person declared LEISURE keeps every capability and loses its
+	 * counters BY DEFAULT: a completion bar and a "minutes left" figure on time
+	 * taken for its own sake is the harm docs/WELLBEING_EVIDENCE.md §4.1 measured,
+	 * and consent is not a defence there (people opted into the harmful condition
+	 * 70–93% of the time and forecast the opposite effect). `obligation` beats
+	 * `leisure` when a project carries both — owed time is kept, per the shared
+	 * `precisionFor` rule. The steps themselves stay exactly where they are.
+	 */
+	const countersOff = (p: Project) => precisionFor(p.nature) === 'window';
 	const fmtMin = (min: number) => formatDuration(min);
 
 	const planFor = $derived.by(() => {
@@ -360,7 +575,6 @@
 	// jumps the queue (owner reorder; topology still wins), and when the
 	// engine still can't land it there the reason is said out loud instead of
 	// the bar silently snapping back.
-	const fmtDay = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
 	async function moveStepStart(s: ProjectStep, date: string) {
 		if (!detail) return;
 		const projectId = detail.project.id;
@@ -382,7 +596,7 @@
 					.map((d) => detail?.steps.find((x) => x.id === d))
 					.filter((d) => d != null && d.status !== 'done')
 					.map((d) => d!.title);
-				toast.info(`It starts ${fmtDay(after)} at the earliest.`, {
+				toast.info(`It starts ${fmtDate(after)} at the earliest.`, {
 					description: waits.length
 						? `It waits on ${waits.join(', ')} first.`
 						: 'The earlier days are already spoken for. Pin minutes on a day to claim room there.'
@@ -614,9 +828,9 @@
 	}
 </script>
 
-<!-- Contained on phones; full-bleed on tablet/desktop where the board and
-     timeline views earn the room. -->
-<div class="mx-auto w-full max-w-2xl px-4 pt-6 pb-28 sm:px-6 md:max-w-none md:px-8 xl:px-12">
+<!-- The app's standard page measure. The timeline no longer needs a bespoke
+     breakpoint ladder to be readable: it fits its container at every width. -->
+<main class="mx-auto max-w-2xl px-5 py-10 pb-28">
 	{#if !ready}
 		<div class="space-y-3" aria-hidden="true">
 			<div class="h-8 w-40 animate-pulse rounded-lg bg-muted"></div>
@@ -648,68 +862,91 @@
 		</header>
 
 		{#if !projectsData.items.length && !invites.length && !handoffs.length}
-			<div class="rounded-xl border border-dashed p-8 text-center">
-				<FolderKanban class="mx-auto size-8 text-muted-foreground" />
-				<p class="mt-3 font-medium">Something you're building, studying for, or making?</p>
-				<p class="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
-					Break it into steps with rough sizes and Pendi schedules the work, keeps an honest finish
-					date, and tells you early when a deadline needs more room.
-				</p>
-				<Button class="mt-4" onclick={openCreate}>Start a project</Button>
-			</div>
+			<EmptyState
+				icon={FolderKanban}
+				title="Something you're building, studying for, or making?"
+				description="Break it into steps with rough sizes and Pendi schedules the work, keeps an honest finish date, and tells you early when a deadline needs more room."
+			>
+				<Button onclick={openCreate}>Start a project</Button>
+			</EmptyState>
 		{:else}
 			{#snippet projectCard(li: (typeof projectsData.items)[number])}
 				{@const p = li.project}
 				{@const isOpen = selected === p.id}
 				{@const pairedLabel = p.commitment ? commitmentLabels[p.commitment.id] : undefined}
 				<section class="rounded-xl border transition-colors {isOpen ? '' : 'hover:bg-muted/40'}">
-					<button
-						type="button"
-						class="flex w-full items-center gap-3 p-4 text-left"
-						aria-expanded={isOpen}
-						onclick={() => select(p.id)}
-					>
-						<div class="min-w-0 flex-1">
-							<div class="flex items-center gap-2">
-								<span
-									class="truncate font-medium {p.status !== 'active'
-										? 'text-muted-foreground'
-										: ''}"
-								>
-									{p.title}
-								</span>
-								<HealthChip health={li.health} />
-								{#if pairedLabel}
+					<!-- The header row is the expand toggle, so Edit has to be its
+					     SIBLING rather than sit inside it — a button cannot nest in a
+					     button. Putting it here uses the dead space beside the title
+					     that was already there, and saves the expanded panel a whole
+					     row of its own. Only while open: a pencil on every collapsed
+					     row would be chrome on a list whose job is to stay calm. -->
+					<div class="flex items-center">
+						<button
+							type="button"
+							class="flex min-w-0 flex-1 items-center gap-3 p-4 text-left"
+							aria-expanded={isOpen}
+							onclick={() => select(p.id)}
+						>
+							<div class="min-w-0 flex-1">
+								<div class="flex items-center gap-2">
 									<span
-										class="max-w-32 shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										class="truncate font-medium {p.status !== 'active'
+											? 'text-muted-foreground'
+											: ''}"
 									>
-										part of {pairedLabel}
+										{p.title}
 									</span>
-								{/if}
-								{#if p.status === 'shelved'}
-									<span
-										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-									>
-										resting
-									</span>
-								{:else if effectiveShelf(p, todayISO) === 'past-due'}
-									<span
-										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-									>
-										past its date
-									</span>
-								{/if}
+									<HealthChip health={li.health} />
+									{#if pairedLabel}
+										<span
+											class="max-w-32 shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										>
+											part of {pairedLabel}
+										</span>
+									{/if}
+									{#if p.status === 'shelved'}
+										<span
+											class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										>
+											resting
+										</span>
+									{:else if effectiveShelf(p, todayISO) === 'past-due'}
+										<span
+											class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										>
+											past its date
+										</span>
+									{/if}
+								</div>
+								<p class="mt-0.5 text-xs text-muted-foreground">
+									{li.stepsDone} of {li.stepsTotal} steps
+									{#if li.remainingMin > 0 && !countersOff(p)}&nbsp;· about {fmtMin(
+											li.remainingMin
+										)} left{/if}
+									{#if p.targetDate}&nbsp;· due {fmtDate(p.targetDate)}{/if}
+									{#if li.projectedFinish && p.status === 'active'}
+										&nbsp;· lands ≈ {fmtDate(li.projectedFinish)}
+									{/if}
+								</p>
 							</div>
-							<p class="mt-0.5 text-xs text-muted-foreground">
-								{li.stepsDone} of {li.stepsTotal} steps
-								{#if li.remainingMin > 0}&nbsp;· about {fmtMin(li.remainingMin)} left{/if}
-								{#if p.targetDate}&nbsp;· due {fmtDate(p.targetDate)}{/if}
-								{#if li.projectedFinish && p.status === 'active'}
-									&nbsp;· lands ≈ {fmtDate(li.projectedFinish)}
-								{/if}
-							</p>
-						</div>
-					</button>
+						</button>
+						{#if isOpen}
+							<Button
+								variant="outline"
+								size="sm"
+								class="mr-4 h-8 shrink-0 gap-1.5 text-xs"
+								onclick={() => openEdit(p)}
+							>
+								<Pencil class="size-3.5" />
+								<!-- Label hidden on a narrow phone: this row already carries a
+								     truncating title, a health chip and a "part of X" chip, and
+								     everything but the title is shrink-0, so the label came
+								     straight out of the title's width. -->
+								<span class="sr-only sm:not-sr-only">Edit</span>
+							</Button>
+						{/if}
+					</div>
 
 					{#if isOpen}
 						<div class="border-t px-4 pt-3 pb-4">
@@ -718,10 +955,12 @@
 							{:else if detail}
 								<!-- The schedule, honestly: finish, range, buffer. -->
 								<div class="space-y-2">
-									<div class="flex items-center gap-3">
-										<Progress value={donePct} class="h-1.5 flex-1" />
-										<span class="text-xs tabular-nums text-muted-foreground">{donePct}%</span>
-									</div>
+									{#if !countersOff(detail.project)}
+										<div class="flex items-center gap-3">
+											<Progress value={donePct} class="h-1.5 flex-1" />
+											<span class="text-xs tabular-nums text-muted-foreground">{donePct}%</span>
+										</div>
+									{/if}
 									<p class="text-xs text-muted-foreground">
 										{#if detail.schedule.projectedFinish}
 											Finishes ≈ <span class="font-medium text-foreground"
@@ -750,12 +989,12 @@
 								</div>
 
 								{#if effectiveShelf(detail.project, todayISO) === 'past-due'}
-									<div class="mt-3 space-y-2 rounded-lg border border-dashed p-3">
+									<Notice class="mt-3">
 										<p class="text-xs text-muted-foreground">
 											This one is past its date, so Pendi paused its sessions. A new date brings it
 											right back.
 										</p>
-										<div class="flex flex-wrap gap-2">
+										<div class="mt-2 flex flex-wrap gap-2">
 											<Button
 												variant="outline"
 												size="sm"
@@ -780,10 +1019,10 @@
 												Mark it done
 											</Button>
 										</div>
-									</div>
+									</Notice>
 								{/if}
 
-								<Tabs.Root bind:value={viewTab} class="mt-4">
+								<Tabs.Root bind:value={viewTab.value} class="mt-4">
 									<Tabs.List class="h-8">
 										<Tabs.Trigger value="steps" class="text-xs">Steps</Tabs.Trigger>
 										<Tabs.Trigger value="board" class="text-xs">Board</Tabs.Trigger>
@@ -791,7 +1030,7 @@
 									</Tabs.List>
 
 									<Tabs.Content value="board" class="mt-3">
-										{#if viewTab === 'board'}
+										{#if viewTab.value === 'board'}
 											<KanbanView
 												{detail}
 												members={acceptedMembers}
@@ -806,13 +1045,15 @@
 										{/if}
 									</Tabs.Content>
 									<Tabs.Content value="timeline" class="mt-3">
-										{#if viewTab === 'timeline'}
-											<GanttView
+										{#if viewTab.value === 'timeline'}
+											<ProjectTimeline
 												steps={detail.steps}
 												schedule={detail.schedule}
 												members={acceptedMembers}
 												targetDate={detail.project.targetDate ?? null}
 												refDate={todayISO}
+												natures={detail.project.nature}
+												bind:openStepId={timelineStep}
 												{isOwner}
 												{meId}
 												avatarUrls={memberAvatars}
@@ -834,8 +1075,28 @@
 										{/if}
 									</Tabs.Content>
 									<Tabs.Content value="steps">
-										<!-- Steps, in working order. -->
-										<ul class="mt-4 space-y-1.5">
+										<!-- Steps, in working order. The `+ Add` lives in the section
+										     header (the app's one add affordance), never at the end of
+										     a list that can be pages long. -->
+										<SectionHeader
+											level={3}
+											title="Steps"
+											subtitle="In working order. Pendi finds the days."
+											class="mt-4"
+										>
+											{#snippet actions()}
+												<Button
+													variant="outline"
+													size="sm"
+													class="h-8 text-xs"
+													onclick={openAddStep}
+													aria-label="Add step"
+												>
+													<Plus class="size-3.5" /> Add
+												</Button>
+											{/snippet}
+										</SectionHeader>
+										<ul class="mt-3 space-y-1.5">
 											{#each detail.steps as s (s.id)}
 												{@const plan = planFor.get(s.id)}
 												{@const done = s.status === 'done'}
@@ -969,22 +1230,107 @@
 												</li>
 											{/each}
 										</ul>
+
+										<!-- Recurring work: the standing review, the weekly changelog.
+										     It sits beside the steps because that is where a person
+										     looks for "what this project involves", but it is a charge
+										     on capacity rather than a step: no finish, no slack, no
+										     place in the completion figure. -->
+										{@const running = effectiveShelf(detail.project, todayISO) === 'active'}
+										<SectionHeader
+											level={3}
+											title="Recurring work"
+											subtitle="Things with no finish line, kept beside the steps."
+											class="mt-6"
+										>
+											{#snippet actions()}
+												{#if isOwner}
+													<Button
+														variant="outline"
+														size="sm"
+														class="h-8 text-xs"
+														disabled={!running}
+														onclick={openAddCadence}
+														aria-label="Add recurring work"
+													>
+														<Plus class="size-3.5" /> Add
+													</Button>
+												{/if}
+											{/snippet}
+										</SectionHeader>
+										<!-- Honest about where this stands. The schedule does not yet
+										     read recurring work at all, and a person who declares one and
+										     watches nothing change has been misled by our silence, not by
+										     a bug. Said once, quietly, rather than on every row. -->
+										<Notice class="mt-3">
+											<p class="text-xs text-muted-foreground">
+												{#if !running}
+													This project is resting, so nothing here is claiming any time. It comes
+													back with the project.
+												{:else}
+													Saved, and yours to edit. Pendi does not shape your days around this yet,
+													so nothing here is taking time from them.
+												{/if}
+											</p>
+										</Notice>
+										{#if cadences.length}
+											<ul class="mt-3 space-y-1.5">
+												{#each cadences as c (c.id)}
+													<li
+														class="group flex min-h-9 items-center gap-2.5 rounded-lg px-1 hover:bg-muted/40"
+													>
+														<Repeat class="size-4 shrink-0 text-muted-foreground" />
+														<span class="min-w-0 flex-1">
+															<span class="block truncate text-sm">{c.title}</span>
+															<span class="block truncate text-[11px] text-muted-foreground">
+																{describeRecurrence(c.recurrence)}
+																{#if c.from || c.to}
+																	&nbsp;·
+																	{c.from ? `from ${fmtDate(c.from)}` : ''}
+																	{c.to ? `until ${fmtDate(c.to)}` : ''}
+																{/if}
+															</span>
+														</span>
+														{#if isOwner}
+															<button
+																type="button"
+																class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
+																aria-label="Edit {c.title}"
+																onclick={() => openEditCadence(c)}
+															>
+																<Pencil class="size-3.5" />
+															</button>
+															<button
+																type="button"
+																class="shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted hover:text-destructive focus-visible:opacity-100"
+																aria-label="Remove {c.title}"
+																onclick={() => askRemoveCadence(c)}
+															>
+																<X class="size-3.5" />
+															</button>
+														{/if}
+													</li>
+												{/each}
+											</ul>
+										{:else}
+											<EmptyState
+												icon={Repeat}
+												class="mt-3"
+												title="Nothing that keeps coming round."
+												description="A standing review, a weekly write-up, invites going out every Monday."
+											>
+												{#if isOwner && running}
+													<Button size="sm" onclick={openAddCadence}>Add one</Button>
+												{/if}
+											</EmptyState>
+										{/if}
 									</Tabs.Content>
 								</Tabs.Root>
 
+								<!-- Edit has moved to the top of the panel; what is left here is
+								     the rarer, heavier set: resting, reviving, deleting. -->
 								<div class="mt-3 flex flex-wrap items-center gap-2">
-									<Button variant="outline" size="sm" onclick={openAddStep} aria-label="Add step">
-										<Plus class="size-3.5" /> Add step
-									</Button>
 									<span class="flex-1"></span>
-									<Button
-										variant="ghost"
-										size="sm"
-										class="text-muted-foreground"
-										onclick={() => openEdit(detail!.project)}
-									>
-										Edit
-									</Button>
 									{#if detail.project.status === 'active'}
 										<Button
 											variant="ghost"
@@ -1008,7 +1354,7 @@
 										variant="ghost"
 										size="sm"
 										class="text-muted-foreground hover:text-destructive"
-										onclick={() => (confirmDelete = detail!.project)}
+										onclick={() => askDelete(detail!.project)}
 									>
 										Delete
 									</Button>
@@ -1028,7 +1374,7 @@
 				</section>
 			{/snippet}
 
-			<Tabs.Root bind:value={listTab}>
+			<Tabs.Root bind:value={listTab.value}>
 				<Tabs.List class="mb-4 h-8">
 					<Tabs.Trigger value="active" class="text-xs">Active</Tabs.Trigger>
 					{#if resting.length}
@@ -1079,10 +1425,13 @@
 						{/if}
 
 						{#if !active.length && !pastDueItems.length}
-							<div class="rounded-xl border border-dashed p-6 text-center">
-								<p class="text-sm text-muted-foreground">Nothing in motion right now.</p>
-								<Button size="sm" class="mt-3" onclick={openCreate}>Start a project</Button>
-							</div>
+							<EmptyState
+								icon={FolderKanban}
+								title="Nothing in motion right now."
+								description="That is a fine place to be. Start one whenever you're ready."
+							>
+								<Button size="sm" onclick={openCreate}>Start a project</Button>
+							</EmptyState>
 						{/if}
 					</div>
 				</Tabs.Content>
@@ -1101,45 +1450,42 @@
 					<Tabs.Content value="invites">
 						<div class="space-y-2">
 							{#each handoffs as h (h.projectId + h.stepId)}
-								<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
-									<p class="min-w-0 flex-1 text-sm">
-										<span class="font-medium">{h.stepTitle}</span>
-										in
-										<span class="font-medium">{h.projectTitle}</span>
-										was handed to you.
-									</p>
-									<Button size="sm" class="h-7 text-xs" onclick={() => answerHandoff(h, true)}>
-										Pick it up
-									</Button>
-									<Button
-										variant="ghost"
-										size="sm"
-										class="h-7 text-xs text-muted-foreground"
-										onclick={() => answerHandoff(h, false)}
-									>
-										Pass
-									</Button>
-								</div>
+								<ListRow title={h.stepTitle} subtitle="Handed to you in {h.projectTitle}">
+									{#snippet trailing()}
+										<div class="flex shrink-0 items-center gap-2">
+											<Button size="sm" class="h-8 text-xs" onclick={() => answerHandoff(h, true)}>
+												Pick it up
+											</Button>
+											<Button
+												variant="ghost"
+												size="sm"
+												class="h-8 text-xs text-muted-foreground"
+												onclick={() => answerHandoff(h, false)}
+											>
+												Pass
+											</Button>
+										</div>
+									{/snippet}
+								</ListRow>
 							{/each}
 							{#each invites as inv (inv.projectId)}
-								<div class="flex items-center gap-3 rounded-xl border border-dashed p-3">
-									<p class="min-w-0 flex-1 text-sm">
-										<span class="font-medium">{inv.owner.name}</span>
-										invited you to
-										<span class="font-medium">{inv.title}</span>
-									</p>
-									<Button size="sm" class="h-7 text-xs" onclick={() => answerInvite(inv, true)}>
-										Accept
-									</Button>
-									<Button
-										variant="ghost"
-										size="sm"
-										class="h-7 text-xs text-muted-foreground"
-										onclick={() => answerInvite(inv, false)}
-									>
-										Decline
-									</Button>
-								</div>
+								<ListRow title={inv.title} subtitle="{inv.owner.name} invited you">
+									{#snippet trailing()}
+										<div class="flex shrink-0 items-center gap-2">
+											<Button size="sm" class="h-8 text-xs" onclick={() => answerInvite(inv, true)}>
+												Accept
+											</Button>
+											<Button
+												variant="ghost"
+												size="sm"
+												class="h-8 text-xs text-muted-foreground"
+												onclick={() => answerInvite(inv, false)}
+											>
+												Decline
+											</Button>
+										</div>
+									{/snippet}
+								</ListRow>
 							{/each}
 						</div>
 					</Tabs.Content>
@@ -1147,9 +1493,30 @@
 			</Tabs.Root>
 		{/if}
 	{/if}
-</div>
+</main>
 
 <ProjectEditor bind:open={editorOpen} project={editorProject} onSaved={onProjectSaved} />
+{#if detail}
+	<CadenceEditor
+		bind:open={cadenceEditorOpen}
+		projectId={detail.project.id}
+		cadence={editorCadence}
+		onSaved={async () => {
+			await Promise.all([loadCadences(detail!.project.id), refresh()]);
+		}}
+	/>
+{/if}
+{#if confirmCadence}
+	<ConfirmDialog
+		bind:open={confirmCadenceOpen}
+		destructive
+		title={`Remove "${confirmCadence.title}"?`}
+		description="It goes for good, and it is not recoverable. The project itself is untouched."
+		confirmLabel="Remove"
+		cancelLabel="Keep it"
+		onConfirm={removeCadence}
+	/>
+{/if}
 {#if detail}
 	<StepEditor
 		bind:open={stepEditorOpen}
@@ -1168,7 +1535,7 @@
 	description={deadlineStep ? deadlineStep.title : ''}
 >
 	<div class="space-y-3">
-		<Input type="date" bind:value={deadlineDraft} aria-label="Finish by date" />
+		<DateField bind:value={deadlineDraft} aria-label="Finish by date" />
 		<div class="flex justify-end gap-2">
 			{#if deadlineStep?.targetDate}
 				<Button variant="ghost" class="text-muted-foreground" onclick={() => saveDeadline(true)}>
@@ -1184,7 +1551,7 @@
 <ResponsiveModal
 	open={budgetCell !== null}
 	onOpenChange={(v) => !v && (budgetCell = null)}
-	title={budgetCell ? `Minutes on ${budgetCell.date.slice(5)}` : ''}
+	title={budgetCell ? `Minutes on ${fmtDate(budgetCell.date)}` : ''}
 	description={budgetCell ? budgetCell.step.title : ''}
 >
 	<div class="space-y-3">
@@ -1226,7 +1593,7 @@
 				{#each breakStep.breaks as b, i (i)}
 					<li class="flex items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-sm">
 						<span class="flex-1 tabular-nums">
-							{b.from.slice(5).replace('-', '/')} – {b.to.slice(5).replace('-', '/')}
+							{fmtDate(b.from)} – {fmtDate(b.to)}
 						</span>
 						<Button
 							variant="ghost"
@@ -1243,11 +1610,11 @@
 		<div class="grid grid-cols-2 gap-2">
 			<div class="space-y-1">
 				<span class="text-xs text-muted-foreground">From</span>
-				<Input type="date" bind:value={breakFrom} aria-label="Break starts" />
+				<DateField bind:value={breakFrom} aria-label="Break starts" clearable={false} />
 			</div>
 			<div class="space-y-1">
 				<span class="text-xs text-muted-foreground">Until</span>
-				<Input type="date" bind:value={breakTo} aria-label="Break ends" />
+				<DateField bind:value={breakTo} aria-label="Break ends" min={breakFrom} clearable={false} />
 			</div>
 		</div>
 		<p class="text-xs text-muted-foreground">
@@ -1260,18 +1627,16 @@
 	</div>
 </ResponsiveModal>
 
-<!-- Destructive confirm: a Dialog, never browser confirm(). -->
-<Dialog.Root open={confirmDelete !== null} onOpenChange={(v) => !v && (confirmDelete = null)}>
-	<Dialog.Content class="sm:max-w-sm">
-		<Dialog.Header>
-			<Dialog.Title>Delete "{confirmDelete?.title}"?</Dialog.Title>
-			<Dialog.Description>
-				The project, its steps, and its log go with it. This can't be undone.
-			</Dialog.Description>
-		</Dialog.Header>
-		<div class="flex justify-end gap-2">
-			<Button variant="ghost" onclick={() => (confirmDelete = null)}>Keep it</Button>
-			<Button variant="destructive" onclick={removeProject}>Delete</Button>
-		</div>
-	</Dialog.Content>
-</Dialog.Root>
+<!-- Destructive confirm: the shared ConfirmDialog, which already frames the
+     dismiss as "Keep it" — this page used to reproduce it by hand. -->
+{#if confirmDelete}
+	<ConfirmDialog
+		bind:open={confirmDeleteOpen}
+		destructive
+		title={`Delete "${confirmDelete.title}"?`}
+		description="The project, its steps, and its log go with it. This can't be undone."
+		confirmLabel="Delete"
+		cancelLabel="Keep it"
+		onConfirm={removeProject}
+	/>
+{/if}

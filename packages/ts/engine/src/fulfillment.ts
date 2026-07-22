@@ -24,6 +24,7 @@
 import type {
   ActivityType,
   GeneratedDayPlan,
+  NatureTag,
   OnboardingProfile,
   Project,
   ProjectStep,
@@ -70,7 +71,16 @@ export interface FulfillmentRow {
   /** reach rhythm rows: the rhythm this came from (for logging/dedup). */
   rhythmLabel?: string;
   /** reach rows: seeds the manual event editor with a real when/where. */
-  prefill?: { title: string; kind: TimeKind; activityType: ActivityType };
+  prefill?: {
+    title: string;
+    kind: TimeKind;
+    activityType: ActivityType;
+    /** The seeding entity's declared register, carried so the placed block
+     *  keeps it. A prefill without natures produces a block `precisionForBlock`
+     *  reads as unstated, which is how a leisure pursuit ends up wearing a
+     *  clock time (docs/WELLBEING_EVIDENCE.md §4.2). */
+    natures?: NatureTag[];
+  };
   /** Higher = surfaced first; keep rows outrank reach rows. */
   score: number;
 }
@@ -354,6 +364,13 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
         title: `A session on ${p.title}`,
         kind: "work",
         activityType: "focus",
+        // Carry the project's own register. Without it the placed block has no
+        // natures, so `precisionForBlock` reads it as unstated and whatever
+        // resolves the absent case gives it a clock — which means one tap on a
+        // leisure-register project stamps a start time on it, the exact harm
+        // §4.2 measures (docs/WELLBEING_EVIDENCE.md). The register is the
+        // person's declaration and it has to survive the round trip.
+        natures: p.nature,
       },
       score:
         FULFILLMENT_TUNING.reachProjectBase +

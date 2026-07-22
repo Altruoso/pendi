@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import type {
   Commitment,
   DayOverride,
+  Goal,
+  NatureTag,
   OnboardingProfile,
   Project,
   ProjectMember,
@@ -33,6 +35,9 @@ import {
   PROJECT_TUNING,
   pastDue,
   effectiveShelf,
+  reconcileProjectBudgets,
+  projectCapacityCtx,
+  weeklyCapacity,
 } from "./index.js";
 import { FULFILLMENT_TUNING } from "./catalog.js";
 
@@ -991,13 +996,219 @@ describe("placeProjectBlocks", () => {
     expect(notes).toEqual([]);
   });
 
-  it("sweeps past busy time (a 9 to 5 pushes the session after work)", () => {
+  it("sweeps past busy time, clear of it by the context-switch buffer", () => {
     const work = block("commit-work-0", "Work", "09:00", "17:00");
     const { blocks: placed } = place([{ ...work, kind: "work" }], [project()], {
       P: [step("a")],
     });
     expect(placed).toHaveLength(1);
-    expect(placed[0].start).toBe(`${DATE}T17:00:00Z`);
+    // A LITERAL 17:25, never derived from the constant it is testing. Computed
+    // from `contextSwitchGapMin` this passed at any value including 0 — i.e.
+    // it passed with the feature reverted, which is no test at all.
+    expect(placed[0].start).toBe(`${DATE}T17:25:00Z`);
+    // And the constant is what the doc says it is, asserted once, here.
+    expect(PROJECT_TUNING.contextSwitchGapMin).toBe(25);
+  });
+
+  it("gives up the buffer rather than the session when the day is tight", () => {
+    // Free time only just long enough for one minimum session. With the buffer
+    // treated as a requirement there would be no slot at all and the step
+    // would be dropped; breathing room is a preference, the work is the point.
+    // The band runs 10:12 (wake + 20% of the waking day) to 22:45 (the
+    // wind-down rim). One block covering all but the last 25 minutes leaves
+    // exactly one minimum session — and nothing at all once the buffer is
+    // charged, so the buffer has to yield.
+    const busy = {
+      ...block("commit-day", "All day", "10:12", "22:20"),
+      kind: "work" as const,
+    };
+    const { blocks: placed } = place([busy], [project()], { P: [step("a")] });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T22:20:00Z`);
+  });
+
+  /**
+   * The reported complaint, as a test.
+   *
+   * A drawing project used to land in the first free gap of the day — wedged
+   * against the end of a coffee break — while the person's own "Digital art"
+   * hour sat empty in the evening, because placement reads every block as an
+   * opaque busy interval and cannot see that the two are the same activity.
+   * `Project.linkedGoalLabel` is the declared link that makes them relatable.
+   */
+  describe("a project placed inside the goal it says it is a kind of", () => {
+    const artBlock = () =>
+      block("goal-digital-art", "Digital art", "20:55", "21:40");
+
+    it("sits inside the goal's block instead of the first free gap", () => {
+      const { blocks: placed } = place(
+        [artBlock()],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed).toHaveLength(1);
+      expect(placed[0].start).toBe(`${DATE}T20:55:00Z`);
+      // Named as a child, so the day renders it nested in the art hour rather
+      // than as a second block colliding beside it.
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+    });
+
+    it("matches a second sitting's block, but never a goal that merely starts the same", () => {
+      const second = block(
+        "goal-digital-art-2",
+        "Digital art",
+        "20:00",
+        "21:00",
+      );
+      const decoy = block(
+        "goal-digital-art-extra",
+        "Digital art extra",
+        "08:00",
+        "09:00",
+      );
+      const { blocks: placed } = place(
+        [decoy, second],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art-2");
+    });
+
+    it("falls back to free time when the goal has no block today", () => {
+      const { blocks: placed } = place(
+        [],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      // A preference, never a constraint: naming a goal must not be able to
+      // cost someone a session.
+      expect(placed).toHaveLength(1);
+      expect(placed[0].parentUid).toBeUndefined();
+    });
+
+    it("falls back when the goal's block is already full", () => {
+      const tiny = block("goal-digital-art", "Digital art", "20:55", "21:00");
+      const { blocks: placed } = place(
+        [tiny],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed).toHaveLength(1);
+      expect(placed[0].parentUid).toBeUndefined();
+      expect(placed[0].start).not.toBe(`${DATE}T20:55:00Z`);
+    });
+
+    it("inherits the host's precision, so a leisure hour keeps its soft edges", () => {
+      // WELLBEING_EVIDENCE §4.2: a leisure block is drawn as a window with no
+      // clock precisely because a start time alone makes leisure feel like
+      // work. A `slot` child nested inside it puts a crisp, clocked box at the
+      // window's own start minute and hands back the exact number the
+      // treatment exists to withhold.
+      const art = {
+        ...block("goal-digital-art", "Digital art", "20:55", "21:40"),
+        natures: ["personal", "leisure"] as NatureTag[],
+      };
+      const { blocks: placed } = place(
+        [art],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+      expect(placed[0].precision).toBe("window");
+    });
+
+    it("keeps its own precision when the host has a clock anyway", () => {
+      // Only the container's softness is inherited, never invented: an
+      // obligation-tagged host is a `slot`, and the session stays one.
+      const art = {
+        ...block("goal-digital-art", "Digital art", "20:55", "21:40"),
+        natures: ["obligation"] as NatureTag[],
+      };
+      const { blocks: placed } = place(
+        [art],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+      expect(placed[0].precision).toBeUndefined();
+    });
+
+    it("does not blame the day for a trim the person chose by linking", () => {
+      // A 45-minute art hour capping a longer session is the arrangement
+      // working. Firing the shortfall note here would nag every day, forever,
+      // about a preference they set.
+      const art = block("goal-digital-art", "Digital art", "12:00", "12:45");
+      const { blocks: placed, notes } = place(
+        [art],
+        [project({ linkedGoalLabel: "Digital art", dailyBudgetMin: 120 })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBe("goal-digital-art");
+      expect(notes.join(" ")).not.toContain("trimmed");
+    });
+
+    it("will not pull work into the gentle start, even for a linked goal", () => {
+      // The band opens at wake + 20% of the waking day (10:12 here). A goal
+      // block is a preference, not somewhere the person has said they will be,
+      // so hosting must not buy minutes the band protects.
+      const early = block("goal-digital-art", "Digital art", "07:30", "09:00");
+      const { blocks: placed } = place(
+        [early],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed).toHaveLength(1);
+      expect(placed[0].start >= `${DATE}T10:12:00Z`).toBe(true);
+      expect(placed[0].parentUid).toBeUndefined();
+    });
+
+    it("will not place work on the sleep minute", () => {
+      const late = block("goal-digital-art", "Digital art", "23:00", "23:55");
+      const { blocks: placed } = place(
+        [late],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      // Wind-down rim is 22:45; sleep is 23:00.
+      for (const b of placed) expect(b.start < `${DATE}T22:45:00Z`).toBe(true);
+    });
+
+    it("never claims a goal that merely slugs the same", () => {
+      // "Digital art 2" is a real goal label, and slugs to exactly the
+      // second-sitting form of "Digital art". Claiming it would relocate work
+      // to a goal the person never named.
+      const other = block(
+        "goal-digital-art-2",
+        "Digital art 2",
+        "12:00",
+        "13:00",
+      );
+      const { blocks: placed } = place(
+        [other],
+        [project({ linkedGoalLabel: "Digital art" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBeUndefined();
+    });
+
+    it("does not host on a label with no sluggable characters", () => {
+      // Every such label slugs to "", which would otherwise match the first
+      // goal block of any CJK/Cyrillic/Arabic user.
+      const jp = block("goal-", "日本語", "12:00", "14:00");
+      const { blocks: placed } = place(
+        [jp],
+        [project({ linkedGoalLabel: "日本語" })],
+        { P: [step("a")] },
+      );
+      expect(placed[0].parentUid).toBeUndefined();
+    });
+
+    it("leaves an unlinked project exactly where it was", () => {
+      const withArt = place([artBlock()], [project()], { P: [step("a")] });
+      const without = place([], [project()], { P: [step("a")] });
+      expect(withArt.blocks[0].start).toBe(without.blocks[0].start);
+      expect(withArt.blocks[0].parentUid).toBeUndefined();
+    });
   });
 
   it("skips a non-working day", () => {
@@ -1145,7 +1356,10 @@ describe("placeProjectBlocks", () => {
     });
     const byUid = new Map(placed.map((b) => [b.uid, b]));
     expect(byUid.get(projectUid("B", "b"))!.start).toBe(`${DATE}T10:12:00Z`);
-    expect(byUid.get(projectUid("A", "a"))!.start).toBe(`${DATE}T11:12:00Z`);
+    // 11:12 + the context-switch buffer: A's sweep skips past B's dragged
+    // block and then leaves it breathing room, rather than starting on the
+    // minute B ends.
+    expect(byUid.get(projectUid("A", "a"))!.start).toBe(`${DATE}T11:37:00Z`);
   });
 
   it("a past day re-renders the user's recorded hand, never fresh reservations", () => {
@@ -1391,6 +1605,10 @@ describe("composeFulfillment — project keep & reach rows", () => {
       title: "A session on Portfolio site",
       kind: "work",
       activityType: "focus",
+      // The project's own register rides along. Without it the placed block
+      // reads as unstated and picks up a clock time, so a leisure-register
+      // project would get one from the surface offering to help.
+      natures: ["obligation"],
     });
     expect(row!.score).toBeGreaterThan(FULFILLMENT_TUNING.reachProjectBase);
     NO_EM_DASH(row!.reason);
@@ -1650,6 +1868,25 @@ describe("placeProjectBlocks — projects paired to a commitment", () => {
   const commitBlock = (start = "09:00", end = "17:00") => ({
     ...block("commit-work-0", "Work", start, end),
     kind: "work" as const,
+  });
+
+  it("a `during` pairing wins over a goal link", () => {
+    // Whose hours the work spends is a stronger and more consequential claim
+    // than what kind of activity it resembles, so the commitment takes it.
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      linkedGoalLabel: "Digital art",
+    });
+    const art = block("goal-digital-art", "Digital art", "20:55", "21:40");
+    const { blocks: placed } = placeFor(
+      withCommitments(workCommitment),
+      [commitBlock(), art],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].start).toBe(`${DATE}T09:00:00Z`);
+    expect(placed[0].parentUid).toBe("commit-work-0");
   });
 
   it("places a `during` session INSIDE the commitment, not after it", () => {
@@ -2106,5 +2343,850 @@ describe("placeProjectBlocks — pairing edge cases that used to break", () => {
       },
     );
     expect(notes.filter((n) => n.includes("obligated work"))).toEqual([]);
+  });
+});
+
+// ── Headspace, containment, and the honest cross-project answer ─────────────
+// The capacity forecast (capacity.ts) is what makes `ProjectCapacityCtx` a
+// real answer instead of a reserved slot. Three consequences are tested here:
+// a `during` budget clamped to declared headspace rather than the whole span,
+// the two hazards `headspaceMin: 0` opens, and containment on placed blocks.
+
+describe("headspace: a `during` budget is clamped to the penetrable part", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+
+  const withCommitments = (...cs: Commitment[]): OnboardingProfile => ({
+    ...profile,
+    commitments: cs,
+  });
+  const commitBlock = (
+    uid: string,
+    title: string,
+    start: string,
+    end: string,
+  ) => ({ ...block(uid, title, start, end), kind: "work" as const });
+
+  const placeFor = (
+    prof: OnboardingProfile,
+    blocks: PlanBlock[],
+    projects: Project[],
+    steps: Record<string, ProjectStep[]>,
+  ) =>
+    placeProjectBlocks(
+      blocks,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      projects,
+      steps,
+      undefined,
+      {
+        refDate: DATE,
+      },
+    );
+
+  const bigStep = step("a", { estimateMin: 600 });
+
+  it("clamps to headspaceMin, not to the eight-hour span", () => {
+    const prof = withCommitments({ ...workCommitment, headspaceMin: 90 });
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 300,
+    });
+    const { blocks: placed } = placeFor(
+      prof,
+      [commitBlock("commit-work-0", "Work", "09:00", "17:00")],
+      [paired],
+      { P: [bigStep] },
+    );
+    expect(placed).toHaveLength(1);
+    // 90 minutes of headspace, and the auto-session clamp caps at 90 anyway —
+    // what matters is that 300 did not survive, and neither did the span.
+    expect(placed[0].start).toBe(`${DATE}T09:00:00Z`);
+    expect(placed[0].end).toBe(`${DATE}T10:30:00Z`);
+  });
+
+  it("an UNSET headspace changes nothing: the span is still the fallback", () => {
+    const prof = withCommitments(workCommitment);
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 300,
+    });
+    const { blocks: placed } = placeFor(
+      prof,
+      [commitBlock("commit-work-0", "Work", "09:00", "17:00")],
+      [paired],
+      { P: [bigStep] },
+    );
+    // The session clamp (90) governs, exactly as before the field existed.
+    expect(placed).toHaveLength(1);
+    expect(placed[0].end).toBe(`${DATE}T10:30:00Z`);
+  });
+
+  it("the whole-week schedule shortens when headspace narrows", () => {
+    const prof = withCommitments({ ...workCommitment, headspaceMin: 30 });
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 300,
+    });
+    const ctx = {
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    };
+    const tight = computeProjectSchedule(paired, [bigStep], ctx);
+    const roomy = computeProjectSchedule(paired, [bigStep], {
+      ...ctx,
+      commitments: [workCommitment],
+    });
+    // Same effort, less room per day → the finish moves OUT, because it did.
+    expect(tight.projectedFinish).toBeDefined();
+    expect(roomy.projectedFinish).toBeDefined();
+    expect(tight.projectedFinish! > roomy.projectedFinish!).toBe(true);
+  });
+});
+
+describe("headspaceMin: 0 — the two hazards it opens", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+  const closed: Commitment = { ...workCommitment, headspaceMin: 0 };
+  const prof: OnboardingProfile = { ...profile, commitments: [closed] };
+  const paired = project({
+    commitment: { id: "c-work", timing: "during" },
+    dailyBudgetMin: 120,
+  });
+  const ctx = {
+    refDate: DATE,
+    commitments: prof.commitments,
+    capacity: weeklyCapacity(prof),
+  };
+
+  // HAZARD 1 — the spin. A zero budget makes the fill's remaining total stop
+  // decreasing: every day is a working day, every day allocates nothing, and
+  // the walk runs to FILL_MAX_WORKING_DAYS (10,000 dates) to reach the same
+  // answer. The guard must recognise it before the walk starts.
+  it("does not walk the horizon: a closed container terminates at once", () => {
+    const steps = Array.from({ length: 120 }, (_, i) =>
+      step(`s${i}`, { order: i, estimateMin: 240 }),
+    );
+    const started = Date.now();
+    const sched = computeProjectSchedule(paired, steps, ctx);
+    // Generous: the unguarded walk is 10,000 days × 120 steps per read. This
+    // is a termination assertion, not a benchmark.
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(sched.projectedFinish).toBeUndefined();
+    for (const s of sched.steps) expect(s.sessions).toEqual([]);
+  });
+
+  // HAZARD 2 — the NaN. `remaining / budget` is 0/0, and NaN sorts as NaN in
+  // the candidate order, so nothing downstream may divide by this budget.
+  it("emits no NaN anywhere in the computed schedule", () => {
+    const sched = computeProjectSchedule(paired, [step("a"), step("b")], ctx);
+    for (const n of [
+      sched.totalRemainingMin,
+      sched.bufferDays,
+      sched.bufferConsumedPct,
+      sched.chainCompletePct,
+    ]) {
+      expect(Number.isFinite(n)).toBe(true);
+    }
+    for (const s of sched.steps) {
+      expect(Number.isFinite(s.effortMin)).toBe(true);
+      expect(Number.isFinite(s.remainingMin)).toBe(true);
+      if (s.slackDays !== undefined)
+        expect(Number.isFinite(s.slackDays)).toBe(true);
+    }
+    // The Monte Carlo has no finish to simulate; no range beats a NaN date.
+    expect(sched.finishP50).toBeUndefined();
+    expect(sched.finishP85).toBeUndefined();
+  });
+
+  it("is never today's project, and never sorts ahead of a real one", () => {
+    const open = project({ id: "Q", title: "Open work" });
+    const pick = pickTodayProject(
+      [paired, open],
+      { P: [step("a")], Q: [step("q", { projectId: "Q" })] },
+      DATE,
+      undefined,
+      prof.commitments,
+      prof,
+    );
+    expect(pick?.project.id).toBe("Q");
+    // Alone, there is honestly nothing to pick.
+    expect(
+      pickTodayProject(
+        [paired],
+        { P: [step("a")] },
+        DATE,
+        undefined,
+        prof.commitments,
+        prof,
+      ),
+    ).toBeNull();
+  });
+
+  // A declaration, not a misconfiguration. Repeating it every morning would be
+  // a standing nudge to undo a deliberate choice (§4.5 forbids re-engagement
+  // nudges), so the day plan stays quiet and the project's own view explains.
+  it("places nothing during it, and the DAY PLAN says nothing about it", () => {
+    const { blocks: placed, notes } = placeProjectBlocks(
+      [
+        {
+          ...block("commit-work-0", "Work", "09:00", "17:00"),
+          kind: "work" as const,
+        },
+      ],
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toEqual([]);
+    expect(notes.filter((n) => n.includes("Work"))).toEqual([]);
+  });
+
+  it("explains itself once, in the project's own view", () => {
+    const said = computeProjectSchedule(paired, [step("a")], ctx).notes.filter(
+      (n) => n.includes("Work"),
+    );
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("no room inside it");
+    // Enum values are not copy: "during"/"around" only read if the editor
+    // happens to use those exact two words.
+    expect(said[0]).not.toMatch(/\bduring\b|\baround it instead of\b/);
+    NO_EM_DASH(said[0]);
+  });
+
+  it("leaves an `around` pairing completely alone", () => {
+    // Headspace is about what fits INSIDE. Work that happens in free time
+    // borrows nothing from the commitment's span.
+    const around = project({ commitment: { id: "c-work", timing: "around" } });
+    const { blocks: placed } = placeProjectBlocks(
+      [],
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [around],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toHaveLength(1);
+  });
+});
+
+describe("containment: a `during` session names its commitment", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+  const prof: OnboardingProfile = { ...profile, commitments: [workCommitment] };
+  const commitBlock = (
+    uid: string,
+    title: string,
+    start: string,
+    end: string,
+  ) => ({
+    ...block(uid, title, start, end),
+    kind: "work" as const,
+  });
+  const placeFor = (
+    blocks: PlanBlock[],
+    projects: Project[],
+    steps: Record<string, ProjectStep[]>,
+  ) =>
+    placeProjectBlocks(
+      blocks,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      projects,
+      steps,
+      undefined,
+      {
+        refDate: DATE,
+      },
+    );
+
+  it("sets parentUid to the commitment block it landed inside", () => {
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { blocks: placed } = placeFor(
+      [commitBlock("commit-work-0", "Work", "09:00", "17:00")],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed[0].parentUid).toBe("commit-work-0");
+  });
+
+  it("picks the SEGMENT that actually contains it, not the whole day", () => {
+    // schedule.ts splits a commitment around lunch; both segments carry the
+    // label, so the container is chosen by TIME.
+    const paired = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 60,
+    });
+    const { blocks: placed } = placeFor(
+      [
+        commitBlock("commit-work-0-0", "Work", "09:00", "12:30"),
+        commitBlock("commit-work-0-1", "Work", "13:15", "17:00"),
+      ],
+      [paired],
+      { P: [step("a")] },
+    );
+    expect(placed[0].parentUid).toBe("commit-work-0-0");
+  });
+
+  it("is a HINT: a missing container degrades to no parent, never an error", () => {
+    // The commitment runs today, so the session still places inside its span
+    // — the day's timeline just does not carry the block (a caller placing
+    // project blocks against a partial day).
+    const paired = project({ commitment: { id: "c-work", timing: "during" } });
+    const { blocks: placed } = placeFor([], [paired], { P: [step("a")] });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].parentUid).toBeUndefined();
+  });
+
+  it("a personal project's session claims no parent", () => {
+    const { blocks: placed } = placeFor([], [project()], { P: [step("a")] });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].parentUid).toBeUndefined();
+  });
+});
+
+describe("cross-project reconciliation — truth, never a score", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+
+  const three = [
+    project({
+      id: "A",
+      title: "A",
+      dailyBudgetMin: 90,
+      targetDate: "2026-07-01",
+    }),
+    project({
+      id: "B",
+      title: "B",
+      dailyBudgetMin: 90,
+      targetDate: "2026-07-02",
+    }),
+    project({
+      id: "C",
+      title: "C",
+      dailyBudgetMin: 90,
+      targetDate: "2026-07-03",
+    }),
+  ];
+  const threeSteps = {
+    A: [step("a", { projectId: "A" })],
+    B: [step("b", { projectId: "B" })],
+    C: [step("c", { projectId: "C" })],
+  };
+
+  it("charges a goal-linked project to the goal's own pool, not to free time", () => {
+    // A1's scenario. `freeMin` already subtracts every goal block, so charging
+    // a linked project's demand to the free pool double-counted it AND named
+    // an innocent project as the one being squeezed. §4.4 exists so the person
+    // can resolve contention; a wrong NAME is worse than a wrong total.
+    const prof: OnboardingProfile = {
+      ...profile,
+      goals: [
+        {
+          label: "Digital art",
+          category: "create",
+          cadencePerWeek: 7,
+          byDays: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
+          durationMin: 120,
+          preferredWindow: "anytime",
+          commuteMin: 0,
+        },
+      ],
+    } as OnboardingProfile;
+    const ctx = {
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    };
+    const linked = project({
+      id: "LINKED",
+      title: "Linked",
+      dailyBudgetMin: 400,
+      targetDate: "2026-07-01",
+      linkedGoalLabel: "Digital art",
+    });
+    const other = project({
+      id: "OTHER",
+      title: "Other",
+      dailyBudgetMin: 400,
+      targetDate: "2026-07-02",
+    });
+    const c = reconcileProjectBudgets([linked, other], ctx);
+    const mon = c.days.filter((d) => d.weekday === "MO");
+    const free = mon.find((d) => d.pool.kind === "free");
+    const goal = mon.find((d) => d.pool.kind === "goal");
+    // Two separate pools, and the linked project is in the goal one.
+    expect(goal).toBeDefined();
+    expect(goal!.shares.map((x) => x.projectId)).toEqual(["LINKED"]);
+    expect(free!.shares.map((x) => x.projectId)).toEqual(["OTHER"]);
+    // The unlinked project gets the whole free pool, undiminished.
+    expect(free!.grantedMin).toBe(Math.min(400, ctx.capacity.MO.freeMin));
+    // And the goal pool is bounded by the goal's own block, not by free time.
+    expect(goal!.capacityMin).toBeLessThanOrEqual(120);
+  });
+
+  /**
+   * The goal pool's own arithmetic. Every case below was found by review
+   * executing it BY HAND against an unguarded implementation — the pool had a
+   * single test that asserted `pool.kind` and nothing else, so a rekey could
+   * have silently reverted any of it.
+   */
+  describe("the goal pool", () => {
+    const withGoal = (over: Partial<Goal> = {}): OnboardingProfile =>
+      ({
+        ...profile,
+        goals: [
+          {
+            label: "Digital art",
+            category: "create",
+            cadencePerWeek: 7,
+            byDays: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
+            durationMin: 120,
+            preferredWindow: "anytime",
+            commuteMin: 0,
+            ...over,
+          },
+        ],
+      }) as OnboardingProfile;
+
+    const ctxFor = (prof: OnboardingProfile) => ({
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    });
+
+    const linked = (over: Partial<Project> = {}) =>
+      project({
+        id: "LINKED",
+        title: "Linked",
+        dailyBudgetMin: 60,
+        linkedGoalLabel: "Digital art",
+        ...over,
+      });
+
+    it("keys on the goal, so a same-slug impostor cannot claim it", () => {
+      // "Digital art 2" slugs to the second-sitting form of "Digital art".
+      // The placer refuses it; the forecast must refuse it too, or the two
+      // disagree about which goal a link names.
+      const prof = withGoal({ label: "Digital art 2" });
+      const c = reconcileProjectBudgets([linked()], ctxFor(prof));
+      const mon = c.days.filter((d) => d.weekday === "MO");
+      expect(mon.some((d) => d.pool.kind === "goal")).toBe(false);
+      expect(
+        mon.find((d) => d.pool.kind === "free")?.shares[0]?.projectId,
+      ).toBe("LINKED");
+    });
+
+    it("leaves NO pool for a goal that cannot hold one session", () => {
+      // A key worth zero still reads as "there is a pool" to a presence test,
+      // which reported a project wholly squeezed on days its work schedules
+      // out of free time without trouble.
+      const prof = withGoal({ durationMin: 10 });
+      const c = reconcileProjectBudgets([linked()], ctxFor(prof));
+      const mon = c.days.filter((d) => d.weekday === "MO");
+      expect(mon.some((d) => d.pool.kind === "goal")).toBe(false);
+      const free = mon.find((d) => d.pool.kind === "free");
+      expect(free?.shares[0]?.projectId).toBe("LINKED");
+      expect(free!.shortfallMin).toBe(0);
+    });
+
+    it("uses the goal pool when it can hold what this project asks per session", () => {
+      const prof = withGoal();
+      const c = reconcileProjectBudgets([linked()], ctxFor(prof));
+      const goal = c.days.find(
+        (d) => d.weekday === "MO" && d.pool.kind === "goal",
+      );
+      expect(goal).toBeDefined();
+      expect(goal!.pool).toMatchObject({ kind: "goal", id: "digital-art" });
+      expect(goal!.capacityMin).toBeLessThanOrEqual(120);
+    });
+
+    it("does not double-count against free time", () => {
+      // `freeMin` already subtracts every skeleton block, goal blocks
+      // included, so a linked project charged to free was charged twice.
+      const prof = withGoal();
+      const cap = weeklyCapacity(prof);
+      const other = project({
+        id: "OTHER",
+        title: "Other",
+        dailyBudgetMin: 60,
+      });
+      const c = reconcileProjectBudgets([linked(), other], ctxFor(prof));
+      const free = c.days.find(
+        (d) => d.weekday === "MO" && d.pool.kind === "free",
+      );
+      expect(free!.shares.map((x) => x.projectId)).toEqual(["OTHER"]);
+      expect(free!.capacityMin).toBe(cap.MO.freeMin);
+    });
+
+    it("an unlinked project is unaffected by the goal existing", () => {
+      const prof = withGoal();
+      const bare = project({ id: "BARE", title: "Bare", dailyBudgetMin: 60 });
+      const c = reconcileProjectBudgets([bare], ctxFor(prof));
+      const mon = c.days.filter((d) => d.weekday === "MO");
+      expect(mon).toHaveLength(1);
+      expect(mon[0]!.pool.kind).toBe("free");
+    });
+  });
+
+  it("reports the shortfall as DATA when the day cannot hold the promises", () => {
+    // A near-solid weekday: the free pool is far under 3 × 90.
+    const busy: Commitment = {
+      ...workCommitment,
+      start: "08:00",
+      end: "21:00",
+    };
+    const prof: OnboardingProfile = { ...profile, commitments: [busy] };
+    const ctx = {
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    };
+    const c = reconcileProjectBudgets(three, ctx);
+    expect(c.shortfallMin).toBeGreaterThan(0);
+    expect(c.squeezed.length).toBeGreaterThan(0);
+    // Earliest target date is served first — the day's own priority order.
+    // (Every one of the three still loses minutes on a day this tight; what
+    // the order decides is WHO loses them.)
+    const monday = c.days.find(
+      (d) => d.weekday === "MO" && d.pool.kind === "free",
+    );
+    expect(monday).toBeDefined();
+    expect(monday!.shares.map((s) => s.projectId)).toEqual(["A", "B", "C"]);
+    const [a, b, cc] = monday!.shares.map((s) => s.grantedMin);
+    expect(a).toBeGreaterThanOrEqual(b);
+    expect(b).toBeGreaterThanOrEqual(cc);
+    expect(cc).toBe(0);
+    expect(monday!.wantedMin).toBe(270);
+    expect(monday!.grantedMin).toBe(monday!.capacityMin);
+    // The three honest levers ride along, so the surface never invents its own.
+    expect([...c.levers]).toEqual(["more-minutes", "later-date", "less-scope"]);
+  });
+
+  it("an open week is honest: no shortfall, nothing squeezed", () => {
+    const ctx = { refDate: DATE, capacity: weeklyCapacity(profile) };
+    const c = reconcileProjectBudgets(three, ctx);
+    expect(c.shortfallMin).toBe(0);
+    expect(c.squeezed).toEqual([]);
+    expect(c.days.length).toBeGreaterThan(0);
+    for (const d of c.days) expect(d.grantedMin).toBe(d.wantedMin);
+  });
+
+  it("keeps the two pools separate: `during` work never competes with free time", () => {
+    const prof: OnboardingProfile = {
+      ...profile,
+      commitments: [{ ...workCommitment, headspaceMin: 120 }],
+    };
+    const ctx = {
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    };
+    const inside = project({
+      id: "A",
+      dailyBudgetMin: 90,
+      commitment: { id: "c-work", timing: "during" },
+    });
+    const outside = project({ id: "B", dailyBudgetMin: 90 });
+    const c = reconcileProjectBudgets([inside, outside], ctx);
+    const monday = c.days.filter((d) => d.weekday === "MO");
+    expect(monday.map((d) => d.pool.kind).sort()).toEqual([
+      "commitment",
+      "free",
+    ]);
+    expect(c.shortfallMin).toBe(0);
+  });
+
+  it("a closed container is not a claimant — it is a closed door", () => {
+    const prof: OnboardingProfile = {
+      ...profile,
+      commitments: [{ ...workCommitment, headspaceMin: 0 }],
+    };
+    const ctx = {
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    };
+    const shut = project({
+      id: "A",
+      commitment: { id: "c-work", timing: "during" },
+    });
+    const c = reconcileProjectBudgets([shut], ctx);
+    expect(c.days).toEqual([]);
+    expect(c.shortfallMin).toBe(0);
+  });
+
+  it("is deterministic and needs no forecast to be safe", () => {
+    const ctx = { refDate: DATE };
+    expect(reconcileProjectBudgets(three, ctx)).toEqual(
+      reconcileProjectBudgets(three, ctx),
+    );
+    expect(reconcileProjectBudgets(three, ctx).days).toEqual([]);
+  });
+
+  it("rides on the placement result without becoming a note", () => {
+    const busy: Commitment = {
+      ...workCommitment,
+      start: "08:00",
+      end: "21:00",
+    };
+    const prof: OnboardingProfile = { ...profile, commitments: [busy] };
+    const { notes, contention } = placeProjectBlocks(
+      [],
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      three,
+      threeSteps,
+      undefined,
+      { refDate: DATE },
+    );
+    expect(contention.shortfallMin).toBeGreaterThan(0);
+    // WELLBEING_EVIDENCE §4.4: cross-project truth is required, a standing
+    // scoreboard is forbidden. The day plan must not narrate the shortfall.
+    for (const n of notes) {
+      expect(n).not.toMatch(/shortfall|over-?committed|out of capacity/i);
+    }
+  });
+});
+
+// ── Round-1 review findings ────────────────────────────────────────────────
+
+describe("two commitments can share a label", () => {
+  const curve = baselineEnergy(profile, DATE);
+  const SLEEP_MIN = 23 * 60;
+  // Two jobs, both called "Work". Ordinary data, and the case a
+  // containment + label test gets wrong: cB nests inside cA's span and wears
+  // the same name, so cA reads it as one of its OWN segments.
+  const cA: Commitment = { ...workCommitment, id: "c-a" };
+  const cB: Commitment = { ...workCommitment, id: "c-b", end: "11:00" };
+  const prof: OnboardingProfile = { ...profile, commitments: [cA, cB] };
+  const commitBlock = (uid: string, start: string, end: string) => ({
+    ...block(uid, "Work", start, end),
+    kind: "work" as const,
+  });
+  const day = [
+    commitBlock("commit-work-0", "09:00", "17:00"), // cA
+    commitBlock("commit-work-1", "09:00", "11:00"), // cB
+  ];
+
+  it("names the commitment the session actually belongs to", () => {
+    const paired = project({ commitment: { id: "c-a", timing: "during" } });
+    const { blocks: placed } = placeProjectBlocks(
+      day,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].parentUid).toBe("commit-work-0");
+  });
+
+  it("treats the label twin as occupied time, not as its own segment", () => {
+    // cB runs 09:00-11:00 and is real, attended time. Work paired to cA must
+    // start after it, not on top of it.
+    const paired = project({ commitment: { id: "c-a", timing: "during" } });
+    const { blocks: placed } = placeProjectBlocks(
+      day,
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed[0].start).toBe(`${DATE}T11:00:00Z`);
+  });
+
+  it("does not let the twin inflate the outer commitment's headspace", () => {
+    const cap = weeklyCapacity(prof);
+    const outer = cap.MO.insideCommitment["c-a"];
+    const inner = cap.MO.insideCommitment["c-b"];
+    expect(inner).toBe(120);
+    // cA is 480 minutes; cB's 120 sit inside it and are not cA's own time.
+    expect(outer).toBeLessThanOrEqual(480 - 120);
+  });
+
+  it("still resolves a lunch-split commitment to itself", () => {
+    // Both segments carry the label and neither matches cA exactly, so they
+    // are recognised by the boundary they share with it.
+    const paired = project({
+      commitment: { id: "c-a", timing: "during" },
+      dailyBudgetMin: 60,
+    });
+    const { blocks: placed } = placeProjectBlocks(
+      [
+        // cA, split around the midday break; both segments carry its label.
+        commitBlock("commit-work-0-0", "09:00", "12:30"),
+        commitBlock("commit-work-0-1", "13:15", "17:00"),
+        commitBlock("commit-work-1", "09:00", "11:00"), // cB, the label twin
+      ],
+      prof,
+      DATE,
+      curve,
+      SLEEP_MIN,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(placed).toHaveLength(1);
+    expect(placed[0].parentUid).toBe("commit-work-0-0");
+  });
+});
+
+describe("a frame carrying the person converges on the day plan's answer", () => {
+  // The regression this guards: `placeProjectBlocks` forecasts from the
+  // profile, while a hand-built `{ refDate, commitments }` fell back to the
+  // 60-minute constant — so the timeline and the day plan answered the same
+  // question about the same project differently.
+  const tight: Commitment = { ...workCommitment, start: "08:00", end: "21:30" };
+  const prof: OnboardingProfile = { ...profile, commitments: [tight] };
+  const p = project({ targetDate: "2026-12-31" });
+  const steps = [step("a", { estimateMin: 600 })];
+
+  it("projectCapacityCtx and a raw profile frame agree exactly", () => {
+    const built = computeProjectSchedule(
+      p,
+      steps,
+      projectCapacityCtx(prof, DATE),
+    );
+    const raw = computeProjectSchedule(p, steps, {
+      refDate: DATE,
+      commitments: prof.commitments,
+      profile: prof,
+    });
+    expect(raw).toEqual(built);
+  });
+
+  it("and both differ from the constant-fallback frame, which is the point", () => {
+    const withProfile = computeProjectSchedule(
+      p,
+      steps,
+      projectCapacityCtx(prof, DATE),
+    );
+    const legacy = computeProjectSchedule(p, steps, {
+      refDate: DATE,
+      commitments: prof.commitments,
+    });
+    expect(withProfile.projectedFinish).toBeDefined();
+    expect(legacy.projectedFinish).toBeDefined();
+    expect(withProfile.projectedFinish).not.toBe(legacy.projectedFinish);
+  });
+
+  it("an explicitly set dailyBudgetMin is the caller's and survives", () => {
+    const ctx = { refDate: DATE, profile: prof, dailyBudgetMin: 45 };
+    const bare = project();
+    // 45 governs, not the forecast's median-day answer.
+    const withOwn = computeProjectSchedule(
+      { ...bare, dailyBudgetMin: 45 },
+      steps,
+      projectCapacityCtx(prof, DATE),
+    );
+    expect(computeProjectSchedule(bare, steps, ctx).projectedFinish).toBe(
+      withOwn.projectedFinish,
+    );
+  });
+
+  it("a profile from an older build does not throw", () => {
+    // Reachable through the exported entry points against an on-device row.
+    const legacy = {
+      ...prof,
+      goals: undefined,
+      commitments: undefined,
+    } as unknown as OnboardingProfile;
+    expect(() => weeklyCapacity(legacy)).not.toThrow();
+    expect(() => projectCapacityCtx(legacy, DATE)).not.toThrow();
+  });
+});
+
+describe("the headspace clamp is never silent", () => {
+  const clamped: Commitment = { ...workCommitment, headspaceMin: 60 };
+  const prof: OnboardingProfile = { ...profile, commitments: [clamped] };
+  const paired = project({
+    commitment: { id: "c-work", timing: "during" },
+    dailyBudgetMin: 180,
+  });
+
+  it("names both numbers when the clamp actually bites", () => {
+    const notes = computeProjectSchedule(
+      paired,
+      [step("a", { estimateMin: 600 })],
+      projectCapacityCtx(prof, DATE),
+    ).notes;
+    const said = notes.filter((n) => n.includes("180"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("60");
+    NO_EM_DASH(said[0]);
+  });
+
+  it("says nothing when the budget already fits", () => {
+    const fits = project({
+      commitment: { id: "c-work", timing: "during" },
+      dailyBudgetMin: 45,
+    });
+    const notes = computeProjectSchedule(
+      fits,
+      [step("a")],
+      projectCapacityCtx(prof, DATE),
+    ).notes;
+    expect(notes.filter((n) => n.includes("45"))).toEqual([]);
+  });
+
+  it("stays out of the day plan, like every other project-view note", () => {
+    const { notes } = placeProjectBlocks(
+      [],
+      prof,
+      DATE,
+      baselineEnergy(profile, DATE),
+      23 * 60,
+      [paired],
+      { P: [step("a")] },
+      undefined,
+      { refDate: DATE },
+    );
+    expect(notes.filter((n) => n.includes("180"))).toEqual([]);
+  });
+});
+
+describe("squeezed is not a ranking", () => {
+  it("is ordered by id, never by how much each project lost", () => {
+    const busy: Commitment = {
+      ...workCommitment,
+      start: "08:00",
+      end: "21:00",
+    };
+    const prof: OnboardingProfile = { ...profile, commitments: [busy] };
+    // "z" is served first (earliest target) and loses least; "a" loses most.
+    const projects = [
+      project({ id: "z", dailyBudgetMin: 90, targetDate: "2026-07-01" }),
+      project({ id: "a", dailyBudgetMin: 90, targetDate: "2026-07-03" }),
+    ];
+    const c = reconcileProjectBudgets(projects, projectCapacityCtx(prof, DATE));
+    expect(c.squeezed).toEqual(["a", "z"]);
+    expect(c.squeezed).toEqual([...c.squeezed].sort());
   });
 });

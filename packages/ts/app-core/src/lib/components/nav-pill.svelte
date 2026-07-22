@@ -36,10 +36,12 @@
 	let accountAvatarUrl = $state<string | null>(null);
 	let accountReminders = $state(0);
 
-	// Routes reached from the account/profile menu (Reader, Todos, Settings) —
-	// none belong to a page tab, so the profile avatar reads as "selected" on any
-	// of them. Kept in sync with account-menu.svelte's navigation targets.
-	const ACCOUNT_ROUTES = ['/reader', '/todos', '/settings'];
+	// Routes reached from the account/profile menu (Reader, Todos, Projects,
+	// Settings) — none belong to a page tab, so the profile avatar reads as
+	// "selected" on any of them. Kept in sync with account-menu.svelte's
+	// navigation targets: a route the menu can reach but this list forgets falls
+	// through to `tabs[0]`, and the bar lights TODAY on a page that is not Today.
+	const ACCOUNT_ROUTES = ['/reader', '/todos', '/projects', '/settings'];
 	const onAccount = $derived(
 		ACCOUNT_ROUTES.some((r) => page.url.pathname === r || page.url.pathname.startsWith(`${r}/`))
 	);
