@@ -6,9 +6,10 @@
 	// through the app-injected `library` capability; with no server it degrades to
 	// a teach panel + the "grow a new tree" door.
 	import * as Dialog from '@pendi/ui/dialog';
+	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
-	import { LoaderCircle, Sprout, Trash2, TreePine } from '@lucide/svelte';
+	import { Sprout, Trash2, TreePine } from '@lucide/svelte';
 	import type { LibraryItem } from '@pendi/types';
 	import type { TreeWidgetConfig, WidgetLibrary } from '../../types.js';
 
@@ -94,7 +95,7 @@
 			</div>
 		{:else if loading}
 			<div class="flex items-center justify-center py-10 text-muted-foreground">
-				<LoaderCircle class="size-5 animate-spin" />
+				<Loader size="md" />
 			</div>
 		{:else if items.length}
 			<div class="grid max-h-72 grid-cols-3 gap-2 overflow-y-auto py-1">

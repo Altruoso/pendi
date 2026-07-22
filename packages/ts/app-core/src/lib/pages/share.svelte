@@ -3,8 +3,9 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import { ChevronLeft, Send, Users, UserRound, Image, FileText, Loader2 } from '@lucide/svelte';
+	import { ChevronLeft, Send, Users, UserRound, Image, FileText } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Skeleton, SkeletonBlock, SkeletonRow } from '@pendi/ui/skeleton';
 	import * as Tabs from '@pendi/ui/tabs';
@@ -374,7 +375,7 @@
 		>
 			<Button class="w-full gap-2" disabled={!canSend} onclick={send}>
 				{#if sending}
-					<Loader2 class="size-4 animate-spin" />
+					<Loader size="sm" />
 					Sending…
 				{:else}
 					<Send class="size-4" />

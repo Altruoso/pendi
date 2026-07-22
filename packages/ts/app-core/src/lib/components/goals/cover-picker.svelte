@@ -13,8 +13,9 @@
 	import { COVER_IMAGE_MAX_BYTES, COVER_IMAGE_MIME } from '@pendi/types';
 	import { coverImageKey } from '@pendi/media-providers';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
-	import { LoaderCircle, Upload } from '@lucide/svelte';
+	import { Upload } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 
 	// The one cover-choosing surface (watchlist dialog + pursuit editor):
@@ -229,7 +230,7 @@
 				onclick={() => fileInput?.click()}
 			>
 				{#if busy}
-					<LoaderCircle class="size-4 animate-spin" />
+					<Loader size="sm" />
 				{:else}
 					<Upload class="size-4" />
 				{/if}

@@ -11,6 +11,7 @@
 	// iOS/Android it runs the store payment sheet in place; desktop native opens
 	// Dodo hosted checkout. Local mode has no account and nothing to bill.
 	import { OnboardingProfile, type Amenity, type Sex } from '@pendi/types';
+	import Loader from '@pendi/ui/loader';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -227,10 +228,7 @@
 			role="status"
 			class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center"
 		>
-			<div
-				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-				aria-hidden="true"
-			></div>
+			<Loader size="md" />
 			<p class="text-sm text-muted-foreground">Setting up your account…</p>
 		</div>
 	{:else if restored}
@@ -251,10 +249,7 @@
 		<!-- Until the restore decides where to resume — never a flash of act 1.
 		     The beat fades in late, so the common instant path shows nothing. -->
 		<div role="status" class="quiet-loader flex min-h-[50vh] items-center justify-center">
-			<div
-				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-				aria-hidden="true"
-			></div>
+			<Loader size="md" />
 			<span class="sr-only">Loading your setup</span>
 		</div>
 	{/if}

@@ -5,8 +5,9 @@
 	// category. The unicode dataset is maintained (unicode-emoji-json) and
 	// lazy-loaded on first open. Emits the chosen reaction; the bubble forwards it.
 	import * as Popover from '@pendi/ui/popover';
+	import Loader from '@pendi/ui/loader';
 	import { Input } from '@pendi/ui/input';
-	import { SmilePlus, Search, LoaderCircle } from '@lucide/svelte';
+	import { SmilePlus, Search } from '@lucide/svelte';
 	import type { ReactionKind } from '@pendi/types';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 	import { unicodeEmoji } from '$lib/unicode-emoji.svelte.js';
@@ -125,7 +126,7 @@
 				{/if}
 			{:else if !unicodeEmoji.loaded}
 				<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-					<LoaderCircle class="size-4 animate-spin" /> Loading emoji…
+					<Loader size="sm" /> Loading emoji…
 				</div>
 			{:else}
 				<!-- Browse: all unicode categories -->

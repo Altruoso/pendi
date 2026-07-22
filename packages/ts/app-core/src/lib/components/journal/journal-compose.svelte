@@ -13,10 +13,10 @@
 	import { DayContext, filterDayContext, releaseWindow } from '@pendi/widgets';
 	import FeedArticleSheet from '../feed-article-sheet.svelte';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import { relativeDayLabel, type FeedItem, type MediaRelease, type Reminder } from '@pendi/types';
 	import {
 		Check,
-		LoaderCircle,
 		NotebookPen,
 		CalendarRange,
 		ChevronLeft,
@@ -179,7 +179,7 @@
 				aria-live="polite"
 			>
 				{#if saveState === 'saving'}
-					<LoaderCircle class="size-3.5 animate-spin" /> Saving
+					<Loader size="sm" /> Saving
 				{:else}
 					<Check class="size-3.5 text-primary" /> Saved
 				{/if}

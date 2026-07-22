@@ -16,6 +16,7 @@ export type { DayPlanCalendarEntry } from './components/day-plan-calendar.svelte
 export type { LayeredNode } from './components/layered-timeline.svelte';
 // Canonical kind/energy types live in @pendi/types; re-exported for convenience.
 export type { TimeKind, EnergyLevel } from '@pendi/types';
+export { default as Loader } from './components/loader.svelte';
 export { default as PendiMark } from './components/pendi-mark.svelte';
 export { default as WelcomeSplash } from './components/welcome-splash.svelte';
 export type {

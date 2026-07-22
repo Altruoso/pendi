@@ -1,11 +1,12 @@
 <script lang="ts">
 	import * as Popover from '@pendi/ui/popover';
+	import Loader from '@pendi/ui/loader';
 	import * as Tooltip from '@pendi/ui/tooltip';
 	import { Input } from '@pendi/ui/input';
 	import { buttonVariants } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
 	import { tick } from 'svelte';
-	import { Sticker, Smile, Bookmark, Search, LoaderCircle, ImageOff } from '@lucide/svelte';
+	import { Sticker, Smile, Bookmark, Search, ImageOff } from '@lucide/svelte';
 	import type { ClipFeedEntry, ClipItem, ClipKind, LibraryItem } from '@pendi/types';
 	import { clips } from '$lib/clips-store.svelte.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
@@ -350,7 +351,7 @@
 					)}
 				{:else if loading && entries.length === 0}
 					<div class="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-						<LoaderCircle class="size-4 animate-spin" /> Loading…
+						<Loader size="sm" /> Loading…
 					</div>
 				{:else if error && entries.length === 0}
 					<div
@@ -434,7 +435,7 @@
 						{/each}
 						{#if loading && entries.length > 0}
 							<div class="flex justify-center py-3 text-muted-foreground">
-								<LoaderCircle class="size-4 animate-spin" />
+								<Loader size="sm" />
 							</div>
 						{/if}
 					</div>
@@ -470,7 +471,7 @@
 					)}
 				{:else if myEmoji.loading && myEmoji.entries.length === 0}
 					<div class="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-						<LoaderCircle class="size-4 animate-spin" /> Loading…
+						<Loader size="sm" /> Loading…
 					</div>
 				{:else if filteredEmoji.length === 0}
 					<p class="py-10 text-center text-sm text-muted-foreground">
@@ -517,7 +518,7 @@
 					)}
 				{:else if savedLoading && savedGifs.length === 0}
 					<div class="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-						<LoaderCircle class="size-4 animate-spin" /> Loading…
+						<Loader size="sm" /> Loading…
 					</div>
 				{:else if savedError && savedGifs.length === 0}
 					<div

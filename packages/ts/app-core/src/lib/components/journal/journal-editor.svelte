@@ -7,6 +7,7 @@
 	// fresh presigned url at render, so embeds never rot). Serializes to Markdown.
 	// Emits `onChange(markdown)` on every edit; the compose surface autosaves it.
 	import { onMount, onDestroy, type Snippet } from 'svelte';
+	import Loader from '@pendi/ui/loader';
 	import { Editor } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
 	import { Markdown } from '@tiptap/markdown';
@@ -23,8 +24,7 @@
 		Quote,
 		Code,
 		Minus,
-		ImagePlus,
-		LoaderCircle
+		ImagePlus
 	} from '@lucide/svelte';
 	import type { ClipItem, LibraryItem } from '@pendi/types';
 	import { EmojiNode } from '../chat/editor/emoji-node.js';
@@ -405,7 +405,7 @@
 					onclick={() => fileInput?.click()}
 				>
 					{#if uploading}
-						<LoaderCircle class="size-4 animate-spin" />
+						<Loader size="sm" />
 					{:else}
 						<ImagePlus class="size-4" />
 					{/if}

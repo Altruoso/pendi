@@ -12,21 +12,13 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
+	import Loader from '@pendi/ui/loader';
 	import { Input } from '@pendi/ui/input';
 	import ChipSelect from '@pendi/ui/chip-select';
 	import { Button } from '@pendi/ui/button';
 	import { Skeleton, SkeletonRow } from '@pendi/ui/skeleton';
 	import { cn } from '@pendi/ui/utils';
-	import {
-		Trash2,
-		Upload,
-		LoaderCircle,
-		Download,
-		Sticker,
-		Smile,
-		Sprout,
-		TreePine
-	} from '@lucide/svelte';
+	import { Trash2, Upload, Download, Sticker, Smile, Sprout, TreePine } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { SHORTCODE_RE, libraryMediaExt, type LibraryItem } from '@pendi/types';
 	import { api, ServerRequiredError } from '$lib/api.js';
@@ -367,7 +359,7 @@
 				{/if}
 				<Button type="submit" disabled={!file || uploading || $submitting}>
 					{#if uploading}
-						<LoaderCircle class="size-4 animate-spin" />
+						<Loader size="sm" />
 					{/if}
 					Add to library
 				</Button>
@@ -385,7 +377,7 @@
 			class="absolute top-1 left-1 grid size-9 place-items-center rounded-full bg-foreground/60 text-background opacity-100 transition-opacity disabled:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
 		>
 			{#if exporting === item.id}
-				<LoaderCircle class="size-3.5 animate-spin" />
+				<Loader size="sm" />
 			{:else}
 				<Download class="size-3.5" />
 			{/if}
@@ -438,7 +430,7 @@
 										class="grid size-9 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
 									>
 										{#if exporting === item.id}
-											<LoaderCircle class="size-4 animate-spin" />
+											<Loader size="sm" />
 										{:else}
 											<Download class="size-4" />
 										{/if}
@@ -506,7 +498,7 @@
 						class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-muted/30 text-muted-foreground transition-colors hover:bg-muted/50"
 					>
 						{#if mediaUploading}
-							<LoaderCircle class="size-5 animate-spin" />
+							<Loader size="md" />
 							<span class="text-[10px]">{Math.round(mediaProgress * 100)}%</span>
 						{:else}
 							<Upload class="size-5" />

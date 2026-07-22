@@ -6,6 +6,7 @@
 	import { toast } from 'svelte-sonner';
 	import { type Circle, type FriendEdge, type IncomingInvite, type Meetup } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import Loader from '@pendi/ui/loader';
 	import * as Popover from '@pendi/ui/popover';
 	import { Button } from '@pendi/ui/button';
 	import ListRow from '@pendi/ui/list-row';
@@ -253,7 +254,7 @@
 <main class="mx-auto max-w-2xl px-4 pt-8 pb-28">
 	{#if view === 'auth'}
 		<div class="flex min-h-[60vh] items-center justify-center">
-			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
+			<Loader />
 		</div>
 	{:else if view === 'guest'}
 		<div class="flex min-h-[60vh] flex-col items-center justify-center text-center">

@@ -8,6 +8,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Sparkles, Lock, ChevronLeft } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import StepProgress from '@pendi/ui/step-progress';
 	import AccountForm from '$lib/components/account-form.svelte';
 	import OnboardingWizard from '$lib/components/onboarding-wizard.svelte';
@@ -710,10 +711,7 @@
 			<div role="status">
 				{#if verificationWait === 'waiting'}
 					<p class="flex items-center gap-2 text-sm text-muted-foreground">
-						<span
-							class="size-3 shrink-0 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-							aria-hidden="true"
-						></span>
+						<Loader size="sm" />
 						Waiting for that link. You can leave this page open.
 					</p>
 				{:else if verificationWait === 'stopped'}
@@ -763,10 +761,7 @@
 			role="status"
 			class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center"
 		>
-			<div
-				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-				aria-hidden="true"
-			></div>
+			<Loader size="md" />
 			<p class="text-sm text-muted-foreground">Setting up your account…</p>
 		</div>
 	{:else if !restored}
@@ -774,10 +769,7 @@
 		     quiet beat — never a flash of act 1 (or of the wrong step). The beat
 		     itself fades in late, so the common instant path shows nothing. -->
 		<div role="status" class="quiet-loader flex min-h-[50vh] items-center justify-center">
-			<div
-				class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-				aria-hidden="true"
-			></div>
+			<Loader size="md" />
 			<span class="sr-only">Loading your setup</span>
 		</div>
 	{:else if atAccount && !accountDone}

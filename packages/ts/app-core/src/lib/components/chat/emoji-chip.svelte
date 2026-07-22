@@ -4,8 +4,9 @@
 	// it to your library — as an emoji OR a sticker (same art, your choice). Your
 	// own emoji (and ones already in your library) render as a plain image.
 	import * as Popover from '@pendi/ui/popover';
+	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
-	import { Smile, Sticker, LoaderCircle } from '@lucide/svelte';
+	import { Smile, Sticker } from '@lucide/svelte';
 	import { cn } from '@pendi/ui/utils';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
@@ -84,9 +85,7 @@
 			</div>
 			<div class="mt-2 flex gap-1.5">
 				<Button size="sm" class="flex-1" disabled={saving} onclick={() => add('emoji')}>
-					{#if saving}<LoaderCircle class="size-3.5 animate-spin" />{:else}<Smile
-							class="size-3.5"
-						/>{/if}
+					{#if saving}<Loader size="sm" />{:else}<Smile class="size-3.5" />{/if}
 					Emoji
 				</Button>
 				<Button

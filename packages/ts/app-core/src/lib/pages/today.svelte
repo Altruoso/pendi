@@ -32,6 +32,7 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
 	import { resolvePrecision, windowFor, windowLabel } from '@pendi/ui/precision';
@@ -544,6 +545,14 @@
 
 	// In-place refresh after an edit: deterministic plan only (fast, free) and
 	// NO loading skeleton — the timeline just updates under the cursor.
+	//
+	// EVERY mutation goes through here, including saving the event editor. That
+	// one used to call `buildDay`, which is the mount path: it blanks the board
+	// to a skeleton, re-fetches the profile and re-runs health, and on any
+	// failure lands on the bare `error`/`offline` screen with no toast. Adding
+	// an event therefore tore the day down and, when anything went wrong,
+	// showed nothing at all — reported as "form closes, nothing appears".
+	// `buildDay` belongs to mount and date changes; an edit is not either.
 	async function refreshQuiet(refine = false, force = false) {
 		if (!profile) return buildDay();
 		const mine = ++reqId;
@@ -1171,7 +1180,7 @@
 <main class={boardWide ? 'max-w-none px-6 py-10 pb-28' : 'mx-auto max-w-2xl px-5 py-10 pb-28'}>
 	{#if view === 'auth'}
 		<div class="flex min-h-[60vh] items-center justify-center">
-			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
+			<Loader />
 		</div>
 	{:else}
 		<header class="mb-6 space-y-3" style="view-transition-name: day-header">
@@ -1312,7 +1321,7 @@
 				wake={profile?.wake}
 				dayBlocks={plan?.blocks ?? []}
 				onRemove={commitRemove}
-				onsaved={buildDay}
+				onsaved={() => refreshQuiet(false)}
 				onEdited={async (block, fields) => {
 					// A project block's edited MINUTES flow back to the step's
 					// per-day pin, so the gantt tells the same story. A title or
