@@ -5,6 +5,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { AvailabilityWindow, Circle, FriendEdge } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import { ChevronLeft, Clock, Eye } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
@@ -81,7 +82,7 @@
 
 	{#if view === 'auth'}
 		<div class="flex min-h-[40vh] items-center justify-center">
-			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
+			<Loader />
 		</div>
 	{:else if view === 'guest'}
 		<div class="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center">

@@ -13,6 +13,7 @@
 		HeartPulse
 	} from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import Notice from '@pendi/ui/notice';
 	import { Input } from '@pendi/ui/input';
 	import * as Collapsible from '@pendi/ui/collapsible';
@@ -513,10 +514,7 @@
 					class="flex min-h-24 items-center justify-center rounded-xl border p-4 sm:p-5"
 					aria-live="polite"
 				>
-					<div
-						class="size-5 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-						aria-label="Loading the store offer"
-					></div>
+					<Loader size="md" />
 				</div>
 			{/if}
 		{:else if !storeUnavailable}
@@ -588,10 +586,7 @@
 					     by itself. "Maybe later" below stays live the whole time. -->
 					<div role="status" class="space-y-2 rounded-lg border p-4 text-center">
 						<div class="flex items-center justify-center gap-2.5">
-							<div
-								class="size-4 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-								aria-hidden="true"
-							></div>
+							<Loader size="sm" />
 							<p class="text-sm font-medium">Finishing up in your browser</p>
 						</div>
 						<p class="text-xs text-muted-foreground">
@@ -692,10 +687,7 @@
 	<!-- Loading (or about to self-skip). The escape must exist HERE too: a slow
 	     config fetch would otherwise trap the user with no back and no skip. -->
 	<div class="flex min-h-40 flex-col items-center justify-center gap-6" aria-live="polite">
-		<div
-			class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-			aria-label="Loading"
-		></div>
+		<Loader size="md" />
 		<Button type="button" variant="ghost" onclick={later} disabled={skipping}>
 			Maybe later, continue on Free
 		</Button>

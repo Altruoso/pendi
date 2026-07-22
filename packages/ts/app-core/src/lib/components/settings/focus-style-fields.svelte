@@ -32,31 +32,28 @@
 			key: 'activation',
 			label: 'Getting started',
 			options: [
-				{ v: 'easy', l: 'Starting comes naturally' },
-				{ v: 'hard', l: 'Starting is the hard part' }
+				{ v: 'easy', l: 'Comes easily' },
+				{ v: 'hard', l: 'The hard part' }
 			],
-			consequence:
-				'Hard-to-start blocks get a tiny first step and a "when X, I will Y" plan, and land right after something with momentum.'
+			consequence: 'Hard starts get a tiny first step, placed after something with momentum.'
 		},
 		{
 			key: 'disengagement',
 			label: 'Stopping',
 			options: [
-				{ v: 'easy', l: 'I can put things down' },
-				{ v: 'sticky', l: 'Once I am in, stopping is hard' }
+				{ v: 'easy', l: 'I can stop' },
+				{ v: 'sticky', l: 'Stopping is hard' }
 			],
-			consequence:
-				'Absorbing blocks get landing room after them, and the meals and wind-down behind them are guarded.'
+			consequence: 'Absorbing work gets landing room, and the meals behind it are guarded.'
 		},
 		{
 			key: 'recharge',
 			label: 'What recharges you',
 			options: [
-				{ v: 'quiet', l: 'Quiet time restores me' },
-				{ v: 'engaged', l: 'Doing something restores me' }
+				{ v: 'quiet', l: 'Quiet time' },
+				{ v: 'engaged', l: 'Doing something' }
 			],
-			consequence:
-				'Practice and making things can count toward your you-time, not only quiet rest. Movement and sleep stay protected either way.'
+			consequence: 'Making things can count as your own time, not only quiet rest.'
 		},
 		{
 			key: 'loadShape',
@@ -65,18 +62,16 @@
 				{ v: 'fewer-longer', l: 'Fewer, longer stretches' },
 				{ v: 'shorter-varied', l: 'Shorter, varied bursts' }
 			],
-			consequence:
-				'Sets how many blocks a day holds and how long each one runs, and whether similar work is batched or interleaved.'
+			consequence: 'Sets how many blocks a day holds and how long each one runs.'
 		},
 		{
 			key: 'timeSense',
 			label: 'Time sense',
 			options: [
-				{ v: 'reliable', l: 'My estimates usually hold' },
-				{ v: 'optimistic', l: 'Things take longer than I think' }
+				{ v: 'reliable', l: 'My estimates hold' },
+				{ v: 'optimistic', l: 'Things run long' }
 			],
-			consequence:
-				'Pendi adds breathing room between blocks and quietly pads project plans, so the day holds even when things run long.'
+			consequence: 'Adds breathing room between blocks, so the day holds when things run long.'
 		}
 	];
 
@@ -132,7 +127,9 @@
 	}
 </script>
 
-<div class="space-y-8">
+<!-- Tighter on a phone: five dials, each with a label, a control and a
+     consequence line, is a long scroll before the spacing is counted. -->
+<div class="space-y-6 sm:space-y-8">
 	{#each DIALS as dial (dial.key)}
 		{@const selected = $formData.focusStyle?.[dial.key]}
 		<Form.Field {form} name={`focusStyle.${dial.key}`}>

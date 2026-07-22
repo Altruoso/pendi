@@ -3,6 +3,7 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import { OnboardingProfile, type GeneratedDayPlan, type PlanBlock } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import Loader from '@pendi/ui/loader';
 	import { generateDayPlan } from '@pendi/engine';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { Button } from '@pendi/ui/button';
@@ -460,10 +461,7 @@
 				class="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center"
 				aria-live="polite"
 			>
-				<div
-					class="size-6 animate-spin rounded-full border-2 border-muted border-t-primary motion-reduce:animate-none"
-					aria-hidden="true"
-				></div>
+				<Loader size="md" />
 				<p class="text-sm text-muted-foreground">Shaping your day from your answers…</p>
 			</div>
 		{:else if sampleDay}

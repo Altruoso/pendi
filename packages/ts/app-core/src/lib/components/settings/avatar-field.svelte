@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import * as Avatar from '@pendi/ui/avatar';
+	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
 	import { Label } from '@pendi/ui/label';
-	import { Upload, LoaderCircle, Trash2 } from '@lucide/svelte';
+	import { Upload, Trash2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { uploadAvatar, fetchAvatarUrl, deleteAvatar } from '$lib/avatar.js';
 	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
@@ -98,7 +99,7 @@
 					onclick={() => fileInput?.click()}
 				>
 					{#if busy}
-						<LoaderCircle class="size-4 animate-spin" />
+						<Loader size="sm" />
 					{:else}
 						<Upload class="size-4" />
 					{/if}

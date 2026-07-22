@@ -3,6 +3,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { MediaDetail, MediaKind, TrackedMedia } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
@@ -14,7 +15,6 @@
 		Flag,
 		ImageDown,
 		ImagePlus,
-		LoaderCircle,
 		Undo2
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
@@ -341,7 +341,7 @@
 					onclick={() => (pickerOpen = true)}
 				>
 					{#if coverBusy}
-						<LoaderCircle class="size-3.5 animate-spin" />
+						<Loader size="sm" />
 					{:else}
 						<ImagePlus class="size-3.5" />
 					{/if}

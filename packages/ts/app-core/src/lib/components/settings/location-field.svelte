@@ -2,11 +2,12 @@
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile, PlaceCandidate } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';
+	import Loader from '@pendi/ui/loader';
 	import * as Popover from '@pendi/ui/popover';
 	import * as Command from '@pendi/ui/command';
 	import { buttonVariants } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
-	import { MapPin, LoaderCircle, ChevronsUpDown } from '@lucide/svelte';
+	import { MapPin, ChevronsUpDown } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 
 	// Operates on the profile form's `location` object. The picker resolves a
@@ -143,7 +144,7 @@
 							<Command.List>
 								{#if loading || resolving}
 									<div class="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground">
-										<LoaderCircle class="size-4 animate-spin" />
+										<Loader size="sm" />
 										{resolving ? 'Getting that spot…' : 'Searching…'}
 									</div>
 								{:else if !candidates.length}

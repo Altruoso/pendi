@@ -20,9 +20,10 @@
 	// mark, arrows nudge the bar, Delete clears.
 	import type { AvailabilityMark, PublicUser } from '@pendi/types';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, Loader2, X } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import InfoHint from '@pendi/ui/info-hint';
 	import AvatarChip from './avatar-chip.svelte';
 	import { localDateStr } from '$lib/local-date.js';
@@ -876,7 +877,7 @@
 					class="pointer-events-none absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-popover/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
 					role="status"
 				>
-					<Loader2 class="size-3.5 animate-spin" />
+					<Loader size="sm" />
 					Working out when everyone's free…
 				</p>
 			{/if}

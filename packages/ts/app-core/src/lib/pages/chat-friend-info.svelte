@@ -6,6 +6,7 @@
 	import { toast } from 'svelte-sonner';
 	import { dmConversationId, type FriendEdge } from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
+	import Loader from '@pendi/ui/loader';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
@@ -200,7 +201,7 @@
 
 	{#if view === 'auth'}
 		<div class="flex min-h-[40vh] items-center justify-center">
-			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
+			<Loader />
 		</div>
 	{:else if view === 'guest'}
 		<div class="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center">

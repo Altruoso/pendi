@@ -4,6 +4,7 @@
 	import type { Circle, PublicUser } from '@pendi/types';
 	import { dmConversationId, circleConversationId } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
@@ -107,7 +108,7 @@
 
 	{#if view === 'auth'}
 		<div class="flex flex-1 items-center justify-center">
-			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
+			<Loader />
 		</div>
 	{:else if view === 'guest'}
 		<div class="flex flex-1 flex-col items-center justify-center gap-3 text-center">

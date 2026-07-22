@@ -1016,7 +1016,70 @@ function computeBalance(
 ): DayBalance {
   const { wake, sleep } = awakeWindow(profile);
   const waking = sleep - wake;
-  const durOf = (b: PlanBlock) => durationMin(b.start, b.end);
+
+  /**
+   * Minutes each block contributes, counting every minute of the day exactly
+   * ONCE and attributing it to the INNERMOST block covering it.
+   *
+   * Every share below used to sum raw durations, which double-counts anything
+   * nested. A project session paired `during` a commitment sits inside the
+   * commitment's own block, so a 435-minute workday with a 60-minute session
+   * in it reported 495 obligated minutes — an hour the person never worked.
+   * A session hosted in a leisure goal's block was worse than inflated: its
+   * minutes counted as obligated AND the host still counted its full span as
+   * leisure, so doing project work in your art hour raised Obligations without
+   * lowering Leisure at all. The donut described more day than the day has.
+   *
+   * Innermost-wins is the rule that fixes both, and it leaves the CHILD's own
+   * register to decide what its minutes are: a passion project retagged
+   * `leisure` inside a leisure block gives those minutes straight back to
+   * leisure, while obligated work takes them out of it. The container is not
+   * asked what its guest was doing.
+   *
+   * Containment is by TIME rather than by `parentUid`, because the declared
+   * parent is a hint the placer cannot always supply — a commitment split
+   * around lunch leaves a session with no single segment enclosing it — and an
+   * uncounted nesting is exactly the bug this exists to remove.
+   */
+  const spans = blocks.map(
+    (b) => [minutesOfISO(b.start), minutesOfISO(b.end)] as const,
+  );
+  const effective = blocks.map((_, i) => {
+    const [s, e] = spans[i]!;
+    const own = Math.max(0, e - s);
+    if (own <= 0) return 0;
+    // Strictly SHORTER blocks fully inside this one. Strict on purpose: two
+    // blocks sharing a span are not container and guest, and subtracting each
+    // from the other would erase both.
+    const inner: [number, number][] = [];
+    for (let j = 0; j < blocks.length; j++) {
+      if (j === i) continue;
+      const [js, je] = spans[j]!;
+      if (je - js >= own) continue;
+      if (js >= s && je <= e) inner.push([js, je]);
+    }
+    if (!inner.length) return own;
+    // Union, so two guests that overlap each other are not subtracted twice.
+    inner.sort((a, b) => a[0] - b[0]);
+    let covered = 0;
+    let curS = inner[0]![0];
+    let curE = inner[0]![1];
+    for (const [ns, ne] of inner.slice(1)) {
+      if (ns > curE) {
+        covered += curE - curS;
+        curS = ns;
+        curE = ne;
+      } else if (ne > curE) {
+        curE = ne;
+      }
+    }
+    covered += curE - curS;
+    return Math.max(0, own - covered);
+  });
+  const effectiveOf = new Map<PlanBlock, number>(
+    blocks.map((b, i) => [b, effective[i]!]),
+  );
+  const durOf = (b: PlanBlock) => effectiveOf.get(b) ?? 0;
   const obligatedMin = blocks
     .filter((b) => b.kind === "work")
     .reduce((n, b) => n + durOf(b), 0);

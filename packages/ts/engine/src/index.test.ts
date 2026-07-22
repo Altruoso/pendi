@@ -8,6 +8,8 @@ import {
   type DayOverride,
   type Goal,
   type Commitment,
+  type Project,
+  type ProjectStep,
   precisionFor,
 } from "@pendi/types";
 import {
@@ -1166,5 +1168,120 @@ describe("PlanBlock.precision — derived at read, stamped only to inherit", () 
       expect(precisionFor(b.natures)).toBeUndefined();
       expect(b.kind).toBe("break");
     }
+  });
+});
+
+/**
+ * One minute, one owner.
+ *
+ * `computeBalance` used to sum raw durations, so anything NESTED was counted on
+ * top of the thing it sits inside rather than out of it. Nothing caught it:
+ * these three cases all passed the suite while reporting more day than the day
+ * has. The donut and the needs bars read this, so the error was visible to the
+ * person every time they opened Today.
+ */
+describe("balance counts every minute exactly once", () => {
+  const DAY = "2026-06-08"; // a Monday
+  const bare = {
+    ...profile,
+    amenities: [],
+    commitments: [],
+    goals: [],
+  } as OnboardingProfile;
+  const proj = (over: Partial<Project> = {}): Project =>
+    ({
+      id: "P",
+      title: "Report",
+      status: "active",
+      nature: ["obligation"],
+      log: [],
+      createdAt: "2026-06-01T10:00:00Z",
+      ...over,
+    }) as Project;
+  const oneStep = (): ProjectStep =>
+    ({
+      id: "a",
+      projectId: "P",
+      title: "Draft",
+      order: 0,
+      dependsOn: [],
+      status: "todo",
+      loggedMin: 0,
+      estimateMin: 60,
+      createdAt: "2026-06-01T10:00:00Z",
+    }) as unknown as ProjectStep;
+  const artGoal = {
+    label: "Digital art",
+    category: "create",
+    cadencePerWeek: 7,
+    byDays: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
+    durationMin: 120,
+    preferredWindow: "anytime",
+    commuteMin: 0,
+    natures: ["personal", "leisure"],
+  };
+
+  it("a `during` session does not add an hour the person never worked", () => {
+    const prof = {
+      ...bare,
+      commitments: [
+        {
+          id: "c-work",
+          type: "work",
+          label: "Work",
+          days: ["MO", "TU", "WE", "TH", "FR"],
+          start: "09:00",
+          end: "17:00",
+          commuteMin: 0,
+        },
+      ],
+    } as unknown as OnboardingProfile;
+    const plan = generateDayPlan(prof, DAY, undefined, {
+      projects: [proj({ commitment: { id: "c-work", timing: "during" } })],
+      projectSteps: { P: [oneStep()] },
+      projectsRefDate: DAY,
+    } as never);
+    const session = plan.blocks.find((b) => b.uid?.startsWith("project-P-"));
+    expect(
+      session,
+      "the session should be placed inside the workday",
+    ).toBeDefined();
+    // The workday is 09:00-17:00 split around a 45-minute lunch: 435 minutes.
+    // The session sits INSIDE it, so it must not add to that.
+    expect(plan.balance?.obligatedMin).toBe(435);
+  });
+
+  it("obligated work inside a leisure block comes OUT of leisure", () => {
+    const prof = { ...bare, goals: [artGoal] } as unknown as OnboardingProfile;
+    const plan = generateDayPlan(prof, DAY, undefined, {
+      projects: [proj({ linkedGoalLabel: "Digital art" })],
+      projectSteps: { P: [oneStep()] },
+      projectsRefDate: DAY,
+    } as never);
+    const session = plan.blocks.find((b) => b.uid?.startsWith("project-P-"));
+    expect(session?.parentUid).toBe("goal-digital-art");
+    const worked = plan.balance!.obligatedMin;
+    expect(worked).toBeGreaterThan(0);
+    // The art block is 120 minutes. Whatever the session took is work now, so
+    // leisure keeps the REST of it — never the whole thing as well.
+    expect(plan.balance?.leisureMin).toBe(120 - worked);
+  });
+
+  it("a passion project retagged leisure gives its minutes back to leisure", () => {
+    const prof = { ...bare, goals: [artGoal] } as unknown as OnboardingProfile;
+    const plan = generateDayPlan(prof, DAY, undefined, {
+      projects: [
+        proj({
+          linkedGoalLabel: "Digital art",
+          nature: ["personal", "leisure"],
+        }),
+      ],
+      projectSteps: { P: [oneStep()] },
+      projectsRefDate: DAY,
+    } as never);
+    // The session's OWN register decides what its minutes are — the container
+    // is never asked what its guest was doing.
+    expect(plan.balance?.obligatedMin).toBe(0);
+    expect(plan.balance?.leisureMin).toBe(120);
   });
 });

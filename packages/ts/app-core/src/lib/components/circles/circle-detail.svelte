@@ -3,22 +3,14 @@
 	import { toast } from 'svelte-sonner';
 	import type { Circle, Hangout, MutualFreeWindow, Weekday } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import { Separator } from '@pendi/ui/separator';
 	import * as Dialog from '@pendi/ui/dialog';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Tabs from '@pendi/ui/tabs';
-	import {
-		UserPlus,
-		CalendarHeart,
-		Clock,
-		LogOut,
-		Trash2,
-		X,
-		Upload,
-		LoaderCircle
-	} from '@lucide/svelte';
+	import { UserPlus, CalendarHeart, Clock, LogOut, Trash2, X, Upload } from '@lucide/svelte';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
 	import { onLive } from '$lib/live.js';
@@ -300,7 +292,7 @@
 						onclick={() => iconInput?.click()}
 					>
 						{#if iconBusy}
-							<LoaderCircle class="size-4 animate-spin" />
+							<Loader size="sm" />
 						{:else}
 							<Upload class="size-4" />
 						{/if}

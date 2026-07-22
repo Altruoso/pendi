@@ -19,6 +19,7 @@
 	} from '@pendi/types';
 	import { CreateCalendarSourceRequest, isPollableCalendarSource } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import Loader from '@pendi/ui/loader';
 	import * as Form from '@pendi/ui/form';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { Input } from '@pendi/ui/input';
@@ -30,7 +31,6 @@
 		CalendarPlus,
 		FileUp,
 		Link2,
-		Loader2,
 		Pencil,
 		RefreshCw,
 		Trash2,
@@ -443,7 +443,7 @@
 									onclick={() => refresh(s)}
 								>
 									{#if refreshing === s.id}
-										<Loader2 class="size-4 animate-spin" />
+										<Loader size="sm" />
 									{:else}
 										<RefreshCw class="size-4" />
 									{/if}
@@ -613,7 +613,7 @@
 
 		<Form.Button class="w-full" disabled={$submitting}>
 			{#if $submitting}
-				<Loader2 class="size-4 animate-spin" />
+				<Loader size="sm" />
 			{/if}
 			{editing ? 'Save calendar' : 'Add calendar'}
 		</Form.Button>

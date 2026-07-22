@@ -16,6 +16,7 @@
 	import { keylessLineup, searchMedia } from '@pendi/media-providers';
 	import { PendiAiError } from '@pendi/client';
 	import { Button } from '@pendi/ui/button';
+	import Loader from '@pendi/ui/loader';
 	import { Textarea } from '@pendi/ui/textarea';
 	import {
 		Sparkles,
@@ -627,7 +628,7 @@
 <div class="flex min-h-0 flex-1 flex-col">
 	{#if view === 'auth'}
 		<div class="flex flex-1 items-center justify-center">
-			<div class="size-8 animate-pulse rounded-full bg-muted"></div>
+			<Loader />
 		</div>
 	{:else if view === 'guest'}
 		<div class="flex flex-1 flex-col items-center justify-center text-center">

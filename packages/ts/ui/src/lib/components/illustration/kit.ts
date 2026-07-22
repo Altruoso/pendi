@@ -57,6 +57,30 @@ export function daypartForHour(hour: number): Daypart {
 
 export const SPOT_KEYS: SpotKey[] = ['work', 'rest', 'movement', 'break', 'connection', 'personal'];
 
+/**
+ * Where each kind sits on the rosette, in degrees.
+ *
+ * ONE source, because two surfaces draw this ring: the welcome splash, whose
+ * dots gather inward and then bloom back out along the radius they arrived on,
+ * and the app's loader, which is that same first act held still. They were two
+ * hand-written copies for exactly one commit, and the copies had already
+ * drifted 30 degrees apart — the ring looked right in isolation and put every
+ * kind's colour somewhere different.
+ *
+ * The splash keeps its own radius and scale per kind: those vary on purpose
+ * (six identical objects evenly spaced is the sparsest arrangement possible,
+ * and it is why the first cut read as empty), and they belong to the bloom,
+ * not to the ring.
+ */
+export const SPOT_ANGLES: Record<SpotKey, number> = {
+	work: 210,
+	rest: 270,
+	movement: 330,
+	break: 30,
+	connection: 90,
+	personal: 150
+};
+
 export const SPOT_LABELS: Record<SpotKey, string> = {
 	work: 'Work',
 	rest: 'Rest',

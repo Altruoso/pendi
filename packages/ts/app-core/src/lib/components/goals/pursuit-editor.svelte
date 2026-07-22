@@ -14,6 +14,7 @@
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import Loader from '@pendi/ui/loader';
 	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
@@ -24,7 +25,7 @@
 	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import { Button } from '@pendi/ui/button';
 	import { Label } from '@pendi/ui/label';
-	import { Image as ImageIcon, ImagePlus, LoaderCircle, Trash2 } from '@lucide/svelte';
+	import { Image as ImageIcon, ImagePlus, Trash2 } from '@lucide/svelte';
 	import CoverPicker, { type CoverSelection } from './cover-picker.svelte';
 	import { api } from '$lib/api.js';
 
@@ -260,7 +261,7 @@
 							onclick={() => (pickerOpen = true)}
 						>
 							{#if coverBusy}
-								<LoaderCircle class="size-4 animate-spin" />
+								<Loader size="sm" />
 							{:else}
 								<ImagePlus class="size-4" />
 							{/if}

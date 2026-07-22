@@ -60,6 +60,11 @@
 			"svelte": "./dist/components/illustration/pendulum/index.js",
 			"default": "./dist/components/illustration/pendulum/index.js"
 		},
+		"./loader": {
+			"types": "./dist/components/loader.svelte.d.ts",
+			"svelte": "./dist/components/loader.svelte",
+			"default": "./dist/components/loader.svelte"
+		},
 		"./pendi-mark": {
 			"types": "./dist/components/pendi-mark.svelte.d.ts",
 			"svelte": "./dist/components/pendi-mark.svelte",

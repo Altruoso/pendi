@@ -8,16 +8,8 @@
 	// the app-injected `library` capability (the package never reaches the API
 	// client); with no server it degrades to a teach panel.
 	import { cn } from '@pendi/ui/utils';
-	import {
-		LoaderCircle,
-		Upload,
-		Trash2,
-		ImageIcon,
-		X,
-		ChevronLeft,
-		ChevronRight,
-		Play
-	} from '@lucide/svelte';
+	import Loader from '@pendi/ui/loader';
+	import { Upload, Trash2, ImageIcon, X, ChevronLeft, ChevronRight, Play } from '@lucide/svelte';
 	import type { LibraryItem } from '@pendi/types';
 	import type { WidgetLibrary } from './types.js';
 
@@ -214,7 +206,7 @@
 			class="flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-muted/30 text-muted-foreground transition-colors hover:bg-muted/50"
 		>
 			{#if uploading}
-				<LoaderCircle class="size-5 animate-spin" />
+				<Loader size="md" />
 				<span class="text-[10px]">{Math.round(progress * 100)}%</span>
 			{:else}
 				<Upload class="size-5" />
@@ -227,7 +219,7 @@
 			<div
 				class="col-span-2 flex items-center justify-center py-6 text-muted-foreground sm:col-span-3"
 			>
-				<LoaderCircle class="size-5 animate-spin" />
+				<Loader size="md" />
 			</div>
 		{:else}
 			{#each items as item (item.id)}
