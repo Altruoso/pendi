@@ -10,9 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import {
-  type ProgressEvent,
-} from '@pendi/types';
+import { type ProgressEvent } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { LedgerService } from './ledger.service';
 
