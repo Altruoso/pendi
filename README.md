@@ -42,6 +42,13 @@ docker compose up
 - Surrealist (DB UI) → http://localhost:8190
 
 Source is bind-mounted, so edits to the API and web client hot-reload. The shared
+> **Dev speed note.** The container mounts the repo at `/app`, and
+> `.dockerignore` does **not** apply to bind mounts. Anything huge left in the
+> working tree is therefore visible to every container, and on macOS every walk
+> of it is slow. `apps/pendi/native/src-tauri/{target,gen}` are shadowed with
+> empty volumes for exactly this reason (they were 52 GB and 5.8 GB); if you add
+> another large generated directory, shadow it too.
+
 `@pendi/*` packages are built automatically on every `docker compose up` by a one-shot
 `packages` service (the API and web wait for it), so a fresh checkout just works and new
 packages are picked up with no extra wiring. To rebuild a shared package while the stack

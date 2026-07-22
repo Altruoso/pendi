@@ -69,7 +69,14 @@ export default defineConfig(({ mode }) => {
 		plugins: [treeStudioIsolation(), tailwindcss(), sveltekit()],
 		envDir: '../../..',
 		server: {
-			allowedHosts: devAllowedHosts(env)
+			allowedHosts: devAllowedHosts(env),
+			watch: {
+				// `build/` is the adapter's output, not vite's `outDir`, so vite does
+				// not ignore it for us; `static/tree-studio` is a generated bundle.
+				// Both were being watched, and touching the studio alone caused 90
+				// full page reloads in one session.
+				ignored: ['**/build/**', '**/static/tree-studio/**']
+			}
 		}
 	};
 });
