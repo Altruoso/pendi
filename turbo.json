@@ -8,7 +8,7 @@
 		},
 		"build": {
 			"dependsOn": ["^build"],
-			"outputs": ["build/**", ".svelte-kit/**", "dist/**", "dist-js/**"],
+			"outputs": ["build/**", "dist/**", "dist-js/**"],
 			"env": ["PORT"]
 		},
 		"preview": {
@@ -29,11 +29,10 @@
 			"cache": false
 		},
 		"format:check": {
-			"dependsOn": ["^build"],
 			"outputs": []
 		},
 		"test": {
-			"dependsOn": ["build", "^build"],
+			"dependsOn": ["^build"],
 			"outputs": []
 		}
 	}

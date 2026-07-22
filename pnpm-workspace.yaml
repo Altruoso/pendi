@@ -1,5 +1,13 @@
 packages:
-  - "apps/**/*"
+  # `apps/*/*`, NOT `apps/**/*`. Every app manifest lives at exactly
+  # apps/<org>/<app>, so the two globs match the same seven packages — but the
+  # recursive form makes pnpm AND turbo walk everything beneath them, which
+  # includes apps/pendi/native/src-tauri/target: 52 GB and ~185,000 files of
+  # Cargo output. Workspace discovery does not consult .gitignore, so that walk
+  # happened on every pnpm and turbo invocation, and over a macOS bind mount it
+  # cost 15-17s each time. Measured: cold package build 227s -> 49s, cold check
+  # 275s -> 74s, a no-change watcher cycle 29s -> 4s.
+  - "apps/*/*"
   - "packages/ts/*"
 # The Tauri plugins (system-components, health) are consumed from npm/crates.io
 # (@sosweetham/tauri-plugin-*-api on npm, tauri-plugin-* on crates.io), not as

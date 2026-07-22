@@ -23,6 +23,13 @@ db/valkey
 apps/pendi/native/src-tauri/gen
 # Vendored Tauri plugins are consumed from npm/crates.io, not the workspace.
 packages/tauri
+# Release signing material. `COPY . .` in the prod build stage followed by
+# `COPY --from=build /app /app` into the runtime image was putting the Android
+# upload keystore into every published API image — a key that signs Play Store
+# releases, readable by anyone who can pull the image. Nothing in any image
+# signs anything; that happens on the host or in CI.
+secrets
+
 # Docs and local db state aren't part of any image.
 docs
 db

@@ -4,7 +4,7 @@
 	"description": "The shared Pendi application — pages, components, stores, and the centralized api layer consumed by the web and native shells. See docs/ARCHITECTURE.md.",
 	"scripts": {
 		"dev": "vite dev",
-		"build": "vite build && npm run prepack",
+		"build": "npm run prepack",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"prepack": "npm run build:in-place && publint",

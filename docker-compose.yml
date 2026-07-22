@@ -40,6 +40,25 @@ x-app-volumes: &app-volumes
   - /app/packages/ts/types/node_modules
   - /app/packages/ts/ui/node_modules
   - /app/packages/ts/widget-sdk/node_modules
+  # Drifted: these six were missing, so their node_modules resolved to the
+  # HOST's macOS install over the bind mount rather than the image's Linux one.
+  - /app/packages/ts/media-providers/node_modules
+  - /app/packages/ts/reader/node_modules
+  - /app/packages/ts/widgets/node_modules
+  - /app/apps/pendi/native/node_modules
+  - /app/apps/pendi/landing/node_modules
+  - /app/apps/pendi/showcase/node_modules
+  # Shadow the Cargo output and the generated native projects with EMPTY
+  # anonymous volumes. `.dockerignore` already excludes both, but that governs
+  # the build CONTEXT only — the dev bind mount `.:/app` ignores it entirely,
+  # so every container was seeing 52 GB / ~185,000 files of `target` and 5.8 GB
+  # of `gen`. Anything that walks the filesystem directly pays for that over
+  # virtiofs (~6.4k files/s in-container vs 222k/s on the host). Nothing in any
+  # container builds Tauri, so an empty dir is the honest view. Measured A/B:
+  # pnpm install 19s -> 5s, a fully cached turbo build 100s -> 1.1s, workspace
+  # discovery 33s -> 1s.
+  - /app/apps/pendi/native/src-tauri/target
+  - /app/apps/pendi/native/src-tauri/gen
 
 services:
   # One-shot builder — compiles the shared @pendi/* packages into their dist/
