@@ -4,15 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  type Achievement,
-  type CreateAchievementRequest,
   type ProgressEvent,
   type ProgressSubject,
   type RecordProgressRequest,
-  type UpdateAchievementRequest,
 } from '@pendi/types';
 import {
-  AchievementRepository,
   ProgressEventRepository,
   ProjectRepository,
   ProjectStepRepository,
@@ -21,11 +17,11 @@ import {
 } from '@pendi/data';
 
 /**
- * The ledger (issue #180): what moved (`progress_event`) and what it produced
- * (`achievement`), over one `ProgressSubject` shape.
+ * The ledger (issue #180): what moved (`progress_event`), over one
+ * `ProgressSubject` shape.
  *
- * **Provenance is stamped here, never accepted.** `RecordProgressRequest` and
- * `CreateAchievementRequest` both omit `source` on purpose. docs/GOALS.md
+ * **Provenance is stamped here, never accepted.** `RecordProgressRequest`
+ * omits `source` on purpose. docs/GOALS.md
  * promises that auto-detected progress is OFFERED and only recorded once the
  * person confirms, and `source` is the field that makes the promise auditable;
  * a caller able to post `source: "user"` turns the audit into a fiction. The
@@ -54,64 +50,20 @@ import {
  * Adding a fifth place that writes an embedded log without mirroring is the way
  * this invariant breaks, and nothing in the type system will stop you.
  *
- * **What an achievement deliberately cannot record: how long it took.** Minute
- * deltas already live in `progress_event` against the same subject, so a stored
- * total here would be one `groupBy` from ranking subjects by hours spent —
- * the standing scoreboard docs/WELLBEING_EVIDENCE.md §4.4 forbids, built from
- * the metric §2 calls least informative.
+ * This service once also owned an `achievement` table — what a practice
+ * produced, as opposed to how long it ran. It was removed with the surface
+ * that read it; see docs/GOALS.md for what it was and what would have to come
+ * back with it.
  */
 @Injectable()
 export class LedgerService {
   constructor(
-    private readonly achievements: AchievementRepository,
     private readonly progress: ProgressEventRepository,
     private readonly pursuits: PursuitRepository,
     private readonly projects: ProjectRepository,
     private readonly steps: ProjectStepRepository,
     private readonly todos: TodoRepository,
   ) {}
-
-  // ── Achievements ───────────────────────────────────────────────────────────
-
-  async listAchievements(
-    userId: string,
-    subjectId?: string,
-  ): Promise<Achievement[]> {
-    return subjectId
-      ? this.achievements.listBySubject(userId, subjectId)
-      : this.achievements.listByUser(userId);
-  }
-
-  async createAchievement(
-    userId: string,
-    req: CreateAchievementRequest,
-  ): Promise<Achievement> {
-    await this.assertSubject(userId, req.subject);
-    return this.achievements.createFor(userId, {
-      ...req,
-      // Whose hand wrote it. Only `user` exists, which is the point — an
-      // achievement Pendi awarded itself would be the tool taking credit for
-      // the person's work. docs/WELLBEING_EVIDENCE.md §4.7 ("Praise, don't
-      // score": positive verbal feedback RAISES intrinsic motivation d = +0.33,
-      // a badge for the same act LOWERS it) and issue #180 §5, "Attribute
-      // outcomes to the user, never to the app".
-      source: 'user',
-    });
-  }
-
-  async updateAchievement(
-    userId: string,
-    id: string,
-    patch: UpdateAchievementRequest,
-  ): Promise<Achievement> {
-    const updated = await this.achievements.patch(userId, id, patch);
-    if (!updated) throw new NotFoundException('No such achievement');
-    return updated;
-  }
-
-  async removeAchievement(userId: string, id: string): Promise<void> {
-    await this.achievements.remove(userId, id);
-  }
 
   // ── Progress events ────────────────────────────────────────────────────────
 
@@ -177,30 +129,25 @@ export class LedgerService {
    * {@link releaseSubject}.
    */
   async removeForSubject(userId: string, subjectId: string): Promise<void> {
-    await Promise.all([
-      this.achievements.removeBySubject(userId, subjectId),
-      this.progress.removeBySubject(userId, subjectId),
-    ]);
+    await this.progress.removeBySubject(userId, subjectId);
   }
 
   /**
    * Detach a subject whose PARENT is carrying on — a step tidied off a live
-   * project. Progress events go (a delta with no subject means nothing);
-   * achievements are re-homed onto the parent, never erased.
+   * project. Its progress events go: a delta with no subject means nothing.
    *
-   * The asymmetry is the point. Deleting a step is a routine edit, not a death,
-   * and an achievement is the one row here that records what the person MADE:
-   * it carries `title`, `completedAt` and `note`, and reads perfectly with no
-   * parent at all. Silently destroying deliverables as a side effect of
-   * housekeeping is the opposite of "attribute outcomes to the user"
-   * (issue #180 §5).
+   * Kept distinct from {@link removeForSubject} even though the two now do the
+   * same thing. They answer different questions — "this died" versus "this was
+   * tidied away from something still alive" — and the second used to preserve
+   * a row the first erased. That row is gone, so the asymmetry has nothing
+   * left to express; the seam stays because the callers still mean different
+   * things by it.
    */
   async releaseSubject(
     userId: string,
     subjectId: string,
-    reparentTo: ProgressSubject,
+    _reparentTo: ProgressSubject,
   ): Promise<void> {
-    await this.achievements.repointSubject(userId, subjectId, reparentTo);
     await this.progress.removeBySubject(userId, subjectId);
   }
 

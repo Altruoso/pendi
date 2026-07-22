@@ -5,8 +5,8 @@ import { LedgerService } from './ledger.service';
  * The ledger (issue #180). Two things matter here beyond plain CRUD, and both
  * are promises the product makes elsewhere:
  *
- * - **Provenance is stamped, never accepted.** `CreateAchievementRequest` and
- *   `RecordProgressRequest` omit `source`; docs/GOALS.md promises auto-detected
+ * - **Provenance is stamped, never accepted.** `RecordProgressRequest` omits
+ *   `source`; docs/GOALS.md promises auto-detected
  *   progress is offered and only recorded on confirmation, and `source` is what
  *   makes that auditable. A payload that could set it turns the audit into a
  *   fiction — so a payload carrying one must not reach the row.
@@ -18,31 +18,7 @@ describe('LedgerService', () => {
   const USER = 'u1';
 
   function build() {
-    const achievementRows: Record<string, unknown>[] = [];
     const progressRows: Record<string, unknown>[] = [];
-    const achievements = {
-      createFor: jest.fn(async (userId: string, a: Record<string, unknown>) => {
-        const row = {
-          id: `a${achievementRows.length + 1}`,
-          ...a,
-          user: userId,
-          subjectId: (a.subject as { id: string }).id,
-        };
-        achievementRows.push(row);
-        return row;
-      }),
-      patch: jest.fn(
-        async (_u: string, id: string, data: Record<string, unknown>) => ({
-          id,
-          ...data,
-        }),
-      ),
-      remove: jest.fn(async () => undefined),
-      listByUser: jest.fn(async () => achievementRows),
-      listBySubject: jest.fn(async () => achievementRows),
-      removeBySubject: jest.fn(async () => undefined),
-      repointSubject: jest.fn(async () => undefined),
-    };
     const progress = {
       appendFor: jest.fn(async (userId: string, e: Record<string, unknown>) => {
         const row = {
@@ -67,55 +43,22 @@ describe('LedgerService', () => {
     const steps = { get: jest.fn(async () => null) };
     const todos = { listByUser: jest.fn(async () => []) };
     const svc = new LedgerService(
-      achievements as never,
       progress as never,
       pursuits as never,
       projects as never,
       steps as never,
       todos as never,
     );
-    return { svc, achievementRows, progressRows, progress, achievements };
+    return { svc, progressRows, progress };
   }
 
   const SUBJECT = { kind: 'pursuit' as const, id: 'pu1' };
 
-  it('stamps an achievement as the user’s own, whatever the caller sent', async () => {
-    const { svc, achievementRows } = build();
-    await svc.createAchievement(USER, {
-      subject: SUBJECT,
-      title: 'Finished the second movement',
-      completedAt: '2026-07-20T10:00:00.000Z',
-      // A caller trying to forge provenance. The DTO drops it; the service
-      // overwrites it either way.
-      source: 'llm',
-    } as never);
-    expect(achievementRows[0].source).toBe('user');
-    expect(achievementRows[0].user).toBe(USER);
-    expect(achievementRows[0].subjectId).toBe('pu1');
-  });
-
-  it('re-homes achievements onto the parent when a CHILD is removed, and erases only the deltas', async () => {
-    const { svc, achievements, progress } = build();
-    await svc.releaseSubject(USER, 's1', { kind: 'project', id: 'p1' });
-    // An achievement carries `title`, `completedAt` and `note` and reads
-    // perfectly with no parent — it records what the person MADE. Tidying a
-    // step off a live project is housekeeping, and housekeeping must not
-    // destroy deliverables (issue #180 §5).
-    expect(achievements.repointSubject).toHaveBeenCalledWith(USER, 's1', {
-      kind: 'project',
-      id: 'p1',
-    });
-    expect(achievements.removeBySubject).not.toHaveBeenCalled();
-    // A delta with no subject means nothing, so those do go.
-    expect(progress.removeBySubject).toHaveBeenCalledWith(USER, 's1');
-  });
-
-  it('erases both tables when the subject ITSELF is deleted', async () => {
-    const { svc, achievements, progress } = build();
+  it('erases the deltas when the subject ITSELF is deleted', async () => {
+    const { svc, progress } = build();
     await svc.removeForSubject(USER, 'pu1');
     // Deleting is an explicit erase, and shelving is the lossless alternative
     // that cascades nothing (docs/WELLBEING_EVIDENCE.md §4.5).
-    expect(achievements.removeBySubject).toHaveBeenCalledWith(USER, 'pu1');
     expect(progress.removeBySubject).toHaveBeenCalledWith(USER, 'pu1');
   });
 

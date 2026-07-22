@@ -96,7 +96,6 @@ export {
 export {
   TimeSliceRepository,
   ProjectCadenceRepository,
-  AchievementRepository,
   ProgressEventRepository,
 } from "./repositories/cohesion.repository";
 export { RhythmRepository } from "./repositories/rhythms.repository";

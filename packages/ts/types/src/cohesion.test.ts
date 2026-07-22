@@ -1,13 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  Achievement,
-  AchievementView,
-  CreateAchievementRequest,
   CreateProjectCadenceRequest,
   CreateTimeSliceRequest,
   RecordProgressRequest,
   UpdateTimeSliceRequest,
-  UpdateAchievementRequest,
   UpdateProjectCadenceRequest,
   Commitment,
   CreatePursuitRequest,
@@ -21,7 +17,6 @@ import {
   TimeSlice,
   cadenceWindowOk,
   NatureTag,
-  mayShowTally,
   precisionFor,
   precisionForBlock,
   progressMinutes,
@@ -463,33 +458,6 @@ describe("PlanBlock — containment and time precision", () => {
   });
 });
 
-describe("Achievement — what a practice produced, not how long it ran", () => {
-  it("records a completed unit against its long-lived subject", () => {
-    const a = Achievement.parse({
-      id: "ach1",
-      subject: { kind: "pursuit", id: "piano" },
-      title: "Moonlight Sonata, 3rd movement",
-      completedAt: iso,
-    });
-    expect(a.subject.kind).toBe("pursuit");
-    // Optional, not defaulted — a zod default would make it required on the
-    // output type, the same trap `PlanBlock.precision` had to avoid.
-    expect(a.source).toBeUndefined();
-    expect(Achievement.parse({ ...a, source: "user" }).source).toBe("user");
-  });
-
-  it("stores no effort total — that number is one groupBy from a scoreboard", () => {
-    const a = Achievement.parse({
-      id: "ach2",
-      subject: { kind: "pursuit", id: "guitar" },
-      title: "Barre chords, clean",
-      completedAt: iso,
-      effortMin: 620,
-    });
-    expect(a).not.toHaveProperty("effortMin");
-  });
-});
-
 describe("request DTOs — the shared contract between a form and its tool", () => {
   it("derive cleanly from their entities (the .refine() trap stays closed)", () => {
     // A refinement anywhere on these entities makes .omit()/.partial() throw at
@@ -497,7 +465,6 @@ describe("request DTOs — the shared contract between a form and its tool", () 
     // guard for that, exercised through the real DTOs rather than in isolation.
     expect(() => CreateTimeSliceRequest.parse({})).toThrow();
     expect(() => CreateProjectCadenceRequest.parse({})).toThrow();
-    expect(() => CreateAchievementRequest.parse({})).toThrow();
     expect(() => RecordProgressRequest.parse({})).toThrow();
   });
 
@@ -511,16 +478,6 @@ describe("request DTOs — the shared contract between a form and its tool", () 
     });
     expect(slice).not.toHaveProperty("id");
     expect(slice).not.toHaveProperty("createdAt");
-  });
-
-  it("will not let a caller claim an achievement was the user's own", () => {
-    const req = CreateAchievementRequest.parse({
-      subject: { kind: "pursuit", id: "piano" },
-      title: "Moonlight Sonata, 3rd movement",
-      completedAt: iso,
-      source: "user",
-    });
-    expect(req).not.toHaveProperty("source");
   });
 
   it("records progress without a timestamp, since 'I did this' means now", () => {
@@ -606,56 +563,6 @@ describe("precisionForBlock — register first, then the one carve-out", () => {
   });
 });
 
-describe("mayShowTally — the register decides whether a number may be shown", () => {
-  it("says yes only when the person declared the subject owed time", () => {
-    expect(mayShowTally({ natures: ["obligation"] })).toBe(true);
-  });
-
-  it("says no for leisure, for unstated, and for a subject that is gone", () => {
-    // All three are the same answer for the same reason: §8.1's tie-break is
-    // that doubt chooses the unstructured treatment, and a counter has no
-    // rendering excuse the way a clock does — "no number" is a real state.
-    expect(mayShowTally({ natures: ["leisure"] })).toBe(false);
-    expect(mayShowTally({ natures: ["personal"] })).toBe(false);
-    expect(mayShowTally({ natures: [] })).toBe(false);
-    expect(mayShowTally({})).toBe(false);
-  });
-
-  it("wraps a ledger row without altering it", () => {
-    const view = AchievementView.parse({
-      row: {
-        id: "a1",
-        subject: { kind: "pursuit", id: "piano" },
-        title: "Moonlight Sonata, 3rd movement",
-        completedAt: iso,
-      },
-      natures: ["personal", "leisure"],
-    });
-    expect(view.row.title).toBe("Moonlight Sonata, 3rd movement");
-    expect(mayShowTally(view)).toBe(false);
-  });
-});
-
-describe("mayShowTally is independent of the scheduling rule", () => {
-  it("stays yes for obligation and no for everything else", () => {
-    // The coupling this guards: precisionFor answers how precisely a block
-    // claims TIME. If a future tag were mapped to `slot` for a scheduling
-    // reason, borrowing that answer would silently switch counters on for it.
-    expect(mayShowTally({ natures: ["obligation"] })).toBe(true);
-    for (const n of NatureTag.options.filter((t) => t !== "obligation")) {
-      expect(mayShowTally({ natures: [n] }), n).toBe(false);
-    }
-  });
-
-  it("still says yes when obligation rides alongside leisure", () => {
-    // The work meetup: owed time that happens to be pleasant. Owed time is
-    // countable, the same reason it is schedulable.
-    expect(mayShowTally({ natures: ["obligation", "leisure", "social"] })).toBe(
-      true,
-    );
-  });
-});
-
 describe("an update can clear what a create could leave unset", () => {
   // The repositories MERGE, so an omitted key keeps the stored value. Optional
   // alone therefore gives a form no way back to "unset" — the field becomes
@@ -670,10 +577,6 @@ describe("an update can clear what a create could leave unset", () => {
 
   it("lets a slice go back to every day its container runs", () => {
     expect(UpdateTimeSliceRequest.parse({ days: null }).days).toBeNull();
-  });
-
-  it("lets a note be removed rather than only replaced", () => {
-    expect(UpdateAchievementRequest.parse({ note: null }).note).toBeNull();
   });
 
   it("still rejects a nonsense value in the same field", () => {

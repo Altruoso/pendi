@@ -54,14 +54,11 @@ import {
   ProjectListItem,
   ProjectMembersDetail,
   ProjectStep,
-  Achievement,
   ProgressEvent,
   TimeSlice,
-  type CreateAchievementRequest,
   type CreateProjectCadenceRequest,
   type CreateTimeSliceRequest,
   type RecordProgressRequest,
-  type UpdateAchievementRequest,
   type UpdateProjectCadenceRequest,
   type UpdateTimeSliceRequest,
   type AddProjectMembersRequest,
@@ -1878,35 +1875,6 @@ export class PendiClient {
     await this.del(
       `/projects/${encodeURIComponent(projectId)}/cadences/${encodeURIComponent(cadenceId)}`,
     );
-  }
-
-  /** What they have made — newest first, or one subject's shelf. */
-  async getAchievements(subjectId?: string): Promise<Achievement[]> {
-    const qs = subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : "";
-    return z
-      .array(Achievement)
-      .parse(await this.json(`/ledger/achievements${qs}`));
-  }
-
-  /** `source` is absent from the request by design: the server stamps it, so
-   *  nothing here can claim a completion was the user's when it wasn't. */
-  async createAchievement(
-    input: CreateAchievementRequest,
-  ): Promise<Achievement> {
-    return Achievement.parse(await this.post(`/ledger/achievements`, input));
-  }
-
-  async updateAchievement(
-    id: string,
-    patch: UpdateAchievementRequest,
-  ): Promise<Achievement> {
-    return Achievement.parse(
-      await this.patch(`/ledger/achievements/${encodeURIComponent(id)}`, patch),
-    );
-  }
-
-  async deleteAchievement(id: string): Promise<void> {
-    await this.del(`/ledger/achievements/${encodeURIComponent(id)}`);
   }
 
   /** The one ledger both old log shapes collapse into. Bounded on purpose:

@@ -153,7 +153,6 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 		for (const id of ids) {
 			try {
 				await Promise.all([
-					repos.achievements.removeBySubject(LOCAL_USER, id),
 					repos.progressEvents.removeBySubject(LOCAL_USER, id),
 					repos.timeSlices.removeByTarget(LOCAL_USER, id)
 				]);
@@ -165,19 +164,11 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 
 	/**
 	 * DETACH a subject whose parent is carrying on — a step tidied off a live
-	 * project. Progress events and slices go; ACHIEVEMENTS are re-homed onto the
-	 * project, never erased. Mirrors LedgerService.releaseSubject, and it exists
-	 * for the reason spelled out there: an achievement carries `title`,
-	 * `completedAt` and `note` and reads perfectly with no parent — it is the
-	 * record of what the person MADE, and routine housekeeping must not destroy
-	 * deliverables as a side effect.
+	 * project. Its progress events and time slices go: a delta with no subject
+	 * means nothing. Mirrors LedgerService.releaseSubject.
 	 */
-	const releaseSubject = async (id: string, projectId: string): Promise<void> => {
+	const releaseSubject = async (id: string, _projectId: string): Promise<void> => {
 		try {
-			await repos.achievements.repointSubject(LOCAL_USER, id, {
-				kind: 'project',
-				id: projectId
-			});
 			await repos.progressEvents.removeBySubject(LOCAL_USER, id);
 			await repos.timeSlices.removeByTarget(LOCAL_USER, id);
 		} catch {
@@ -377,7 +368,7 @@ export function makeLocalProjects(repos: PendiRepositories, engine: Engine, core
 			);
 			await reconcileStatus(project, remaining);
 			// NOT the project's cascade: removing a step is a routine edit on a
-			// LIVE project, so its achievements move up to the project rather than
+			// LIVE project, so its rows are detached rather than
 			// dying with it.
 			await releaseSubject(sid, id);
 		},

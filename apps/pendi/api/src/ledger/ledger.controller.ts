@@ -11,9 +11,6 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  CreateAchievementRequest,
-  UpdateAchievementRequest,
-  type Achievement,
   type ProgressEvent,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -24,64 +21,20 @@ import { LedgerService } from './ledger.service';
 const MAX_PAGE = 200;
 
 /**
- * The manual door onto the ledger (issue #180) — achievements a person writes
- * for themselves, and the progress they record. It ships BEFORE any chat tool,
- * per AI.md: recording is a capability, and AI may only ever be a faster way to
- * fill the same two forms.
+ * The read door onto the ledger (issue #180) — the progress a person records.
  *
  * `POST /ledger/progress` lives in `ProgressController` instead: recording
  * against a pursuit or a step has to go through the service that owns that
  * subject's log, or the number moves nothing the person can see.
  *
- * The achievement POST does not accept `source`. The DTO omits it and the
- * service stamps it, so no caller on this route can claim a completion was the
- * user's.
+ * This route set once also carried achievements — what a practice produced, as
+ * opposed to how long it ran. Those were removed with the surface that read
+ * them; see docs/GOALS.md.
  */
 @Controller('ledger')
 @UseGuards(AuthGuard)
 export class LedgerController {
   constructor(private readonly ledger: LedgerService) {}
-
-  /** What they have made — newest first, or one subject's shelf. */
-  @Get('achievements')
-  async listAchievements(
-    @CurrentUserId() userId: string,
-    @Query('subjectId') subjectId?: string,
-  ): Promise<Achievement[]> {
-    return this.ledger.listAchievements(userId, subjectId);
-  }
-
-  @Post('achievements')
-  async createAchievement(
-    @Body() body: unknown,
-    @CurrentUserId() userId: string,
-  ): Promise<Achievement> {
-    const parsed = CreateAchievementRequest.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.ledger.createAchievement(userId, parsed.data);
-  }
-
-  /** Only the wording and the note move — the subject and the date are what
-   *  happened, and correcting those is a delete plus a create. */
-  @Patch('achievements/:id')
-  async updateAchievement(
-    @Param('id') id: string,
-    @Body() body: unknown,
-    @CurrentUserId() userId: string,
-  ): Promise<Achievement> {
-    const parsed = UpdateAchievementRequest.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.ledger.updateAchievement(userId, id, parsed.data);
-  }
-
-  @Delete('achievements/:id')
-  async removeAchievement(
-    @Param('id') id: string,
-    @CurrentUserId() userId: string,
-  ): Promise<{ ok: true }> {
-    await this.ledger.removeAchievement(userId, id);
-    return { ok: true };
-  }
 
   @Get('progress')
   async listProgress(

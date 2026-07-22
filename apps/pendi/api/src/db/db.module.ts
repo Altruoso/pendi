@@ -38,7 +38,6 @@ import {
   ProjectStepRepository,
   TimeSliceRepository,
   ProjectCadenceRepository,
-  AchievementRepository,
   ProgressEventRepository,
   PursuitRepository,
   RhythmRepository,
@@ -100,7 +99,6 @@ const simpleRepos = [
   ProjectMemberRepository,
   TimeSliceRepository,
   ProjectCadenceRepository,
-  AchievementRepository,
   ProgressEventRepository,
   RhythmRepository,
   FriendshipRepository,
@@ -189,22 +187,18 @@ const repositoryProviders: Provider[] = [
       db: DbService,
       reminders: ReminderRepository,
       timeSlices: TimeSliceRepository,
-      achievements: AchievementRepository,
       progressEvents: ProgressEventRepository,
     ) =>
       new TodoRepository(db, reminders, {
         removeSlicesByTarget: (userId, targetId) =>
           timeSlices.removeByTarget(userId, targetId),
-        removeLedgerBySubject: async (userId, subjectId) => {
-          await achievements.removeBySubject(userId, subjectId);
-          await progressEvents.removeBySubject(userId, subjectId);
-        },
+        removeLedgerBySubject: (userId, subjectId) =>
+          progressEvents.removeBySubject(userId, subjectId),
       }),
     inject: [
       DbService,
       ReminderRepository,
       TimeSliceRepository,
-      AchievementRepository,
       ProgressEventRepository,
     ],
   },

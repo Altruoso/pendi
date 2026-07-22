@@ -179,9 +179,7 @@ The sub-goal then gets the full apparatus — goal distance, suggestion, finish
 push — computed **against the sub-goal, never the lifetime ledger**, which
 keeps its promise never to say "remaining". Surfaces must show the parent
 alongside the child: a sub-task severed from the purpose it serves is the one
-that gets delayed forever. What the practice
-records is what it _produced_: an `Achievement` per completed deliverable,
-user-authored, carrying no effort total.
+that gets delayed forever.
 
 > **Status: the halves are not equal.** What works today is everything that
 > needs no link. An eternal practice genuinely cannot hold a `total`,
@@ -239,18 +237,20 @@ always goes through the service that owns that subject's log — a row that land
 only in `progress_event` moves no goal distance, no quota, no pace line, and
 the person is told zero for work they did.
 
-An `Achievement` records what a practice *produced* and carries **no effort
-figure**, deliberately: minute deltas already live in the ledger against the
-same subject, so a stored total here would be one `groupBy` from ranking
-subjects by hours spent — the standing scoreboard §4.4 forbids, built from the
-metric §2 calls least informative. Achievements are user-authored and `source`
-is stamped server-side, never accepted.
+> **There is no achievement record.** An `Achievement` entity once sat beside
+> `ProgressEvent` here — what a practice *produced*, as opposed to how long it
+> ran — with its own table, routes, client methods and on-device mirror. It was
+> removed along with the surface that read it: nothing displayed it, no tool
+> wrote it, and a record with no door is debt every later reader pays. The
+> reasoning it existed for still stands (a completed unit is what the practice
+> literature means by practice that works, where accumulated hours explain
+> ~5% of performance variance), so if it comes back it should come back with
+> the surface, not before it.
 
-Deleting a pursuit or a project erases its ledger and its achievements;
-**shelving does not**, which is what makes letting something go lossless.
-Deleting a single step detaches rather than erases — its achievements re-home
-onto the parent project, because a step being tidied off a live project is an
-edit, not a death.
+Deleting a pursuit or a project erases its ledger; **shelving does not**, which
+is what makes letting something go lossless. Deleting a single step detaches
+rather than erases, because a step being tidied off a live project is an edit,
+not a death.
 
 - **Pace feedback** (Locke & Latham 2002): copy states the current trajectory
   ("at ~2 h a week you'll finish around Jul 5") and, when a target date exists,

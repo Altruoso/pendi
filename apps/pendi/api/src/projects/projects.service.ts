@@ -577,8 +577,7 @@ export class ProjectsService {
     //
     // Deleting is an explicit erase, and the product already offers the
     // lossless alternative: shelving a project ("I'm letting this go") cascades
-    // nothing at all (docs/WELLBEING_EVIDENCE.md §4.5). So achievements go too
-    // here — unlike `removeStep`, where the parent carries on.
+    // nothing at all (docs/WELLBEING_EVIDENCE.md §4.5).
     const stepIds = (await this.steps.listByProject(userId, id)).map(
       (s) => s.id,
     );
@@ -746,13 +745,9 @@ export class ProjectsService {
     );
     await this.reconcileStatus(userId, project, remaining);
     // NOT the project's cascade. Removing a step is a routine edit on a LIVE
-    // project — tidying a list — so its progress events and slices go (a delta
-    // or a slice with no subject means nothing), but its ACHIEVEMENTS are
-    // re-homed onto the project rather than erased. An achievement carries
-    // `title`, `completedAt` and `note` and reads perfectly with no parent: it
-    // is the record of what the person MADE, and housekeeping must not destroy
-    // deliverables as a side effect. Over the roster, for the same reason the
-    // project cascade is.
+    // project — tidying a list — so its progress events and slices go: a delta
+    // or a slice with no subject means nothing. Over the roster, for the same
+    // reason the project cascade is.
     const holders = new Set(await this.memberIds(projectId, userId));
     holders.add(userId);
     for (const holder of holders) {

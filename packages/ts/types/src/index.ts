@@ -2219,9 +2219,8 @@ export type ProgressEvent = z.infer<typeof ProgressEvent>;
  *  `id` is the server's. Corrections are negative deltas, never edits, so
  *  there is no update shape by design — the ledger is append-only.
  *
- *  `source` is omitted rather than accepted, for the same reason
- *  {@link CreateAchievementRequest} omits it: provenance is stamped from the
- *  authenticated channel. This one matters more — `GOALS.md` promises that
+ *  `source` is omitted rather than accepted: provenance is stamped from the
+ *  authenticated channel, never taken from the caller. This one matters more — `GOALS.md` promises that
  *  auto-detected progress is OFFERED and only logged once the user confirms,
  *  and `source` is the field that makes that promise auditable. A caller able
  *  to post `source: "user"` turns the audit into a fiction. */
@@ -2271,55 +2270,11 @@ export function sumProgressMinutes(
 }
 
 /**
- * Something a pursuit *produced* — the record a lifelong practice keeps
- * instead of a pile of hours. (A practice with a ledger is an `eternal`
- * pursuit; see {@link ProgressSubjectKind} for why there is no separate
- * `practice` subject.)
- *
- * This is the answer to the deliberate-practice critique: accumulated hours
- * explain ~5% of performance variance when measured by contemporaneous logs
- * (Macnamara et al. 2014), while a well-defined completed unit is exactly what
- * the literature means by practice that works. Completion also carries a
- * longitudinal wellbeing signal in its own right (β = .16 on life
- * satisfaction, Helgeson 2019).
- *
- * Written by the user's own completion, never inferred, and attributed to
- * them: a tool that makes someone hit a target it invented delivers close to
- * no wellbeing return, because the attainment × self-concordance interaction
- * is where the benefit actually lives (docs/WELLBEING_EVIDENCE.md §3).
- *
- * Carries NO effort figure on purpose. Minute deltas already live in
- * {@link ProgressEvent} against the same subject, so a stored total here would
- * be a denormalised, trivially summable rollup — one `groupBy` from ranking
- * subjects by hours spent, which is the standing scoreboard §4.4 forbids and
- * the metric §2 says is least informative. Derive it at read if a surface
- * genuinely needs it, and show what the person DID rather than a number they
- * cannot move (§4.8).
- */
-export const Achievement = z.object({
-  id: z.string(),
-  /** The long-lived thing this belongs to — usually the pursuit. Persisted
-   *  rows mirror this to a top-level `subjectId` (plus `user`), and the index
-   *  is named `achievement_user_subject` — see {@link TimeSlice} for why the
-   *  name matters as much as the columns. */
-  subject: ProgressSubject,
-  title: z.string().min(1).max(160),
-  completedAt: z.iso.datetime(),
-  /** Whose hand wrote it. Only `user` exists, which is the point — an
-   *  achievement Pendi awarded itself would be the tool taking credit. Kept
-   *  optional rather than defaulted for the same reason `PlanBlock.precision`
-   *  is: a zod default makes the field required on the output type. */
-  source: z.enum(["user"]).optional(),
-  note: z.string().max(500).optional(),
-});
-export type Achievement = z.infer<typeof Achievement>;
-
-/**
  * A ledger row with its subject's declared register projected onto it.
  *
  * The register decides whether a surface may show a number at all — no counter
  * on a leisure-register item by default (docs/WELLBEING_EVIDENCE.md §4.1) — and
- * a bare `Achievement` or `ProgressEvent` carries only a subject id. Without
+ * a bare `ProgressEvent` carries only a subject id. Without
  * this, the first surface to render a ledger has to re-fetch every subject just
  * to learn what it is allowed to display, which makes the cheap path (render
  * everything) the non-compliant one. That is the wrong way round: the correct
@@ -2337,44 +2292,8 @@ export const WithRegister = <T extends z.ZodTypeAny>(row: T) =>
     natures: z.array(NatureTag).optional(),
   });
 
-export const AchievementView = WithRegister(Achievement);
-export type AchievementView = z.infer<typeof AchievementView>;
-
 export const ProgressEventView = WithRegister(ProgressEvent);
 export type ProgressEventView = z.infer<typeof ProgressEventView>;
-
-/** May a surface show a count or a tally for this ledger row? Absent register
- *  means the subject is gone, and unstated means the person never said it was
- *  owed time — both answer no, because §8.1's tie-break is that doubt chooses
- *  the unstructured treatment. */
-export function mayShowTally(view: { natures?: NatureTag[] }): boolean {
-  // Deliberately NOT `precisionFor(...) === "slot"`, though that gives the same
-  // answer today. `precisionFor` decides how precisely a block claims TIME; this
-  // decides whether a surface may show a NUMBER. They agree by coincidence of
-  // the current tag set, and borrowing it would mean a future NatureTag mapped
-  // to `slot` for scheduling reasons silently switched counters on for it.
-  // Two questions, two functions, and this one says yes to exactly one tag.
-  return view.natures?.includes("obligation") ?? false;
-}
-
-/** Create contract for an achievement. `source` is omitted rather than
- *  accepted: the server stamps it, so no caller — form or tool — can claim a
- *  completion was the user's when it wasn't. */
-export const CreateAchievementRequest = Achievement.omit({
-  id: true,
-  source: true,
-});
-export type CreateAchievementRequest = z.infer<typeof CreateAchievementRequest>;
-
-/** Only the wording and the note are editable. `subject` and `completedAt` are
- *  what happened; correcting those is a delete plus a create. */
-export const UpdateAchievementRequest = z.object({
-  title: z.string().min(1).max(160).optional(),
-  /** Nullable so a note can be removed, not just replaced — see
-   *  {@link UpdateProjectCadenceRequest}. */
-  note: z.string().max(500).nullable().optional(),
-});
-export type UpdateAchievementRequest = z.infer<typeof UpdateAchievementRequest>;
 
 /** A named clock window — an exam sitting time, a candidate slot. */
 export const ExamSlot = z.object({

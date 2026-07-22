@@ -2,7 +2,6 @@ import type {
 	BalanceDay,
 	CreateCalendarSourceRequest,
 	CreatePursuitRequest,
-	CreateAchievementRequest,
 	CreateProjectCadenceRequest,
 	CreateTimeSliceRequest,
 	RecordProgressRequest,
@@ -33,7 +32,6 @@ import type {
 	ScheduleVersion,
 	TreeSpec,
 	UpdatePursuitRequest,
-	UpdateAchievementRequest,
 	UpdateProjectCadenceRequest,
 	UpdateTimeSliceRequest,
 	CreateRhythmRequest,
@@ -195,11 +193,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		) => cohesion.updateProjectCadence(projectId, cadenceId, patch),
 		deleteProjectCadence: (projectId: string, cadenceId: string) =>
 			cohesion.deleteProjectCadence(projectId, cadenceId),
-		getAchievements: (subjectId?: string) => cohesion.getAchievements(subjectId),
-		createAchievement: (input: CreateAchievementRequest) => cohesion.createAchievement(input),
-		updateAchievement: (id: string, patch: UpdateAchievementRequest) =>
-			cohesion.updateAchievement(id, patch),
-		deleteAchievement: (id: string) => cohesion.deleteAchievement(id),
 		getProgressEvents: (opts?: {
 			subjectId?: string;
 			from?: string;
@@ -275,10 +268,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		| 'addProjectCadence'
 		| 'updateProjectCadence'
 		| 'deleteProjectCadence'
-		| 'getAchievements'
-		| 'createAchievement'
-		| 'updateAchievement'
-		| 'deleteAchievement'
 		| 'getProgressEvents'
 		| 'recordProgress'
 	>;

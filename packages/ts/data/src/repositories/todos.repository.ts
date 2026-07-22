@@ -93,7 +93,7 @@ export class TodoRepository extends BaseRepository {
     // `todo` arm and `ProgressSubjectKind` has a `todo` member, both checked at
     // write, so these rows are routinely real. Deleting a todo is an explicit
     // erase with no parent to re-home to — unlike a project STEP, whose
-    // achievements move up to the project rather than dying with it.
+    // its rows are detached rather than dying with it.
     //
     // This lives in the repository, not the controller, for exactly the reason
     // the reminder lifecycle above does: the chat tool `remove_todo` writes

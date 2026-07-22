@@ -47,9 +47,8 @@ describe("NotificationRepository.getPrefsForUsers", () => {
     // Awaiting a prefs read per candidate inside the materialization loop was
     // a round trip each for up to 20k users every five minutes, to answer a
     // question that is false for almost all of them.
-    const { NotificationRepository } = await import(
-      "./notifications.repository"
-    );
+    const { NotificationRepository } =
+      await import("./notifications.repository");
     const calls: Call[] = [];
     const db = {
       query: async (sql: string, params: Record<string, unknown> = {}) => {
@@ -73,9 +72,8 @@ describe("NotificationRepository.getPrefsForUsers", () => {
   });
 
   it("is a no-op for an empty audience", async () => {
-    const { NotificationRepository } = await import(
-      "./notifications.repository"
-    );
+    const { NotificationRepository } =
+      await import("./notifications.repository");
     const calls: Call[] = [];
     const db = {
       query: async (sql: string, params: Record<string, unknown> = {}) => {

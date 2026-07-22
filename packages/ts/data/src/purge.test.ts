@@ -120,12 +120,7 @@ describe("user purge — completeness", () => {
    * parent's lifetime.
    */
   it("purges cohesion tables by user, never through a parent row", () => {
-    for (const t of [
-      "time_slice",
-      "project_cadence",
-      "achievement",
-      "progress_event",
-    ]) {
+    for (const t of ["time_slice", "project_cadence", "progress_event"]) {
       const stmt = STATEMENTS.find((s) => s.startsWith(`DELETE ${t} `));
       expect(stmt, `${t} has no delete statement`).toBeDefined();
       expect(stmt, `${t} must purge by user, not via a subquery`).toContain(

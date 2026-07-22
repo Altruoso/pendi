@@ -77,7 +77,6 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS availability_mark SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS time_slice SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS project_cadence SCHEMALESS;
-    DEFINE TABLE IF NOT EXISTS achievement SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS progress_event SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
@@ -130,7 +129,6 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- path nothing queries. Idempotent, and safe to delete once no live
     -- database predates the rename.
     REMOVE INDEX IF EXISTS time_slice_container ON time_slice;
-    REMOVE INDEX IF EXISTS achievement_subject ON achievement;
     REMOVE INDEX IF EXISTS progress_event_subject ON progress_event;
     DEFINE INDEX IF NOT EXISTS time_slice_user_container ON time_slice FIELDS user, containerId;
     DEFINE INDEX IF NOT EXISTS project_cadence_user ON project_cadence FIELDS user;
@@ -140,8 +138,6 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- picks by name order, and project_cadence_project sorts first while
     -- carrying no user column, so it is never chosen for a scoped read.
     DEFINE INDEX IF NOT EXISTS project_cadence_user_project ON project_cadence FIELDS user, projectId;
-    DEFINE INDEX IF NOT EXISTS achievement_user ON achievement FIELDS user;
-    DEFINE INDEX IF NOT EXISTS achievement_user_subject ON achievement FIELDS user, subjectId;
     DEFINE INDEX IF NOT EXISTS progress_event_user ON progress_event FIELDS user;
     DEFINE INDEX IF NOT EXISTS progress_event_user_subject ON progress_event FIELDS user, subjectId, at;
     DEFINE INDEX IF NOT EXISTS project_step_user ON project_step FIELDS user;

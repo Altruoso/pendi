@@ -1,15 +1,10 @@
-import {
-  Achievement,
-  ProgressEvent,
-  ProjectCadence,
-  TimeSlice,
-} from "@pendi/types";
+import { ProgressEvent, ProjectCadence, TimeSlice } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
 
 /**
  * Project cohesion (docs/PROJECTS.md, issue #180): the four tables that give
  * the timeline its middle layer and the ledger its single shape —
- * `time_slice`, `project_cadence`, `achievement`, `progress_event`.
+ * `time_slice`, `project_cadence`, `progress_event`.
  *
  * Two conventions hold across every repository in this file, and both are
  * load-bearing rather than stylistic:
@@ -255,118 +250,6 @@ export class ProjectCadenceRepository extends BaseRepository {
 }
 
 // ── The ledger: what moved, and what it produced ─────────────────────────────
-
-/**
- * Achievements — what a practice PRODUCED, not how long it ran. Written by the
- * user's own completion and attributed to them; `source` is stamped here and
- * never accepted from a caller, so nothing can claim a completion was theirs.
- *
- * Carries no effort figure by design (see the type). Do not add one: a stored
- * total is one `groupBy` away from ranking subjects by hours spent, which is
- * the standing scoreboard docs/WELLBEING_EVIDENCE.md §4.4 forbids.
- */
-export class AchievementRepository extends BaseRepository {
-  protected tableName = "achievement";
-
-  async createFor(
-    userId: string,
-    achievement: Omit<Achievement, "id">,
-  ): Promise<Achievement> {
-    const created = await this.create({
-      ...achievement,
-      // The flat mirror the `achievement_user_subject` index reads.
-      subjectId: achievement.subject.id,
-      user: userId,
-    });
-    return Achievement.parse(created);
-  }
-
-  async get(userId: string, id: string): Promise<Achievement | null> {
-    const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT *, meta::id(id) AS id FROM achievement WHERE meta::id(id) = $tid AND user = $uid LIMIT 1;`,
-      { tid: id, uid: userId },
-    );
-    const parsed = Achievement.safeParse(this.plain(rows?.[0]));
-    return parsed.success ? parsed.data : null;
-  }
-
-  /** Only the wording and the note move — `subject` and `completedAt` are what
-   *  happened, and correcting those is a delete plus a create (see the type). */
-  async patch(
-    userId: string,
-    id: string,
-    data: NullablePatch<Pick<Achievement, "title" | "note">>,
-  ): Promise<Achievement | null> {
-    await this.db.query(
-      `UPDATE achievement MERGE $__data WHERE meta::id(id) = $tid AND user = $uid;`,
-      { __data: data, tid: id, uid: userId },
-    );
-    return this.get(userId, id);
-  }
-
-  async remove(userId: string, id: string): Promise<void> {
-    await this.db.query(
-      `DELETE achievement WHERE meta::id(id) = $tid AND user = $uid;`,
-      { tid: id, uid: userId },
-    );
-  }
-
-  /** Newest first — a ledger is read as "what have I made lately". */
-  async listByUser(userId: string, limit = 200): Promise<Achievement[]> {
-    const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT *, meta::id(id) AS id FROM achievement WHERE user = $uid ORDER BY completedAt DESC LIMIT $lim;`,
-      { uid: userId, lim: limit },
-    );
-    return (rows ?? [])
-      .map((r) => Achievement.safeParse(this.plain(r)))
-      .flatMap((p) => (p.success ? [p.data] : []));
-  }
-
-  async listBySubject(
-    userId: string,
-    subjectId: string,
-    limit = 200,
-  ): Promise<Achievement[]> {
-    const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT *, meta::id(id) AS id FROM achievement WHERE user = $uid AND subjectId = $sid ORDER BY completedAt DESC LIMIT $lim;`,
-      { uid: userId, sid: subjectId, lim: limit },
-    );
-    return (rows ?? [])
-      .map((r) => Achievement.safeParse(this.plain(r)))
-      .flatMap((p) => (p.success ? [p.data] : []));
-  }
-
-  async removeBySubject(userId: string, subjectId: string): Promise<void> {
-    await this.db.query(
-      `DELETE achievement WHERE user = $uid AND subjectId = $sid;`,
-      { uid: userId, sid: subjectId },
-    );
-  }
-
-  /**
-   * Move every achievement off one subject and onto another, rewriting the
-   * nested object and its flat mirror together.
-   *
-   * This exists because an achievement is NOT derivative of its subject the way
-   * a progress event is. A delta with no subject means nothing; a row carrying
-   * `title`, `completedAt` and `note` reads perfectly on its own — it is the
-   * record of what the person MADE (docs/GOALS.md: "what the practice
-   * produced… user-authored"). So a routine edit like tidying a step off a
-   * live project must re-home its deliverables onto the parent rather than
-   * erase them. Deleting the parent itself is a different act — an explicit
-   * erase, which {@link removeBySubject} serves.
-   */
-  async repointSubject(
-    userId: string,
-    fromSubjectId: string,
-    to: { kind: string; id: string },
-  ): Promise<void> {
-    await this.db.query(
-      `UPDATE achievement SET subject = $to, subjectId = $toId WHERE user = $uid AND subjectId = $sid;`,
-      { uid: userId, sid: fromSubjectId, to, toId: to.id },
-    );
-  }
-}
 
 /**
  * Progress events — the one ledger behind `PursuitLogEntry` and

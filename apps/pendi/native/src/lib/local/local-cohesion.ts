@@ -1,7 +1,5 @@
 import type { PendiRepositories } from '@pendi/data';
 import type {
-	Achievement,
-	CreateAchievementRequest,
 	CreateProjectCadenceRequest,
 	CreateTimeSliceRequest,
 	ProgressEvent,
@@ -11,7 +9,6 @@ import type {
 	TimeSlice,
 	TimeSliceContainer,
 	TimeSliceTarget,
-	UpdateAchievementRequest,
 	UpdateProjectCadenceRequest,
 	UpdateTimeSliceRequest
 } from '@pendi/types';
@@ -39,7 +36,7 @@ function fmtDays(days: readonly string[]): string {
 
 /**
  * Project cohesion, on device (issue #180) — time slices, project cadences and
- * the one ledger (achievements + progress events).
+ * the one ledger (progress events).
  *
  * All four are single-user by construction, so they get FULL on-device parity:
  * the hosted `TimeSlicesService`, `LedgerService` and the cadence half of
@@ -49,8 +46,8 @@ function fmtDays(days: readonly string[]): string {
  *
  * The two rules the server enforces are enforced here for the same reasons:
  *
- * - **Provenance is stamped, never accepted.** `CreateAchievementRequest` and
- *   `RecordProgressRequest` both omit `source`; the writer supplies it. On
+ * - **Provenance is stamped, never accepted.** `RecordProgressRequest` omits
+ *   `source`; the writer supplies it. On
  *   device the user IS the only hand there is, but the BYOK chat tools share
  *   these exact functions, so `source` still has to come from the call site
  *   rather than the payload — docs/GOALS.md's promise that auto-detected
@@ -266,31 +263,6 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 
 		// ── The ledger: what moved, and what it produced ──────────────────────
 
-		getAchievements: async (subjectId?: string): Promise<Achievement[]> =>
-			subjectId
-				? repos.achievements.listBySubject(LOCAL_USER, subjectId)
-				: repos.achievements.listByUser(LOCAL_USER),
-
-		createAchievement: async (req: CreateAchievementRequest): Promise<Achievement> => {
-			await assertSubject(req.subject);
-			// Only `user` exists, which is the point — an achievement Pendi awarded
-			// itself would be the tool taking credit for the person's work.
-			return repos.achievements.createFor(LOCAL_USER, { ...req, source: 'user' });
-		},
-
-		updateAchievement: async (
-			id: string,
-			patch: UpdateAchievementRequest
-		): Promise<Achievement> => {
-			const updated = await repos.achievements.patch(LOCAL_USER, id, patch);
-			if (!updated) throw new Error('No such achievement');
-			return updated;
-		},
-
-		deleteAchievement: async (id: string): Promise<void> => {
-			await repos.achievements.remove(LOCAL_USER, id);
-		},
-
 		getProgressEvents: async (opts: {
 			subjectId?: string;
 			from?: string;
@@ -330,13 +302,9 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 			}
 		},
 
-		/** Cascade the ledger when its subject goes: both tables hang off the
-		 *  same `subjectId`. */
+		/** Cascade the ledger when its subject goes. */
 		removeLedgerForSubject: async (subjectId: string): Promise<void> => {
-			await Promise.all([
-				repos.achievements.removeBySubject(LOCAL_USER, subjectId),
-				repos.progressEvents.removeBySubject(LOCAL_USER, subjectId)
-			]);
+			await repos.progressEvents.removeBySubject(LOCAL_USER, subjectId);
 		}
 	};
 }

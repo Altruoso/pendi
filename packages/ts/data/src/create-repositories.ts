@@ -44,7 +44,6 @@ import {
   ProjectStepRepository,
 } from "./repositories/projects.repository";
 import {
-  AchievementRepository,
   ProgressEventRepository,
   ProjectCadenceRepository,
   TimeSliceRepository,
@@ -117,7 +116,6 @@ export interface PendiRepositories {
    *  project work, and the one ledger both logs collapse into. */
   timeSlices: TimeSliceRepository;
   projectCadences: ProjectCadenceRepository;
-  achievements: AchievementRepository;
   progressEvents: ProgressEventRepository;
   rhythms: RhythmRepository;
   cycleLogs: CycleLogRepository;
@@ -178,13 +176,11 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
   // here rather than in `remove`'s caller because the chat tools write through
   // the repository directly on both runtimes.
   const timeSlices = new TimeSliceRepository(handle);
-  const achievements = new AchievementRepository(handle);
   const progressEvents = new ProgressEventRepository(handle);
   const todoDependents = {
     removeSlicesByTarget: (userId: string, targetId: string) =>
       timeSlices.removeByTarget(userId, targetId),
     removeLedgerBySubject: async (userId: string, subjectId: string) => {
-      await achievements.removeBySubject(userId, subjectId);
       await progressEvents.removeBySubject(userId, subjectId);
     },
   };
@@ -212,7 +208,6 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     projectMembers: new ProjectMemberRepository(handle),
     timeSlices,
     projectCadences: new ProjectCadenceRepository(handle),
-    achievements,
     progressEvents,
     rhythms: new RhythmRepository(handle),
     cycleLogs: new CycleLogRepository(handle),
