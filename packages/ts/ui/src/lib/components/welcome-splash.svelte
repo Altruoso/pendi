@@ -3,6 +3,7 @@
 
 	import PendiMark from './pendi-mark.svelte';
 	import {
+		SPOT_ANGLES,
 		SPOT_KEYS,
 		SPOT_LABELS,
 		SPOT_CHIP_LABELS,
@@ -66,12 +67,12 @@
 	// identical objects evenly spaced is the sparsest arrangement possible, and it
 	// was the main reason the first cut read as empty.
 	const RING: Record<SpotKey, Ring> = {
-		work: { angle: 210, radius: '7.4rem', scale: 1.14 },
-		rest: { angle: 270, radius: '6.4rem', scale: 0.86 },
-		movement: { angle: 330, radius: '7.7rem', scale: 1 },
-		break: { angle: 30, radius: '6.7rem', scale: 0.92 },
-		connection: { angle: 90, radius: '7.9rem', scale: 1.2 },
-		personal: { angle: 150, radius: '6.9rem', scale: 0.95 }
+		work: { angle: SPOT_ANGLES.work, radius: '7.4rem', scale: 1.14 },
+		rest: { angle: SPOT_ANGLES.rest, radius: '6.4rem', scale: 0.86 },
+		movement: { angle: SPOT_ANGLES.movement, radius: '7.7rem', scale: 1 },
+		break: { angle: SPOT_ANGLES.break, radius: '6.7rem', scale: 0.92 },
+		connection: { angle: SPOT_ANGLES.connection, radius: '7.9rem', scale: 1.2 },
+		personal: { angle: SPOT_ANGLES.personal, radius: '6.9rem', scale: 0.95 }
 	};
 
 	// Derived, not hand-written: the theme tokens are named after the kind keys, so

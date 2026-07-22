@@ -25,4 +25,4 @@ export type {
 	SpotKey,
 	SpotProps
 } from './components/illustration/kit.js';
-export { SPOT_KEYS, SPOT_LABELS } from './components/illustration/kit.js';
+export { SPOT_ANGLES, SPOT_KEYS, SPOT_LABELS } from './components/illustration/kit.js';

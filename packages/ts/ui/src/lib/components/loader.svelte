@@ -5,9 +5,10 @@
 	 * Act one of `welcome-splash` — a rosette of six dots, one per kind a day is
 	 * made of, each breathing once in turn. Extracted so the app's loading state
 	 * and its front door are the same object rather than two things that merely
-	 * resemble each other: the angles, the tints, the 2.4s breathe and the 200ms
-	 * stagger are copied from there exactly, and the splash keeps its own copy
-	 * only because it has to animate them onward into the collapse.
+	 * resemble each other: the angles come from `SPOT_ANGLES`, which both read,
+	 * and the tints, the 2.4s breathe and the 200ms stagger match it exactly.
+	 * The splash owns the acts that follow — the gather, the mark, the bloom —
+	 * so it keeps its own markup; what it no longer keeps is its own geometry.
 	 *
 	 * It breathes rather than sitting still, for the reason the splash gives: a
 	 * still loader is a lovely brand moment and a poor progress signal. It also
@@ -20,7 +21,7 @@
 	 * otherwise unseen; pass something specific ("Loading your day") wherever
 	 * the wait has a subject.
 	 */
-	import { SPOT_KEYS } from './illustration/kit.js';
+	import { SPOT_ANGLES, SPOT_KEYS } from './illustration/kit.js';
 	import { cn } from '$lib/utils.js';
 
 	let {
@@ -51,7 +52,9 @@
 >
 	<span class="rosette" data-size={size} aria-hidden="true">
 		{#each SPOT_KEYS as key, i (key)}
-			<span class="rosette__dot" style="--angle: {i * 60}deg; --tint: {tintFor(key)}; --order: {i};"
+			<span
+				class="rosette__dot"
+				style="--angle: {SPOT_ANGLES[key]}deg; --tint: {tintFor(key)}; --order: {i};"
 			></span>
 		{/each}
 	</span>
