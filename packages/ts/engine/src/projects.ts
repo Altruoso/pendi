@@ -751,8 +751,13 @@ const goalPoolKey = (
   // fewer free minutes than one session needs cannot host the work, so the
   // placer falls through to free time — and a forecast that bucketed the
   // demand here anyway would report the project as wholly squeezed on the very
-  // days its session is scheduled without trouble. The two must answer the
-  // same question or the number is unactionable.
+  // days its session is scheduled without trouble.
+  //
+  // Close, not identical: this compares SUMMED open minutes where the placer
+  // needs a contiguous run, so a goal chopped up by other blocks can pass here
+  // and still fail there, sending the work to free time the forecast charged
+  // to the goal. It errs toward crediting the goal, which is the direction
+  // that under-reports contention rather than inventing it.
   return open >= Math.min(PROJECT_TUNING.sessionMinMin, wantedMin)
     ? slug
     : undefined;

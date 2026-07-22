@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type {
   Commitment,
   DayOverride,
+  Goal,
   NatureTag,
   OnboardingProfile,
   Project,
@@ -2737,6 +2738,110 @@ describe("cross-project reconciliation — truth, never a score", () => {
     expect(free!.grantedMin).toBe(Math.min(400, ctx.capacity.MO.freeMin));
     // And the goal pool is bounded by the goal's own block, not by free time.
     expect(goal!.capacityMin).toBeLessThanOrEqual(120);
+  });
+
+  /**
+   * The goal pool's own arithmetic. Every case below was found by review
+   * executing it BY HAND against an unguarded implementation — the pool had a
+   * single test that asserted `pool.kind` and nothing else, so a rekey could
+   * have silently reverted any of it.
+   */
+  describe("the goal pool", () => {
+    const withGoal = (over: Partial<Goal> = {}): OnboardingProfile =>
+      ({
+        ...profile,
+        goals: [
+          {
+            label: "Digital art",
+            category: "create",
+            cadencePerWeek: 7,
+            byDays: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
+            durationMin: 120,
+            preferredWindow: "anytime",
+            commuteMin: 0,
+            ...over,
+          },
+        ],
+      }) as OnboardingProfile;
+
+    const ctxFor = (prof: OnboardingProfile) => ({
+      refDate: DATE,
+      commitments: prof.commitments,
+      capacity: weeklyCapacity(prof),
+    });
+
+    const linked = (over: Partial<Project> = {}) =>
+      project({
+        id: "LINKED",
+        title: "Linked",
+        dailyBudgetMin: 60,
+        linkedGoalLabel: "Digital art",
+        ...over,
+      });
+
+    it("keys on the goal, so a same-slug impostor cannot claim it", () => {
+      // "Digital art 2" slugs to the second-sitting form of "Digital art".
+      // The placer refuses it; the forecast must refuse it too, or the two
+      // disagree about which goal a link names.
+      const prof = withGoal({ label: "Digital art 2" });
+      const c = reconcileProjectBudgets([linked()], ctxFor(prof));
+      const mon = c.days.filter((d) => d.weekday === "MO");
+      expect(mon.some((d) => d.pool.kind === "goal")).toBe(false);
+      expect(
+        mon.find((d) => d.pool.kind === "free")?.shares[0]?.projectId,
+      ).toBe("LINKED");
+    });
+
+    it("leaves NO pool for a goal that cannot hold one session", () => {
+      // A key worth zero still reads as "there is a pool" to a presence test,
+      // which reported a project wholly squeezed on days its work schedules
+      // out of free time without trouble.
+      const prof = withGoal({ durationMin: 10 });
+      const c = reconcileProjectBudgets([linked()], ctxFor(prof));
+      const mon = c.days.filter((d) => d.weekday === "MO");
+      expect(mon.some((d) => d.pool.kind === "goal")).toBe(false);
+      const free = mon.find((d) => d.pool.kind === "free");
+      expect(free?.shares[0]?.projectId).toBe("LINKED");
+      expect(free!.shortfallMin).toBe(0);
+    });
+
+    it("uses the goal pool when it can hold what this project asks per session", () => {
+      const prof = withGoal();
+      const c = reconcileProjectBudgets([linked()], ctxFor(prof));
+      const goal = c.days.find(
+        (d) => d.weekday === "MO" && d.pool.kind === "goal",
+      );
+      expect(goal).toBeDefined();
+      expect(goal!.pool).toMatchObject({ kind: "goal", id: "digital-art" });
+      expect(goal!.capacityMin).toBeLessThanOrEqual(120);
+    });
+
+    it("does not double-count against free time", () => {
+      // `freeMin` already subtracts every skeleton block, goal blocks
+      // included, so a linked project charged to free was charged twice.
+      const prof = withGoal();
+      const cap = weeklyCapacity(prof);
+      const other = project({
+        id: "OTHER",
+        title: "Other",
+        dailyBudgetMin: 60,
+      });
+      const c = reconcileProjectBudgets([linked(), other], ctxFor(prof));
+      const free = c.days.find(
+        (d) => d.weekday === "MO" && d.pool.kind === "free",
+      );
+      expect(free!.shares.map((x) => x.projectId)).toEqual(["OTHER"]);
+      expect(free!.capacityMin).toBe(cap.MO.freeMin);
+    });
+
+    it("an unlinked project is unaffected by the goal existing", () => {
+      const prof = withGoal();
+      const bare = project({ id: "BARE", title: "Bare", dailyBudgetMin: 60 });
+      const c = reconcileProjectBudgets([bare], ctxFor(prof));
+      const mon = c.days.filter((d) => d.weekday === "MO");
+      expect(mon).toHaveLength(1);
+      expect(mon[0]!.pool.kind).toBe("free");
+    });
   });
 
   it("reports the shortfall as DATA when the day cannot hold the promises", () => {

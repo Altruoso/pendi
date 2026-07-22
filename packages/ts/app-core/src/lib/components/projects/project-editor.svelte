@@ -231,10 +231,28 @@
 				: natureDefaultsForCategory(linkedGoal.category)
 			: []
 	);
+	/**
+	 * Narrow on purpose, and this is the whole judgment.
+	 *
+	 * `natureDefaultsForCategory` returns `["personal"]` for its default arm, so
+	 * a bare personal-or-leisure test trips on `create` and `practice` — a
+	 * drawing project's "Digital art", a repertoire project's "Piano", the two
+	 * worked examples in the docs. That is a warning on the feature's most
+	 * likely first use, about a register nobody chose, and a note that fires
+	 * every time is one nobody reads by the second week.
+	 *
+	 * So it fires only where somebody actually said something: an EXPLICIT
+	 * register on the goal, or a category whose default is `leisure` outright
+	 * (play, read, relax, social) rather than the bare `personal` fallback.
+	 * A declared clash, never a derived one.
+	 */
+	const goalDeclaredOwnRegister = $derived(!!linkedGoal?.natures?.length);
 	const registerClash = $derived(
 		!!linkedGoal &&
 			($formData.nature ?? ['obligation']).every((n) => n === 'obligation') &&
-			goalNatures.some((n) => n === 'personal' || n === 'leisure')
+			(goalDeclaredOwnRegister
+				? goalNatures.some((n) => n === 'personal' || n === 'leisure')
+				: goalNatures.includes('leisure'))
 	);
 
 	/** The live commitment behind the pairing, or null when it's personal — or

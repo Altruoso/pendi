@@ -69,8 +69,13 @@ export interface DayCapacity {
    */
   insideCommitment: Record<string, number>;
   /**
-   * Minutes each recurring GOAL can host, keyed by `blockSlug(goal.label)` and
-   * summed across that day's sittings. A project that named that goal draws
+   * Minutes each recurring GOAL can host, keyed by the slug of its block title
+   * (which is its label, capitalised) and summed across that day's sittings.
+   *
+   * A SUM, so it answers "how much of this practice is open today" and not
+   * "how long is its longest gap" — the placer needs a CONTIGUOUS stretch, so
+   * a goal broken up by other blocks can read as roomier here than it plays
+   * out. It bounds the pool honestly and is not a promise about placement. A project that named that goal draws
    * from here, not from `freeMin` — those minutes were already subtracted out
    * of `freeMin`.
    *
@@ -280,7 +285,7 @@ export function capacityFromSkeleton(
     }
 
     /**
-     * Minutes a GOAL's own block can host, by block uid.
+     * Minutes each recurring GOAL can host today, by the slug of its title.
      *
      * Exactly the `insideCommitment` shape and for the same reason: a project
      * that named this goal takes its sessions from THIS block's span, not from
@@ -310,6 +315,13 @@ export function capacityFromSkeleton(
       //  - a pool is conceptually the GOAL, not one of its sittings. Two
       //    sittings are two chances at the same practice, and splitting them
       //    into rival pools understates what the goal can hold.
+      // The block carries its goal's TITLE (`cap(label)`), never the raw
+      // label, so the key is `blockSlug(title)`. That agrees with the placer's
+      // `blockSlug(label)` for every ASCII, accented and CJK label — but not
+      // for one whose first character case-expands (ß→SS, ı→I, ﬁ→FI), where
+      // the two slugs differ and a linked project silently forecasts against
+      // free time while the placer hosts it. Same family as the empty-slug
+      // residual in projects.ts, and the honest fix is in `blockSlug` itself.
       const slug = blockSlug(b.title);
       if (!slug) continue;
       const [gs, ge] = span;

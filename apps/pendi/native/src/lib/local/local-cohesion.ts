@@ -154,10 +154,7 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 		}
 	};
 
-	const assertCadenceWindow = (c: {
-		from?: string | null;
-		to?: string | null;
-	}): void => {
+	const assertCadenceWindow = (c: { from?: string | null; to?: string | null }): void => {
 		if (!cadenceWindowOk(c)) {
 			throw new Error('Those dates are the wrong way round: the end comes before the start.');
 		}

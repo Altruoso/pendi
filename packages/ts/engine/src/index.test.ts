@@ -1073,7 +1073,7 @@ describe("event budget (advisory, not a cap)", () => {
 // the `natures` the shared rule reads, so a surface deriving at read gets the
 // right answer for every block the engine produces.
 
-describe("PlanBlock.precision — derived at read, never stamped", () => {
+describe("PlanBlock.precision — derived at read, stamped only to inherit", () => {
   const DATE = "2026-06-08"; // a Monday
   const goal = (over: Partial<Goal>): Goal => ({
     label: "Thing",
@@ -1088,10 +1088,19 @@ describe("PlanBlock.precision — derived at read, never stamped", () => {
   const planWith = (goals: Goal[]) =>
     generateDayPlan({ ...profile, goals }, DATE);
 
-  // THE GUARD. The engine is not a writer of this field; if it becomes one,
-  // "carries a precision" stops meaning "the person said so" and no surface
-  // can tell an override from a guess again.
-  it("the engine never writes the field, on any block, ever", () => {
+  // THE GUARD, with one sanctioned exception.
+  //
+  // `buildBaseSchedule` never writes this field: if it did, "carries a
+  // precision" would stop meaning "something asked for this to be softer" and
+  // no surface could tell an intention from a guess again.
+  //
+  // `placeProjectBlocks` does write it, in exactly one case — a session nested
+  // inside a window-precision container inherits `window`, so a child is never
+  // drawn finer than the thing it sits in (WELLBEING_EVIDENCE §4.2). It can
+  // only ever make a block rougher, never sharper. This suite's fixtures carry
+  // no projects, so nothing here can be stamped; the inheritance is pinned in
+  // projects.test.ts.
+  it("the base schedule never writes the field, on any block, ever", () => {
     const plan = planWith([
       goal({ label: "Game", category: "play" }),
       goal({ label: "Draw", category: "create", natures: ["personal"] }),
