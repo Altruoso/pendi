@@ -9,6 +9,7 @@
 		CreateProjectRequest,
 		Weekday,
 		type Commitment,
+		type Goal,
 		type NatureTag,
 		type Project,
 		type ProjectDetail,
@@ -27,7 +28,7 @@
 	import DateField from '@pendi/ui/date-field';
 	import { Textarea } from '@pendi/ui/textarea';
 	import { PendiAiError } from '@pendi/client';
-	import { blockSlug, defaultPairTiming } from '@pendi/engine';
+	import { blockSlug, defaultPairTiming, natureDefaultsForCategory } from '@pendi/engine';
 	import { api } from '$lib/api.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { COMMITMENT_LABEL } from '$lib/components/settings/labels.js';
@@ -165,7 +166,7 @@
 	let commitmentsReady = $state(false);
 	/** The recurring things they already do — what a project can say it is a
 	 *  kind of. Same profile read as the commitments above, one request. */
-	let goals = $state<{ label: string }[]>([]);
+	let goals = $state<Goal[]>([]);
 	$effect(() => {
 		if (!open || commitmentsReady) return;
 		void loadProfile()
@@ -205,6 +206,35 @@
 					: `${$formData.linkedGoalLabel} (no longer around)`
 	);
 	const showLink = $derived(goals.length > 0 || $formData.linkedGoalLabel != null);
+
+	/**
+	 * Obligated work about to claim restorative time.
+	 *
+	 * A project defaults to `obligation`; a practice like "Digital art" defaults
+	 * to `personal`. So the neutral-looking pairing of the two is work eating
+	 * the hour someone keeps for themselves — and nothing on the form said so.
+	 *
+	 * Said, not prevented. Whether a drawing project is obligated work or the
+	 * person's own creative time is theirs to declare, and Pendi's job is to
+	 * enable rather than to judge. What it must not do is present the clash as
+	 * unremarkable, so the note names it and points at the register toggle
+	 * lower down the same form, which is the one field that resolves it.
+	 */
+	const linkedGoal = $derived(
+		goals.find((g) => sameGoal(g.label, $formData.linkedGoalLabel)) ?? null
+	);
+	const goalNatures = $derived(
+		linkedGoal
+			? linkedGoal.natures?.length
+				? linkedGoal.natures
+				: natureDefaultsForCategory(linkedGoal.category)
+			: []
+	);
+	const registerClash = $derived(
+		!!linkedGoal &&
+			($formData.nature ?? ['obligation']).every((n) => n === 'obligation') &&
+			goalNatures.some((n) => n === 'personal' || n === 'leisure')
+	);
 
 	/** The live commitment behind the pairing, or null when it's personal — or
 	 *  when the commitment was deleted out from under the project (the engine
@@ -462,6 +492,13 @@
 						</Select.Root>
 					{/snippet}
 				</Form.Control>
+				{#if registerClash}
+					<p class="text-xs text-amber-600 dark:text-amber-500">
+						This project is set as work you owe, and {linkedGoal?.label} is time you keep for yourself.
+						Linking them spends that time on the work. If this is your own thing rather than something
+						owed, change "Whose time this is" below.
+					</p>
+				{/if}
 				<Form.Description>
 					{#if $formData.linkedGoalLabel && duringPaired}
 						On {paired?.label} days this work goes inside {paired?.label}. Any other day, it tries
