@@ -361,46 +361,6 @@
 			<Form.FieldErrors />
 		</Form.Field>
 
-		<!-- What kind of activity this is, so its sessions can share the time
-		     already kept for it rather than taking a second slot elsewhere. -->
-		{#if showLink}
-			<Form.Field {form} name="linkedGoalLabel">
-				<Form.Control>
-					{#snippet children({ props })}
-						<Form.Label>
-							A kind of <span class="font-normal text-muted-foreground">(optional)</span>
-						</Form.Label>
-						<Select.Root
-							type="single"
-							value={linkValue}
-							onValueChange={(v) => ($formData.linkedGoalLabel = v === UNLINKED ? undefined : v)}
-							name={props.name}
-						>
-							<Select.Trigger {...props}>{linkLabel}</Select.Trigger>
-							<Select.Content>
-								<Select.Item value={UNLINKED} label="Not linked" />
-								{#each goals as g (g.label)}
-									<Select.Item value={g.label} label={g.label} />
-								{/each}
-							</Select.Content>
-						</Select.Root>
-					{/snippet}
-				</Form.Control>
-				<Form.Description>
-					{#if $formData.linkedGoalLabel && duringPaired}
-						On {paired?.label} days this work goes inside {paired?.label}. Any other day, it tries
-						to sit in your {$formData.linkedGoalLabel} time.
-					{:else if $formData.linkedGoalLabel}
-						Sessions will try to sit in your {$formData.linkedGoalLabel} time, instead of taking a separate
-						stretch of the day for the same thing.
-					{:else}
-						Say what this is a kind of, and its sessions can share the time you already keep for it.
-					{/if}
-				</Form.Description>
-				<Form.FieldErrors />
-			</Form.Field>
-		{/if}
-
 		<!-- Whose time it belongs to. Paired work rides its commitment's week, and
 		     `during` work rides its hours too; personal is the default. -->
 		{#if showPairing}
@@ -475,6 +435,46 @@
 					</Form.Field>
 				{/if}
 			</div>
+		{/if}
+
+		<!-- What kind of activity this is, so its sessions can share the time
+		     already kept for it rather than taking a second slot elsewhere. -->
+		{#if showLink}
+			<Form.Field {form} name="linkedGoalLabel">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>
+							A kind of <span class="font-normal text-muted-foreground">(optional)</span>
+						</Form.Label>
+						<Select.Root
+							type="single"
+							value={linkValue}
+							onValueChange={(v) => ($formData.linkedGoalLabel = v === UNLINKED ? undefined : v)}
+							name={props.name}
+						>
+							<Select.Trigger {...props}>{linkLabel}</Select.Trigger>
+							<Select.Content>
+								<Select.Item value={UNLINKED} label="Not linked" />
+								{#each goals as g (g.label)}
+									<Select.Item value={g.label} label={g.label} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+				<Form.Description>
+					{#if $formData.linkedGoalLabel && duringPaired}
+						On {paired?.label} days this work goes inside {paired?.label}. Any other day, it tries
+						to sit in your {$formData.linkedGoalLabel} time.
+					{:else if $formData.linkedGoalLabel}
+						Sessions will try to sit in your {$formData.linkedGoalLabel} time, instead of taking a separate
+						stretch of the day for the same thing.
+					{:else}
+						Say what this is a kind of, and its sessions can share the time you already keep for it.
+					{/if}
+				</Form.Description>
+				<Form.FieldErrors />
+			</Form.Field>
 		{/if}
 
 		<div class="grid grid-cols-2 gap-3">
