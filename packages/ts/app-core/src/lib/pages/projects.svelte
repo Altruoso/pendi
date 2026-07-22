@@ -875,78 +875,79 @@
 				{@const isOpen = selected === p.id}
 				{@const pairedLabel = p.commitment ? commitmentLabels[p.commitment.id] : undefined}
 				<section class="rounded-xl border transition-colors {isOpen ? '' : 'hover:bg-muted/40'}">
-					<button
-						type="button"
-						class="flex w-full items-center gap-3 p-4 text-left"
-						aria-expanded={isOpen}
-						onclick={() => select(p.id)}
-					>
-						<div class="min-w-0 flex-1">
-							<div class="flex items-center gap-2">
-								<span
-									class="truncate font-medium {p.status !== 'active'
-										? 'text-muted-foreground'
-										: ''}"
-								>
-									{p.title}
-								</span>
-								<HealthChip health={li.health} />
-								{#if pairedLabel}
+					<!-- The header row is the expand toggle, so Edit has to be its
+					     SIBLING rather than sit inside it — a button cannot nest in a
+					     button. Putting it here uses the dead space beside the title
+					     that was already there, and saves the expanded panel a whole
+					     row of its own. Only while open: a pencil on every collapsed
+					     row would be chrome on a list whose job is to stay calm. -->
+					<div class="flex items-center">
+						<button
+							type="button"
+							class="flex min-w-0 flex-1 items-center gap-3 p-4 text-left"
+							aria-expanded={isOpen}
+							onclick={() => select(p.id)}
+						>
+							<div class="min-w-0 flex-1">
+								<div class="flex items-center gap-2">
 									<span
-										class="max-w-32 shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										class="truncate font-medium {p.status !== 'active'
+											? 'text-muted-foreground'
+											: ''}"
 									>
-										part of {pairedLabel}
+										{p.title}
 									</span>
-								{/if}
-								{#if p.status === 'shelved'}
-									<span
-										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-									>
-										resting
-									</span>
-								{:else if effectiveShelf(p, todayISO) === 'past-due'}
-									<span
-										class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-									>
-										past its date
-									</span>
-								{/if}
+									<HealthChip health={li.health} />
+									{#if pairedLabel}
+										<span
+											class="max-w-32 shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										>
+											part of {pairedLabel}
+										</span>
+									{/if}
+									{#if p.status === 'shelved'}
+										<span
+											class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										>
+											resting
+										</span>
+									{:else if effectiveShelf(p, todayISO) === 'past-due'}
+										<span
+											class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+										>
+											past its date
+										</span>
+									{/if}
+								</div>
+								<p class="mt-0.5 text-xs text-muted-foreground">
+									{li.stepsDone} of {li.stepsTotal} steps
+									{#if li.remainingMin > 0 && !countersOff(p)}&nbsp;· about {fmtMin(
+											li.remainingMin
+										)} left{/if}
+									{#if p.targetDate}&nbsp;· due {fmtDate(p.targetDate)}{/if}
+									{#if li.projectedFinish && p.status === 'active'}
+										&nbsp;· lands ≈ {fmtDate(li.projectedFinish)}
+									{/if}
+								</p>
 							</div>
-							<p class="mt-0.5 text-xs text-muted-foreground">
-								{li.stepsDone} of {li.stepsTotal} steps
-								{#if li.remainingMin > 0 && !countersOff(p)}&nbsp;· about {fmtMin(li.remainingMin)} left{/if}
-								{#if p.targetDate}&nbsp;· due {fmtDate(p.targetDate)}{/if}
-								{#if li.projectedFinish && p.status === 'active'}
-									&nbsp;· lands ≈ {fmtDate(li.projectedFinish)}
-								{/if}
-							</p>
-						</div>
-					</button>
+						</button>
+						{#if isOpen}
+							<Button
+								variant="outline"
+								size="sm"
+								class="mr-4 h-8 shrink-0 gap-1.5 text-xs"
+								onclick={() => openEdit(p)}
+							>
+								<Pencil class="size-3.5" /> Edit
+							</Button>
+						{/if}
+					</div>
 
 					{#if isOpen}
 						<div class="border-t px-4 pt-3 pb-4">
 							{#if detailLoading}
 								<div class="h-24 animate-pulse rounded-lg bg-muted" aria-hidden="true"></div>
 							{:else if detail}
-								<!-- Edit, where a person actually looks for it.
-								     It used to live only in the footer row BELOW every tab's
-								     content — which on the Timeline tab means below the whole
-								     chart — as a ghost button in muted grey among "Let it rest"
-								     and "Delete". Reported, exactly: "i dont see any edit button
-								     on the projects page". A control nobody can find is a
-								     feature nobody has: every field on the project (its dates,
-								     its budget, what kind of activity it is) was reachable only
-								     through it. -->
-								<div class="mb-3 flex items-center justify-end">
-									<Button
-										variant="outline"
-										size="sm"
-										class="h-8 gap-1.5 text-xs"
-										onclick={() => openEdit(detail!.project)}
-									>
-										<Pencil class="size-3.5" /> Edit
-									</Button>
-								</div>
 								<!-- The schedule, honestly: finish, range, buffer. -->
 								<div class="space-y-2">
 									{#if !countersOff(detail.project)}
