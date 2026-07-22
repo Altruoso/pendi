@@ -928,6 +928,25 @@
 							{#if detailLoading}
 								<div class="h-24 animate-pulse rounded-lg bg-muted" aria-hidden="true"></div>
 							{:else if detail}
+								<!-- Edit, where a person actually looks for it.
+								     It used to live only in the footer row BELOW every tab's
+								     content — which on the Timeline tab means below the whole
+								     chart — as a ghost button in muted grey among "Let it rest"
+								     and "Delete". Reported, exactly: "i dont see any edit button
+								     on the projects page". A control nobody can find is a
+								     feature nobody has: every field on the project (its dates,
+								     its budget, what kind of activity it is) was reachable only
+								     through it. -->
+								<div class="mb-3 flex items-center justify-end">
+									<Button
+										variant="outline"
+										size="sm"
+										class="h-8 gap-1.5 text-xs"
+										onclick={() => openEdit(detail!.project)}
+									>
+										<Pencil class="size-3.5" /> Edit
+									</Button>
+								</div>
 								<!-- The schedule, honestly: finish, range, buffer. -->
 								<div class="space-y-2">
 									{#if !countersOff(detail.project)}
@@ -1302,16 +1321,10 @@
 									</Tabs.Content>
 								</Tabs.Root>
 
+								<!-- Edit has moved to the top of the panel; what is left here is
+								     the rarer, heavier set: resting, reviving, deleting. -->
 								<div class="mt-3 flex flex-wrap items-center gap-2">
 									<span class="flex-1"></span>
-									<Button
-										variant="ghost"
-										size="sm"
-										class="text-muted-foreground"
-										onclick={() => openEdit(detail!.project)}
-									>
-										Edit
-									</Button>
 									{#if detail.project.status === 'active'}
 										<Button
 											variant="ghost"
