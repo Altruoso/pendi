@@ -10,8 +10,11 @@
 	 * is the common case, not an edge one.
 	 *
 	 * So this view never packs lanes. Two layers, the same grammar as
-	 * `@pendi/ui/layered-timeline`, with a trail at the top that says where you
-	 * are and takes you back:
+	 * `@pendi/ui/layered-timeline`. Each layer's own header carries its title
+	 * and, where there is somewhere to go back to, its own back control — there
+	 * is no separate breadcrumb, because at the top it named the place you were
+	 * already standing in and one layer down it restated the header directly
+	 * beneath it:
 	 *
 	 *   L0 · the whole run — one full-width ROW per step (label line, then its
 	 *        own track across the project's dates). Parallel work is still
@@ -48,11 +51,9 @@
 	import {
 		Check,
 		ChevronLeft,
-		ChevronRight,
 		Clock,
 		Coffee,
 		CalendarDays,
-		Layers,
 		MoreHorizontal,
 		Undo2
 	} from '@lucide/svelte';
@@ -511,41 +512,30 @@
 {/snippet}
 
 <div class="flex flex-col gap-3">
-	<!-- The trail: where you are, and the way back. -->
-	<div class="flex items-center gap-2">
-		<nav
-			class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
-			aria-label="Timeline depth"
-		>
-			<Button
-				variant={openStep ? 'ghost' : 'secondary'}
-				size="sm"
-				class="h-9 shrink-0 gap-1 px-3 text-xs"
-				onclick={() => (openStepId = null)}
-			>
-				<Layers class="size-3.5" />
-				The whole run
-			</Button>
-			{#if openStep}
-				<ChevronRight class="size-3.5 shrink-0 text-muted-foreground" />
-				<Button variant="secondary" size="sm" class="h-9 max-w-48 shrink-0 px-3 text-xs">
-					<span class="truncate">{openStep.title}</span>
-				</Button>
+	<!-- No breadcrumb here, deliberately.
+	     It was a filled `secondary` Button reading "The whole run" sitting
+	     directly above an <h3> reading "The whole run" — a control pointing at
+	     where you already were, and the one solid pill in a surface built from
+	     quiet groupings, which is why it read as belonging to a different app.
+	     Descended it was no better: the L1 section header carries its own back
+	     chevron and the step's title, so the trail restated both.
+	     What is left is the one control that does something. -->
+	{#if canSelect && !openStep}
+		<div class="flex items-center gap-2">
+			{#if selecting}
+				<p class="min-w-0 flex-1 text-xs text-muted-foreground">
+					Tap the steps you want, then choose what happens to them.
+				</p>
 			{/if}
-		</nav>
-		{#if canSelect && !openStep}
 			<Button
-				variant="ghost"
+				variant={selecting ? 'secondary' : 'ghost'}
 				size="sm"
-				class="h-9 shrink-0 text-xs"
+				class="h-9 shrink-0 text-xs {selecting ? '' : 'ml-auto'}"
 				onclick={() => (selecting ? exitSelect() : (selecting = true))}
 			>
 				{selecting ? 'Done' : 'Select'}
 			</Button>
-		{/if}
-	</div>
-	{#if selecting}
-		<p class="text-xs text-muted-foreground">Tap steps to gather them.</p>
+		</div>
 	{/if}
 
 	<!-- ── L0 · the whole run ────────────────────────────────────────────── -->
@@ -643,14 +633,48 @@
 							{@const badges = badgesFor(s)}
 							{@const picked = selectedIds.has(s.id)}
 							<li
-								class="rounded-lg px-1 py-1 transition-colors {picked
+								class="relative rounded-lg px-1 py-1 transition-colors {picked
 									? 'bg-primary/10 ring-1 ring-primary'
 									: 'hover:bg-muted/30'}"
 							>
+								{#if selecting}
+									<!-- In select mode the WHOLE ROW is the target.
+									     Without this, the only thing that toggled a step was the
+									     small title text: the bar is `aria-hidden` with no handler,
+									     the menu is hidden and both grips are disabled, so the
+									     large obvious thing to tap was inert and the instruction
+									     "tap the steps you want" simply did not work where anyone
+									     would try it. An overlay rather than a rewritten row so
+									     there is ONE row structure, not a second one that can
+									     drift; it sits above the inner controls, all of which are
+									     already suppressed while selecting. -->
+									<button
+										type="button"
+										class="absolute inset-0 z-10 rounded-lg"
+										aria-label={s.title}
+										aria-pressed={picked}
+										onclick={() => toggleSelect(s.id)}
+									></button>
+								{/if}
 								<!-- One structure at every width: the label reflows into its
 								     own column from 640px instead of becoming a new layout. -->
 								<div class="grid items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,13rem)_1fr]">
 									<div class="flex min-w-0 items-center gap-1.5">
+										{#if selecting}
+											<!-- Presentational: the row overlay above is the control, so
+											     a real checkbox here would be a second target inside it.
+											     Its job is to say "these are selectable" before the first
+											     tap, and which ones are picked after it — the row tint
+											     alone is easy to miss on a small screen. -->
+											<span
+												class="flex size-4 shrink-0 items-center justify-center rounded border transition-colors {picked
+													? 'border-primary bg-primary text-primary-foreground'
+													: 'border-muted-foreground/40'}"
+												aria-hidden="true"
+											>
+												{#if picked}<Check class="size-3" />{/if}
+											</span>
+										{/if}
 										{#if holder}
 											{@render stepAvatar(holder, s, 'size-5 shrink-0')}
 										{/if}
