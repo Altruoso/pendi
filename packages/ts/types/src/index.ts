@@ -997,10 +997,9 @@ export const PlanBlock = z.object({
    * the engine's block-construction sites to set it and break this gate's
    * additive promise.
    *
-   * **Absent means UNSTATED, not `slot`.** Nothing writes this field yet, so
-   * `precision ?? "slot"` would resolve every block in existence — every
-   * break, meal, rest and leisure block — to a precise time, which is the
-   * harm §4.2 describes rather than the fix. Absent must fall back to the
+   * **Absent means UNSTATED, not `slot`.** `precision ?? "slot"` would resolve
+   * every block in existence — every break, meal, rest and leisure block — to
+   * a precise time, which is the harm §4.2 describes rather than the fix. Absent must fall back to the
    * register: `block.precision ?? precisionForBlock(block)` — the shared rule
    * exported from this package, so the engine and the renderer cannot drift.
    * Use `precisionForBlock`, not `precisionFor`: the former adds the one
@@ -1010,6 +1009,12 @@ export const PlanBlock = z.object({
    * value is the person overriding that derivation, and the derivation is the
    * default because when in doubt the evidence says choose the unstructured
    * treatment (§8.1).
+   *
+   * One writer other than the person: `placeProjectBlocks` stamps `window` on
+   * a session it nests inside a window-precision container, so a child is
+   * never drawn finer than the thing it sits in. It can only ever make a block
+   * ROUGHER, never sharper, so "carries a precision" still means "something
+   * asked for this to be softer than the register alone would give".
    */
   precision: z.enum(["slot", "window"]).optional(),
   /** True if this came from the recurring schedule (vs a one-time `add` override). */

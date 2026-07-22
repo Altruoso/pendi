@@ -938,7 +938,12 @@
 								class="mr-4 h-8 shrink-0 gap-1.5 text-xs"
 								onclick={() => openEdit(p)}
 							>
-								<Pencil class="size-3.5" /> Edit
+								<Pencil class="size-3.5" />
+								<!-- Label hidden on a narrow phone: this row already carries a
+								     truncating title, a health chip and a "part of X" chip, and
+								     everything but the title is shrink-0, so the label came
+								     straight out of the title's width. -->
+								<span class="sr-only sm:not-sr-only">Edit</span>
 							</Button>
 						{/if}
 					</div>

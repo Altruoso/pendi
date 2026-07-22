@@ -348,14 +348,20 @@ A serial fill (the user is one resource) walks working days from today:
   back up the day after, recomputed like everything else. (A whole-project
   pause stays what it always was: "let it rest" — the shelf.)
 - When two different projects must share a day, a
-  `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005).
-  The same buffer separates a session from any block it would otherwise abut,
-  which is what stops project work landing on a coffee break's exact ending
-  minute.
+  `contextSwitchGapMin = 25` buffer is charged between them (Mark 2005). The
+  same buffer separates a session from any block it would otherwise abut — it
+  is what stops project work landing on a coffee break's exact ending minute.
+  **Best effort, in three named ways.** The free sweep retries WITHOUT the
+  buffer when nothing fits, because breathing room is a preference and the
+  session is the point; a goal-hosted session takes its host's own span
+  unpadded; and the `during` path applies no buffer at all, since a
+  commitment's hours are the window. It also pads only the END of a busy
+  stretch, so a session can still finish on the minute the next block starts.
 - **When several projects want the same day, the engine reports and does not
   act.** `reconcileProjectBudgets` computes per-weekday demand against the
-  forecast — free time and `during` time as SEPARATE pools, because summing
-  them invents capacity nobody has — and returns the shortfall as data with
+  forecast — free time, `during` time and a linked goal's own time as SEPARATE
+  pools (see "What a project is a kind of"), because summing them invents
+  capacity nobody has — and returns the shortfall as data with
   the three levers attached. It deliberately does not rescale: three projects
   declared at ninety minutes a day is the person's declaration, and quietly
   scaling them would move every projected finish without anyone asking. The
@@ -457,9 +463,11 @@ over the day's busy intervals with the host block filtered out. (Not
 single block identified by uid, so it needs none of that.) The session then
 carries a `parentUid` naming the host, which is what lets the day render it
 nested inside the art hour rather than as a second block colliding beside it —
-and it inherits the host's PRECISION, so nesting work inside a leisure window
-cannot hand that window back the crisp clock its rendering exists to withhold
-(WELLBEING_EVIDENCE §4.2).
+and it inherits the host's RESOLVED precision (`precision ?? the register
+rule`), so nesting work inside a leisure window cannot hand that window back
+the crisp clock its rendering exists to withhold (WELLBEING_EVIDENCE §4.2).
+This is the one place other than the person that writes `PlanBlock.precision`,
+and it can only ever make a block rougher.
 When the goal has no block today, or its block cannot hold even a minimum
 session, placement degrades to ordinary free-time search. The link is a
 preference, never a constraint.
@@ -482,24 +490,37 @@ matches no current goal degrades to no link, the same
 hint-never-an-invariant stance `parentUid` and the commitment pairing take.
 
 **Capacity.** Minutes taken inside a host block are that block's own minutes,
-so the obligated-hours tally does not bill them twice: a session is excluded
-from it only when its host is itself counted (a `during` commitment's block is
-`kind: "work"` and is in the sum; a leisure goal's block is not, and excluding
-its guest would count those obligated minutes zero times).
+so the obligated-hours tally does not bill them twice. On the GOAL path a
+session is excluded only when its host is itself counted — a leisure goal's
+block is `kind: "personal"`, not `"work"`, so excluding its guest would count
+those obligated minutes zero times and quietly lighten the day.
+
+The `during` path still excludes unconditionally, which is right for the
+ordinary case (a commitment's block is `kind: "work"` and contributes its own
+minutes) and **wrong for a leisure-tagged commitment** — a standing volunteer
+shift, a band practice — where the same zero-count applies. Known, narrow, and
+not yet fixed: stated here rather than left for someone to rediscover.
 
 `reconcileProjectBudgets` buckets demand into THREE pools — free, `during`,
-and the goal's own block (`CapacityPool.kind: "goal"`, keyed by block uid) —
-with the same precedence the placer uses: a `during` pairing outranks a goal
-link, and a goal link outranks free time. A forecast that bucketed demand
-differently from the placer would be a number nobody could act on.
+and the goal's own time (`CapacityPool.kind: "goal"`, keyed by
+`blockSlug(label)` and summed across the day's sittings) — with the same
+precedence the placer uses: a `during` pairing outranks a goal link, and a
+goal link outranks free time. A forecast that bucketed demand differently from
+the placer would be a number nobody could act on, so the goal pool is used
+only when it holds at least what the placer needs for one session; below that
+the demand goes to free, which is where the placer will put it.
 
 The third pool is not a refinement, it is a correctness fix. `freeMin`
 subtracts every skeleton block, goal blocks included, so those minutes were
 never in the free pool; charging a linked project's demand there double-counted
 it and reported some OTHER project as the one being squeezed. §4.4 exists so a
 person can resolve contention, and a wrong name is worse than a wrong total.
-A goal that does not run on a given day contributes no pool, and its project
+A goal that does not run on a given day, runs entirely outside the placement
+band, or cannot hold one session contributes no pool at all, and its project
 falls back to free — which is exactly where the placer will put that session.
+No key rather than a key worth zero: a zero still reads as "there is a pool"
+to a presence test, which reported a project wholly squeezed on days its work
+schedules without trouble.
 
 ## The day mirrors the ideal timeline
 

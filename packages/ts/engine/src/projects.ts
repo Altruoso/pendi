@@ -717,10 +717,12 @@ export const PROJECT_LEVERS: readonly ProjectLever[] = [
 export type CapacityPool =
   | { kind: "free" }
   | { kind: "commitment"; id: string }
-  /** A recurring goal's own block, by block uid — where a project that named
-   *  that goal (`Project.linkedGoalLabel`) takes its sessions from. Its own
-   *  pool because those minutes are NOT in `freeMin`: the free forecast
-   *  subtracts every skeleton block, goal blocks included. */
+  /** A recurring goal, by `blockSlug(label)` — where a project that named that
+   *  goal (`Project.linkedGoalLabel`) takes its sessions from. Its own pool
+   *  because those minutes are NOT in `freeMin`: the free forecast subtracts
+   *  every skeleton block, goal blocks included. Keyed by the goal rather than
+   *  by one of its blocks, so two sittings of the same practice are one pool
+   *  and cannot be claimed by a different goal that merely slugs alike. */
   | { kind: "goal"; id: string };
 
 const poolKey = (p: CapacityPool): string =>
@@ -735,17 +737,25 @@ const poolKey = (p: CapacityPool): string =>
  * `free` in that case is right, because that is exactly where the placer will
  * put the session.
  */
-const goalPoolUid = (
+const goalPoolKey = (
   p: Project,
   day: { insideGoal: Record<string, number> },
+  wantedMin: number,
 ): string | undefined => {
   if (!p.linkedGoalLabel) return undefined;
   const slug = blockSlug(p.linkedGoalLabel);
   if (!slug) return undefined;
-  const base = `goal-${slug}`;
-  if (base in day.insideGoal) return base;
-  const suffixed = new RegExp(`^${base}-\\d+$`);
-  return Object.keys(day.insideGoal).find((uid) => suffixed.test(uid));
+  const open = day.insideGoal[slug];
+  if (open == null) return undefined;
+  // The same threshold the PLACER uses, not merely "a key exists". A goal with
+  // fewer free minutes than one session needs cannot host the work, so the
+  // placer falls through to free time — and a forecast that bucketed the
+  // demand here anyway would report the project as wholly squeezed on the very
+  // days its session is scheduled without trouble. The two must answer the
+  // same question or the number is unactionable.
+  return open >= Math.min(PROJECT_TUNING.sessionMinMin, wantedMin)
+    ? slug
+    : undefined;
 };
 
 /** One project's claim on one day's pool. */
@@ -884,12 +894,12 @@ export function reconcileProjectBudgets(
       // link, and a goal link outranks free time. Mirroring it here is the
       // point — a forecast that buckets demand differently from the placer is
       // a number nobody can act on.
-      const goalUid = goalPoolUid(p, capacity[weekday]);
+      const goalKey = goalPoolKey(p, capacity[weekday], wanted);
       const pool: CapacityPool =
         pair?.timing === "during"
           ? { kind: "commitment", id: pair.commitment.id }
-          : goalUid
-            ? { kind: "goal", id: goalUid }
+          : goalKey
+            ? { kind: "goal", id: goalKey }
             : { kind: "free" };
       const key = poolKey(pool);
       let bucket = pools.get(key);
@@ -2280,8 +2290,13 @@ export function placeProjectBlocks(
     const parentBlock = parentUid
       ? [...blocks, ...placed].find((b) => b.uid === parentUid)
       : undefined;
+    // `precision ?? precisionForBlock(...)` — the RESOLVED value, which is the
+    // read the field documents. Consulting only the derived register meant a
+    // host somebody had explicitly marked as a window still handed its guest a
+    // clock: the veto failing open in the exact direction it exists to close.
     const inheritedPrecision =
-      parentBlock && precisionForBlock(parentBlock) === "window"
+      parentBlock &&
+      (parentBlock.precision ?? precisionForBlock(parentBlock)) === "window"
         ? ("window" as const)
         : undefined;
 

@@ -681,6 +681,7 @@
 										<button
 											type="button"
 											class="min-w-0 flex-1 text-left"
+											{...selecting ? { tabindex: -1 } : {}}
 											aria-label="{s.title}{scheduled
 												? `, ${fmtDate(span.start)} to ${fmtDate(span.end)}`
 												: ', not scheduled yet'}{holder

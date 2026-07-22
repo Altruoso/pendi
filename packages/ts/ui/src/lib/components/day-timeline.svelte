@@ -31,6 +31,7 @@
 	import { KIND_CLASS, ENERGY_BORDER, KIND_ICON, GOAL_ICON } from '$lib/internal/activity-style.js';
 	import {
 		applyHeaderGutter,
+		floorToDrawable,
 		packGeometry,
 		resolveContainment
 	} from '$lib/internal/containment.js';
@@ -350,9 +351,7 @@
 	 * the hour rail still pins where it always did; only the drawn end extends to
 	 * the height it was always going to be given.
 	 */
-	const boxes = $derived(
-		layout.boxes.map((b) => ({ start: b.start, end: Math.max(b.end, b.start + MIN_SPAN_MIN) }))
-	);
+	const boxes = $derived(floorToDrawable(layout.boxes, MIN_SPAN_MIN));
 	const drawable = $derived(layout.containment);
 	const places = $derived(packGeometry(boxes, drawable));
 

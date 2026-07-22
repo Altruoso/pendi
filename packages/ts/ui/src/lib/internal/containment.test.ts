@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	applyHeaderGutter,
+	floorToDrawable,
 	packContained,
 	packGeometry,
 	resolveContainment,
@@ -386,29 +387,29 @@ describe('applyHeaderGutter', () => {
 /**
  * The seam bug: a block too short to draw at its own span.
  *
- * `day-timeline` draws a box at `max(span * PX_PER_MIN - 4, MIN_BLOCK_H_PX)`,
- * so anything under ~24 minutes is painted TALLER than it is timed. Packing on
+ * `day-timeline` paints a box at `max(span * PX_PER_MIN - 4, MIN_BLOCK_H_PX)`,
+ * so anything under ~24 minutes is drawn TALLER than it is timed. Packing on
  * the nominal span then reports no collision between a 15-minute coffee and a
- * session starting the minute it ends, both get the full width, and the coffee
- * is painted straight over the top of the session's header.
+ * session starting the minute it ends, gives both the full width, and paints
+ * the coffee straight over the session's header.
  *
- * The timeline's fix is to floor every box to the minimum drawable span BEFORE
- * packing. These pin the property that makes it work: the packer must split
- * exactly when the DRAWN boxes touch, and must not split when they do not.
+ * These exercise `floorToDrawable` — the FUNCTION the component calls — not a
+ * copy of its expression. An earlier version of this suite re-declared the
+ * arithmetic locally, so all of it passed with the component's call deleted:
+ * a test that cannot fail is not a test.
  */
-describe('a short block is packed at the size it is drawn', () => {
+describe('floorToDrawable', () => {
 	const MIN_SPAN = 24;
-	const floor = (s: { start: number; end: number }) => ({
-		start: s.start,
-		end: Math.max(s.end, s.start + MIN_SPAN)
-	});
 
 	it('splits a 15-minute break from the session starting when it ends', () => {
-		const spans = [
-			{ start: 720, end: 735 }, // coffee, 12:00–12:15
-			{ start: 735, end: 767 } // the session, 12:15–12:47
-		].map(floor);
-		const c = resolveContainment(spans.map((s, i) => ({ uid: `b${i}`, ...s })));
+		const spans = floorToDrawable(
+			[
+				{ start: 720, end: 735 }, // coffee, 12:00-12:15
+				{ start: 735, end: 767 } // the session, 12:15-12:47
+			],
+			MIN_SPAN
+		);
+		const c = resolveContainment(spans.map((sp, i) => ({ uid: `b${i}`, ...sp })));
 		const out = packGeometry(spans, c);
 		// Both full-width would mean one painted over the other.
 		expect(out[0]!.cols).toBe(2);
@@ -416,25 +417,29 @@ describe('a short block is packed at the size it is drawn', () => {
 		expect(out[0]!.left).not.toBe(out[1]!.left);
 	});
 
-	it('leaves genuinely separated blocks alone', () => {
-		// Same coffee, but the next block starts well after the floored end, so
-		// there is nothing to split and the day keeps its single column.
-		const spans = [
-			{ start: 720, end: 735 },
-			{ start: 780, end: 840 }
-		].map(floor);
-		const c = resolveContainment(spans.map((s, i) => ({ uid: `b${i}`, ...s })));
+	it('leaves genuinely separated blocks in a single column', () => {
+		const spans = floorToDrawable(
+			[
+				{ start: 720, end: 735 },
+				{ start: 780, end: 840 }
+			],
+			MIN_SPAN
+		);
+		const c = resolveContainment(spans.map((sp, i) => ({ uid: `b${i}`, ...sp })));
 		const out = packGeometry(spans, c);
 		expect(out[0]).toMatchObject({ left: 0, width: 1, cols: 1 });
 		expect(out[1]).toMatchObject({ left: 0, width: 1, cols: 1 });
 	});
 
-	it('never moves a block start, only extends what is drawn', () => {
-		const original = { start: 720, end: 735 };
-		expect(floor(original).start).toBe(original.start);
-		expect(floor(original).end).toBe(744);
-		// A block already long enough is untouched in both directions.
-		const long = { start: 720, end: 840 };
-		expect(floor(long)).toEqual(long);
+	it('never moves a start, and leaves a long-enough block untouched', () => {
+		expect(floorToDrawable([{ start: 720, end: 735 }], MIN_SPAN)).toEqual([
+			{ start: 720, end: 744 }
+		]);
+		expect(floorToDrawable([{ start: 720, end: 840 }], MIN_SPAN)).toEqual([
+			{ start: 720, end: 840 }
+		]);
+		// A zero or negative floor is inert rather than destructive.
+		expect(floorToDrawable([{ start: 720, end: 735 }], 0)).toEqual([{ start: 720, end: 735 }]);
+		expect(floorToDrawable([{ start: 720, end: 735 }], -5)).toEqual([{ start: 720, end: 735 }]);
 	});
 });

@@ -115,6 +115,16 @@ export const updateProjectTool: LlmTool = {
         "Part of",
         req.patch.commitment === null ? "Not paired" : pairingLabel(pairing),
       ),
+      // Shown for the same reason the create card shows it: confirming is the
+      // only gate on this field, and it decides WHERE in the day the work
+      // happens. A value the user never sees is a value they cannot refuse.
+      // An explicit unlink has to read as one, like the unpair above.
+      ...row(
+        "A kind of",
+        req.patch.linkedGoalLabel === null
+          ? "Nothing in particular"
+          : next.linkedGoalLabel,
+      ),
       ...row("Target date", next.targetDate),
       ...row(
         "Pace",

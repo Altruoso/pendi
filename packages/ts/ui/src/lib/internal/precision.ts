@@ -12,10 +12,16 @@
  * So: a `window` block must never be shown as a clock time. It gets a span and
  * a rough phrase, and the surface holds the person to neither end of it.
  *
- * `PlanBlock.precision` absent means UNSTATED, not `slot` — nothing writes the
- * field yet, and `precision ?? "slot"` would resolve every break, meal, rest
- * and leisure block in existence to a precise time, which is the harm rather
- * than the fix. Absent falls back to the person's declared register.
+ * `PlanBlock.precision` absent means UNSTATED, not `slot`: `precision ?? "slot"`
+ * would resolve every break, meal, rest and leisure block in existence to a
+ * precise time, which is the harm rather than the fix. Absent falls back to the
+ * person's declared register.
+ *
+ * Two things write the field. The person, overriding — which wins over
+ * everything. And `placeProjectBlocks`, on a session nested inside a
+ * window-precision container, so a child is never drawn finer than the thing
+ * it sits in. The second only ever makes a block ROUGHER, so reading the field
+ * as "someone wanted this softer" stays true either way.
  *
  * Pure and framework-free so it can be unit-tested without a DOM.
  */
@@ -24,7 +30,9 @@ import { precisionForBlock, type ActivityType, type NatureTag, type TimeKind } f
 export type BlockPrecision = 'slot' | 'window';
 
 export interface PrecisionInput {
-	/** The person's explicit override. Wins over everything. */
+	/** An explicit softening — the person's override, or a container's
+	 *  precision inherited by the session nested inside it. Wins over the
+	 *  derived register either way. */
 	precision?: BlockPrecision;
 	/** The declared register (`NatureTag`) carried from the seeding entity. */
 	natures?: NatureTag[];

@@ -24,6 +24,7 @@
 	import * as Select from '@pendi/ui/select';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { Button } from '@pendi/ui/button';
+	import Notice from '@pendi/ui/notice';
 	import { Input } from '@pendi/ui/input';
 	import DateField from '@pendi/ui/date-field';
 	import { Textarea } from '@pendi/ui/textarea';
@@ -198,7 +199,7 @@
 	 *  cannot act on. */
 	const linkLabel = $derived(
 		!$formData.linkedGoalLabel
-			? 'Not linked'
+			? 'Nothing in particular'
 			: !commitmentsReady
 				? 'Loading'
 				: goals.some((g) => sameGoal(g.label, $formData.linkedGoalLabel))
@@ -484,7 +485,7 @@
 						>
 							<Select.Trigger {...props}>{linkLabel}</Select.Trigger>
 							<Select.Content>
-								<Select.Item value={UNLINKED} label="Not linked" />
+								<Select.Item value={UNLINKED} label="Nothing in particular" />
 								{#each goals as g (g.label)}
 									<Select.Item value={g.label} label={g.label} />
 								{/each}
@@ -493,11 +494,13 @@
 					{/snippet}
 				</Form.Control>
 				{#if registerClash}
-					<p class="text-xs text-amber-600 dark:text-amber-500">
-						This project is set as work you owe, and {linkedGoal?.label} is time you keep for yourself.
-						Linking them spends that time on the work. If this is your own thing rather than something
-						owed, change "Whose time this is" below.
-					</p>
+					<Notice variant="warning" class="mt-1">
+						<p class="text-xs">
+							This project is set as work you owe, and {linkedGoal?.label} is time you keep for yourself.
+							Linking them spends that time on the work. If it is your own thing rather than something
+							owed, change "What kind of time is it?" further down.
+						</p>
+					</Notice>
 				{/if}
 				<Form.Description>
 					{#if $formData.linkedGoalLabel && duringPaired}

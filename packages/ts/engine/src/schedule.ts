@@ -2138,7 +2138,19 @@ export function expandSchedule(
     return 0;
   };
   blocks = applyFocusStyleTouches(blocks, profile, urgencyOf);
-  // NOTE ON `PlanBlock.precision` — the engine deliberately does NOT write it.
+  // NOTE ON `PlanBlock.precision` — the engine does not write it HERE, and
+  // writes it in exactly one other place.
+  //
+  // The exception, added deliberately: `placeProjectBlocks` stamps `window` on
+  // a session it nests INSIDE a window-precision container, because a child
+  // drawn finer than the thing it sits in hands that container back the crisp
+  // clock the whole treatment exists to withhold (§4.2). Containment is a
+  // property of the PLAN — which block sits in which — so only the placer
+  // knows it; the renderer would have to re-derive containment in two separate
+  // components to do the same job. It is narrow (only an inherited `window`,
+  // never a `slot`) and it never contradicts a person's own value, because it
+  // reads `precision ?? precisionForBlock(...)` on the parent and only ever
+  // makes a child rougher.
   //
   // Scheduling granularity (docs/WELLBEING_EVIDENCE.md §4.2: leisure gets a
   // window, work keeps its slot) is real and load-bearing, but the field is

@@ -25,7 +25,12 @@ import type {
 } from "@pendi/types";
 import { awakeWindow, parseClock } from "./energy-model.js";
 import { buildBaseSchedule } from "./schedule.js";
-import { WEEKDAY_ORDER, daysOfRrule, type Interval } from "./time.js";
+import {
+  WEEKDAY_ORDER,
+  blockSlug,
+  daysOfRrule,
+  type Interval,
+} from "./time.js";
 
 /** What one weekday holds. */
 export interface DayCapacity {
@@ -63,9 +68,16 @@ export interface DayCapacity {
    * this over-report by its whole span.
    */
   insideCommitment: Record<string, number>;
-  /** Minutes each GOAL block can host, keyed by its block uid (`goal-<slug>`).
-   *  A project that named that goal draws from here, not from `freeMin` —
-   *  those minutes were already subtracted out of `freeMin`. */
+  /**
+   * Minutes each recurring GOAL can host, keyed by `blockSlug(goal.label)` and
+   * summed across that day's sittings. A project that named that goal draws
+   * from here, not from `freeMin` — those minutes were already subtracted out
+   * of `freeMin`.
+   *
+   * A goal with no reachable minutes today has NO KEY, rather than a key worth
+   * zero: the difference is what stops a presence test from bucketing a whole
+   * project's demand into an empty pool.
+   */
   insideGoal: Record<string, number>;
 }
 
@@ -286,22 +298,40 @@ export function capacityFromSkeleton(
     const insideGoal: Record<string, number> = {};
     for (const { block: b, span } of blocks) {
       if (!b.uid?.startsWith("goal-")) continue;
+      // Keyed by the slug of the goal's own TITLE, not by block uid, and
+      // SUMMED across the day's sittings. Two reasons, both bugs found by
+      // review:
+      //
+      //  - a uid key made the forecast disagree with the placer about which
+      //    goal a link names. The placer accepts `goal-<slug>-<n>` only when
+      //    the block's own title still slugs to `<slug>`; `DayCapacity` has no
+      //    titles, so a goal LABELLED "Digital art 2" was claimed by a link to
+      //    "Digital art" here and refused there.
+      //  - a pool is conceptually the GOAL, not one of its sittings. Two
+      //    sittings are two chances at the same practice, and splitting them
+      //    into rival pools understates what the goal can hold.
+      const slug = blockSlug(b.title);
+      if (!slug) continue;
       const [gs, ge] = span;
       const from = Math.max(gs, bandFrom);
       const until = Math.min(ge, bandUntil);
-      if (until <= from) {
-        insideGoal[b.uid] = 0;
-        continue;
-      }
+      // A sitting entirely outside the placement band contributes NOTHING and
+      // must leave no key behind: a zero-valued key still reads as "this goal
+      // has a pool" to a presence test, which bucketed a project's whole
+      // demand into a pool of zero capacity and reported it 100% squeezed on
+      // days the placer schedules it perfectly well out of free time.
+      if (until <= from) continue;
       // Everything else the skeleton puts inside this block is occupied; the
       // block itself is the container being carved up, not an obstacle to it.
       const occupied = blocks
         .filter((x) => x.block.uid !== b.uid)
         .map((x) => x.span);
-      insideGoal[b.uid] = Math.max(
+      const open = Math.max(
         0,
         until - from - coveredWithin(occupied, from, until),
       );
+      if (open <= 0) continue;
+      insideGoal[slug] = (insideGoal[slug] ?? 0) + open;
     }
 
     const bandLen = Math.max(0, bandUntil - bandFrom);

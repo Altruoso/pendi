@@ -358,6 +358,25 @@ export function applyHeaderGutter(
 	return { boxes, containment: rebuild(parent, c.via, n) };
 }
 
+/**
+ * Floor every box to the shortest span that can actually be DRAWN.
+ *
+ * A surface paints a block at `max(span * pxPerMin - gap, minPx)`, so anything
+ * shorter than that floor is painted TALLER than it is timed. Packing on the
+ * nominal span then reports no collision between a 15-minute break and a
+ * session starting the minute it ends, hands both the full width, and paints
+ * one straight over the other's header.
+ *
+ * Lives here, next to `applyHeaderGutter` (which already floors CHILDREN to
+ * the same `minSpan`), so the rule has one home and can be tested without a
+ * DOM. A block's START is never moved: only its drawn end extends, to the
+ * height it was always going to be given.
+ */
+export function floorToDrawable(spans: Span[], minSpan: number): Span[] {
+	const floor = Math.max(0, minSpan);
+	return spans.map((s) => ({ start: s.start, end: Math.max(s.end, s.start + floor) }));
+}
+
 /** Rebuild the derived views of a containment after edges have been dropped. */
 function rebuild(
 	parent: (number | null)[],
