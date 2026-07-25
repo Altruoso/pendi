@@ -296,6 +296,7 @@
 	// the real delete is held for the life of the toast. Leaving the page commits
 	// whatever is still pending — the list must never lie about what is stored.
 	const UNDO_MS = 6000;
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const pending = new Map<string, ReturnType<typeof setTimeout>>();
 	async function commitRemove(id: string) {
 		pending.delete(id);

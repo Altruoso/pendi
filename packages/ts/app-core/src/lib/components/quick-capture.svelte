@@ -27,6 +27,7 @@
 	// A friendly default for the reminder time: the next full hour, in the local
 	// datetime-local shape (same conversion the plate applies on save).
 	function nextHourLocal(): string {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const d = new Date(Date.now() + 60 * 60 * 1000);
 		d.setMinutes(0, 0, 0);
 		const pad = (n: number) => String(n).padStart(2, '0');
