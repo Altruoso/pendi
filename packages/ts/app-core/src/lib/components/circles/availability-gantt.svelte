@@ -217,6 +217,7 @@
 	// overlapping segments never count them twice.
 	type HeatRun = { top: number; height: number; alpha: number };
 	const heat = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const byDate = new Map<string, HeatRun[]>();
 		for (const date of dates) {
 			const alphas = new Array<number>(CELLS).fill(0);

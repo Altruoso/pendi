@@ -32,7 +32,6 @@
 	 * canonical "HH:mm" values in, `onChange` out; fully keyboard operable. All
 	 * geometry + drag mechanics come from dial-core, shared with every dial.
 	 */
-	// eslint-disable-next-line svelte/no-unused-props -- false positive on the quoted 'aria-label' key (used as ariaLabel below)
 	let {
 		start,
 		end,

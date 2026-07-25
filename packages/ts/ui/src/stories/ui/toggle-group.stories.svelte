@@ -62,7 +62,7 @@
 </script>
 
 <Story name="Single: energy check-in">
-	{#snippet template(args: Record<string, any>)}
+	{#snippet template(args: Record<string, unknown>)}
 		<div class="flex flex-col gap-2">
 			<ToggleGroup.Root type="single" bind:value={energyNow} class={args.class}>
 				<ToggleGroup.Item value="gentle" variant={args.variant} size={args.size}>
