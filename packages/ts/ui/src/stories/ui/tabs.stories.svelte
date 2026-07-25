@@ -42,7 +42,7 @@
 </script>
 
 <Story name="Life tabs">
-	{#snippet template(args: Record<string, any>)}
+	{#snippet template(args: Record<string, unknown>)}
 		<Tabs.Root bind:value={lifeTab} class={cn('max-w-md', args.class)}>
 			<Tabs.List variant={args.variant ?? 'default'}>
 				<Tabs.Trigger value="pendi">Pendi</Tabs.Trigger>

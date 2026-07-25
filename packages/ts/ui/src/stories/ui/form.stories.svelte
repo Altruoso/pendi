@@ -232,7 +232,8 @@
 			<Form.Fieldset form={winsForm} name="wins">
 				<Form.Legend>Gentle wins for today</Form.Legend>
 				<Form.Description>Small, kind, doable.</Form.Description>
-				{#each $winsData.wins as _, i (i)}
+				<!-- eslint-disable-next-line @typescript-eslint/no-unused-vars -->
+				{#each $winsData.wins as _win, i (i)}
 					<Form.ElementField form={winsForm} name={`wins[${i}]`}>
 						<Form.Control>
 							{#snippet children({ props })}

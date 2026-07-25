@@ -59,7 +59,7 @@
 </script>
 
 <Story name="Default">
-	{#snippet template(args: Record<string, any>)}
+	{#snippet template(args: Record<string, unknown>)}
 		<Tooltip.Provider delayDuration={args.delayDuration ?? 0}>
 			<div class="flex flex-col items-start gap-3 py-10">
 				<Tooltip.Root bind:open={nudgeOpen}>
