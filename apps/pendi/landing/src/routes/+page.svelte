@@ -5,6 +5,8 @@
 
 	// Where the real app lives — swap when the domain is wired up.
 	const APP_URL = 'https://app.pendi.io';
+	// The community + where Android/iOS testing access is handed out.
+	const DISCORD_URL = 'https://discord.gg/bgsWmRRMjZ';
 
 	const features = [
 		{
@@ -224,6 +226,27 @@
 				<HeroCard />
 			</div>
 		</div>
+	</section>
+
+	<!-- ── Testing banner ────────────────────────────────────────────────── -->
+	<section class="mx-auto max-w-6xl px-5 pb-4 sm:px-8">
+		<a
+			use:reveal
+			href={DISCORD_URL}
+			target="_blank"
+			rel="noreferrer"
+			aria-label="Android and iOS testing access is now available — join the Discord to become a tester"
+			class="block overflow-hidden rounded-2xl border border-border shadow-[0_18px_48px_-24px_oklch(0.3_0.05_55/0.4)] transition-transform hover:scale-[1.01] active:scale-[0.997]"
+		>
+			<img
+				src="/mobile-testing-banner.png"
+				alt="Android and iOS testing access now available — click and be one of the testers on Discord"
+				width="1000"
+				height="250"
+				loading="lazy"
+				class="block h-auto w-full"
+			/>
+		</a>
 	</section>
 
 	<!-- ── Chat strip ────────────────────────────────────────────────────── -->
