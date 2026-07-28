@@ -238,7 +238,17 @@
 			aria-label="Android and iOS testing access is now available — join the Discord to become a tester"
 			class="block overflow-hidden rounded-2xl border border-border shadow-[0_18px_48px_-24px_oklch(0.3_0.05_55/0.4)] transition-transform hover:scale-[1.01] active:scale-[0.997]"
 		>
+			<!-- Source order IS the negotiation order — the browser takes the first
+			     type it understands. AVIF first: this banner's grainy dark background
+			     is exactly what WebP compresses badly, so AVIF lands ~50% smaller
+			     (29 KB vs 57 KB at 1000w) with no visible loss. WebP for the
+			     remainder, PNG as the universal <img> fallback. -->
 			<picture>
+				<source
+					type="image/avif"
+					srcset="/mobile-testing-banner-500w.avif 500w, /mobile-testing-banner.avif 1000w"
+					sizes="(min-width: 1152px) 1088px, calc(100vw - 2.5rem)"
+				/>
 				<source
 					type="image/webp"
 					srcset="/mobile-testing-banner-500w.webp 500w, /mobile-testing-banner.webp 1000w"
