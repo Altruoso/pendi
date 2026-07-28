@@ -8,6 +8,43 @@
 	// The community + where Android/iOS testing access is handed out.
 	const DISCORD_URL = 'https://discord.gg/bgsWmRRMjZ';
 
+	// Product Hunt launch. The page has no in-page theme toggle — it follows
+	// prefers-color-scheme — so the badge is swapped by media query rather than
+	// by state (see the <picture> in the hero). Same post, two art files.
+	const PH_URL =
+		'https://www.producthunt.com/products/pendi-a-day-actually-worth-living?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-pendi-a-day-actually-worth-living';
+	const PH_BADGE_LIGHT =
+		'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1207569&theme=light&t=1785213119539';
+	const PH_BADGE_DARK =
+		'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1207569&theme=dark&t=1785213158957';
+
+	// Who this is for. The thread joining them is the absence of imposed
+	// structure: no one else decides these people's hours, which is exactly why a
+	// planner built for an office day fails them. Named plainly so a visitor can
+	// find themselves in the list rather than inferring it from features.
+	const audiences = [
+		{
+			who: 'Remote workers',
+			body: 'No commute to bookend the day, so work quietly leaks into all of it.'
+		},
+		{
+			who: 'Freelancers',
+			body: 'Every hour is either billable or yours. Both deserve a place on the day.'
+		},
+		{
+			who: 'Students',
+			body: 'Lectures and exams on someone else’s calendar, and a life that doesn’t pause for either.'
+		},
+		{
+			who: 'Builders & solo founders',
+			body: 'The thing you actually care about keeps losing to the thing that pays.'
+		},
+		{
+			who: 'Small-business owners',
+			body: 'You’re the founder, the ops, and the person who forgot to eat lunch again.'
+		}
+	];
+
 	const features = [
 		{
 			icon: '〜',
@@ -101,9 +138,9 @@
 			body: 'Dawn, dusk, light, dark and high-contrast. Warm by default, yours by choice.'
 		},
 		{
-			icon: '🏠',
-			title: 'Hosted or self-hosted',
-			body: 'Run our server, or stand up your own. Your data lives where you choose.'
+			icon: '📱',
+			title: 'Android & iOS',
+			body: 'The same day in your pocket. Testing access is open now — join the Discord to get in.'
 		}
 	];
 
@@ -247,13 +284,13 @@
 	<title>Pendi — a day actually worth living</title>
 	<meta
 		name="description"
-		content="Pendi is an AI day-planning companion that learns your energy, rhythms and life, and shapes days that fit how you actually feel. Weather-aware, show-tracking, research-grounded, gentle by design."
+		content="A day planner for remote workers, freelancers, students and builders — anyone whose hours nobody else decides. Pendi learns your energy and rhythms and plans the whole day, not just the work hours. Research-grounded, weather-aware, gentle by design."
 	/>
 	<link rel="canonical" href="https://pendi.io" />
 	<meta property="og:title" content="Pendi — a day actually worth living" />
 	<meta
 		property="og:description"
-		content="An AI day-planning companion that learns your energy, rhythms and life."
+		content="For everyone whose hours nobody else decides. Pendi learns your energy and rhythms, and plans the whole day — not just the work hours."
 	/>
 	<meta property="og:type" content="website" />
 	<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -315,6 +352,12 @@
 			class="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pt-14 pb-20 sm:px-8 sm:pt-20 lg:grid-cols-2 lg:gap-8"
 		>
 			<div>
+				<!-- The ICP, stated before the promise. Sentence case, not another
+				     tracked-caps kicker: the chat strip already owns that treatment,
+				     and repeating it turns a voice into scaffolding. -->
+				<p use:reveal={20} class="mb-4 text-sm font-medium text-primary-strong">
+					For everyone whose hours nobody else decides
+				</p>
 				<h1
 					use:reveal={60}
 					class="font-display text-[2.6rem] leading-[1.05] font-semibold tracking-tight text-balance sm:text-6xl"
@@ -322,7 +365,8 @@
 					A day actually <span class="text-primary">worth living</span>.
 				</h1>
 				<p use:reveal={140} class="mt-5 max-w-md text-lg leading-relaxed text-muted-foreground">
-					Pendi learns your energy, your rhythms, and your life, then shapes days that fit how you
+					Remote work, freelancing, studying, building your own thing: nobody hands you the shape of
+					the day. Pendi learns your energy and your rhythms, then shapes one that fits how you
 					actually feel. A companion, not another to-do list.
 				</p>
 				<div use:reveal={220} class="mt-8 flex flex-wrap items-center gap-3">
@@ -340,8 +384,29 @@
 					</a>
 				</div>
 				<p use:reveal={300} class="mt-6 text-xs text-muted-foreground">
-					Free & self-hostable · your feeds stay on your device · no streaks, ever
+					Free to start · rest counts as much as work · no streaks, ever
 				</p>
+
+				<!-- Two art files, one post. The page follows prefers-color-scheme with
+				     no toggle, so a <picture> media source is the whole mechanism —
+				     no JS, no flash of the wrong badge. -->
+				<a
+					use:reveal={360}
+					href={PH_URL}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="mt-5 inline-block rounded-md transition-transform hover:scale-[1.03] active:scale-[0.98]"
+				>
+					<picture>
+						<source media="(prefers-color-scheme: dark)" srcset={PH_BADGE_DARK} />
+						<img
+							src={PH_BADGE_LIGHT}
+							alt="Pendi — a day actually worth living, featured on Product Hunt"
+							width="250"
+							height="54"
+						/>
+					</picture>
+				</a>
 			</div>
 
 			<div use:reveal={200} class="flex justify-center lg:justify-end">
@@ -387,6 +452,30 @@
 				/>
 			</picture>
 		</a>
+	</section>
+
+	<!-- ── Who it's for ──────────────────────────────────────────────────── -->
+	<!-- Sits on the plain surface, between two bordered bands, so the page keeps
+	     alternating rather than stacking three card-tinted strips in a row. A
+	     definition list, not the feature grid's cards: this is a roster of people,
+	     and repeating the card treatment would flatten it into more of the same. -->
+	<section class="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+		<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+			Built for the days nobody else schedules.
+		</h2>
+		<p use:reveal={80} class="mt-3 max-w-xl leading-relaxed text-muted-foreground">
+			Most planners assume an office already decided your morning. When that structure isn’t there,
+			work expands to fill everything and the rest of your life quietly loses. Pendi is built for
+			the people living exactly that.
+		</p>
+		<dl use:reveal={140} class="mt-10 grid gap-x-12 sm:grid-cols-2">
+			{#each audiences as a (a.who)}
+				<div class="border-t border-border py-4">
+					<dt class="font-medium">{a.who}</dt>
+					<dd class="mt-1 text-sm leading-relaxed text-muted-foreground">{a.body}</dd>
+				</div>
+			{/each}
+		</dl>
 	</section>
 
 	<!-- ── Chat strip ────────────────────────────────────────────────────── -->
@@ -519,8 +608,8 @@
 					<span class="text-foreground">one-tap idea sparks</span>
 					for goals, gear and feeds, and a
 					<span class="text-foreground">quiet post-edit review</span>
-					that offers a re-tune instead of forcing one. Use our hosted model, or bring your own key. Every
-					AI touch is opt-in, every change is visible, and nothing leaves your device without your say.
+					that offers a re-tune instead of forcing one. Every AI touch is opt-in, and every change is
+					shown to you before it lands. Bring-your-own-key and a fully on-device mode are in the works.
 				</p>
 			</div>
 		</div>
@@ -665,25 +754,22 @@
 	</section>
 </main>
 
+<!-- One row. The Altruoso credit is a clause, not its own bordered band — a
+     second full-width rule to carry four words read as a whole extra footer. -->
 <footer class="border-t border-border">
 	<div
 		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:px-8"
 	>
-		<p><span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth.</p>
-		<p>Hosted or self-hosted. Your day, your data.</p>
-	</div>
-	<div
-		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-border px-5 py-6 text-sm text-muted-foreground sm:flex-row sm:px-8"
-	>
 		<p>
-			Pendi is an <a
+			<span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth — an
+			<a
 				href="https://altruoso.com"
 				target="_blank"
 				rel="noreferrer"
 				class="font-medium text-foreground underline-offset-4 hover:underline">Altruoso</a
 			> product.
 		</p>
-		<nav class="flex items-center gap-4">
+		<nav class="flex items-center gap-4" aria-label="Legal">
 			<a
 				href="{APP_URL}/privacy"
 				class="underline-offset-4 transition-colors hover:text-foreground hover:underline"
