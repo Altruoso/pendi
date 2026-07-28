@@ -2,7 +2,9 @@
 
 > Pendi is an AI day-planning companion that learns your energy, rhythms, and life, then shapes days that fit how you actually feel — weather-aware, show-tracking, research-grounded, and gentle by design.
 
-Pendi plans your whole day around your energy using a two-process circadian model grounded in published sleep and chronobiology research: deep work lands where your mind peaks, rest where it dips. When life happens, you tell it in plain language ("my class runs till 11 tonight") and it makes the real edits, showing every change. Meals, wind-down, and sleep stay first-class parts of the plan, never afterthoughts. Pendi is free and self-hostable; your feeds stay on your device, and every AI touch is opt-in.
+Pendi is built for people whose hours nobody else decides: remote workers, freelancers, students, builders and solo founders, and small-business owners. Without an office to shape the morning, work expands to fill everything and rest, movement and relationships quietly lose; Pendi plans the whole day rather than just the work hours.
+
+It plans around your energy using a two-process circadian model grounded in published sleep and chronobiology research: deep work lands where your mind peaks, rest where it dips. When life happens, you tell it in plain language ("my class runs till 11 tonight") and it makes the real edits, showing every change. Meals, wind-down, and sleep stay first-class parts of the plan, never afterthoughts. Pendi is free to start, with an optional paid AI layer; every AI touch is opt-in. Bring-your-own-key and a fully on-device mode are in development.
 
 ## Core
 
