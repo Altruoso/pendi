@@ -1,0 +1,5 @@
+# pendi.io — marketing site. Everything here is public; crawl freely.
+User-agent: *
+Allow: /
+
+Sitemap: https://pendi.io/sitemap.xml
