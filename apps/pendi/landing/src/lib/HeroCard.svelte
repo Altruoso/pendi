@@ -72,8 +72,17 @@
 				class="block-in pointer-events-none absolute inset-x-0 rounded-lg"
 				style="--d: 1150ms; top: 208px; height: 56px; background: oklch(0.62 0.08 235 / 0.1); border-left: 2px solid oklch(0.62 0.1 235 / 0.45)"
 			>
-				<span class="absolute top-1 left-2 flex items-center gap-1 text-[10px] text-muted-foreground">
-					<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+				<span
+					class="absolute top-1 left-2 flex items-center gap-1 text-[10px] text-muted-foreground"
+				>
+					<svg
+						width="10"
+						height="10"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+					>
 						<path d="M20 16.6A5 5 0 0 0 18 7h-1.3A8 8 0 1 0 4 15.3" />
 						<path d="M8 19v2M12 20v2M16 19v2" />
 					</svg>
@@ -84,9 +93,10 @@
 			{#each blocks as b (b.t)}
 				<div
 					class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
-					style="--d: {b.d}ms; grid-row: {b.row} / span {b.span ?? 1}; border-left: 2px solid var(--kind-{b.kind})"
+					style="--d: {b.d}ms; grid-row: {b.row} / span {b.span ??
+						1}; border-left: 2px solid var(--kind-{b.kind})"
 				>
-					<span class="text-[10px] tabular-nums text-muted-foreground">{b.t}</span>
+					<span class="text-[10px] text-muted-foreground tabular-nums">{b.t}</span>
 					<span class="truncate font-medium">{b.title}</span>
 				</div>
 			{/each}
@@ -97,14 +107,14 @@
 					class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
 					style="--d: 1300ms; border-left: 2px solid var(--kind-meal)"
 				>
-					<span class="text-[10px] tabular-nums text-muted-foreground">20:00</span>
+					<span class="text-[10px] text-muted-foreground tabular-nums">20:00</span>
 					<span class="truncate font-medium">Dinner</span>
 				</div>
 				<div
 					class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
 					style="--d: 1420ms; border-left: 2px solid var(--kind-personal)"
 				>
-					<span class="text-[10px] tabular-nums text-muted-foreground">20:00</span>
+					<span class="text-[10px] text-muted-foreground tabular-nums">20:00</span>
 					<span class="truncate font-medium">Ep 12 🍜</span>
 				</div>
 			</div>
@@ -113,7 +123,7 @@
 				class="block-in flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 text-xs"
 				style="--d: 1540ms; grid-row: 8; border-left: 2px solid var(--kind-rest)"
 			>
-				<span class="text-[10px] tabular-nums text-muted-foreground">22:00</span>
+				<span class="text-[10px] text-muted-foreground tabular-nums">22:00</span>
 				<span class="truncate font-medium">Wind down</span>
 			</div>
 		</div>

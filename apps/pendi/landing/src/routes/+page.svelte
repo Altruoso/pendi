@@ -58,40 +58,162 @@
 
 	// The rest of the app, compact — everything ships today.
 	const more = [
-		{ icon: '🗒', title: 'Todos & reminders', body: 'Deadlines, a quiet bell, optional email nudges. Set them yourself or let a flow set them for you.' },
-		{ icon: '🍅', title: 'Focus sessions', body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.', cite: [5, 6, 15] },
-		{ icon: '🎓', title: 'Exam mode', body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.', cite: [7] },
-		{ icon: '🍳', title: 'Meals, your way', body: 'Set breakfast, lunch and dinner times, or mark the ones you skip. The whole day re-shapes around it.' },
-		{ icon: '📆', title: 'Live calendar feed', body: 'Your standing schedule as a subscribable .ics, so Pendi plays nice with every other calendar.' },
-		{ icon: '⏱', title: 'Backlog, in minutes', body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.' },
-		{ icon: '✅', title: 'Reality check-ins', body: 'Mark blocks done or skipped. The timeline stays honest and the day’s energy curve re-predicts from what actually happened.' },
-		{ icon: '🎨', title: 'Five themes, seven accents', body: 'Dawn, dusk, light, dark and high-contrast. Warm by default, yours by choice.' },
-		{ icon: '🏠', title: 'Hosted or self-hosted', body: 'Run our server, or stand up your own. Your data lives where you choose.' }
+		{
+			icon: '🗒',
+			title: 'Todos & reminders',
+			body: 'Deadlines, a quiet bell, optional email nudges. Set them yourself or let a flow set them for you.'
+		},
+		{
+			icon: '🍅',
+			title: 'Focus sessions',
+			body: 'A gentle Pomodoro that starts from any block or todo and logs the day’s sessions.',
+			cite: [5, 6, 15]
+		},
+		{
+			icon: '🎓',
+			title: 'Exam mode',
+			body: 'Practice lands at the exam’s real slot time; a reminder asks you to confirm the slot, then re-pins your training to match.',
+			cite: [7]
+		},
+		{
+			icon: '🍳',
+			title: 'Meals, your way',
+			body: 'Set breakfast, lunch and dinner times, or mark the ones you skip. The whole day re-shapes around it.'
+		},
+		{
+			icon: '📆',
+			title: 'Live calendar feed',
+			body: 'Your standing schedule as a subscribable .ics, so Pendi plays nice with every other calendar.'
+		},
+		{
+			icon: '⏱',
+			title: 'Backlog, in minutes',
+			body: 'Six unwatched episodes ≈ 2h 24m. Catch-up blocks are sized from reality, never guessed.'
+		},
+		{
+			icon: '✅',
+			title: 'Reality check-ins',
+			body: 'Mark blocks done or skipped. The timeline stays honest and the day’s energy curve re-predicts from what actually happened.'
+		},
+		{
+			icon: '🎨',
+			title: 'Five themes, seven accents',
+			body: 'Dawn, dusk, light, dark and high-contrast. Warm by default, yours by choice.'
+		},
+		{
+			icon: '🏠',
+			title: 'Hosted or self-hosted',
+			body: 'Run our server, or stand up your own. Your data lives where you choose.'
+		}
 	];
 
 	// The receipts — every placement rule traces to one of these.
 	const refs = [
-		{ t: 'Two-process model of sleep regulation (reappraisal)', w: 'Borbély et al., J Sleep Res', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9540767/' },
-		{ t: 'Sleep propensity & the post-lunch dip, modelled', w: 'PMC2647793', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC2647793/' },
-		{ t: 'The effects of weather on daily mood', w: 'Denissen et al. 2008, Emotion', u: 'https://www.researchgate.net/publication/23302100_The_Effects_of_Weather_on_Daily_Mood_A_Multilevel_Approach' },
-		{ t: 'The motivational pull of video games (self-determination theory)', w: 'Ryan, Rigby & Przybylski 2006, Motivation & Emotion', u: 'https://doi.org/10.1007/s11031-006-9051-8' },
-		{ t: 'Mental recovery after a fatiguing task', w: 'Frontiers (PMC7785754)', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7785754/' },
-		{ t: 'The cost of interrupted work (~23 min to refocus)', w: 'Mark, Gudith & Klocke 2008, CHI', u: 'https://dl.acm.org/doi/10.1145/1357054.1357072' },
-		{ t: 'Skill acquisition & consolidation by time of day', w: 'Scientific Reports, 2022', u: 'https://doi.org/10.1038/s41598-022-09749-x' },
-		{ t: 'Sleep inertia', w: 'Tassi & Muzet 2000, Sleep Med Rev', u: 'https://doi.org/10.1053/smrv.2000.0098' },
-		{ t: 'Meal timing & frequency (AHA statement)', w: 'St-Onge et al. 2017, Circulation', u: 'https://doi.org/10.1161/CIR.0000000000000476' },
-		{ t: 'Late dinners & metabolism', w: 'Gu et al. 2020, JCEM', u: 'https://doi.org/10.1210/clinem/dgaa354' },
-		{ t: 'Insight peaks off-peak (synchrony effect)', w: 'Wieth & Zacks 2011, Thinking & Reasoning', u: 'https://doi.org/10.1080/13546783.2011.625663' },
-		{ t: 'Walking boosts creative ideation', w: 'Oppezzo & Schwartz 2014, JEP:LMC', u: 'https://doi.org/10.1037/a0036577' },
-		{ t: 'Sleep hygiene: the evidence', w: 'Irish et al. 2015, Sleep Med Rev', u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/' },
-		{ t: 'Evening exercise & sleep (meta-analysis)', w: 'Stutz et al. 2019, Sports Medicine', u: 'https://doi.org/10.1007/s40279-018-1015-0' },
-		{ t: 'Deliberate practice & its daily limits', w: 'Ericsson, Krampe & Tesch-Römer 1993, Psych Review', u: 'https://doi.org/10.1037/0033-295X.100.3.363' },
-		{ t: 'Critical-path planning and scheduling', w: 'Kelley & Walker 1959, Eastern Joint Computer Conf.', u: 'https://mosaicprojects.com.au/PDF/PM-History_Critical_Path_Planning_&_Scheduling_Kelley_and_Walker_1959.pdf' },
-		{ t: 'Buffer sizing for critical chain project management', w: 'Geekie & Steyn 2008, SAJIE', u: 'https://sajie.journals.ac.za/pub/article/view/107' },
-		{ t: 'Exploring the planning fallacy', w: 'Buehler, Griffin & Ross 1994, JPSP', u: 'https://doi.org/10.1037/0022-3514.67.3.366' },
-		{ t: 'If-then plans help start and stick with hard tasks (ADHD samples)', w: 'Gawrilow, Gollwitzer & Oettingen 2011, Cog Ther Res', u: 'https://doi.org/10.1007/s10608-010-9309-z' },
-		{ t: 'Hyperfocus: the forgotten frontier of attention', w: 'Ashinoff & Abu-Akel 2021, Psychological Research', u: 'https://doi.org/10.1007/s00426-019-01245-8' },
-		{ t: 'Reaction-time variability in ADHD (319-study meta-analysis)', w: 'Kofler et al. 2013, Clin Psych Review', u: 'https://doi.org/10.1016/j.cpr.2013.06.001' }
+		{
+			t: 'Two-process model of sleep regulation (reappraisal)',
+			w: 'Borbély et al., J Sleep Res',
+			u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9540767/'
+		},
+		{
+			t: 'Sleep propensity & the post-lunch dip, modelled',
+			w: 'PMC2647793',
+			u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC2647793/'
+		},
+		{
+			t: 'The effects of weather on daily mood',
+			w: 'Denissen et al. 2008, Emotion',
+			u: 'https://www.researchgate.net/publication/23302100_The_Effects_of_Weather_on_Daily_Mood_A_Multilevel_Approach'
+		},
+		{
+			t: 'The motivational pull of video games (self-determination theory)',
+			w: 'Ryan, Rigby & Przybylski 2006, Motivation & Emotion',
+			u: 'https://doi.org/10.1007/s11031-006-9051-8'
+		},
+		{
+			t: 'Mental recovery after a fatiguing task',
+			w: 'Frontiers (PMC7785754)',
+			u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7785754/'
+		},
+		{
+			t: 'The cost of interrupted work (~23 min to refocus)',
+			w: 'Mark, Gudith & Klocke 2008, CHI',
+			u: 'https://dl.acm.org/doi/10.1145/1357054.1357072'
+		},
+		{
+			t: 'Skill acquisition & consolidation by time of day',
+			w: 'Scientific Reports, 2022',
+			u: 'https://doi.org/10.1038/s41598-022-09749-x'
+		},
+		{
+			t: 'Sleep inertia',
+			w: 'Tassi & Muzet 2000, Sleep Med Rev',
+			u: 'https://doi.org/10.1053/smrv.2000.0098'
+		},
+		{
+			t: 'Meal timing & frequency (AHA statement)',
+			w: 'St-Onge et al. 2017, Circulation',
+			u: 'https://doi.org/10.1161/CIR.0000000000000476'
+		},
+		{
+			t: 'Late dinners & metabolism',
+			w: 'Gu et al. 2020, JCEM',
+			u: 'https://doi.org/10.1210/clinem/dgaa354'
+		},
+		{
+			t: 'Insight peaks off-peak (synchrony effect)',
+			w: 'Wieth & Zacks 2011, Thinking & Reasoning',
+			u: 'https://doi.org/10.1080/13546783.2011.625663'
+		},
+		{
+			t: 'Walking boosts creative ideation',
+			w: 'Oppezzo & Schwartz 2014, JEP:LMC',
+			u: 'https://doi.org/10.1037/a0036577'
+		},
+		{
+			t: 'Sleep hygiene: the evidence',
+			w: 'Irish et al. 2015, Sleep Med Rev',
+			u: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4400203/'
+		},
+		{
+			t: 'Evening exercise & sleep (meta-analysis)',
+			w: 'Stutz et al. 2019, Sports Medicine',
+			u: 'https://doi.org/10.1007/s40279-018-1015-0'
+		},
+		{
+			t: 'Deliberate practice & its daily limits',
+			w: 'Ericsson, Krampe & Tesch-Römer 1993, Psych Review',
+			u: 'https://doi.org/10.1037/0033-295X.100.3.363'
+		},
+		{
+			t: 'Critical-path planning and scheduling',
+			w: 'Kelley & Walker 1959, Eastern Joint Computer Conf.',
+			u: 'https://mosaicprojects.com.au/PDF/PM-History_Critical_Path_Planning_&_Scheduling_Kelley_and_Walker_1959.pdf'
+		},
+		{
+			t: 'Buffer sizing for critical chain project management',
+			w: 'Geekie & Steyn 2008, SAJIE',
+			u: 'https://sajie.journals.ac.za/pub/article/view/107'
+		},
+		{
+			t: 'Exploring the planning fallacy',
+			w: 'Buehler, Griffin & Ross 1994, JPSP',
+			u: 'https://doi.org/10.1037/0022-3514.67.3.366'
+		},
+		{
+			t: 'If-then plans help start and stick with hard tasks (ADHD samples)',
+			w: 'Gawrilow, Gollwitzer & Oettingen 2011, Cog Ther Res',
+			u: 'https://doi.org/10.1007/s10608-010-9309-z'
+		},
+		{
+			t: 'Hyperfocus: the forgotten frontier of attention',
+			w: 'Ashinoff & Abu-Akel 2021, Psychological Research',
+			u: 'https://doi.org/10.1007/s00426-019-01245-8'
+		},
+		{
+			t: 'Reaction-time variability in ADHD (319-study meta-analysis)',
+			w: 'Kofler et al. 2013, Clin Psych Review',
+			u: 'https://doi.org/10.1016/j.cpr.2013.06.001'
+		}
 	];
 
 	const steps = [
@@ -179,7 +301,7 @@
 			hardness={0.15}
 		/>
 		<Spotlight
-			class="pointer-events-none absolute hidden -translate-x-1/2 lg:left-[calc(50%+320px)] lg:top-5 lg:block"
+			class="pointer-events-none absolute hidden -translate-x-1/2 lg:top-5 lg:left-[calc(50%+320px)] lg:block"
 			width={560}
 			height={660}
 			tilt={12}
@@ -200,8 +322,8 @@
 					A day actually <span class="text-primary">worth living</span>.
 				</h1>
 				<p use:reveal={140} class="mt-5 max-w-md text-lg leading-relaxed text-muted-foreground">
-					Pendi learns your energy, your rhythms, and your life, then shapes days that fit how
-					you actually feel. A companion, not another to-do list.
+					Pendi learns your energy, your rhythms, and your life, then shapes days that fit how you
+					actually feel. A companion, not another to-do list.
 				</p>
 				<div use:reveal={220} class="mt-8 flex flex-wrap items-center gap-3">
 					<a
@@ -269,9 +391,7 @@
 
 	<!-- ── Chat strip ────────────────────────────────────────────────────── -->
 	<section class="border-y border-border bg-card/60">
-		<div
-			class="mx-auto flex max-w-6xl flex-col items-center gap-3 px-5 py-10 text-center sm:px-8"
-		>
+		<div class="mx-auto flex max-w-6xl flex-col items-center gap-3 px-5 py-10 text-center sm:px-8">
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 				Life happened? Say it.
 			</p>
@@ -286,8 +406,8 @@
 				{/each}
 			</div>
 			<p class="max-w-md text-sm text-muted-foreground">
-				The chat reads your real day, makes the actual edits, and shows every action it took,
-				never just words.
+				The chat reads your real day, makes the actual edits, and shows every action it took, never
+				just words.
 			</p>
 		</div>
 	</section>
@@ -307,7 +427,7 @@
 			class="mt-10 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-center sm:p-8"
 		>
 			<div class="min-w-0 flex-1">
-				<h3 class="font-display flex items-center gap-3 text-xl font-semibold">
+				<h3 class="flex items-center gap-3 font-display text-xl font-semibold">
 					<span
 						class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-xl"
 						aria-hidden="true">🤝</span
@@ -316,11 +436,10 @@
 				</h3>
 				<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
 					Add friends by email. Sharing is opt-in per friend, free/busy only, for whatever window
-					you choose: an evening, a month, forever. Pendi spots when <em>all</em> of you are
-					free, two people or the whole squad, and proposes a plan that lands on calendars only
-					when everyone says yes. Group projects go further: split the steps across friends by
-					each person's time and skills, and watch the shared finish date stay honest. Friends
-					never see what you're doing, or why.
+					you choose: an evening, a month, forever. Pendi spots when <em>all</em> of you are free, two
+					people or the whole squad, and proposes a plan that lands on calendars only when everyone says
+					yes. Group projects go further: split the steps across friends by each person's time and skills,
+					and watch the shared finish date stay honest. Friends never see what you're doing, or why.
 				</p>
 			</div>
 			<span
@@ -336,7 +455,7 @@
 					use:reveal={(i % 3) * 90}
 					class="group rounded-2xl border border-border bg-card p-6 transition-all hover:-translate-y-1 hover:shadow-[0_18px_48px_-24px_oklch(0.3_0.05_55/0.4)]"
 				>
-					<h3 class="font-display flex items-center gap-2.5 text-lg font-semibold">
+					<h3 class="flex items-center gap-2.5 font-display text-lg font-semibold">
 						<span
 							class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-base"
 							aria-hidden="true">{f.icon}</span
@@ -345,16 +464,17 @@
 					</h3>
 					<p class="mt-2 text-sm leading-relaxed text-muted-foreground">
 						{f.body}{#if 'cite' in f && f.cite}{#each f.cite as n (n)}<a
-								href="#ref-{n}"
-								class="text-primary no-underline"
-								aria-label="Reference {n}"><sup>[{n}]</sup></a>{/each}{/if}
+									href="#ref-{n}"
+									class="text-primary no-underline"
+									aria-label="Reference {n}"><sup>[{n}]</sup></a
+								>{/each}{/if}
 					</p>
 				</article>
 			{/each}
 		</div>
 
 		<!-- The long tail, compact — nothing on the timeline got left out. -->
-		<h3 use:reveal class="font-display mt-14 text-xl font-semibold tracking-tight sm:text-2xl">
+		<h3 use:reveal class="mt-14 font-display text-xl font-semibold tracking-tight sm:text-2xl">
 			…and the rest of a full day
 		</h3>
 		<div class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -368,9 +488,10 @@
 					</p>
 					<p class="mt-1 text-xs leading-relaxed text-muted-foreground">
 						{m.body}{#if 'cite' in m && m.cite}{#each m.cite as n (n)}<a
-								href="#ref-{n}"
-								class="text-primary no-underline"
-								aria-label="Reference {n}"><sup>[{n}]</sup></a>{/each}{/if}
+									href="#ref-{n}"
+									class="text-primary no-underline"
+									aria-label="Reference {n}"><sup>[{n}]</sup></a
+								>{/each}{/if}
 					</p>
 				</div>
 			{/each}
@@ -382,7 +503,7 @@
 			class="mt-14 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-start sm:p-8"
 		>
 			<div class="min-w-0 flex-1">
-				<h3 class="font-display flex items-center gap-3 text-xl font-semibold">
+				<h3 class="flex items-center gap-3 font-display text-xl font-semibold">
 					<span
 						class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-xl"
 						aria-hidden="true">✨</span
@@ -391,13 +512,15 @@
 				</h3>
 				<p class="mt-1.5 text-sm leading-relaxed text-muted-foreground">
 					The everyday engine is pure algorithm, running on what you've shared and nothing else.
-					When you want more, Pendi brings a model in: <span class="text-foreground">chat that
-					makes real, visible edits</span> (“my class ran late” and the blocks actually move,
-					every action shown), <span class="text-foreground">one-tap idea sparks</span> for
-					goals, gear and feeds, and a <span class="text-foreground">quiet post-edit review</span>
-					that offers a re-tune instead of forcing one. Use our hosted model, or bring your own
-					key. Every AI touch is opt-in, every change is visible, and
-					nothing leaves your device without your say.
+					When you want more, Pendi brings a model in: <span class="text-foreground"
+						>chat that makes real, visible edits</span
+					>
+					(“my class ran late” and the blocks actually move, every action shown),
+					<span class="text-foreground">one-tap idea sparks</span>
+					for goals, gear and feeds, and a
+					<span class="text-foreground">quiet post-edit review</span>
+					that offers a re-tune instead of forcing one. Use our hosted model, or bring your own key. Every
+					AI touch is opt-in, every change is visible, and nothing leaves your device without your say.
 				</p>
 			</div>
 		</div>
@@ -418,22 +541,65 @@
 					</div>
 				{/each}
 			</div>
-			<p use:reveal={200} class="mt-12 rounded-2xl border border-border bg-background p-5 text-sm text-muted-foreground">
+			<p
+				use:reveal={200}
+				class="mt-12 rounded-2xl border border-border bg-background p-5 text-sm text-muted-foreground"
+			>
 				<span class="font-medium text-foreground">Grounded in evidence:</span> placement rules cite
-				sleep-inertia<a href="#ref-8" class="text-primary no-underline" aria-label="Reference 8"><sup>[8]</sup></a>,
-				meal-timing<a href="#ref-9" class="text-primary no-underline" aria-label="Reference 9"><sup>[9]</sup></a><a href="#ref-10" class="text-primary no-underline" aria-label="Reference 10"><sup>[10]</sup></a>,
-				post-lunch-dip<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>
-				and creativity research<a href="#ref-11" class="text-primary no-underline" aria-label="Reference 11"><sup>[11]</sup></a><a href="#ref-12" class="text-primary no-underline" aria-label="Reference 12"><sup>[12]</sup></a>:
-				wind-down survives a late class<a href="#ref-13" class="text-primary no-underline" aria-label="Reference 13"><sup>[13]</sup></a>,
-				vigorous exercise ends ≥90 minutes before sleep<a href="#ref-14" class="text-primary no-underline" aria-label="Reference 14"><sup>[14]</sup></a>,
-				demanding work avoids the afternoon trough<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"><sup>[2]</sup></a>.
-				Projects run on the same honesty: critical-path math<a href="#ref-16" class="text-primary no-underline" aria-label="Reference 16"><sup>[16]</sup></a>
-				with one pooled buffer<a href="#ref-17" class="text-primary no-underline" aria-label="Reference 17"><sup>[17]</sup></a>
-				because everyone underestimates<a href="#ref-18" class="text-primary no-underline" aria-label="Reference 18"><sup>[18]</sup></a>;
-				hard-to-start blocks carry if-then plans<a href="#ref-19" class="text-primary no-underline" aria-label="Reference 19"><sup>[19]</sup></a>,
-				absorbing ones get landing room<a href="#ref-20" class="text-primary no-underline" aria-label="Reference 20"><sup>[20]</sup></a>,
-				and short varied blocks cap the cost of a wandering minute<a href="#ref-21" class="text-primary no-underline" aria-label="Reference 21"><sup>[21]</sup></a>.
-				And every recommendation or substitution draws only on what you've chosen to share with
+				sleep-inertia<a href="#ref-8" class="text-primary no-underline" aria-label="Reference 8"
+					><sup>[8]</sup></a
+				>, meal-timing<a href="#ref-9" class="text-primary no-underline" aria-label="Reference 9"
+					><sup>[9]</sup></a
+				><a href="#ref-10" class="text-primary no-underline" aria-label="Reference 10"
+					><sup>[10]</sup></a
+				>, post-lunch-dip<a href="#ref-2" class="text-primary no-underline" aria-label="Reference 2"
+					><sup>[2]</sup></a
+				>
+				and creativity research<a
+					href="#ref-11"
+					class="text-primary no-underline"
+					aria-label="Reference 11"><sup>[11]</sup></a
+				><a href="#ref-12" class="text-primary no-underline" aria-label="Reference 12"
+					><sup>[12]</sup></a
+				>: wind-down survives a late class<a
+					href="#ref-13"
+					class="text-primary no-underline"
+					aria-label="Reference 13"><sup>[13]</sup></a
+				>, vigorous exercise ends ≥90 minutes before sleep<a
+					href="#ref-14"
+					class="text-primary no-underline"
+					aria-label="Reference 14"><sup>[14]</sup></a
+				>, demanding work avoids the afternoon trough<a
+					href="#ref-2"
+					class="text-primary no-underline"
+					aria-label="Reference 2"><sup>[2]</sup></a
+				>. Projects run on the same honesty: critical-path math<a
+					href="#ref-16"
+					class="text-primary no-underline"
+					aria-label="Reference 16"><sup>[16]</sup></a
+				>
+				with one pooled buffer<a
+					href="#ref-17"
+					class="text-primary no-underline"
+					aria-label="Reference 17"><sup>[17]</sup></a
+				>
+				because everyone underestimates<a
+					href="#ref-18"
+					class="text-primary no-underline"
+					aria-label="Reference 18"><sup>[18]</sup></a
+				>; hard-to-start blocks carry if-then plans<a
+					href="#ref-19"
+					class="text-primary no-underline"
+					aria-label="Reference 19"><sup>[19]</sup></a
+				>, absorbing ones get landing room<a
+					href="#ref-20"
+					class="text-primary no-underline"
+					aria-label="Reference 20"><sup>[20]</sup></a
+				>, and short varied blocks cap the cost of a wandering minute<a
+					href="#ref-21"
+					class="text-primary no-underline"
+					aria-label="Reference 21"><sup>[21]</sup></a
+				>. And every recommendation or substitution draws only on what you've chosen to share with
 				Pendi: your goals, your gear, your shows. Nothing else.
 			</p>
 
@@ -442,7 +608,10 @@
 				<h3 class="text-sm font-medium">References</h3>
 				<ol class="mt-3 grid grid-cols-1 gap-x-8 gap-y-2.5 sm:grid-cols-2">
 					{#each refs as r, i (r.t)}
-						<li id="ref-{i + 1}" class="flex scroll-mt-24 gap-2 text-xs leading-relaxed text-muted-foreground">
+						<li
+							id="ref-{i + 1}"
+							class="flex scroll-mt-24 gap-2 text-xs leading-relaxed text-muted-foreground"
+						>
 							<span class="shrink-0 font-medium text-primary">[{i + 1}]</span>
 							<span>
 								<a
@@ -477,7 +646,7 @@
 		<div class="relative mx-auto max-w-6xl px-5 py-24 text-center sm:px-8">
 			<h2
 				use:reveal
-				class="font-display mx-auto max-w-2xl text-3xl font-semibold tracking-tight text-balance sm:text-5xl"
+				class="mx-auto max-w-2xl font-display text-3xl font-semibold tracking-tight text-balance sm:text-5xl"
 			>
 				Tomorrow morning could feel different.
 			</h2>
@@ -517,7 +686,8 @@
 		<nav class="flex items-center gap-4">
 			<a
 				href="{APP_URL}/privacy"
-				class="underline-offset-4 transition-colors hover:text-foreground hover:underline">Privacy</a
+				class="underline-offset-4 transition-colors hover:text-foreground hover:underline"
+				>Privacy</a
 			>
 			<a
 				href="{APP_URL}/terms"
