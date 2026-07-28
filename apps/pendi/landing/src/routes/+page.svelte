@@ -513,8 +513,8 @@
 			A real day, up close.
 		</h2>
 		<p use:reveal={80} class="mt-3 max-w-xl leading-relaxed text-muted-foreground">
-			We walk through Pendi as it stands today — a real timeline, the Life tab, and everything that
-			fills them. No slides, no mockups.
+			We walk through Pendi as it stands today — a real timeline, the Life tab, and the chat making
+			real edits. No slides, no mockups.
 		</p>
 		<div use:reveal={140} class="mt-8">
 			<DemoVideo id="ACtSlBZwyA4" title="Pendi EA Demo" />

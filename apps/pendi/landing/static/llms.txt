@@ -10,7 +10,7 @@ It plans around your energy using a two-process circadian model grounded in publ
 
 - [Homepage](https://pendi.io/): product overview — features, how it works, and the research behind each scheduling rule
 - [Open the app](https://app.pendi.io): the Pendi web app
-- [Demo video](https://www.youtube.com/watch?v=ACtSlBZwyA4): a walkthrough of Pendi as it stands today — a real timeline, the Life tab, and everything that fills them
+- [Demo video](https://www.youtube.com/watch?v=ACtSlBZwyA4): a walkthrough of Pendi as it stands today — a real timeline, the Life tab, and the chat making real edits
 - [Privacy policy](https://app.pendi.io/privacy): how Pendi handles your data
 - [Terms of service](https://app.pendi.io/terms): terms of use
 
