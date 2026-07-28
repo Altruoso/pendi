@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DemoVideo from '$lib/DemoVideo.svelte';
 	import HeroCard from '$lib/HeroCard.svelte';
 	import Spotlight from '$lib/Spotlight.svelte';
 	import { reveal } from '$lib/reveal';
@@ -498,6 +499,25 @@
 				The chat reads your real day, makes the actual edits, and shows every action it took, never
 				just words.
 			</p>
+		</div>
+	</section>
+
+	<!-- ── Demo video ────────────────────────────────────────────────────── -->
+	<!-- Placed before the feature list on purpose: the sections below spend a
+	     lot of words describing the product, and showing it once first makes all
+	     of them cheaper to read. -->
+	<section id="demo" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20 sm:px-8">
+		<!-- The video tours a day that already exists; it does not show one being
+		     assembled. Copy here describes looking, not building. -->
+		<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+			A real day, up close.
+		</h2>
+		<p use:reveal={80} class="mt-3 max-w-xl leading-relaxed text-muted-foreground">
+			We walk through Pendi as it stands today — a real timeline, the Life tab, and the chat making
+			real edits. No slides, no mockups.
+		</p>
+		<div use:reveal={140} class="mt-8">
+			<DemoVideo id="ACtSlBZwyA4" title="Pendi EA Demo" />
 		</div>
 	</section>
 
