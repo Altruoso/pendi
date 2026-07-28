@@ -754,25 +754,22 @@
 	</section>
 </main>
 
+<!-- One row. The Altruoso credit is a clause, not its own bordered band — a
+     second full-width rule to carry four words read as a whole extra footer. -->
 <footer class="border-t border-border">
 	<div
 		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:px-8"
 	>
-		<p><span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth.</p>
-		<p>Your day, your data.</p>
-	</div>
-	<div
-		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-border px-5 py-6 text-sm text-muted-foreground sm:flex-row sm:px-8"
-	>
 		<p>
-			Pendi is an <a
+			<span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth — an
+			<a
 				href="https://altruoso.com"
 				target="_blank"
 				rel="noreferrer"
 				class="font-medium text-foreground underline-offset-4 hover:underline">Altruoso</a
 			> product.
 		</p>
-		<nav class="flex items-center gap-4">
+		<nav class="flex items-center gap-4" aria-label="Legal">
 			<a
 				href="{APP_URL}/privacy"
 				class="underline-offset-4 transition-colors hover:text-foreground hover:underline"
