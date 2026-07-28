@@ -1,0 +1,17 @@
+# Package Managers
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+bun.lock
+bun.lockb
+
+# Build output — .svelte-kit/ and build/ exist locally but not in a fresh CI
+# checkout, so ignoring them keeps `format:check` identical in both places.
+/.svelte-kit/
+/build/
+/.turbo/
+
+# Miscellaneous
+# static/ is hand-authored crawler files (robots.txt, sitemap.xml, llms.txt) and
+# binary images; prettier has no business rewriting either.
+/static/

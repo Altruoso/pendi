@@ -19,10 +19,12 @@ film grain on top.
 Deliberately unoptimized — this one is for the memory, not the metrics.
 The Lighthouse-friendly version lives in `../landing`.
 
-## Deploy on Vercel
+## Deploy (Dokploy)
 
-Root Directory: `apps/pendi/showcase` — everything else comes from
-`vercel.json` (build → `pnpm build`, output → `build/`).
+**Build Type = Dockerfile** → `docker/prod/Dockerfile.static`, build context =
+repo **root**, container port 80, Build Args `PKG=@pendi/showcase` and
+`APP_DIR=apps/pendi/showcase`. Cache headers come from
+`docker/prod/static.nginx.conf`, shared with the other static apps.
 
 `prefers-reduced-motion` gets a still mid-morning sky and fully static
 content; the cursor and grain disappear on touch devices.
