@@ -238,14 +238,22 @@
 			aria-label="Android and iOS testing access is now available — join the Discord to become a tester"
 			class="block overflow-hidden rounded-2xl border border-border shadow-[0_18px_48px_-24px_oklch(0.3_0.05_55/0.4)] transition-transform hover:scale-[1.01] active:scale-[0.997]"
 		>
-			<img
-				src="/mobile-testing-banner.png"
-				alt="Android and iOS testing access now available — click and be one of the testers on Discord"
-				width="1000"
-				height="250"
-				loading="lazy"
-				class="block h-auto w-full"
-			/>
+			<picture>
+				<source
+					type="image/webp"
+					srcset="/mobile-testing-banner-500w.webp 500w, /mobile-testing-banner.webp 1000w"
+					sizes="(min-width: 1152px) 1088px, calc(100vw - 2.5rem)"
+				/>
+				<img
+					src="/mobile-testing-banner.png"
+					alt="Android and iOS testing access now available — click and be one of the testers on Discord"
+					width="1000"
+					height="250"
+					loading="lazy"
+					decoding="async"
+					class="block h-auto w-full"
+				/>
+			</picture>
 		</a>
 	</section>
 
@@ -306,7 +314,7 @@
 				</p>
 			</div>
 			<span
-				class="shrink-0 self-start rounded-full bg-primary-soft px-3 py-1.5 text-xs font-medium text-primary sm:self-center"
+				class="shrink-0 self-start rounded-full bg-primary-soft px-3 py-1.5 text-xs font-medium text-primary-strong sm:self-center"
 			>
 				🎮 All three free: Fri 21:00
 			</span>

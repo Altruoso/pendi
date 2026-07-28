@@ -1,0 +1,20 @@
+# Pendi
+
+> Pendi is an AI day-planning companion that learns your energy, rhythms, and life, then shapes days that fit how you actually feel — weather-aware, show-tracking, research-grounded, and gentle by design.
+
+Pendi plans your whole day around your energy using a two-process circadian model grounded in published sleep and chronobiology research: deep work lands where your mind peaks, rest where it dips. When life happens, you tell it in plain language ("my class runs till 11 tonight") and it makes the real edits, showing every change. Meals, wind-down, and sleep stay first-class parts of the plan, never afterthoughts. Pendi is free and self-hostable; your feeds stay on your device, and every AI touch is opt-in.
+
+## Core
+
+- [Homepage](https://pendi.io/): product overview — features, how it works, and the research behind each scheduling rule
+- [Open the app](https://app.pendi.io): the Pendi web app
+- [Privacy policy](https://app.pendi.io/privacy): how Pendi handles your data
+- [Terms of service](https://app.pendi.io/terms): terms of use
+
+## Community
+
+- [Discord](https://discord.gg/bgsWmRRMjZ): community, support, and Android/iOS testing access
+
+## About
+
+- [Altruoso](https://altruoso.com): the company that makes Pendi

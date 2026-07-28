@@ -45,7 +45,7 @@
 			<p class="font-display text-lg font-semibold">A day that fits</p>
 		</div>
 		<span
-			class="rounded-full bg-primary-soft px-2.5 py-1 text-[11px] font-medium text-primary"
+			class="rounded-full bg-primary-soft px-2.5 py-1 text-[11px] font-medium text-primary-strong"
 		>
 			31°C · clear
 		</span>
