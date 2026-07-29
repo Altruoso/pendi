@@ -121,3 +121,43 @@ describe('removeOverride — imported calendar anchors', () => {
     expect(overrides.remove).toHaveBeenCalled();
   });
 });
+
+describe('removeOverride — undoing the hide on an imported anchor', () => {
+  // An imported event has no stored row to delete; hiding it can only be
+  // recorded as an `exclude`. That made the route look one-way, so the Undo on
+  // "Hidden from this day" re-upserted the same exclude, appeared to work, and
+  // changed nothing — with no other un-hide path in the product.
+  const excluded = (): DayOverride[] => [
+    {
+      id: `2026-06-10:${EXT_UID}`,
+      date: '2026-06-10',
+      uid: EXT_UID,
+      op: 'exclude',
+      source: 'user',
+      createdAt: new Date(0).toISOString(),
+    },
+  ];
+
+  it('removes the exclusion when the block is already hidden', async () => {
+    const { service, overrides, store } = serviceWith(excluded());
+    await service.removeOverride('u1', '2026-06-10', EXT_UID);
+    expect(overrides.remove).toHaveBeenCalled();
+    expect(store).toEqual([]);
+  });
+
+  it('round-trips: hide, undo, and the day is back where it started', async () => {
+    const { service, store } = serviceWith([]);
+    await service.removeOverride('u1', '2026-06-10', EXT_UID);
+    expect(store.map((o) => o.op)).toEqual(['exclude']);
+    await service.removeOverride('u1', '2026-06-10', EXT_UID);
+    expect(store).toEqual([]);
+  });
+
+  it("does not confuse another day's exclusion for this one", async () => {
+    // `byDate` is already scoped, but the uid match must not be the only test —
+    // an exclusion on a different date must never count as "already hidden".
+    const { service, store } = serviceWith([]);
+    await service.removeOverride('u1', '2026-06-11', EXT_UID);
+    expect(store.map((o) => o.op)).toEqual(['exclude']);
+  });
+});

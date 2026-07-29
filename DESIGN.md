@@ -36,35 +36,203 @@ First visit honors the OS color-scheme: **light OS → Dawn**, **dark OS → Dus
 warm, low-glare evening, not a cold black). After first visit the saved preference
 always wins. Themes are a client-side choice; no account required.
 
-### Token architecture (two independent axes)
+### Token architecture (three independent axes)
 
 shadcn tokens drive everything (`--background --foreground --card --popover --muted
---secondary --accent --border --input --ring --primary --destructive` …). Two
+--secondary --accent --border --input --ring --primary --destructive` …). Three
 orthogonal axes on `<html>` so users mix freely:
 
-1. **Theme preset** → neutral/surface tokens. `data-theme="dawn|dusk|light|dark"`.
-   Dark-family themes also carry the `dark` class so Tailwind `dark:` variants work.
+1. **Theme preset** → neutral/surface tokens.
+   `data-theme="dawn|dusk|light|dark|contrast|sand|umber"`. Dark-family themes
+   (dusk, dark, umber) also carry the `dark` class so Tailwind `dark:` variants work.
 2. **Accent preset** → `--primary`, `--primary-foreground`, `--ring` only.
    `data-accent="clementine|sage|terracotta|sky|lavender|honey|slate"`. Any accent
    works on any theme; we verify AA for every pairing.
+3. **Style preset** → how surfaces are DRAWN: edges and elevation, never color.
+   `data-style="default|neobrutalist"`, absent when default (same convention as
+   `data-app-font`). This is the one structural axis; see below.
 
-CSS lives in `packages/ts/ui/src/lib/app.css` as `:root[data-theme="x"] { … }` and
-`:root[data-accent="y"] { --primary: … }` blocks, plus the Tailwind v4 `@theme inline`
-mapping. The app root layout sets the attributes from the prefs store before content
-renders (inline head script) to avoid a flash of the wrong theme.
+CSS lives in `packages/ts/ui/src/lib/app.css` as `:root[data-theme="x"] { … }`,
+`:root[data-accent="y"] { --primary: … }` and `:root[data-style="z"] { … }` blocks, plus
+the Tailwind v4 `@theme inline` mapping. The app root layout sets the attributes from the
+prefs store before content renders (inline head script) to avoid a flash of the wrong
+theme.
 
 ### Theme presets (neutral/surface tokens)
 
-| Preset                   | Surface                              | Ink (fg)                              | Feel           |
-| ------------------------ | ------------------------------------ | ------------------------------------- | -------------- |
-| **Dawn** (light default) | `oklch(0.965 0.012 75)` warm linen   | `oklch(0.30 0.02 60)` soft ink        | sunlit morning |
-| **Dusk** (dark default)  | `oklch(0.24 0.012 70)` warm charcoal | `oklch(0.90 0.013 80)` warm off-white | calm evening   |
-| Light                    | slate (shadcn light)                 | slate 950                             | clean, neutral |
-| Dark                     | slate (shadcn dark)                  | slate 50                              | modern night   |
+| Preset                   | Surface                              | Ink (fg)                              | Feel             |
+| ------------------------ | ------------------------------------ | ------------------------------------- | ---------------- |
+| **Dawn** (light default) | `oklch(0.965 0.012 75)` warm linen   | `oklch(0.30 0.02 60)` soft ink        | sunlit morning   |
+| **Dusk** (dark default)  | `oklch(0.24 0.012 70)` warm charcoal | `oklch(0.90 0.013 80)` warm off-white | calm evening     |
+| Light                    | slate (shadcn light)                 | slate 950                             | clean, neutral   |
+| Dark                     | slate (shadcn dark)                  | slate 50                              | modern night     |
+| High contrast            | `oklch(0.97 0.005 90)` near-white    | `oklch(0.16 0.01 60)` near-black      | accessibility    |
+| Sand                     | `oklch(0.90 0.03 92)` poster paper   | `oklch(0.24 0.02 65)` ink             | warm, poster-ish |
+| Umber                    | `oklch(0.21 0.03 70)` burnt earth    | `oklch(0.92 0.03 88)` warm cream      | Sand after dark  |
+
+**Umber is Sand's dark sibling, not a second Dusk.** Same warm pigment family (hue ~70)
+and its foreground IS Sand's paper tone — ink and paper swapped. It carries visibly more
+chroma than Dusk on every neutral (0.03 vs 0.012) so the two warm darks never read as
+the same theme, and every semantic/energy/kind ink was tuned to meet or beat Dusk's own
+contrast on **both** its ground and its darkest surface — a warmer theme must not be a
+dimmer one. Adding a dark theme means touching every hardcoded dark roster, not just the
+CSS: `DARK_THEMES` in the prefs store, the `dark` set in Storybook and the splash
+harness, and the inline `const dark = …` check in **both** `app.html` boot scripts —
+miss that last one and the theme paints its dark surfaces with light-mode `dark:`
+variants for one frame on every cold load.
 
 card/popover sit ~+0.015 L above surface; border/input are the surface hue at low
 chroma; muted is surface −0.035 L. Keep chroma low (≤0.02) on neutrals so warmth reads
 as comfort, not tint. Radius is generous (`--radius: 0.75rem`) — soft, friendly edges.
+
+### Style presets (`data-style`) — the structural axis
+
+**Neobrutalist is a vibe, not a color scheme.** It was briefly shipped as a theme, and
+that was wrong: it dragged a sand palette along with it, so you could not have hard
+edges on Dusk. It is now its own axis, orthogonal to both others — Neobrutalist × Dark,
+Neobrutalist × High contrast and Soft × Sand are all real, selectable combinations.
+
+**`--input` is deliberately left alone.** In shadcn that token does double duty — a
+border color _and_ a fill (`bg-input`, 14 uses). Redefining it as ink turned an off
+switch into a solid black pill and, on dark themes where the ink is chalk, washed every
+field lighter than its own card. The style colors the `.border-input` **utility**
+instead, which also reaches hand-rolled markup, while the fill keeps the theme's real
+value. A token that means two things cannot be re-pointed at one of them.
+
+**The rule that keeps it orthogonal: a style may not name a color.** The only palette
+token it touches is `--border`, and it _derives_ that from the active theme
+rather than declaring one — `color-mix(in oklab, var(--foreground) 88%, var(--background))`,
+which lands near-black on a light theme and near-white on a dark one and measures
+**9.1–16.8:1** against the surface across all six themes (Dawn 9.1, Dusk 9.5, Light 16.8,
+Dark 14.1, High contrast 14.4, Sand 9.5). Mixing toward `--background` rather than using
+alpha also keeps it **opaque**, which matters: Dark's own border is `oklch(1 0 0 / 10%)`,
+and a translucent edge picks up whatever it is composited over. Anything in a style block
+that names a literal color is a bug.
+
+| Preset             | Edge                      | Elevation             | Radius    |
+| ------------------ | ------------------------- | --------------------- | --------- |
+| **Soft** (default) | 1px hairline              | soft blurred shadow   | `0.75rem` |
+| Neobrutalist       | 2px ink, 2/4/4/2 on boxes | hard offset, blurless | `0.5rem`  |
+
+The block must sit **after** every `[data-theme]` block and carry a `.dark:root[…]` twin:
+the dark families declare `--border` at `.dark:root[data-theme='x']` (0,3,0), so the plain
+`:root[data-style]` form (0,2,0) would lose to them on specificity alone.
+
+**Check it in Storybook, not by eye in the app.** `Design system/Style axis` renders
+every control that owns an edge on one screen; flip the **Style** toolbar against any
+**Theme** and they must all change together. That sheet exists because the first cut of
+this style silently missed half the control set — add a story row whenever a new
+edge-owning primitive lands.
+
+Neobrutalist ships five structural overrides, all scoped to
+`:root[data-style='neobrutalist']` in `app.css` and inert everywhere else:
+
+- **Ink borders at double weight.** Tailwind's width utilities are widened to 2px.
+  Those override rules are **unlayered**, so they beat
+  `@layer utilities` regardless of specificity — which is why the `border-*-0` cancels
+  are restated alongside them, in Tailwind's own family order (all-sides → axis →
+  per-side). Drop that and `border border-l-0` grows back the side it removed.
+- **Container boxes weighted 2 / 4 / 4 / 2.** A static container carries double weight
+  on its right and bottom, so the outline itself does what an offset shadow does for a
+  floating panel — without the box drifting off its own shadow. That split is the
+  style's depth rule: **elevation → offset shadow, static container → heavy far edge.**
+  It is scoped by radius, which is this app's real container convention — every
+  hand-rolled section box is `rounded-xl|2xl` + `border` (~290 of them) and not one
+  shadcn control uses that tier, so buttons, inputs, chips and selects keep the even
+  2px edge. (`Card`/`data-slot="card"` is currently used **zero** times; the ring
+  override for it is future-proofing, not what you see on screen.) These rules carry
+  two class selectors, which puts them a specificity step ABOVE the width-0 cancels —
+  source order cannot save you here, so each side explicitly `:not()`s the classes that
+  cancel it, or a container that removed a side grows it back at 4px.
+- **Hard offset shadows.** `shadow-xs … shadow-2xl` become 2–8px offsets with no blur.
+  They are written to `--tw-shadow`, not `box-shadow`, so a `ring-*` on the same
+  element survives, and they keep the `--tw-shadow-color` fallback so `shadow-<color>`
+  still recolors. The shadcn panels (card, dialog, popover, dropdown, select, sheet)
+  draw their edge with `ring-1 ring-foreground/10`; that ring is re-pointed at the ink
+  so panels don't stay hairline-soft under the one style that is about the edge.
+- **Controls that reserve a transparent edge get the ink.** shadcn's idiom for "this
+  control only sometimes shows a border" is `border border-transparent`, colored by a
+  variant — Button, Badge, Switch and Tabs trigger all do it, and Tabs list and
+  ToggleGroup item carry no border at all. Under this style all of them read as _missed_
+  unless the style reaches them, so it does: by `data-slot` (+ `data-variant`, which
+  Button and Badge now expose the way `dropdown-menu-item` already did). The reserved
+  cases are a **color** change only, so no geometry moves; Tabs list and ToggleGroup item
+  additionally need the width created. `ghost` and `link` stay bare everywhere, and the
+  Tabs `line` variant is excluded — it is an underline, and boxing it erases the variant.
+  Both rules end in `:not(:focus-visible):not([aria-invalid='true'])`, which is an
+  **affordance guard, not tidiness**: unlayered rules outrank `focus-visible:border-ring`
+  and `aria-invalid:border-destructive`, and a visual style is never allowed to eat a
+  focus indicator or an error state.
+- **Controls get the hard offset too — an outline alone is not the style.** Containers
+  take their displacement from the 2/4/4/2 edge and panels from `shadow-*`, which left
+  buttons, inputs, selects, badges, avatars, toggle items and tabs lists merely
+  _bordered_. They now also carry a `2px 2px 0` offset. Controls own no `shadow-*`
+  utility to hook `--tw-shadow` into, so this writes `box-shadow` directly — and
+  therefore **must restate Tailwind's composed chain** (`--tw-inset-shadow`,
+  `--tw-inset-ring-shadow`, `--tw-ring-offset-shadow`, `--tw-ring-shadow`, then the
+  offset). A bare `box-shadow` here deletes `focus-visible:ring-3` on every input and
+  button in the app; verified a focused input renders the 3px ring _and_ the offset.
+  Avatars are in this set and need their border **created** — they ship
+  `rounded-full overflow-hidden` with no edge at all, so the nav account button was the
+  one round thing the style never touched.
+- **The Switch is resized, because the ink edge breaks its geometry.** Its track is
+  hand-sized in fractional pixels around a _1px_ border (`h-[18.4px]` = 16.4px of room
+  for a 16px thumb); at 2px the thumb spills out of its own track. The style gives the
+  track back exactly the 2px the second border takes (`20.4×34`, `16×26`), which is not
+  cosmetic — it preserves the travel arithmetic, since the thumb's
+  `translate-x-[calc(100%-2px)]` only lands flush while inner width stays 30px/22px.
+  The knob takes the ink too; a hard track around a soft dot is the giveaway that a
+  switch was themed halfway. Any control sized in fractional px needs this check.
+- **Surfaces that own no edge utility are tagged, not re-marked-up.** A chat bubble, the
+  message composer and a slider track are surfaces by any reading, but they are
+  hand-rolled and carry no `border` and no shadcn slot — so the style could never see
+  them. (The _incoming_ bubble happened to have `border` and picked the style up, while
+  the outgoing one, a bare tinted div, never could; that asymmetry is what "own messages
+  don't look neobrutalist" actually was.) They get a `data-slot`
+  (`message-bubble`, `message-composer`, `slider-track|range|thumb`) and the style opts
+  them in, so **the default style stays pixel-identical**. Reach for this pattern for the
+  next such surface — do not add a border to shared markup to make one style happy.
+  The slider needs the same geometry care as the Switch: its track grows `h-2 → h-3` so
+  the 2px edge eats the added height instead of halving the visible fill from 8px to 4px.
+  Note the slider needs BOTH parts done: the thumb alone looks themed while the track
+  still reads flat.
+- **Anything at control radius with an all-sides border gets the offset, by rule.** After
+  chasing accent swatches, chip rails and thumbnails one `data-slot` at a time, the
+  displacement is applied generally to `:is(.rounded-md,.rounded-lg,.rounded-full):is(.border,.border-2)`.
+  Slots remain for surfaces with no border at all (bubbles, composer, slider track).
+  Three exclusions are load-bearing: **directional** borders (`.border-t`/`-b`/…) are
+  dividers, and a divider with a drop shadow is a bug; **container radii** (xl/2xl)
+  already carry displacement as the 2/4/4/2 edge and would get it twice; and
+  `[data-variant='ghost'|'link']`, because Button/Badge reserve `border-transparent` on
+  their base, so the general rule silently outlined the two chrome-less variants.
+  **Disabled is not excluded.** It was, and that made the chat's send button — disabled
+  whenever the draft is empty, i.e. most of the time anyone looks at it — the one control
+  that read as unstyled. `disabled:opacity-50` already carries the dimming, and opacity
+  fades an element's box-shadow with it, so a disabled control keeps the same edge
+  language at half strength rather than dropping out of the style entirely.
+- **Charts are EXEMPT from this style, deliberately.** Two attempts to give data
+  drawings the edge language both failed on the same point: a per-segment outline reads
+  as a second data series, and a hard `drop-shadow` on arcs and cutoff lines muddies the
+  very marks a reader is measuring (it also ghosted every in-SVG `<text>` — the donut's
+  centre readout printed twice). Squaring the caps was equally unwelcome on a ring.
+  Charts therefore render **identically under either style**, and only the surfaces
+  around them change. If one chart ever needs the treatment, give that chart its own slot
+  and style it alone — do not reintroduce a blanket rule over `svg`.
+- **Meters and timeline chips are surfaces, so they do take the edge.** The Vitality/Joy/
+  Drive tracks (`data-slot="meter-track"`) grow 6px → 12px for the same reason the Switch
+  and slider grew — a 2px edge on a 6px track leaves 2px of fill, making the bar read
+  _thinner_ under the loud style than the quiet one. Timeline chips
+  (`data-slot="timeline-chip"`, one renderer for weather/melatonin/easing-awake/markers)
+  lose their translucency and backdrop blur: a chip the timeline shows through has no
+  edge to speak of, and blur is the opposite of a flat poster surface.
+- **A tighter radius** (`--radius: 0.5rem`) — crisper, not square. The edge and the
+  offset carry the style; the corners stay friendly, because Pendi is loud here, not
+  cold.
+
+Sand, for its part, is **not** a relaxation of the color rules: every semantic ink and
+every energy/kind hue was tuned to meet or beat Dawn's own contrast on its darker paper
+(e.g. `--warning` 4.77:1 vs Dawn's 4.69:1), because these tokens are used as text and
+icon, not only as chips. Louder must never mean fainter.
 
 ### Accent presets (`--primary`)
 
@@ -111,6 +279,17 @@ as neutral/past, never as failure.
   not the body.
 - Fixed rem scale, ratio ~1.2. Hierarchy by scale + weight (≥1.2 between steps).
   Numbers (times, durations) use tabular figures.
+- **The font axis** (`data-app-font`) swaps both faces at once: `atkinson` and
+  `opendyslexic` for accessibility, `apple` for SF Pro, and **`grotesk`** —
+  Space Grotesk, the geometric grotesque whose slightly-wrong details (flat-topped `a`,
+  angular `g`) are what the Neobrutalist style is built on. Self-hosted variable
+  (300–700), one file for every weight.
+
+  **The style does NOT set the typeface, and must not.** Pairing `grotesk` with
+  Neobrutalist is the user's move, not the style's — if `data-style` seized
+  `--font-sans`, choosing a visual style would silently overwrite the Atkinson or
+  OpenDyslexic choice of the person who needed it to read at all. Legibility outranks
+  vibe; the axes stay independent.
 
 ## Layout
 

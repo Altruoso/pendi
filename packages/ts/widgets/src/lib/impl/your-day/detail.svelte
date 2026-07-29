@@ -14,6 +14,7 @@
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import NeedsBars from '@pendi/ui/needs-bars';
 	import DayTimeline from '@pendi/ui/day-timeline';
+	import Notice from '@pendi/ui/notice';
 	import { Button } from '@pendi/ui/button';
 	import * as Popover from '@pendi/ui/popover';
 	import { Input } from '@pendi/ui/input';
@@ -25,6 +26,7 @@
 		ChevronRight,
 		Clock,
 		Hourglass,
+		Layers,
 		Sparkles,
 		Plus,
 		Sunrise
@@ -52,6 +54,33 @@
 	// first viewport; one tap unfolds the donut/lenses/needs. The wide right
 	// rail renders the same content permanently, so the strip hides on lg.
 	let summaryOpen = $state(false);
+
+	// Clashes the engine left alone because at least one side isn't Pendi's to
+	// move. They ride down to the timeline (which marks the blocks involved) and
+	// back up through `resolveConflict`, which opens the app's resolution sheet.
+	// An EMPTY list is not a clean bill of health — it is also what a plan built
+	// before the conflict pass existed looks like — so nothing here ever says
+	// "no clashes"; it just says nothing.
+	const conflicts = $derived(view?.conflicts ?? []);
+	// The timeline's own two props, `conflicts` + `onResolveConflict(conflictId)`,
+	// where the id is the `PlanConflict.id` verbatim. `conflicts` goes down
+	// unconditionally: without a handler the timeline still draws each mark, just
+	// read-only, and a host that hasn't wired the resolution surface should keep
+	// that rather than lose the marks entirely.
+	// The timeline marks DOUBLE-BOOKINGS only — a suspected duplicate is a
+	// question about the feed, not about the day, so it gets no mark there. This
+	// line is therefore the only way to reach one from the timeline surface, and
+	// it counts every kind.
+	const conflictLine = $derived.by(() => {
+		if (conflicts.length === 1) {
+			return conflicts[0].kind === 'suspected_duplicate'
+				? 'One event looks like it arrived twice.'
+				: 'Two things want the same stretch of this day.';
+		}
+		return conflicts.every((c) => c.kind === 'suspected_duplicate')
+			? `${conflicts.length} events look like they arrived twice.`
+			: `${conflicts.length} things on this day want a second look.`;
+	});
 
 	// "Up next" arrives pre-formatted from the app as a clock ("6:30 PM") plus a
 	// countdown ("in 40 min"). Both are start times, and a start time ALONE is the
@@ -256,10 +285,24 @@
 				</button>
 			{/if}
 
+			{#if conflicts.length && v.resolveConflict}
+				{@const resolve = v.resolveConflict}
+				<!-- Neutral, never alarming: the day still works, two things simply want
+				     the same minutes and only the user can say which wins. -->
+				<Notice variant="neutral" icon={Layers} class="mb-2 p-2.5">
+					{#snippet actions()}
+						<Button size="sm" variant="outline" onclick={() => resolve()}>Take a look</Button>
+					{/snippet}
+					<p class="leading-snug">{conflictLine}</p>
+				</Notice>
+			{/if}
+
 			<!-- Only the timeline carries the morph name (matching the tile) so the morph has a
 			     single source/target element; the summary/controls around it fade in. -->
 			<div style="view-transition-name: day-canvas">
 				<DayTimeline
+					{conflicts}
+					onResolveConflict={view?.resolveConflict}
 					blocks={v.blocks}
 					energyCurve={v.energyCurve}
 					date={v.date}

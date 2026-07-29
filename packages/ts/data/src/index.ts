@@ -25,6 +25,7 @@ export { DashboardRepository } from "./repositories/dashboard.repository";
 export {
   ScheduleRepository,
   OverrideRepository,
+  PlanConflictDecisionRepository,
 } from "./repositories/plans.repository";
 export {
   PlanBlockNoticeRepository,

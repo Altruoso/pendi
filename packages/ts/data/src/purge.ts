@@ -93,7 +93,13 @@ export const STATEMENTS: readonly string[] = [
   // any calendar still subscribed to the departing user's plan).
   `DELETE external_event WHERE ${USER_WHERE};`,
   `DELETE calendar_source WHERE ${USER_WHERE};`,
+  // Takes the public busy token and its uid salt with it — the whole row goes,
+  // so no new column here needs its own statement.
   `DELETE type::record('calendar_feed', $uid);`,
+  // Standing answers to plan clashes. Purged BY USER and not through any parent
+  // row: these outlive the day they were made on, so reaching them through a
+  // plan or an override would strand every one of them permanently.
+  `DELETE plan_conflict_decision WHERE ${USER_WHERE};`,
 ];
 
 /** All `$uid`-parameterized statements, ready to join into one query() call. */
@@ -165,4 +171,5 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "external_event",
   "calendar_source",
   "calendar_feed",
+  "plan_conflict_decision",
 ]);

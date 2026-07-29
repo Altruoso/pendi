@@ -67,7 +67,8 @@
 
 <Story name="Toast flavors">
 	{#snippet template(args, context)}
-		{@const dark = ['dusk', 'dark'].includes(String(context.globals.theme ?? 'dawn'))}
+		<!-- Keep in sync with DARK_THEMES in .storybook/preview.ts and the prefs store. -->
+		{@const dark = ['dusk', 'dark', 'umber'].includes(String(context.globals.theme ?? 'dawn'))}
 		<Toaster
 			theme={dark ? 'dark' : 'light'}
 			position={args.position}

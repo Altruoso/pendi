@@ -1,7 +1,11 @@
 /* Pendi UI base styles. Consumers import this via `@pendi/ui/styles`.
-   See DESIGN.md for the token architecture: two axes on <html>
-     data-theme  → neutral/surface tokens  (dawn | dusk | light | dark | contrast)
+   See DESIGN.md for the token architecture: three axes on <html>
+     data-theme  → neutral/surface tokens (dawn | dusk | light | dark | contrast
+                                           | sand | umber)
      data-accent → --primary / --primary-foreground / --ring
+     data-style  → edge + elevation language (default | neobrutalist); the one
+                   structural axis, colorless by construction so it composes
+                   with every theme above
    :root holds the Dawn + Clementine defaults so first paint is correct pre-JS. */
 @import 'tailwindcss';
 @import 'tw-animate-css';
@@ -225,6 +229,466 @@
 	--mind: oklch(0.48 0.12 195);
 }
 
+/* ── Theme: Sand — warm poster paper, poster-flat color ──────────────────────
+   A palette only, like every other preset: no edge or elevation opinion, so it
+   reads equally well under either style. Deliberately WARM (hue ~92, the same
+   linen family as Dawn), a few steps deeper than Dawn's linen. Light
+   color-scheme; pairs with any accent. ── */
+:root[data-theme='sand'] {
+	--background: oklch(0.9 0.03 92);
+	--foreground: oklch(0.24 0.02 65);
+	--card: oklch(0.955 0.022 92);
+	--card-foreground: oklch(0.24 0.02 65);
+	--popover: oklch(0.965 0.018 92);
+	--popover-foreground: oklch(0.24 0.02 65);
+	--secondary: oklch(0.855 0.032 92);
+	--secondary-foreground: oklch(0.24 0.02 65);
+	--muted: oklch(0.865 0.03 92);
+	--muted-foreground: oklch(0.43 0.025 72);
+	--accent: oklch(0.84 0.036 92);
+	--accent-foreground: oklch(0.24 0.02 65);
+	--destructive: oklch(0.535 0.19 27);
+	--destructive-foreground: oklch(0.98 0.015 92);
+	--warning: oklch(0.49 0.14 70);
+	--warning-foreground: oklch(0.98 0.015 92);
+	--success: oklch(0.465 0.13 152);
+	--success-foreground: oklch(0.98 0.015 152);
+	/* An ordinary hairline at Dawn's own surface-to-border delta (~0.085 L) —
+	   the ink edge belongs to the neobrutalist STYLE axis, not to this palette. */
+	--border: oklch(0.815 0.028 92);
+	--input: oklch(0.815 0.028 92);
+
+	/* Poster-flat and saturated, and every one of them still beats Dawn's own
+	   contrast on this darker paper — the color language is used as text and
+	   icon, not only as a chip, so louder must not mean fainter. */
+	--energy-low: oklch(0.55 0.13 240);
+	--energy-medium: oklch(0.58 0.13 85);
+	--energy-high: oklch(0.58 0.17 45);
+	--kind-work: oklch(0.52 0.15 240);
+	--kind-rest: oklch(0.52 0.16 300);
+	--kind-movement: oklch(0.53 0.14 160);
+	--kind-break: oklch(0.58 0.16 55);
+	--kind-connection: oklch(0.55 0.18 15);
+	--kind-personal: oklch(0.55 0.13 115);
+	--leisure: oklch(0.55 0.17 330);
+	--mind: oklch(0.53 0.13 195);
+}
+
+/* ── Theme: Umber — Sand after dark, ink and paper swapped ───────────────────
+   Sand's dark sibling in the same warm pigment family (hue ~70), not a second
+   charcoal: where Dusk is a neutral warm grey, this is a burnt earth ground,
+   and its foreground IS Sand's paper tone. Higher chroma than Dusk on every
+   neutral, so the two dark themes never read as the same theme. Carries the
+   `dark` class like the other dark families. ── */
+:root[data-theme='umber'],
+.dark:root[data-theme='umber'] {
+	--background: oklch(0.21 0.03 70);
+	--foreground: oklch(0.92 0.03 88);
+	--card: oklch(0.25 0.03 70);
+	--card-foreground: oklch(0.92 0.03 88);
+	--popover: oklch(0.26 0.028 70);
+	--popover-foreground: oklch(0.92 0.03 88);
+	--secondary: oklch(0.3 0.032 70);
+	--secondary-foreground: oklch(0.92 0.03 88);
+	--muted: oklch(0.29 0.03 70);
+	--muted-foreground: oklch(0.72 0.03 82);
+	--accent: oklch(0.32 0.034 70);
+	--accent-foreground: oklch(0.92 0.03 88);
+	--destructive: oklch(0.66 0.18 27);
+	--destructive-foreground: oklch(0.16 0.03 27);
+	--warning: oklch(0.76 0.14 75);
+	--warning-foreground: oklch(0.2 0.04 75);
+	--success: oklch(0.73 0.13 150);
+	--success-foreground: oklch(0.18 0.04 150);
+	--border: oklch(0.34 0.03 70);
+	--input: oklch(0.34 0.03 70);
+
+	/* Dark-family lift, pushed a little further in chroma to match the poster
+	   character. Every one clears Dusk's own contrast on BOTH this ground and
+	   its darkest surface — a warmer theme must not be a dimmer one. */
+	--energy-low: oklch(0.66 0.11 230);
+	--energy-medium: oklch(0.72 0.1 95);
+	--energy-high: oklch(0.72 0.16 55);
+	--kind-work: oklch(0.72 0.13 235);
+	--kind-rest: oklch(0.73 0.12 300);
+	--kind-movement: oklch(0.74 0.13 150);
+	--kind-break: oklch(0.77 0.14 55);
+	--kind-connection: oklch(0.75 0.15 20);
+	--kind-personal: oklch(0.74 0.12 110);
+	--leisure: oklch(0.75 0.14 330);
+	--mind: oklch(0.75 0.12 195);
+}
+
+/* ══ Style axis: Neobrutalist ════════════════════════════════════════════════
+   The THIRD axis on <html>, and the only one that is structural rather than
+   chromatic: `data-style="default | neobrutalist"`. It reshapes the edge and
+   the elevation language and touches no palette token but the border, so it
+   composes with every theme and every accent — ink on Dawn, chalk on Dusk.
+
+   That is the whole point of the split: "neobrutalist" is a vibe, not a color
+   scheme, so it must not drag a surface palette along with it. Anything here
+   that names a specific color is a bug; the edge color is DERIVED from the
+   active theme's own foreground.
+
+   This block must sit after every `[data-theme]` block: the dark families
+   declare `--border` at `.dark:root[data-theme='x']` (0,3,0), so the plain
+   `:root[data-style]` form (0,2,0) would lose to them on specificity. The
+   `.dark:root[...]` twin below matches that weight and, coming later, wins. ══ */
+:root[data-style='neobrutalist'],
+.dark:root[data-style='neobrutalist'] {
+	/* Crisper than the app default (0.75rem) without going square — the hard
+	   edge and offset shadow carry the style, so the corners stay friendly. */
+	--radius: 0.5rem;
+
+	/* The ink. Mixed from the theme's OWN foreground rather than named, so it
+	   lands near-black on a light theme and near-white on a dark one and clears
+	   ~8:1 against the surface either way. Opaque by construction (mixed toward
+	   --background, never alpha) so nothing composited on top of it can pick up
+	   a surprise tint the way a translucent fill would. */
+	--border: color-mix(in oklab, var(--foreground) 88%, var(--background));
+}
+
+/* `--input` is deliberately NOT redefined above, even though the ink edge is
+   exactly what `border-input` wants. In shadcn the token does double duty: it
+   is a border color AND a fill (`bg-input`, 14 uses — the switch's off track at
+   full opacity, plus disabled and dark-mode field washes). Overriding it turned
+   an off switch into a solid black pill and, on dark themes where the ink is
+   chalk, washed every field lighter than its own card.
+
+   So the edge is applied to the border UTILITY instead, which reaches
+   hand-rolled `border-input` markup too, while the fill keeps the theme's real
+   value. Same affordance guards as the other control rules — unlayered, so it
+   would otherwise outrank the focus and invalid states. */
+:root[data-style='neobrutalist'] .border-input:not(:focus-visible):not([aria-invalid='true']) {
+	border-color: var(--border);
+}
+
+/* The edge language, expressed over Tailwind's own width utilities. These
+   rules are UNLAYERED and Tailwind's utilities live in `@layer utilities`, so
+   they win outright no matter the specificity — which is exactly why the
+   width-0 cancels have to be restated here too, and why the families are
+   ordered all-sides → axis → per-side, mirroring Tailwind's own emit order.
+   Without that, `border border-l-0` would grow back the side it removed. */
+:root[data-style='neobrutalist'] .border {
+	border-width: 2px;
+}
+:root[data-style='neobrutalist'] .border-0 {
+	border-width: 0;
+}
+/* Container boxes carry the weight on the far edges — the outline itself does
+   what an offset shadow does elsewhere, without the box drifting off its own
+   shadow. Scoped by radius because that IS this app's container convention:
+   every hand-rolled section box is `rounded-xl|2xl` + `border` (~290 of them),
+   and not one shadcn control uses that tier — buttons, inputs, chips and
+   selects all sit at `rounded-lg` and below, so they keep the even 2px edge.
+   The `:not()` chains are load-bearing, and source order can NOT stand in for
+   them: two class selectors put these rules a specificity step above the
+   width-0 cancels below, so a container that removed a side would grow it back
+   at 4px. Each side therefore excludes exactly the classes that cancel it. */
+:root[data-style='neobrutalist']
+	:is(.rounded-xl, .rounded-2xl).border:not(.border-0):not(.border-x-0):not(.border-r-0):not(
+		[data-slot='message-bubble']
+	) {
+	border-right-width: 4px;
+}
+:root[data-style='neobrutalist']
+	:is(.rounded-xl, .rounded-2xl).border:not(.border-0):not(.border-y-0):not(.border-b-0):not(
+		[data-slot='message-bubble']
+	) {
+	border-bottom-width: 4px;
+}
+:root[data-style='neobrutalist'] .border-x {
+	border-inline-width: 2px;
+}
+:root[data-style='neobrutalist'] .border-x-0 {
+	border-inline-width: 0;
+}
+:root[data-style='neobrutalist'] .border-y {
+	border-block-width: 2px;
+}
+:root[data-style='neobrutalist'] .border-y-0 {
+	border-block-width: 0;
+}
+:root[data-style='neobrutalist'] .border-t {
+	border-top-width: 2px;
+}
+:root[data-style='neobrutalist'] .border-t-0 {
+	border-top-width: 0;
+}
+:root[data-style='neobrutalist'] .border-r {
+	border-right-width: 2px;
+}
+:root[data-style='neobrutalist'] .border-r-0 {
+	border-right-width: 0;
+}
+:root[data-style='neobrutalist'] .border-b {
+	border-bottom-width: 2px;
+}
+:root[data-style='neobrutalist'] .border-b-0 {
+	border-bottom-width: 0;
+}
+:root[data-style='neobrutalist'] .border-l {
+	border-left-width: 2px;
+}
+:root[data-style='neobrutalist'] .border-l-0 {
+	border-left-width: 0;
+}
+
+/* Elevation becomes displacement: no blur, no spread, just the surface offset
+   from its own shadow. Written to `--tw-shadow` (the variable the utility
+   feeds into the composed box-shadow) rather than `box-shadow` itself, so a
+   ring on the same element survives; the `--tw-shadow-color` fallback keeps
+   `shadow-<color>` utilities recoloring the way they do on every theme. */
+:root[data-style='neobrutalist'] .shadow-2xs {
+	--tw-shadow: 1px 1px 0 0 var(--tw-shadow-color, var(--border));
+}
+:root[data-style='neobrutalist'] :is(.shadow-xs, .shadow-sm) {
+	--tw-shadow: 2px 2px 0 0 var(--tw-shadow-color, var(--border));
+}
+:root[data-style='neobrutalist'] .shadow-md {
+	--tw-shadow: 3px 3px 0 0 var(--tw-shadow-color, var(--border));
+}
+:root[data-style='neobrutalist'] .shadow-lg {
+	--tw-shadow: 4px 4px 0 0 var(--tw-shadow-color, var(--border));
+}
+:root[data-style='neobrutalist'] .shadow-xl {
+	--tw-shadow: 6px 6px 0 0 var(--tw-shadow-color, var(--border));
+}
+:root[data-style='neobrutalist'] .shadow-2xl {
+	--tw-shadow: 8px 8px 0 0 var(--tw-shadow-color, var(--border));
+}
+
+/* ── App surfaces that own no edge utility ───────────────────────────────────
+   A chat bubble, the composer and a slider track are surfaces by any reading,
+   but they are hand-rolled: the incoming bubble happens to carry `border` and
+   so picked the style up, while the OUTGOING one is a bare tinted div and never
+   could. They are tagged with a `data-slot` rather than given a border in
+   markup, so the default style stays pixel-identical and only this style opts
+   them in. Reach for the same pattern for the next such surface — do not add a
+   border to shared markup to make one theme happy. */
+:root[data-style='neobrutalist'] :is([data-slot='message-bubble'], [data-slot='message-composer']) {
+	border-width: 2px;
+	border-style: solid;
+	border-color: var(--border);
+	box-shadow:
+		var(--tw-inset-shadow),
+		var(--tw-inset-ring-shadow),
+		var(--tw-ring-offset-shadow),
+		var(--tw-ring-shadow),
+		2px 2px 0 0 var(--border);
+}
+
+/* The slider is drawn, not bordered: a fill for the track and a fill for the
+   range. The track gets the ink outline and is grown from `h-2` to `h-3` so the
+   2px edge eats into the added height instead of halving the visible fill —
+   the same geometry care the Switch needs. The thumb already ships `border-2`,
+   so it only wants the ink instead of the accent, and its `shadow-sm` is
+   already the hard offset. */
+:root[data-style='neobrutalist'] [data-slot='slider-track'] {
+	height: 0.75rem;
+	border: 2px solid var(--border);
+}
+:root[data-style='neobrutalist'] [data-slot='slider-thumb']:not(:focus-visible) {
+	border-color: var(--border);
+}
+
+/* ── Meters and timeline chips ───────────────────────────────────────────────
+   Data drawings are deliberately EXEMPT from this style. Both attempts to give
+   them its edge language failed on the same point: a per-segment outline reads
+   as a second data series, and a hard `drop-shadow` on arcs and cutoff lines
+   muddies the very marks a reader is measuring — the donut looked worst of all.
+   Squaring the caps was equally unwelcome on a ring. So charts render
+   identically under either style, and only the SURFACES around them change.
+   If a chart ever needs the style, give that chart a slot and treat it alone;
+   do not reintroduce a blanket rule over `svg`. */
+
+:root[data-style='neobrutalist'] [data-slot='meter-track'] {
+	height: 0.75rem;
+	border: 2px solid var(--border);
+	border-radius: var(--radius-sm);
+	box-shadow:
+		var(--tw-inset-shadow),
+		var(--tw-inset-ring-shadow),
+		var(--tw-ring-offset-shadow),
+		var(--tw-ring-shadow),
+		2px 2px 0 0 var(--border);
+}
+
+/* Timeline chips (weather, melatonin, easing-awake, markers) all flow through
+   one renderer, so one rule covers the lot. The blur and the translucency go:
+   they are the opposite of a flat poster surface, and a chip that lets the
+   timeline show through it has no edge to speak of. */
+:root[data-style='neobrutalist'] [data-slot='timeline-chip'] {
+	border: 2px solid var(--border);
+	background-color: var(--background);
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+	box-shadow:
+		var(--tw-inset-shadow),
+		var(--tw-inset-ring-shadow),
+		var(--tw-ring-offset-shadow),
+		var(--tw-ring-shadow),
+		2px 2px 0 0 var(--border);
+}
+
+/* ── Switch: the one control whose GEOMETRY the ink edge breaks ──────────────
+   The track is hand-sized in fractional pixels around a 1px border
+   (`h-[18.4px]` for a 16px thumb = 16.4px of inner room). Doubling the border
+   to 2px leaves only 14.4px and the thumb spills out of its own track. So the
+   track is given back exactly the 2px the second border takes, per size.
+
+   That +2 preserves the travel arithmetic rather than just looking right:
+   inner width stays 30px (default) and 22px (sm), so the thumb's
+   `translate-x-[calc(100%-2px)]` still lands flush — 16-2=14 = 30-16, and
+   12-2=10 = 22-12. Change either number and the knob stops at the wrong place.
+
+   The knob takes the ink too: a hard-edged track around a soft dot is the
+   giveaway that a switch was themed only halfway. */
+:root[data-style='neobrutalist'] [data-slot='switch'][data-size='default'] {
+	height: 20.4px;
+	width: 34px;
+}
+:root[data-style='neobrutalist'] [data-slot='switch'][data-size='sm'] {
+	height: 16px;
+	width: 26px;
+}
+:root[data-style='neobrutalist'] [data-slot='switch-thumb'] {
+	border: 2px solid var(--border);
+}
+
+/* The shadcn panels draw their edge with `ring-1 ring-foreground/10`, which at
+   10% alpha would leave every card and popover hairline-soft under the one
+   style whose point is the edge. Same ink, same 2px, via the ring variable the
+   composed box-shadow already reads. */
+:root[data-style='neobrutalist']
+	:is(
+		[data-slot='card'],
+		[data-slot='dialog-content'],
+		[data-slot='sheet-content'],
+		[data-slot='popover-content'],
+		[data-slot='dropdown-menu-content'],
+		[data-slot='dropdown-menu-sub-content'],
+		[data-slot='select-content']
+	) {
+	--tw-ring-shadow: 0 0 0 2px var(--border);
+}
+
+/* ── Controls ────────────────────────────────────────────────────────────────
+   shadcn's idiom for a control that only SOMETIMES shows an edge is to reserve
+   `border border-transparent` and let a variant color it. Under a style whose
+   entire subject is the edge that reads as "the control was missed", so the
+   reserved border gets the ink. Because the width is already reserved this is
+   a color change only — no geometry shift, no component fork, and the variants
+   that already name a border (`outline`) resolve to the same ink for free.
+
+   `ghost` and `link` stay bare: they are the chrome-less variants everywhere.
+
+   The two `:not()`s are affordance guards, not tidiness. These rules are
+   unlayered, so without them they would outrank `focus-visible:border-ring`
+   and `aria-invalid:border-destructive` — the style would quietly eat a focus
+   indicator and an error state, which no visual style is allowed to do. */
+:root[data-style='neobrutalist']
+	:is(
+		[data-slot='button']:is(
+			[data-variant='default'],
+			[data-variant='secondary'],
+			[data-variant='destructive']
+		),
+		[data-slot='badge']:is(
+			[data-variant='default'],
+			[data-variant='secondary'],
+			[data-variant='destructive']
+		),
+		[data-slot='switch'],
+		[data-slot='tabs-list']:not([data-variant='line']),
+		[data-slot='toggle-group-item']
+	):not(:focus-visible):not([aria-invalid='true']) {
+	border-color: var(--border);
+}
+
+/* Tabs lists, toggle items and avatars own no border at all — they separate or
+   frame with a fill alone, so here the width has to be CREATED, not just
+   colored. A tabs list becomes what the style implies: one outlined segmented
+   control with the active segment filled. An avatar gets the thick ring the
+   style draws around every other surface (it is `overflow-hidden`, so the
+   border sits inside and crops the portrait — which is the look). The `line`
+   tabs variant is excluded by design: it is an underline, not a box. */
+:root[data-style='neobrutalist']
+	:is(
+		[data-slot='tabs-list']:not([data-variant='line']),
+		[data-slot='toggle-group-item'],
+		[data-slot='avatar'],
+		/* The generic opt-in for a hand-rolled surface that owns no edge utility
+		   at all — a tinted sub-card like the weather widget's sunrise/sunset
+		   panes. Prefer this over adding `border` to the shared markup: the class
+		   would also put a hairline on the surface under the DEFAULT style, and
+		   one style is never allowed to change how the other one looks. */
+		[data-slot='surface']
+	) {
+	border-width: 2px;
+	border-style: solid;
+	border-color: var(--border);
+}
+
+/* An outline alone is not the style — displacement is. Containers get theirs
+   from the 2/4/4/2 edge and floating panels from `shadow-*`, which left the
+   CONTROLS flat: a 2px outline and nothing else reads as "bordered", not as
+   neobrutalist. So every control that owns an edge also gets the hard 2px
+   offset, no blur.
+
+   This writes `box-shadow` directly (controls carry no `shadow-*` utility to
+   hook `--tw-shadow` into) and therefore MUST restate Tailwind's composed
+   chain: `focus-visible:ring-3` renders through `--tw-ring-shadow`, and a bare
+   `box-shadow` here would silently delete the focus ring on every input and
+   button in the app. The four vars are @property-registered with an initial of
+   `0 0 #0000`, so they cost nothing until a ring is actually on. */
+:root[data-style='neobrutalist']
+	:is(
+		[data-slot='button']:is(
+			[data-variant='default'],
+			[data-variant='secondary'],
+			[data-variant='destructive'],
+			[data-variant='outline']
+		),
+		[data-slot='badge']:is(
+			[data-variant='default'],
+			[data-variant='secondary'],
+			[data-variant='destructive'],
+			[data-variant='outline']
+		),
+		[data-slot='input'],
+		[data-slot='textarea'],
+		[data-slot='select-trigger'],
+		[data-slot='avatar'],
+		[data-slot='checkbox'],
+		[data-slot='switch'],
+		[data-slot='toggle-group-item'],
+		[data-slot='tabs-list']:not([data-variant='line']),
+		[data-slot='slider-track'],
+		[data-slot='surface'],
+		/* And the general case, so hand-rolled surfaces stop needing a slot each:
+		   anything at CONTROL radius carrying an all-sides border. Chip rails,
+		   accent swatches, thumbnails and preview tiles all land here.
+		   Deliberately NOT `.border-t`/`-b`/… — those are dividers and rules, and
+		   a divider with a drop shadow is just a bug. Container radii (xl/2xl) are
+		   excluded too: they already carry their displacement as the 2/4/4/2 edge
+		   and would otherwise be given it twice. */
+		:is(.rounded-md, .rounded-lg, .rounded-full):is(.border, .border-2)
+	/* Disabled is deliberately NOT excluded here. It was, and it made the chat's
+	   send button — disabled whenever the draft is empty, which is most of the
+	   time anyone looks at it — the one control that read as simply unstyled.
+	   The dimming is already carried by `disabled:opacity-50`, and opacity fades
+	   an element's box-shadow with it, so a disabled control keeps the same edge
+	   language at half strength instead of dropping out of the style. */
+	):not([data-variant='ghost']):not([data-variant='link']) {
+	box-shadow:
+		var(--tw-inset-shadow),
+		var(--tw-inset-ring-shadow),
+		var(--tw-ring-offset-shadow),
+		var(--tw-ring-shadow),
+		2px 2px 0 0 var(--border);
+}
+
 /* ── App font axis (accessibility) — swaps BOTH body and display faces so the
    whole app honors the choice, not just long-form text. ── */
 :root[data-app-font='atkinson'] {
@@ -234,6 +698,15 @@
 :root[data-app-font='opendyslexic'] {
 	--font-sans: 'OpenDyslexic', system-ui, -apple-system, sans-serif;
 	--font-display: 'OpenDyslexic', system-ui, -apple-system, sans-serif;
+}
+/* Space Grotesk — a geometric grotesque with the slightly-wrong details
+   (the flat-topped a, the angular g) that the neobrutalist style is built on.
+   It sits on the FONT axis, not inside `data-style`, deliberately: a style may
+   not seize the typeface, or picking Neobrutalist would silently overwrite the
+   Atkinson/OpenDyslexic choice of the person who needed it. Pair it by hand. */
+:root[data-app-font='grotesk'] {
+	--font-sans: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
+	--font-display: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
 }
 /* Apple system font — SF Pro on macOS/iOS (Text for body, Display for headings),
    resolved at zero cost via the system font; graceful fallback off Apple. */
@@ -380,6 +853,13 @@
 	:root[data-theme='contrast'] {
 		--scrollbar-thumb: color-mix(in oklab, var(--foreground) 55%, transparent);
 		--scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 75%, transparent);
+	}
+	/* Neobrutalist takes it the other way, for the other reason: a faint tint is
+	   not what this style trades away, it is what it refuses — the bar is solid
+	   ink like every other edge under it. */
+	:root[data-style='neobrutalist'] {
+		--scrollbar-thumb: color-mix(in oklab, var(--foreground) 70%, transparent);
+		--scrollbar-thumb-hover: var(--foreground);
 	}
 	/* Older WebKit (WKWebView in the Tauri shell) — engines that support the
 	   standard properties above ignore these pseudo-element rules. */

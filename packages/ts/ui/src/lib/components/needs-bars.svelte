@@ -66,6 +66,7 @@
 				{/if}
 			</div>
 			<div
+				data-slot="meter-track"
 				class="relative mt-1 h-1.5 overflow-hidden rounded-full bg-muted"
 				role="img"
 				aria-label="{r.label}: {r.amount}"

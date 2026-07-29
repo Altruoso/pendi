@@ -19,8 +19,10 @@
 		ACCENT_LABELS,
 		APP_FONT_LABELS,
 		CLOCK_LABELS,
+		STYLE_LABELS,
 		type Accent,
 		type AppFont,
+		type Style,
 		type BackgroundMask,
 		type BackgroundPrefs,
 		type BackgroundTransition,
@@ -32,18 +34,43 @@
 	import { saveLibraryMediaItem } from '$lib/message-attachments.js';
 	import { bionicText } from '$lib/bionic.js';
 
-	// Swatches mirror the theme tokens in @pendi/ui app.css.
+	// Swatches mirror the theme tokens in @pendi/ui app.css. Color only — the
+	// edge language is the `style` axis below and applies to every one of these.
 	const themes: { id: Theme; bg: string; fg: string }[] = [
 		{ id: 'dawn', bg: 'oklch(0.965 0.012 75)', fg: 'oklch(0.3 0.02 60)' },
 		{ id: 'dusk', bg: 'oklch(0.24 0.012 70)', fg: 'oklch(0.9 0.013 80)' },
 		{ id: 'light', bg: 'oklch(1 0 0)', fg: 'oklch(0.129 0.042 264.7)' },
 		{ id: 'dark', bg: 'oklch(0.129 0.042 264.7)', fg: 'oklch(0.984 0.003 247.9)' },
 		{ id: 'contrast', bg: 'oklch(0.97 0.005 90)', fg: 'oklch(0.16 0.01 60)' },
+		{ id: 'sand', bg: 'oklch(0.9 0.03 92)', fg: 'oklch(0.24 0.02 65)' },
+		{ id: 'umber', bg: 'oklch(0.21 0.03 70)', fg: 'oklch(0.92 0.03 88)' },
 		// Follows the OS appearance live — the split swatch hints light↔dark.
 		{
 			id: 'system',
 			bg: 'linear-gradient(135deg, oklch(1 0 0) 0 50%, oklch(0.129 0.042 264.7) 50% 100%)',
 			fg: 'oklch(0.55 0.02 265)'
+		}
+	];
+
+	// The same mix app.css derives the neobrutalist edge from, so the preview
+	// tile tracks the live theme instead of hard-coding one palette's ink.
+	const NEO_INK = 'color-mix(in oklab, var(--foreground) 88%, var(--background))';
+
+	// Style previews draw themselves from the LIVE theme's own tokens, so each
+	// tile shows what that style would look like on whatever palette is active
+	// right now — the whole point of splitting the axes. Written inline rather
+	// than with utility classes because the tile must show the style it names,
+	// not the style currently applied to the page around it.
+	const styles: { id: Style; box: string; hint: string }[] = [
+		{
+			id: 'default',
+			box: 'border:1px solid var(--border);border-radius:0.75rem;box-shadow:0 1px 3px 0 oklch(0 0 0 / 0.1)',
+			hint: 'Soft edges, gentle depth'
+		},
+		{
+			id: 'neobrutalist',
+			box: `border:2px solid ${NEO_INK};border-right-width:4px;border-bottom-width:4px;border-radius:0.5rem`,
+			hint: 'Ink edges, hard shadows'
 		}
 	];
 
@@ -73,6 +100,11 @@
 			id: 'apple',
 			family: "-apple-system, 'SF Pro Text', system-ui, sans-serif",
 			hint: 'SF Pro, the native macOS / iOS system font'
+		},
+		{
+			id: 'grotesk',
+			family: "'Space Grotesk Variable', 'Space Grotesk', sans-serif",
+			hint: 'Geometric grotesque — made for the Neobrutalist style'
 		}
 	];
 
@@ -206,6 +238,61 @@
 		</div>
 	</section>
 
+	<!-- Style — independent of theme: this is how surfaces are DRAWN, not their color -->
+	<section class="space-y-3 rounded-xl border p-4">
+		<div class="space-y-0.5">
+			<Label class="text-sm font-medium">Style</Label>
+			<p class="text-xs text-muted-foreground">
+				How edges and depth are drawn. Works with any theme above.
+			</p>
+		</div>
+		<div class="grid grid-cols-2 gap-3 sm:max-w-md">
+			{#each styles as s (s.id)}
+				<button
+					type="button"
+					onclick={() => prefs.set('style', s.id)}
+					aria-pressed={prefs.current.style === s.id}
+					class="group space-y-1.5 text-left focus-visible:outline-none"
+				>
+					<span
+						class={cn(
+							'relative flex aspect-[5/3] items-center justify-center rounded-lg border-2 transition',
+							prefs.current.style === s.id
+								? 'border-primary'
+								: 'border-border group-hover:border-foreground/30 group-focus-visible:border-foreground/40'
+						)}
+					>
+						<!-- The tile inside is the actual preview; the frame around it is
+						     just the selection affordance, shared with the theme grid. -->
+						<span class="size-3/5 bg-card" style={s.box}></span>
+						{#if prefs.current.style === s.id}
+							<span
+								class="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground"
+							>
+								<Check class="size-3" />
+							</span>
+						{/if}
+					</span>
+					<span class="block space-y-0.5">
+						<span
+							class={cn(
+								'block truncate text-center text-xs',
+								prefs.current.style === s.id
+									? 'font-medium text-foreground'
+									: 'text-muted-foreground'
+							)}
+						>
+							{STYLE_LABELS[s.id]}
+						</span>
+						<span class="block truncate text-center text-[0.6875rem] text-muted-foreground">
+							{s.hint}
+						</span>
+					</span>
+				</button>
+			{/each}
+		</div>
+	</section>
+
 	<!-- Accent -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Accent</Label>
@@ -218,7 +305,13 @@
 					title={ACCENT_LABELS[a.id]}
 					aria-label={ACCENT_LABELS[a.id]}
 					class={cn(
-						'flex size-9 items-center justify-center rounded-full ring-offset-2 ring-offset-background transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+						// Plain `border`, no color class: these swatches are hand-rolled, so
+						// the neobrutalist style has no data-slot to hook and they were the
+						// one edgeless thing on this page. Left uncolored so the base layer's
+						// `* { border-color: var(--border) }` supplies it — a hairline rim
+						// under the default style (matching the theme swatches' own border
+						// above) and the 2px ink edge under Neobrutalist, from one class.
+						'flex size-9 items-center justify-center rounded-full border ring-offset-2 ring-offset-background transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
 						prefs.current.accent === a.id ? 'ring-2 ring-foreground' : 'hover:scale-110'
 					)}
 					style={`background:${a.color}`}
@@ -405,7 +498,11 @@
 					onclick={() => prefs.set('appFont', f.id)}
 					aria-pressed={prefs.current.appFont === f.id}
 					class={cn(
-						'flex min-h-24 flex-col justify-between gap-2 rounded-lg border px-3 py-2.5 text-left transition',
+						// rounded-xl, not -lg: these are option CARDS, not controls, and the
+						// radius tier is what tells the neobrutalist style which is which
+						// (see DESIGN.md). At -lg they were the one card-shaped surface on
+						// this page left with a flat, even edge.
+						'flex min-h-24 flex-col justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition',
 						prefs.current.appFont === f.id
 							? 'border-primary bg-primary/5'
 							: 'border-border hover:bg-muted'
@@ -456,7 +553,8 @@
 					onclick={() => prefs.set('clock', c.id)}
 					aria-pressed={prefs.current.clock === c.id}
 					class={cn(
-						'rounded-lg border px-3 py-2.5 text-center transition',
+						// Same card tier as the typeface options above.
+						'rounded-xl border px-3 py-2.5 text-center transition',
 						prefs.current.clock === c.id
 							? 'border-primary bg-primary/5'
 							: 'border-border hover:bg-muted'

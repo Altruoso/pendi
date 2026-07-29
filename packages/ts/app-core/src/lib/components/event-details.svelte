@@ -4,9 +4,10 @@
 	// editing is an explicit second step.
 	import { toast } from 'svelte-sonner';
 	import { DEFAULT_NOTIFY_LEAD_MIN, type PlanBlock, type Pursuit } from '@pendi/types';
-	import { minPerUnitOf } from '@pendi/engine';
+	import { isExternalEventUid, minPerUnitOf } from '@pendi/engine';
 	import {
 		CalendarClock,
+		CalendarSync,
 		Bell,
 		Flag,
 		FolderKanban,
@@ -41,17 +42,50 @@
 		return `${resolve(path as '/')}${query ? `?${query}` : ''}`;
 	};
 
-	// Every placed block that has a SOURCE OF TRUTH links back to it — the
-	// same close-the-loop affordance project blocks pioneered. The engine's
-	// uid prefixes are the routing table.
+	// Every placed block that has a SOURCE OF TRUTH says so — and links back to
+	// it when that source lives inside Pendi (the close-the-loop affordance
+	// project blocks pioneered). The engine's uid prefixes are the routing table.
 	// Icons mirror each source's own surface: FolderKanban is the projects
 	// nav, CalendarClock the commitments section, Guitar the practices, Flag
 	// the pursuits, Library the media lists, UtensilsCrossed the Essentials
 	// in Life > You.
-	type SourceLink = { label: string; href: string; icon: typeof FolderKanban; sfSymbol: string };
+	type SourceLink = {
+		label: string;
+		/** In-app destination. ABSENT when the source of truth is outside Pendi:
+		 *  an imported event's row lives in the calendar that sent it, and there is
+		 *  nothing here to route to that would be the truth. The row then states
+		 *  where it lives instead of pretending to be a doorway. */
+		href?: string;
+		/** One quiet line under the label, for a source Pendi doesn't own. */
+		note?: string;
+		icon: typeof FolderKanban;
+		sfSymbol: string;
+	};
+	/** Join calendar names the way a person would say them. */
+	const listNames = (names: string[]): string =>
+		names.length <= 1
+			? (names[0] ?? '')
+			: names.length === 2
+				? `${names[0]} and ${names[1]}`
+				: `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 	const sourceLink = (b: PlanBlock): SourceLink | null => {
 		const uid = b.uid;
 		const ref = projectRef(b);
+		// An imported event: Pendi mirrors it, it does not own it. Naming the
+		// calendar is the honest version of a source row — the times, the title
+		// and the deletion all belong over there, and an edit made here would be
+		// overwritten by the next sync anyway.
+		if (isExternalEventUid(uid) || b.origin) {
+			const names = listNames(b.origin?.sources.map((s) => s.name).filter((n) => !!n) ?? []);
+			return {
+				label: names ? `Lives in your ${names} calendar` : 'Lives in a connected calendar',
+				note: names
+					? `Pendi shows it here. Change the time in ${names} and this day follows along.`
+					: 'Pendi shows it here. Change the time in that calendar and this day follows along.',
+				icon: CalendarSync,
+				sfSymbol: 'calendar.badge.exclamationmark'
+			};
+		}
 		if (ref)
 			return {
 				label: 'See the project timeline',
@@ -220,7 +254,16 @@
 			rows.push({ id: 'waits', kind: 'text', label: `Waits on ${block.blockedBy}.` });
 		{
 			const src = sourceLink(block);
-			if (src) rows.push({ id: 'source', label: src.label, sfSymbol: src.sfSymbol });
+			// A source Pendi doesn't own is a statement, not an action: no tappable
+			// row, because there is nowhere in the app it could honestly go.
+			if (src?.href) rows.push({ id: 'source', label: src.label, sfSymbol: src.sfSymbol });
+			else if (src)
+				rows.push({
+					id: 'source',
+					kind: 'text',
+					label: src.note ? `${src.label}. ${src.note}` : src.label,
+					sfSymbol: src.sfSymbol
+				});
 		}
 		if (block.phases?.warmUpMin)
 			rows.push({
@@ -287,7 +330,7 @@
 				break;
 			case 'source': {
 				const src = sourceLink(b);
-				if (src) {
+				if (src?.href) {
 					open = false;
 					// eslint-disable-next-line svelte/no-navigation-without-resolve -- routed through the shim
 					void goto(sourceHref(src.href));
@@ -369,20 +412,36 @@
 		{/if}
 		{#if sourceLink(block)}
 			{@const src = sourceLink(block)!}
-			<!-- Close the loop: the block links back to the thing that placed it. -->
-			<Button
-				variant="outline"
-				size="sm"
-				class="w-full gap-1.5"
-				onclick={() => {
-					open = false;
-					// eslint-disable-next-line svelte/no-navigation-without-resolve -- routed through the shim below
-					void goto(sourceHref(src.href));
-				}}
-			>
-				<src.icon class="size-3.5" />
-				{src.label}
-			</Button>
+			{#if src.href}
+				{@const href = src.href}
+				<!-- Close the loop: the block links back to the thing that placed it. -->
+				<Button
+					variant="outline"
+					size="sm"
+					class="w-full gap-1.5"
+					onclick={() => {
+						open = false;
+						// eslint-disable-next-line svelte/no-navigation-without-resolve -- routed through the shim below
+						void goto(sourceHref(href));
+					}}
+				>
+					<src.icon class="size-3.5" />
+					{src.label}
+				</Button>
+			{:else}
+				<!-- The source of truth is outside Pendi. A button here would be a lie —
+				     there is no screen in this app where this event can be changed — so
+				     the row simply says where it lives and who owns the edit. -->
+				<div class="flex items-start gap-2.5 rounded-lg border border-dashed p-2.5">
+					<src.icon class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+					<div class="min-w-0 space-y-0.5">
+						<p class="text-sm leading-snug font-medium">{src.label}</p>
+						{#if src.note}
+							<p class="text-xs leading-snug text-muted-foreground">{src.note}</p>
+						{/if}
+					</div>
+				</div>
+			{/if}
 		{/if}
 		{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
 			<!-- Intra-block phases (docs/ATTENTION_STYLE.md §7): the block's gentle

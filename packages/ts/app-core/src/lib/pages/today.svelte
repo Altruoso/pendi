@@ -5,6 +5,8 @@
 		GeneratedDayPlan,
 		OnboardingProfile,
 		PlanBlock,
+		PlanConflict,
+		PlanConflictResolution,
 		NatureTag,
 		TimeKind,
 		Todo
@@ -12,6 +14,7 @@
 	import {
 		cycleDonutModel,
 		groggyWindows,
+		isExternalEventUid,
 		projectedSleepCycle,
 		projectRefOfUid,
 		sleepGuidance
@@ -26,13 +29,14 @@
 		type CalendarDate,
 		type DateValue
 	} from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Layers, X } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import Loader from '@pendi/ui/loader';
+	import Notice from '@pendi/ui/notice';
 	import { Calendar } from '@pendi/ui/calendar';
 	import * as Popover from '@pendi/ui/popover';
 	import { resolvePrecision, windowFor, windowLabel } from '@pendi/ui/precision';
@@ -43,9 +47,10 @@
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { health } from '$lib/health.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
-	import { formatClock, formatDuration } from '$lib/time-format.js';
+	import { formatClock, formatClockRange, formatDuration } from '$lib/time-format.js';
 	import EventEditor from '$lib/components/event-editor.svelte';
 	import EventDetails from '$lib/components/event-details.svelte';
+	import ConflictResolutionSheet from '$lib/components/conflict-resolution-sheet.svelte';
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import Pomodoro from '$lib/components/pomodoro.svelte';
@@ -451,6 +456,13 @@
 					wakeOverride: dayPlan?.wakeOverride,
 					standingWake: profile?.wake,
 					focusRequest: timelineFocus ?? undefined,
+					// The day's unanswered clashes travel WITH the blocks so the timeline
+					// can mark the ones involved, and tapping a marker comes back here to
+					// open the resolution sheet on that exact clash. Empty when the plan
+					// carries none AND when the conflict pass never ran: the widget marks
+					// nothing either way, and neither state claims the day is clean.
+					conflicts: dayPlan ? openConflicts : [],
+					resolveConflict: (conflictId?: string) => openConflictSheet(conflictId),
 					offerFreeTime: () => (offerOpen = true),
 					addEvent: (startMin) => openAdd(startMin),
 					editBlock: (block) => openDetails(block),
@@ -933,6 +945,140 @@
 		}
 	}
 
+	// ── Clashes the day couldn't settle on its own ────────────────────────────
+	// `plan.conflicts` is structured and deliberately UN-repaired: two things the
+	// engine refused to shuffle because at least one of them isn't Pendi's to
+	// move. ABSENT means the conflict pass didn't run — never "all clear" — so an
+	// absent field and an empty array both render nothing, and neither is read as
+	// a clean bill of health (see GeneratedDayPlan.conflicts).
+	let conflictSheetOpen = $state(false);
+	let conflictFocusId = $state<string | undefined>(undefined);
+	// Answers taken in THIS session, suppressed locally the moment they're saved.
+	// The decision is persisted and the generator filters on it, but the plan we
+	// are holding was built before the answer existed; without this the card would
+	// linger until the refetch lands. Cleared on reload, where the server's own
+	// filtering takes over.
+	let answeredConflicts = $state<string[]>([]);
+	const openConflicts = $derived.by<PlanConflict[]>(() => {
+		const dayPlan = plan && plan.date === dateStr ? plan : null;
+		if (!dayPlan?.conflicts?.length) return [];
+		const uids = new Set(dayPlan.blocks.map((b) => b.uid));
+		return dayPlan.conflicts.filter(
+			(c) =>
+				!answeredConflicts.includes(c.id) &&
+				// A clash whose blocks have since left the day has nothing to point
+				// at; drop it rather than open a card about blocks that aren't there.
+				c.blockUids.filter((u) => uids.has(u)).length >= 2
+		);
+	});
+	/**
+	 * The header's one line, in the shape of what's actually waiting.
+	 *
+	 * Counts EVERY kind, deliberately. The timeline marks double-bookings only —
+	 * a suspected duplicate is a question about the feed rather than about the day
+	 * and gets no mark there — so this is the one place a duplicate can be raised
+	 * from. Drop a kind here and it becomes unreachable.
+	 */
+	const conflictSummary = $derived.by(() => {
+		const list = openConflicts;
+		if (!list.length) return '';
+		if (list.length === 1) {
+			const only = list[0];
+			return only.kind === 'suspected_duplicate'
+				? 'One event looks like it arrived twice.'
+				: `Two things share your ${formatClockRange(only.overlapStartMin % 1440, only.overlapEndMin % 1440)}.`;
+		}
+		return list.every((c) => c.kind === 'suspected_duplicate')
+			? `${list.length} events look like they arrived twice.`
+			: `${list.length} things on this day want a second look.`;
+	});
+	function openConflictSheet(id?: string) {
+		conflictFocusId = id;
+		conflictSheetOpen = true;
+	}
+	// Nothing left to answer (the last card was just resolved, or the day moved
+	// on under it): close rather than leave an empty surface open. The sheet keeps
+	// itself open across the other answers so working through three in a row
+	// doesn't mean reopening it three times.
+	$effect(() => {
+		if (!openConflicts.length) conflictSheetOpen = false;
+	});
+
+	/** Record a standing answer about one clash. Permanent by design — it's a
+	 *  statement about the pair, not about this date — so it comes with Undo. */
+	async function commitConflictDecision(
+		conflict: PlanConflict,
+		resolution: PlanConflictResolution
+	) {
+		const key = conflict.id;
+		try {
+			await api.savePlanConflictDecision({ key, resolution });
+			answeredConflicts = [...answeredConflicts, key];
+			await refreshQuiet(false);
+			toast.success(
+				resolution === 'merged'
+					? 'Good to know. Pendi will treat those as one event.'
+					: resolution === 'distinct'
+						? 'Got it, two different things.'
+						: "Keeping both. Pendi won't bring that one up again.",
+				{
+					action: {
+						label: 'Undo',
+						onClick: () => {
+							void (async () => {
+								try {
+									await api.removePlanConflictDecision(key);
+									answeredConflicts = answeredConflicts.filter((k) => k !== key);
+									await refreshQuiet(false);
+								} catch {
+									toast.error("Couldn't undo that.");
+								}
+							})();
+						}
+					}
+				}
+			);
+		} catch {
+			toast.error("Couldn't save that just now.");
+		}
+	}
+
+	/**
+	 * Take a block off THIS day without touching what it came from.
+	 *
+	 * An imported event needs its own path: it exists only as an IN-MEMORY `add`
+	 * the server never stored, so the ordinary removal's `deleteOverride` would
+	 * delete nothing and the event would come straight back on the next expand.
+	 * An `exclude` is the one signal `externalEventOverrides` reads. It hides the
+	 * mirror; the meeting itself stays exactly where its calendar put it, which is
+	 * the whole point — Pendi is not editing someone else's row.
+	 */
+	async function hideForToday(block: PlanBlock) {
+		if (!isExternalEventUid(block.uid)) return commitRemove(block);
+		const date = dateStr;
+		try {
+			await api.saveOverride({ date, uid: block.uid, op: 'exclude' });
+			await refreshQuiet(false);
+			toast.success(`Hidden from this day. It's still in your calendar.`, {
+				action: {
+					label: 'Undo',
+					onClick: () => {
+						void (async () => {
+							try {
+								await api.deleteOverride(date, block.uid);
+								await refreshQuiet(false);
+							} catch {
+								toast.error("Couldn't undo that.");
+							}
+						})();
+					}
+				}
+			});
+		} catch {
+			toast.error("Couldn't hide that one.");
+		}
+	}
+
 	function goToDay(date: CalendarDate) {
 		selectedDate = date;
 		void buildDay();
@@ -1265,11 +1411,29 @@
 				</Button>
 			</div>
 
-			{#if view === 'ready' && plan?.conflictNotes?.length}
-				<div class="space-y-0.5">
-					{#each plan.conflictNotes as note (note)}
-						<p class="text-xs text-muted-foreground/80 italic">{note}</p>
-					{/each}
+			{#if view === 'ready' && (openConflicts.length || plan?.conflictNotes?.length)}
+				<div class="space-y-2">
+					{#if openConflicts.length}
+						<!-- A double-booking is information, not a failure: neutral tint, no
+						     red, no count-down. The notes below are prose about repairs the
+						     engine already made; this points at the ones it left alone,
+						     because they were never its to make. -->
+						<Notice variant="neutral" icon={Layers} class="p-2.5">
+							{#snippet actions()}
+								<Button size="sm" variant="outline" onclick={() => openConflictSheet()}>
+									Take a look
+								</Button>
+							{/snippet}
+							<p class="leading-snug">{conflictSummary}</p>
+						</Notice>
+					{/if}
+					{#if plan?.conflictNotes?.length}
+						<div class="space-y-0.5">
+							{#each plan.conflictNotes as note (note)}
+								<p class="text-xs text-muted-foreground/80 italic">{note}</p>
+							{/each}
+						</div>
+					{/if}
 				</div>
 			{/if}
 		</header>
@@ -1331,6 +1495,16 @@
 					const ref = await projectRefFor(block.uid);
 					if (ref) await pinProjectDay(ref, dateStr, fields.durationMin);
 				}}
+			/>
+			<ConflictResolutionSheet
+				bind:open={conflictSheetOpen}
+				conflicts={openConflicts}
+				blocks={plan?.date === dateStr ? (plan?.blocks ?? []) : []}
+				focusId={conflictFocusId}
+				onDecide={commitConflictDecision}
+				onMove={commitMove}
+				onHide={hideForToday}
+				onOpenBlock={openDetails}
 			/>
 			<OfferAvailabilityDialog bind:open={offerOpen} date={dateStr} />
 			<Pomodoro

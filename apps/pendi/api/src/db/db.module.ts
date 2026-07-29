@@ -70,6 +70,7 @@ import {
   CalendarFeedRepository,
   CalendarSourceRepository,
   ExternalEventRepository,
+  PlanConflictDecisionRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
@@ -144,6 +145,7 @@ const simpleRepos = [
   CalendarFeedRepository,
   CalendarSourceRepository,
   ExternalEventRepository,
+  PlanConflictDecisionRepository,
 ] as const;
 
 /**

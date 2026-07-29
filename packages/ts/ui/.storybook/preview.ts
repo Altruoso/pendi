@@ -8,16 +8,19 @@ import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
 import '@fontsource/opendyslexic/400.css';
 import '@fontsource/opendyslexic/700.css';
+import '@fontsource-variable/space-grotesk/index.css';
 // The full design system: Tailwind tokens, theme + accent axes, base styles.
 import '../src/lib/app.css';
 
 /** Mirrors PrefsStore.apply() (@pendi/app-core prefs.svelte.ts): the three axes
- *  live on <html> as data-theme / data-accent / data-app-font, and the
- *  dark-family themes also carry the `dark` class + a dark color-scheme. */
-const THEMES = ['dawn', 'dusk', 'light', 'dark', 'contrast'] as const;
+ *  live on <html> as data-theme / data-accent / data-app-font, plus the
+ *  structural data-style axis, and the dark-family themes also carry the
+ *  `dark` class + a dark color-scheme. */
+const THEMES = ['dawn', 'dusk', 'light', 'dark', 'contrast', 'sand', 'umber'] as const;
 const ACCENTS = ['clementine', 'sage', 'terracotta', 'sky', 'lavender', 'honey', 'slate'] as const;
-const FONTS = ['default', 'atkinson', 'opendyslexic', 'apple'] as const;
-const DARK_THEMES = new Set(['dusk', 'dark']);
+const FONTS = ['default', 'atkinson', 'opendyslexic', 'apple', 'grotesk'] as const;
+const STYLES = ['default', 'neobrutalist'] as const;
+const DARK_THEMES = new Set(['dusk', 'dark', 'umber']);
 
 const preview: Preview = {
 	globalTypes: {
@@ -47,23 +50,36 @@ const preview: Preview = {
 				items: [...FONTS],
 				dynamicTitle: true
 			}
+		},
+		style: {
+			description: 'Pendi edge/elevation style (data-style on <html>)',
+			toolbar: {
+				title: 'Style',
+				icon: 'component',
+				items: [...STYLES],
+				dynamicTitle: true
+			}
 		}
 	},
 	initialGlobals: {
 		theme: 'dawn',
 		accent: 'clementine',
-		font: 'default'
+		font: 'default',
+		style: 'default'
 	},
 	decorators: [
 		(story, context) => {
 			const theme = (context.globals.theme as string) || 'dawn';
 			const accent = (context.globals.accent as string) || 'clementine';
 			const font = (context.globals.font as string) || 'default';
+			const style = (context.globals.style as string) || 'default';
 			const el = document.documentElement;
 			el.dataset.theme = theme;
 			el.dataset.accent = accent;
 			if (font === 'default') delete el.dataset.appFont;
 			else el.dataset.appFont = font;
+			if (style === 'default') delete el.dataset.style;
+			else el.dataset.style = style;
 			const isDark = DARK_THEMES.has(theme);
 			el.classList.toggle('dark', isDark);
 			el.style.colorScheme = isDark ? 'dark' : 'light';

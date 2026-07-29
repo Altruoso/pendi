@@ -72,6 +72,10 @@ export function themeDefaultMask(theme: Theme): BackgroundMask {
 			return { h: 35, s: 10, l: 15, opacity: 60 };
 		case 'dark': // slate night
 			return { h: 229, s: 65, l: 6, opacity: 60 };
+		case 'sand': // warm poster paper
+			return { h: 45, s: 45, l: 88, opacity: 65 };
+		case 'umber': // burnt earth ground
+			return { h: 35, s: 45, l: 10, opacity: 65 };
 		default: // light (and the unused contrast fallback)
 			return { h: 0, s: 0, l: 100, opacity: 55 };
 	}
@@ -81,7 +85,7 @@ export function themeDefaultMask(theme: Theme): BackgroundMask {
  *  tuned it). A theme switch re-seeds ONLY these — a hand-tuned mask is the
  *  user's own and survives, with the render-time opacity floor still applying. */
 export function isThemeDefaultMask(mask: BackgroundMask): boolean {
-	const themes: Theme[] = ['dawn', 'dusk', 'dark', 'light'];
+	const themes: Theme[] = ['dawn', 'dusk', 'dark', 'light', 'sand', 'umber'];
 	return themes.some((t) => {
 		const d = themeDefaultMask(t);
 		return d.h === mask.h && d.s === mask.s && d.l === mask.l && d.opacity === mask.opacity;

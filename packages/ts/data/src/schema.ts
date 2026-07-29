@@ -78,6 +78,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS time_slice SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS project_cadence SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS progress_event SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS plan_conflict_decision SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -175,5 +176,23 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS calendar_source_user ON calendar_source FIELDS user;
     DEFINE INDEX IF NOT EXISTS external_event_source_uid ON external_event FIELDS sourceId, uid UNIQUE;
     DEFINE INDEX IF NOT EXISTS external_event_user_date ON external_event FIELDS user, date;
+    -- ONE index, not the usual _user + composite pair. (user, key) LEADS with
+    -- user, so it already serves the uniqueness constraint, every user-scoped
+    -- read, and the purge; a separate plan_conflict_decision_user would index a
+    -- prefix of this one and be maintained on every write for nothing.
+    DEFINE INDEX IF NOT EXISTS plan_conflict_decision_key ON plan_conflict_decision FIELDS user, key UNIQUE;
+    -- PLAIN, not UNIQUE. Verified against the pinned 3.1.3: UNIQUE on this
+    -- sparse column does build cleanly over rows that lack it, so that is not
+    -- the reason -- the reason is simply that uniqueness here would be
+    -- decorative. The value is 32 CSPRNG bytes read with LIMIT 1, so a collision
+    -- is a 2^-256 event, and the index exists to make the lookup indexed rather
+    -- than to constrain anything.
+    --
+    -- On the name: it sorts after calendar_feed_token, which is tidy but NOT
+    -- load-bearing. Contrary to the note at the top of this file, 3.1.3 chooses
+    -- only among indexes that actually COVER the predicate column -- an index on
+    -- publicToken is never a candidate for WHERE token = $tok, whatever it is
+    -- called. Name order breaks ties between genuine candidates, nothing more.
+    DEFINE INDEX IF NOT EXISTS calendar_feed_token_public ON calendar_feed FIELDS publicToken;
   `);
 }

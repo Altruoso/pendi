@@ -27,6 +27,7 @@ import { GOAL_CONFIG, daypartOf } from "./goal-config.js";
 import {
   bandFor,
   clock,
+  durationMin,
   isoAt,
   minutesOfISO,
   overlaps,
@@ -55,9 +56,21 @@ const ANCHOR_BAND = 90;
 /** Lights-out lands when wind-down ends (no extra padding — honest math). */
 const SETTLE_MIN = 0;
 
-/** Fixed for the day: obligations, one-off adds, and user-pinned blocks. */
-const isFixedBlock = (b: PlanBlock, pinned: ReadonlySet<string>): boolean =>
-  b.kind === "work" || !b.recurring || pinned.has(b.uid);
+/**
+ * Fixed for the day: obligations, one-off adds (imported calendar events and
+ * project sessions among them), and blocks the user pinned by moving or
+ * resizing them today.
+ *
+ * THE definition of "Pendi does not own this" — exported because the conflict
+ * pass (conflicts.ts) has to answer the same question and a second copy of this
+ * predicate is a guarantee the two will disagree eventually. Here it decides
+ * what may not be MOVED; there it decides what may not be moved and therefore
+ * has to be REPORTED when two of them land on the same minutes.
+ */
+export const isFixedBlock = (
+  b: PlanBlock,
+  pinned: ReadonlySet<string>,
+): boolean => b.kind === "work" || !b.recurring || pinned.has(b.uid);
 
 export function resolveDayConflicts(
   blocks: PlanBlock[],
@@ -87,11 +100,19 @@ export function resolveDayConflicts(
     !placed.some(([a, b]) => overlaps(s, e, a, b));
 
   type Span = { block: PlanBlock; s: number; e: number };
+  /**
+   * The block's stretch of the waking frame. Length comes from `durationMin` —
+   * the shared single-wrap rule — rather than from unfolding the end: a block
+   * ending AT midnight has an end of "00:00", and `unfold` only lifts that into
+   * tomorrow when the person wakes after midnight. For a wake of exactly 00:00
+   * it does not, and the block collapsed to the 5-minute floor, handing its last
+   * hour back to the placer as free time. Anchoring the length to the duration
+   * makes the span right in every frame. The 5-minute floor still stands, so a
+   * zero-length block keeps blocking its own minute.
+   */
   const spanOf = (b: PlanBlock): Span => {
     const s = unfold(minutesOfISO(b.start));
-    const rawEnd = minutesOfISO(b.end);
-    const e = Math.max(s + 5, unfold(rawEnd) >= s ? unfold(rawEnd) : s + 5);
-    return { block: b, s, e };
+    return { block: b, s, e: s + Math.max(5, durationMin(b.start, b.end)) };
   };
 
   const fixed: Span[] = [];

@@ -33,7 +33,11 @@ import type {
   NatureTag,
   TimeWindow,
 } from "@pendi/types";
-import { breakDurationMin, essentialsToBreaks } from "@pendi/types";
+import {
+  breakDurationMin,
+  essentialsToBreaks,
+  planConflictId,
+} from "@pendi/types";
 import {
   awakeWindow,
   parseClock,
@@ -69,6 +73,7 @@ import {
 import { localDateOf, localMinutesOf } from "./health.js";
 import { buildIntro } from "./recommender.js";
 import { GOAL_CONFIG, daypartOf } from "./goal-config.js";
+import { detectPlanConflicts } from "./conflicts.js";
 import { resolveDayConflicts } from "./resolve-day.js";
 import { applyAmenitySubstitutions } from "./substitutions.js";
 import {
@@ -105,6 +110,11 @@ import { freshnessFromSessions } from "./retention.js";
 // Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
 // here so existing `from "./schedule.js"` import sites keep working.
 export { occursOn, weekdayOf } from "./time.js";
+
+// The conflict pass is part of the scheduling surface and reaches `@pendi/engine`
+// through this module's barrel entry. The dependency only runs one way —
+// conflicts.ts must never import this file back, or the cycle is real.
+export * from "./conflicts.js";
 
 const ORDER: Weekday[] = WEEKDAY_ORDER;
 
@@ -780,7 +790,23 @@ function toPlanBlock(
   recurring: boolean,
 ): PlanBlock {
   const startMin = parseClock(rb.startLocal);
-  const endMin = Math.min(startMin + rb.durationMin, 1439);
+  // 1440, not 1439. The old ceiling quietly shaved a minute off anything running
+  // to midnight — including imported events, which `externalEventAnchors` has
+  // already clamped to end at exactly 00:00, so a 23:00–24:00 meeting came out
+  // as 23:00–23:59. Pendi does not shrink what it does not own, and a minute is
+  // still a minute. `isoAt` folds 1440 to "00:00"; every consumer either unfolds
+  // into the waking frame (`unfold(minutesOfISO(end))` → 1440) or wraps
+  // (`durationMin`), so it reads as midnight rather than as the day's start.
+  // ...EXCEPT when that would land back on the start. `isoAt` folds 1440 to
+  // "00:00", so a block starting at 00:00 and running the whole day renders
+  // start === end, and `durationMin` reads that wrap as ZERO. A full-day import
+  // (the common ICS spelling of an all-day event as DATE-TIME, so `allDay` is
+  // false) would then contribute nothing to the balance, be skipped by the
+  // conflict pass, yield an empty busy interval — and the placer would treat a
+  // completely booked day as free. One minute short of midnight is the honest
+  // reading there; every other case keeps the true 1440.
+  const rawEnd = Math.min(startMin + rb.durationMin, 1440);
+  const endMin = rawEnd % 1440 === startMin ? 1439 : rawEnd;
   return {
     id: `${date}-${rb.uid}`,
     uid: rb.uid,
@@ -806,6 +832,12 @@ function toPlanBlock(
     ...(rb.notifyAtStart && rb.notifyLeadMin != null
       ? { notifyLeadMin: rb.notifyLeadMin }
       : {}),
+    // Provenance. This function builds its result from a hand-enumerated field
+    // list rather than a spread, so anything not named here is dropped — and
+    // `origin` is optional at every hop, which means `tsc` would never have said
+    // a word about it. Absent on a Pendi-owned block, which is almost all of
+    // them, so it stays conditional rather than becoming an empty object.
+    ...(rb.origin ? { origin: rb.origin } : {}),
   };
 }
 
@@ -854,6 +886,24 @@ export interface ExpandOptions {
    *  applies no floor. Fixed schedule blocks and user-pinned positions are
    *  untouched — reality that already happened stays on the timeline. */
   nowMin?: number;
+  /**
+   * Notes from work the CALLER did before expansion, merged into the day's
+   * `conflictNotes` — today, {@link ExternalEventAnchors.notes}, the honest
+   * admission that the per-day import ceiling dropped events.
+   *
+   * The engine cannot derive these. An event the ceiling dropped never becomes
+   * an override, so by the time `expandSchedule` sees the day it has left no
+   * trace at all; the only place that knows is the code that did the dropping.
+   */
+  externalNotes?: string[];
+  /**
+   * `PlanConflict.id`s the user answered `distinct` — "not the same meeting".
+   *
+   * Threaded through to {@link detectPlanConflicts} so a settled duplicate
+   * question stops suppressing the real double-booking underneath it. The engine
+   * cannot know this: decisions are persisted per user, and this pass is pure.
+   */
+  distinctPairs?: ReadonlySet<string>;
 }
 
 /** The per-date wake override rides the override system as uid `wake`. */
@@ -865,6 +915,145 @@ export function wakeOverrideOf(overrides: DayOverride[]): string | undefined {
     (x) => x.uid === WAKE_OVERRIDE_UID && x.op === "modify",
   );
   return o?.patch?.startLocal ?? undefined;
+}
+
+// ── SHA-256, in plain TypeScript ────────────────────────────────────────────
+//
+// The engine runs unchanged on the server AND on-device inside a webview, so it
+// cannot reach for `node:crypto`; `crypto.subtle` is the other candidate and it
+// is async, which every caller here is not. FIPS 180-4 is 60 lines, so it lives
+// here rather than pulling a dependency into a package whose whole point is that
+// it has none. Used for one thing only — the imported-event uid — and never for
+// anything security-bearing.
+
+/** Round constants: the first 32 bits of the fractional parts of the cube roots
+ *  of the first 64 primes (FIPS 180-4 §4.2.2). */
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+  0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+  0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+  0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+  0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/** UTF-8 bytes of a string. Hand-rolled rather than `TextEncoder`, which is a
+ *  host global this package's `lib` does not declare. Surrogate pairs are joined
+ *  first, so an emoji in a foreign UID hashes as one code point. */
+const utf8Bytes = (s: string): number[] => {
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        c = 0x10000 + ((c - 0xd800) << 10) + (next - 0xdc00);
+        i++;
+      }
+    }
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    else if (c < 0x10000) {
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    } else {
+      out.push(
+        0xf0 | (c >> 18),
+        0x80 | ((c >> 12) & 0x3f),
+        0x80 | ((c >> 6) & 0x3f),
+        0x80 | (c & 0x3f),
+      );
+    }
+  }
+  return out;
+};
+
+const rotr = (x: number, n: number): number =>
+  ((x >>> n) | (x << (32 - n))) >>> 0;
+
+/** Lowercase hex SHA-256 of a string's UTF-8 bytes. */
+export function sha256Hex(input: string): string {
+  const msg = utf8Bytes(input);
+  const bitLen = msg.length * 8;
+  msg.push(0x80);
+  while (msg.length % 64 !== 56) msg.push(0);
+  const hi = Math.floor(bitLen / 0x1_0000_0000);
+  const lo = bitLen >>> 0;
+  msg.push(
+    (hi >>> 24) & 0xff,
+    (hi >>> 16) & 0xff,
+    (hi >>> 8) & 0xff,
+    hi & 0xff,
+  );
+  msg.push(
+    (lo >>> 24) & 0xff,
+    (lo >>> 16) & 0xff,
+    (lo >>> 8) & 0xff,
+    lo & 0xff,
+  );
+
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+    0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const w = new Uint32Array(64);
+  for (let off = 0; off < msg.length; off += 64) {
+    for (let i = 0; i < 16; i++) {
+      const p = off + i * 4;
+      w[i] =
+        ((msg[p] << 24) |
+          (msg[p + 1] << 16) |
+          (msg[p + 2] << 8) |
+          msg[p + 3]) >>>
+        0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const a = w[i - 15];
+      const b = w[i - 2];
+      const s0 = (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) >>> 0;
+      const s1 = (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h[0];
+    let b = h[1];
+    let c = h[2];
+    let d = h[3];
+    let e = h[4];
+    let f = h[5];
+    let g = h[6];
+    let hh = h[7];
+    for (let i = 0; i < 64; i++) {
+      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (hh + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (S0 + maj) >>> 0;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + t1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) >>> 0;
+    }
+    h[0] = (h[0] + a) >>> 0;
+    h[1] = (h[1] + b) >>> 0;
+    h[2] = (h[2] + c) >>> 0;
+    h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0;
+    h[5] = (h[5] + f) >>> 0;
+    h[6] = (h[6] + g) >>> 0;
+    h[7] = (h[7] + hh) >>> 0;
+  }
+  let out = "";
+  for (const x of h) out += x.toString(16).padStart(8, "0");
+  return out;
 }
 
 /**
@@ -885,15 +1074,50 @@ export const isExternalEventUid = (uid: string): boolean =>
   uid.startsWith(EXTERNAL_EVENT_UID_PREFIX);
 
 /**
- * The stable plan-block uid for one imported occurrence. `(sourceId, uid)` is
- * the storage key, so this is deterministic across regenerations: the same
- * event keeps the same block uid every time the day is rebuilt. A foreign UID
- * may legally contain anything at all, and this string rides through DOM keys,
- * URLs and override lookups, so everything outside `[A-Za-z0-9._-]` collapses
- * to `_`. Two foreign uids differing only in stripped characters would collide;
- * the caller de-dupes and the loser is simply not injected.
+ * The stable plan-block uid for one imported occurrence — `extcal-` plus the
+ * first 20 hex characters of `sha256(foreignUid)`.
+ *
+ * **Keyed on the FOREIGN uid alone, deliberately not on the source.** RFC 5545
+ * §3.8.4.7 makes `UID` globally unique for the event it identifies, so the same
+ * real meeting carries the same `UID` on every calendar it reaches. Keying on
+ * `(sourceId, uid)` therefore turned one standup into two blocks stacked on top
+ * of each other the moment somebody connected both their work and their personal
+ * calendar. The source says which mailbox an invite landed in; it does not say
+ * which meeting it is. Which source(s) a block came from is not lost — it moves
+ * to `origin.sources`, where it belongs, and one block can name several.
+ *
+ * **Hashed rather than sanitized.** This string rides through DOM keys, URLs and
+ * override lookups, so it has to stay inside `[A-Za-z0-9._-]`. The old
+ * `replace(/[^A-Za-z0-9._-]+/g, "_")` bought that with a function that is not
+ * injective: two foreign uids differing only in stripped characters produced one
+ * uid, and the de-dupe then dropped whichever arrived second without a word to
+ * anyone. A hash is charset-safe by construction, and 80 bits is many orders of
+ * magnitude past where a day's worth of events could collide.
+ *
+ * `sourceId` is accepted and IGNORED, so every existing call site keeps
+ * compiling and keeps meaning the same thing.
  */
 export const externalEventUid = (e: {
+  uid: string;
+  sourceId?: string;
+}): string => `${EXTERNAL_EVENT_UID_PREFIX}${sha256Hex(e.uid).slice(0, 20)}`;
+
+/**
+ * The uid this occurrence WOULD have had under the pre-hash `(sourceId, uid)`
+ * scheme.
+ *
+ * MIGRATION SHIM, and the only reason it exists: a user's persisted `exclude`
+ * rows (and the `modify` rows the API coerces an external `add` into) reference
+ * the OLD string. Switching the scheme without matching it would orphan every
+ * one of them, and somebody who dismissed a meeting yesterday would watch it
+ * come back today — the precise flavour of silent breakage that teaches people
+ * their planner does not remember what they told it.
+ *
+ * Safe to delete a release after the hashed scheme ships, once no live override
+ * row can still be carrying an old uid. Delete this function and its use in
+ * {@link externalEventAnchors} together.
+ */
+export const externalEventLegacyUid = (e: {
   sourceId: string;
   uid: string;
 }): string =>
@@ -903,8 +1127,14 @@ export const externalEventUid = (e: {
   )}`;
 
 /** Hard ceiling on imported anchors per day — a runaway feed must not be able
- *  to bury the day under thousands of blocks. */
-const MAX_EXTERNAL_EVENTS_PER_DAY = 60;
+ *  to bury the day under thousands of blocks. Exported because the note that
+ *  admits the ceiling bit has to be able to say what the number is. */
+export const MAX_EXTERNAL_EVENTS_PER_DAY = 60;
+
+/** Label for a source the caller could not name. A block still knows it came
+ *  from somewhere, and missing provenance never becomes the reason a day fails
+ *  to render. */
+export const UNNAMED_CALENDAR_SOURCE = "Calendar";
 
 export interface ExternalEventOverrideOptions {
   /** Uids the user explicitly hid for this day (their `exclude` overrides).
@@ -920,8 +1150,41 @@ export interface ExternalEventOverrideOptions {
    * only thing "off" can mean is "stop shaping my days".
    */
   enabledSourceIds?: ReadonlySet<string>;
+  /**
+   * `calendar_source.id` → that source's user-given label ("Work", "Family"),
+   * for the `origin` every injected block carries. The engine has no way to
+   * look a name up — it never sees the source rows — so the caller that already
+   * loaded them to build `enabledSourceIds` supplies both from the same read.
+   * Ids missing from the map fall back to {@link UNNAMED_CALENDAR_SOURCE}.
+   */
+  sourceNames?: ReadonlyMap<string, string>;
+  /**
+   * `PlanConflict.id`s the user answered `merged` — "these two imported events
+   * are the same real meeting". Each one folds its pair into a SINGLE anchor
+   * carrying both calendars in `origin.sources`.
+   *
+   * Without this the answer is suppression-only: the question stops being asked
+   * and the day still shows two blocks, which is the opposite of what the user
+   * just said. Ids are built with `planConflictId`, so they match whatever the
+   * detector emitted and whatever the decision row stored.
+   */
+  mergedPairs?: ReadonlySet<string>;
   /** Ceiling on injected anchors (defaults to {@link MAX_EXTERNAL_EVENTS_PER_DAY}). */
   max?: number;
+}
+
+/** What {@link externalEventAnchors} produces: the day's imported anchors, plus
+ *  anything the user has to be told about how they were built. */
+export interface ExternalEventAnchors {
+  /** In-memory `add` overrides — ONE per distinct real meeting, however many
+   *  calendars delivered it. */
+  overrides: DayOverride[];
+  /** Lines for `GeneratedDayPlan.conflictNotes`. Today there is exactly one
+   *  thing worth saying: the per-day ceiling bit and some events are not on the
+   *  timeline. Pass them through {@link ExpandOptions.externalNotes} — the
+   *  engine cannot derive them, because a dropped event leaves no trace in the
+   *  overrides it never became. */
+  notes: string[];
 }
 
 /**
@@ -953,30 +1216,203 @@ export interface ExternalEventOverrideOptions {
  * "Sprint 14" carry no time commitment; injecting one as a 24-hour fixed block
  * would erase the entire day's plan. They remain readable as `ExternalEvent`s;
  * they just do not reserve time.
+ *
+ * ONE MEETING IS ONE ANCHOR, whatever it arrived on. Occurrences sharing a
+ * foreign UID are one real event (RFC 5545 §3.8.4.7) and are MERGED into a
+ * single override whose `origin.sources` names every calendar that delivered it
+ * — see {@link externalEventUid}. The earliest-starting occurrence supplies the
+ * block's time and title; a second copy contributes its source and nothing else,
+ * because two calendars that disagree about a meeting's time are still one
+ * meeting, and picking a winner is the only honest option that does not invent a
+ * span neither calendar sent.
  */
-export function externalEventOverrides(
+/** Every kind a "same event" answer can be recorded against. */
+const CONFLICT_KINDS = ["suspected_duplicate", "double_booked"] as const;
+
+/** Do these two groups occupy any of the same minutes today? */
+function spansOverlap(
+  a: ExternalEvent[] | undefined,
+  b: ExternalEvent[] | undefined,
+): boolean {
+  if (!a?.length || !b?.length) return false;
+  const span = (g: ExternalEvent[]): [number, number] => [
+    Math.min(...g.map((e) => minutesOfISO(e.start))),
+    Math.max(
+      ...g.map((e) =>
+        e.end.slice(0, 10) === e.start.slice(0, 10)
+          ? minutesOfISO(e.end)
+          : 1440,
+      ),
+    ),
+  ];
+  const [as_, ae] = span(a);
+  const [bs, be] = span(b);
+  return as_ < be && bs < ae;
+}
+
+/**
+ * Fold groups the user has declared to be the same real meeting.
+ *
+ * Cross-source reconciliation already merges on the foreign UID, which RFC 5545
+ * makes globally unique — but some bridges rewrite UIDs, so the same meeting can
+ * arrive twice under different ones. The detector raises that as a
+ * `suspected_duplicate` and NEVER merges on the similarity alone; this is where
+ * the user's "yes, same event" is honoured.
+ *
+ * Union-find, so a chain (a~b, b~c) collapses to one anchor rather than two.
+ * The survivor is the lexicographically smallest uid, matching how
+ * `planConflictId` sorts, so the surviving block is stable day to day — a
+ * different survivor each morning would orphan the exclude overrides written
+ * against it.
+ */
+function foldMergedPairs(
+  groups: Map<string, ExternalEvent[]>,
+  mergedPairs?: ReadonlySet<string>,
+): Map<string, ExternalEvent[]> {
+  if (!mergedPairs?.size || groups.size < 2) return groups;
+
+  const uids = [...groups.keys()];
+  const parent = new Map(uids.map((u) => [u, u]));
+  const find = (u: string): string => {
+    let r = u;
+    while (parent.get(r) !== r) r = parent.get(r) as string;
+    return r;
+  };
+  for (let i = 0; i < uids.length; i++) {
+    for (let j = i + 1; j < uids.length; j++) {
+      const a = uids[i] as string;
+      const b = uids[j] as string;
+      // BOTH kinds. The sheet offers "these are the same event" whenever every
+      // side is imported, and that branch is reached for `double_booked` far
+      // more often than for `suspected_duplicate` — two overlapping imports fall
+      // to double_booked whenever they share a source, their titles score under
+      // the similarity threshold, or the overlap covers under half of either.
+      // Matching only the duplicate spelling stored the answer, stopped the
+      // question, and left the day showing two blocks forever.
+      if (
+        !CONFLICT_KINDS.some((k) => mergedPairs.has(planConflictId(k, [a, b])))
+      ) {
+        continue;
+      }
+      // Same MEETING, not necessarily the same OCCURRENCE. The decision is
+      // permanent and not date-scoped, so on a day where the two land hours
+      // apart they are two different sittings and folding would silently delete
+      // one — a real commitment gone, with no note. Only fold what actually
+      // overlaps today.
+      if (!spansOverlap(groups.get(a), groups.get(b))) continue;
+      const ra = find(a);
+      const rb = find(b);
+      if (ra === rb) continue;
+      // Smallest uid wins, so the survivor does not depend on iteration order.
+      parent.set(ra < rb ? rb : ra, ra < rb ? ra : rb);
+    }
+  }
+
+  const out = new Map<string, ExternalEvent[]>();
+  for (const [uid, members] of groups) {
+    const root = find(uid);
+    const g = out.get(root);
+    if (g) g.push(...members);
+    else out.set(root, [...members]);
+  }
+  // Members drive both the anchor's time and its `origin` order, and the caller
+  // takes members[0] as the meeting — so re-sort after folding, or a merged pair
+  // would take its start from whichever uid happened to sort first.
+  for (const g of out.values()) {
+    g.sort((a, b) => (a.start < b.start ? -1 : 1));
+  }
+  // The per-day ceiling keeps the EARLIEST meetings, which is only true if the
+  // map is still in start order after folding changed some groups' first member.
+  return new Map(
+    [...out.entries()].sort((x, y) =>
+      (x[1][0]?.start ?? "") < (y[1][0]?.start ?? "") ? -1 : 1,
+    ),
+  );
+}
+
+export function externalEventAnchors(
   events: ExternalEvent[],
   opts: ExternalEventOverrideOptions = {},
-): DayOverride[] {
+): ExternalEventAnchors {
   const excluded = opts.excludedUids ?? new Set<string>();
   const enabledSources = opts.enabledSourceIds;
+  const sourceNames = opts.sourceNames;
   const max = opts.max ?? MAX_EXTERNAL_EVENTS_PER_DAY;
-  const out: DayOverride[] = [];
-  const seen = new Set<string>();
+
+  // Group by block uid — i.e. by foreign UID — preserving start order, so the
+  // ceiling below still keeps the day's EARLIEST meetings.
+  const groups = new Map<string, ExternalEvent[]>();
   for (const e of [...events].sort((a, b) => (a.start < b.start ? -1 : 1))) {
-    if (out.length >= max) break;
     if (e.allDay) continue;
     if (enabledSources && !enabledSources.has(e.sourceId)) continue;
     const uid = externalEventUid(e);
-    if (excluded.has(uid) || seen.has(uid)) continue;
-    seen.add(uid);
-    const startMin = minutesOfISO(e.start);
+    const g = groups.get(uid);
+    if (g) g.push(e);
+    else groups.set(uid, [e]);
+  }
+
+  const folded = foldMergedPairs(groups, opts.mergedPairs);
+
+  const out: DayOverride[] = [];
+  const notes: string[] = [];
+  let eligible = 0;
+  let dropped = 0;
+  for (const [uid, members] of folded) {
+    if (excluded.has(uid)) continue;
+    // MIGRATION SHIM (see {@link externalEventLegacyUid}). A dismissal saved
+    // before the uid scheme changed points at `extcal-<sourceId>-<foreignUid>`,
+    // so match that form too.
+    //
+    // EVERY contributing source has to be dismissed, not just one. In the
+    // single-source case — which is essentially all of them — that is exactly
+    // "honour the dismissal". In the two-source case the old scheme showed two
+    // separate blocks, and hiding one of a visible pair is most often the user
+    // hand-deduplicating; treating that as "hide the meeting" would make the
+    // merge silently delete a real commitment, which is a far worse failure
+    // than a dismissed event needing one more dismissal.
+    if (
+      members.length > 0 &&
+      members.every((m) => excluded.has(externalEventLegacyUid(m)))
+    ) {
+      continue;
+    }
+    eligible++;
+    if (out.length >= max) {
+      dropped++;
+      continue;
+    }
+    const e = members[0];
+    // Every calendar that delivered this meeting, first-seen order. This is the
+    // ONE place `origin` is minted; it rides the patch into `toPlanBlock` and
+    // out to the timeline.
+    const sources: { id: string; name: string }[] = [];
+    for (const m of members) {
+      if (sources.some((s) => s.id === m.sourceId)) continue;
+      sources.push({
+        id: m.sourceId,
+        name: sourceNames?.get(m.sourceId) ?? UNNAMED_CALENDAR_SOURCE,
+      });
+    }
+    // The UNION of every member's span, not the first member's. Same-uid members
+    // always agree, so this is a no-op for ordinary cross-calendar
+    // reconciliation; it matters for a user-declared fold, where taking
+    // members[0] would show one calendar's time for a meeting the other puts
+    // elsewhere — Pendi moving an imported event, which it must never do.
+    const startMin = Math.min(...members.map((m) => minutesOfISO(m.start)));
     // An event may run past midnight (or, malformed, across days). It only owns
     // time on THIS day, so clamp the tail at the day boundary rather than
     // letting `durationMin`'s single wrap invent a plausible-looking length.
-    const sameDay = e.end.slice(0, 10) === e.start.slice(0, 10);
-    const raw = sameDay ? minutesOfISO(e.end) - startMin : 1440 - startMin;
-    const dur = Math.max(5, Math.min(1440, raw));
+    const endMin = Math.max(
+      ...members.map((m) =>
+        // An event may run past midnight (or, malformed, across days). It only
+        // owns time on THIS day, so clamp the tail at the boundary rather than
+        // letting a single wrap invent a plausible-looking length.
+        m.end.slice(0, 10) === m.start.slice(0, 10)
+          ? minutesOfISO(m.end)
+          : 1440,
+      ),
+    );
+    const dur = Math.max(5, Math.min(1440, endMin - startMin));
     const title = e.title.trim() || "Calendar event";
     out.push({
       id: uid,
@@ -989,6 +1425,7 @@ export function externalEventOverrides(
         title,
         startLocal: clock(startMin),
         durationMin: dur,
+        origin: { sources },
         // NOT `kind: "work"`. Fixedness already holds — an `add` is
         // non-recurring, which is one of `isFixedBlock`'s two paths — so the
         // work stamp buys no immovability and would LIE to the balance lens:
@@ -1006,7 +1443,30 @@ export function externalEventOverrides(
       },
     });
   }
-  return out;
+
+  // The ceiling used to bite in silence: the loop broke and the rest of the
+  // day's calendar simply was not there, with nothing on the plan to say so. A
+  // person looking at a timeline missing their afternoon deserves to know it is
+  // a ceiling and not an empty calendar.
+  if (dropped > 0) {
+    notes.push(
+      `Your calendars have ${eligible} events today — Pendi is planning around the first ${max}; ${dropped} later ${dropped === 1 ? "one isn't" : "ones aren't"} on this timeline.`,
+    );
+  }
+  return { overrides: out, notes };
+}
+
+/**
+ * {@link externalEventAnchors} without the notes — the long-standing signature,
+ * kept so every existing call site works unchanged. Prefer `externalEventAnchors`
+ * anywhere the day's `conflictNotes` are within reach: this form throws away the
+ * one line that admits the per-day ceiling dropped events.
+ */
+export function externalEventOverrides(
+  events: ExternalEvent[],
+  opts: ExternalEventOverrideOptions = {},
+): DayOverride[] {
+  return externalEventAnchors(events, opts).overrides;
 }
 
 /** Where the waking day went, from the day's final blocks. */
@@ -1041,9 +1501,14 @@ function computeBalance(
    * around lunch leaves a session with no single segment enclosing it — and an
    * uncounted nesting is exactly the bug this exists to remove.
    */
-  const spans = blocks.map(
-    (b) => [minutesOfISO(b.start), minutesOfISO(b.end)] as const,
-  );
+  // `durationMin` rather than `end - start`: a block that runs to midnight ends
+  // at "00:00", and read literally that is a span ending before it began, i.e. a
+  // block contributing zero minutes to the day it fills. The single wrap is the
+  // rule the rest of the engine already uses for exactly this case.
+  const spans = blocks.map((b) => {
+    const s = minutesOfISO(b.start);
+    return [s, s + durationMin(b.start, b.end)] as const;
+  });
   const effective = blocks.map((_, i) => {
     const [s, e] = spans[i]!;
     const own = Math.max(0, e - s);
@@ -1971,6 +2436,11 @@ export function expandSchedule(
             // without touching the recurring master.
             notifyAtStart: mod.notifyAtStart ?? rb.notifyAtStart,
             notifyLeadMin: mod.notifyLeadMin ?? rb.notifyLeadMin,
+            // A stored master is always Pendi's own and a stored patch has its
+            // origin stripped on write, so today this only ever carries
+            // `undefined` — it is here so that the day a recurring block DOES
+            // acquire provenance, this merge is not the place it disappears.
+            origin: mod.origin ?? rb.origin,
           }
         : rb;
       const block = toPlanBlock(merged, date, baseline, true);
@@ -2023,6 +2493,11 @@ export function expandSchedule(
         appeal: patch.appeal ?? undefined,
         notifyAtStart: patch.notifyAtStart,
         notifyLeadMin: patch.notifyLeadMin,
+        // The provenance choke point: EVERY imported event becomes a block
+        // through an `add` patch, so without this line `origin` dies here and
+        // the timeline can never say which calendar an event came from. Silent
+        // if dropped — the field is optional on both sides.
+        origin: patch.origin,
         energyRequirement: 0.3,
         value: 0.5,
         recommendation: patch.recommendation ?? "",
@@ -2201,6 +2676,24 @@ export function expandSchedule(
     return 0;
   };
   blocks = applyFocusStyleTouches(blocks, profile, urgencyOf);
+
+  // Clashes the day cannot settle on its own — DETECTED, never repaired
+  // (docs/SCHEDULING.md). Runs on the FINAL block list, after every placement,
+  // relocation and substitution has had its say, so what it reports is exactly
+  // what the person is looking at. It returns findings and touches nothing:
+  // `blocks` is not reassigned here and must never be.
+  const conflicts = detectPlanConflicts(blocks, {
+    // The day's own waking frame — the same one `resolveDayConflicts` used, so
+    // a night owl's evening does not read as two disjoint mornings.
+    unfold: awakeWindow(profile).unfold,
+    pinnedUids: pinned,
+    isExternal: isExternalEventUid,
+    // A pair the user already called "two different meetings" must stop
+    // suppressing the double-booking it was hiding — otherwise answering the
+    // duplicate question makes Pendi go quiet about a real clash.
+    distinctPairs: opts.distinctPairs,
+  });
+
   // NOTE ON `PlanBlock.precision` — the engine does not write it HERE, and
   // writes it in exactly one other place.
   //
@@ -2267,7 +2760,9 @@ export function expandSchedule(
     balance,
     quota,
     cutoffs: dayCutoffs(profile, resolution.effectiveSleepMin, blocks),
+    conflicts,
     conflictNotes: [
+      ...(opts.externalNotes ?? []),
       ...resolution.conflictNotes,
       ...examPractice.notes,
       ...projectPlacement.notes,

@@ -16,6 +16,7 @@ import type {
 	MediaRelease,
 	OnboardingProfile,
 	PlanBlock,
+	PlanConflict,
 	Project,
 	ProjectStep,
 	Reminder,
@@ -452,6 +453,21 @@ export interface DayView {
 	/** Set by the app when another surface asks to open the timeline focused on a
 	 *  block; the widget opens its detail on each new `n`. */
 	focusRequest?: { uid: string; n: number };
+	/**
+	 * Clashes on this day the engine deliberately left alone, awaiting the user's
+	 * call — the timeline marks the blocks they name.
+	 *
+	 * EMPTY IS NOT "this day is fine". `GeneratedDayPlan.conflicts` is optional
+	 * precisely so a plan from a path that predates the conflict pass can't claim
+	 * a clean bill of health, and an absent field arrives here as `[]` exactly like
+	 * a day that was checked and found clear. Render markers from it; never render
+	 * an "all good" from its emptiness.
+	 */
+	conflicts?: PlanConflict[];
+	/** Open the app's resolution surface — on one clash by id, or on the day's
+	 *  whole list when called bare. App-owned (the sheet writes decisions and
+	 *  overrides, and never rewrites an imported event's time). */
+	resolveConflict?: (conflictId?: string) => void;
 	// ── Actions (app-owned; the widget just calls them) ─────────────────────────
 	offerFreeTime: () => void;
 	addEvent: (startMin?: number) => void;
