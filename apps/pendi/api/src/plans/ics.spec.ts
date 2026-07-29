@@ -1,12 +1,6 @@
-import {
-  DayOverride,
-  GeneratedDayPlan,
-  RecurringBlock,
-  ScheduleVersion,
-} from '@pendi/types';
+import { DayOverride, RecurringBlock, ScheduleVersion } from '@pendi/types';
 import {
   EXTERNAL_BLOCK_UID_PREFIX,
-  dayToICS,
   icsRevisionFor,
   scheduleToICS,
 } from './ics';
@@ -508,55 +502,6 @@ describe('scheduleToICS — revision stamping', () => {
         'LAST-MODIFIED:20260820T100000Z',
       ]);
     }
-  });
-});
-
-describe('dayToICS', () => {
-  const plan = (blocks: unknown[]): GeneratedDayPlan =>
-    GeneratedDayPlan.parse({
-      date: '2026-07-20',
-      intro: 'A good day',
-      blocks,
-    });
-
-  it('emits DTSTAMP on every VEVENT', () => {
-    const ics = dayToICS(
-      plan([
-        {
-          id: 'b1',
-          uid: 'focus-1',
-          title: 'Deep work',
-          start: '2026-07-20T09:00:00.000Z',
-          end: '2026-07-20T10:30:00.000Z',
-        },
-      ]),
-    );
-    for (const ev of vevents(ics))
-      expect(ev).toMatch(/\r?\nDTSTAMP:\d{8}T\d{6}Z/);
-  });
-
-  it('never publishes blocks imported from an external calendar', () => {
-    const ics = dayToICS(
-      plan([
-        {
-          id: 'b1',
-          uid: 'focus-1',
-          title: 'Deep work',
-          start: '2026-07-20T09:00:00.000Z',
-          end: '2026-07-20T10:30:00.000Z',
-        },
-        {
-          id: 'b2',
-          uid: `${EXTERNAL_BLOCK_UID_PREFIX}src1-standup`,
-          title: 'Standup (imported)',
-          start: '2026-07-20T11:00:00.000Z',
-          end: '2026-07-20T11:15:00.000Z',
-        },
-      ]),
-    );
-    expect(vevents(ics)).toHaveLength(1);
-    expect(ics).toContain('Deep work');
-    expect(ics).not.toContain('Standup');
   });
 });
 

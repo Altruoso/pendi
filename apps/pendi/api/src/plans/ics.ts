@@ -4,15 +4,14 @@ import { EXTERNAL_EVENT_UID_PREFIX, isExternalEventUid } from '@pendi/engine';
 import type {
   ScheduleVersion,
   DayOverride,
-  GeneratedDayPlan,
   RecurringBlock,
 } from '@pendi/types';
 
 /**
  * iCalendar (RFC 5545) at the edge — rendered from the typed schedule/overrides,
  * never the canonical store. `scheduleToICS` emits the real recurring calendar
- * (master VEVENTs with RRULE + RECURRENCE-ID/EXDATE overrides) for subscription;
- * `dayToICS` emits a single expanded day. Built with `ical.js`.
+ * (master VEVENTs with RRULE + RECURRENCE-ID/EXDATE overrides) for subscription.
+ * Built with `ical.js`.
  *
  * TIMES ARE DELIBERATELY FLOATING (no TZID, no VTIMEZONE). A Pendi day is a
  * shape — "focus at 09:00" — not an instant, and it follows the viewer wherever
@@ -498,33 +497,5 @@ export function scheduleToICS(
     if (busy) redactToBusy(ve, busy.uidSalt);
   }
 
-  return cal.toString();
-}
-
-/**
- * A single expanded day as plain (non-recurring) events. Imported external
- * blocks are excluded — see {@link EXTERNAL_BLOCK_UID_PREFIX}.
- *
- * @deprecated Only `GET /plans/:date.ics` calls this — a one-shot download that
- * never updates, which no client uses. It goes when that route does. Deliberately
- * NOT given `detail`/`revision`: a downloaded file has no subscriber to keep
- * stable and no public URL to redact for.
- */
-export function dayToICS(plan: GeneratedDayPlan): string {
-  const cal = newCalendar(`Pendi — ${plan.date}`);
-  const stamp = nowStamp();
-  for (const b of plan.blocks) {
-    if (isExternalBlockUid(b.uid)) continue;
-    const ve = new ICAL.Component('vevent');
-    ve.updatePropertyWithValue('uid', `${b.id}@pendi.io`);
-    ve.updatePropertyWithValue('dtstamp', stamp);
-    ve.updatePropertyWithValue('dtstart', localTime(b.start));
-    ve.updatePropertyWithValue('dtend', localTime(b.end));
-    ve.updatePropertyWithValue('summary', b.title);
-    if (b.recommendation)
-      ve.updatePropertyWithValue('description', b.recommendation);
-    ve.updatePropertyWithValue('categories', b.kind);
-    cal.addSubcomponent(ve);
-  }
   return cal.toString();
 }
