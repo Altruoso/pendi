@@ -137,7 +137,10 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 			// What the import pass had to say for itself (today: the ceiling
 			// dropped events). A missing afternoon is owed an explanation
 			// offline exactly as much as online.
-			externalNotes: external.notes
+			externalNotes: external.notes,
+			// Same as the server: a duplicate the user settled as "two different
+			// meetings" must stop hiding the double-booking underneath it.
+			distinctPairs: await distinctConflictKeys()
 		});
 		return hideSettledConflicts(plan);
 	}
@@ -164,6 +167,16 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	 * no busy minute is invented or dropped, and the fold is the user's own
 	 * statement about their own calendars being honoured.
 	 */
+	/** The clashes answered `distinct` — "not the same meeting". Threaded into the
+	 *  conflict pass so a settled duplicate stops suppressing the real
+	 *  double-booking underneath it. Fails open to empty. */
+	async function distinctConflictKeys(): Promise<Set<string>> {
+		const answered = await repos.planConflictDecisions
+			.byUser(LOCAL_USER)
+			.catch(() => [] as PlanConflictDecision[]);
+		return new Set(answered.filter((d) => d.resolution === 'distinct').map((d) => d.key));
+	}
+
 	/** The clashes answered `merged`, for the importer to fold. Fails open to an
 	 *  empty set: nothing folds, which shows a duplicate that could have been
 	 *  tidied — better than a read error making a real commitment vanish. */
@@ -252,14 +265,27 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	 *  the day is an `exclude` — the only thing `externalEventAnchors` reads. */
 	async function removeOverride(date: string, uid: string): Promise<void> {
 		if (engine.isExternalEventUid(uid)) {
-			await repos.overrides.upsert(LOCAL_USER, {
-				id: `${date}:${uid}`,
-				date,
-				uid,
-				op: 'exclude',
-				source: 'user',
-				createdAt: nowIso()
-			});
+			// Bidirectional, exactly as on the server. An imported event has no
+			// stored row to delete, so hiding it can only be recorded as an
+			// `exclude` — and if one is already there the caller is UNDOING the
+			// hide, where re-upserting would silently re-affirm it. Deleting the
+			// exclusion is the only un-hide an imported event can have.
+			const excluded = await repos.overrides
+				.byDate(LOCAL_USER, date)
+				.then((rows) => rows.some((o) => o.uid === uid && o.op === 'exclude'))
+				.catch(() => false);
+			if (excluded) {
+				await repos.overrides.remove(LOCAL_USER, date, uid);
+			} else {
+				await repos.overrides.upsert(LOCAL_USER, {
+					id: `${date}:${uid}`,
+					date,
+					uid,
+					op: 'exclude',
+					source: 'user',
+					createdAt: nowIso()
+				});
+			}
 			return;
 		}
 		await repos.overrides.remove(LOCAL_USER, date, uid);

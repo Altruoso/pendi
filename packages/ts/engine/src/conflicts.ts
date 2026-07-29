@@ -80,6 +80,23 @@ export interface ConflictPassOptions {
    * counts as imported, so the duplicate check finds nothing.
    */
   isExternal?: (uid: string) => boolean;
+  /**
+   * `PlanConflict.id`s the user answered `distinct` — "those two imported events
+   * are NOT the same meeting, they are two different things".
+   *
+   * Needed because the duplicate question SUPPRESSES the double-booking for the
+   * same pair (see below): while "are these one meeting?" is open, asking "these
+   * two clash" as well would be two questions about one observation. But once
+   * the answer is `distinct`, the service filters the duplicate away and the
+   * double-booking was never emitted — so Pendi would go quiet about two
+   * genuinely different meetings sitting on the same minutes, which is new
+   * information the user has not been shown and the exact thing this pass exists
+   * to surface.
+   *
+   * A pair listed here therefore skips the duplicate and falls through to the
+   * double-booked check.
+   */
+  distinctPairs?: ReadonlySet<string>;
 }
 
 interface Span {
@@ -155,6 +172,7 @@ export function detectPlanConflicts(
 ): PlanConflict[] {
   const pinned = opts.pinnedUids ?? new Set<string>();
   const isExternal = opts.isExternal ?? (() => false);
+  const distinct = opts.distinctPairs ?? new Set<string>();
 
   const spans: Span[] = [];
   for (const block of blocks) {
@@ -241,6 +259,16 @@ export function detectPlanConflicts(
         continue;
       }
       if (!titlesLookAlike(a.block.title, b.block.title)) continue;
+      // Already answered "different meetings". Do not ask again, and — the
+      // point of the check — do not let the settled question keep the real
+      // double-booking hidden. Fall through so the pass below reports it.
+      if (
+        distinct.has(
+          planConflictId("suspected_duplicate", [a.block.uid, b.block.uid]),
+        )
+      ) {
+        continue;
+      }
       duplicatePairs.add(pairKey(a.block.uid, b.block.uid));
       emit("suspected_duplicate", a, b, start, end);
     }

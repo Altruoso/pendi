@@ -60,6 +60,34 @@ function stripOrigin<T extends { origin?: unknown }>(
   return rest;
 }
 
+/**
+ * Uid prefix the engine stamps on a block seeded from a connected calendar.
+ * Matched here rather than imported, because `@pendi/data` must not depend on
+ * the scheduling engine to enforce one write-boundary rule.
+ */
+const EXTERNAL_UID_PREFIX = "extcal-";
+
+/**
+ * Drop imported blocks before a SCHEDULE VERSION is written.
+ *
+ * The whole "Pendi never moves what it does not own" invariant rests on an
+ * imported block being `recurring: false` — that is what makes `isFixedBlock`
+ * true, which is what makes `resolveDayConflicts` emit it verbatim instead of
+ * treating it as movable. A `RecurringBlock` is materialised with
+ * `recurring: true` by definition, so an `extcal-` uid reaching a stored
+ * schedule version comes back out of the engine as a MOBILE block that the day
+ * resolver may relocate, shrink, or drop entirely.
+ *
+ * `applyOverride` and `removeOverride` both special-case external uids; this is
+ * the one write boundary that did not, and `ScheduleUpdateRequest.blocks` is
+ * client-supplied. Stripped rather than rejected, for the same reason
+ * {@link stripOrigin} strips: a stale or malformed payload should not be able to
+ * break the invariant, and it should not 500 either.
+ */
+function withoutImported<T extends { uid?: string }>(blocks: T[]): T[] {
+  return blocks.filter((b) => !b.uid?.startsWith(EXTERNAL_UID_PREFIX));
+}
+
 /** Append-only schedule versions (record id = the version's uuid). */
 export class ScheduleRepository extends BaseRepository {
   protected tableName = "schedule";
@@ -84,7 +112,7 @@ export class ScheduleRepository extends BaseRepository {
         sid: id,
         data: {
           ...rest,
-          blocks: rest.blocks.map((b) => stripOrigin(b)),
+          blocks: withoutImported(rest.blocks).map((b) => stripOrigin(b)),
           user: userId,
         },
       },

@@ -896,6 +896,14 @@ export interface ExpandOptions {
    * trace at all; the only place that knows is the code that did the dropping.
    */
   externalNotes?: string[];
+  /**
+   * `PlanConflict.id`s the user answered `distinct` — "not the same meeting".
+   *
+   * Threaded through to {@link detectPlanConflicts} so a settled duplicate
+   * question stops suppressing the real double-booking underneath it. The engine
+   * cannot know this: decisions are persisted per user, and this pass is pure.
+   */
+  distinctPairs?: ReadonlySet<string>;
 }
 
 /** The per-date wake override rides the override system as uid `wake`. */
@@ -2680,6 +2688,10 @@ export function expandSchedule(
     unfold: awakeWindow(profile).unfold,
     pinnedUids: pinned,
     isExternal: isExternalEventUid,
+    // A pair the user already called "two different meetings" must stop
+    // suppressing the double-booking it was hiding — otherwise answering the
+    // duplicate question makes Pendi go quiet about a real clash.
+    distinctPairs: opts.distinctPairs,
   });
 
   // NOTE ON `PlanBlock.precision` — the engine does not write it HERE, and

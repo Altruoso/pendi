@@ -282,3 +282,45 @@ describe("PlanConflictDecisionRepository", () => {
     );
   });
 });
+
+describe("an imported uid can never reach a stored schedule version", () => {
+  // The whole "Pendi never moves what it does not own" invariant rests on an
+  // imported block being `recurring: false` — that is what makes `isFixedBlock`
+  // true and `resolveDayConflicts` emit it verbatim. A `RecurringBlock` is
+  // materialised with `recurring: true` by definition, so an `extcal-` uid in a
+  // stored version comes back out MOBILE and the day resolver may relocate,
+  // shrink or drop it. `applyOverride` and `removeOverride` both guard external
+  // uids; this write boundary did not, and its input is client-supplied.
+  const block = (uid: string) => ({
+    uid,
+    title: "Standup",
+    kind: "work" as const,
+    activityType: "other" as const,
+    rrule: "FREQ=DAILY",
+    startLocal: "09:00",
+    durationMin: 15,
+    energyRequirement: 0.3,
+    value: 0.5,
+    recommendation: "",
+  });
+
+  it("strips an imported block, keeping Pendi's own", async () => {
+    const { calls, handle } = recording();
+    await new ScheduleRepository(handle as never).append("u1", {
+      ...version,
+      blocks: [block("extcal-9f2a"), block("goal-run")],
+    });
+    const written = JSON.stringify(calls[0]?.params);
+    expect(written).not.toContain("extcal-9f2a");
+    expect(written).toContain("goal-run");
+  });
+
+  it("does not mistake a uid that merely mentions the prefix mid-string", async () => {
+    const { calls, handle } = recording();
+    await new ScheduleRepository(handle as never).append("u1", {
+      ...version,
+      blocks: [block("goal-extcal-reading")],
+    });
+    expect(JSON.stringify(calls[0]?.params)).toContain("goal-extcal-reading");
+  });
+});

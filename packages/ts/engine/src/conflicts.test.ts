@@ -332,3 +332,56 @@ describe("everything it emits is a coherent span", () => {
     expect(new Set(conflicts.map((c) => c.id)).size).toBe(conflicts.length);
   });
 });
+
+describe("a settled duplicate must not keep hiding a real double-booking", () => {
+  // The duplicate question SUPPRESSES the double-booking for its pair, which is
+  // right while it is open — two questions about one observation reads as
+  // broken. But once answered `distinct`, the service filters the duplicate
+  // away and the double-booking was never emitted, so Pendi goes quiet about two
+  // genuinely different meetings on the same minutes. That is new information
+  // the user has never been shown.
+  const imported = (
+    uid: string,
+    src: string,
+    title: string,
+    s: string,
+    e: string,
+  ) => ({
+    id: `d-${uid}`,
+    uid,
+    title,
+    start: `2026-07-20T${s}:00.000Z`,
+    end: `2026-07-20T${e}:00.000Z`,
+    kind: "personal" as const,
+    recurring: false,
+    origin: { sources: [{ id: src, name: src }] },
+  });
+
+  const pair = () => [
+    imported("extcal-aaa", "work", "Sprint review", "10:00", "11:00"),
+    imported("extcal-bbb", "personal", "Sprint review", "10:00", "11:00"),
+  ];
+
+  const run = (distinctPairs?: ReadonlySet<string>) =>
+    detectPlanConflicts(pair() as never, {
+      unfold: (m) => m,
+      isExternal: (uid) => uid.startsWith("extcal-"),
+      ...(distinctPairs ? { distinctPairs } : {}),
+    });
+
+  it("asks the duplicate question first, and only that one", () => {
+    const found = run();
+    expect(found.map((c) => c.kind)).toEqual(["suspected_duplicate"]);
+  });
+
+  it("reports the double-booking once the duplicate is answered `distinct`", () => {
+    const key = planConflictId("suspected_duplicate", [
+      "extcal-aaa",
+      "extcal-bbb",
+    ]);
+    const found = run(new Set([key]));
+    // The settled question is gone AND the real clash is now visible — the
+    // whole point. Before this, both were silent.
+    expect(found.map((c) => c.kind)).toEqual(["double_booked"]);
+  });
+});

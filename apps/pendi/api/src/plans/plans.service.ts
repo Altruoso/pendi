@@ -399,6 +399,9 @@ export class PlansService {
       projectsRefDate,
       projectAllocWindows,
       actuals,
+      // A duplicate the user settled as "two different meetings" must stop
+      // hiding the double-booking underneath it.
+      distinctPairs: (await this.conflictKeys(userId)).distinct,
       nowMin: opts.nowMin,
       // What the import pass had to say for itself (today: the ceiling dropped
       // events). The engine cannot derive it — a dropped event never became an
@@ -476,12 +479,30 @@ export class PlansService {
    * making a real commitment disappear.
    */
   private async mergedConflictKeys(userId: string): Promise<Set<string>> {
+    return (await this.conflictKeys(userId)).merged;
+  }
+
+  /**
+   * The two answers the ENGINE needs, from one read.
+   *
+   * `merged` folds a pair into a single anchor. `distinct` stops a settled
+   * duplicate question from suppressing the double-booking underneath it —
+   * without it, answering "two different meetings" makes Pendi go quiet about
+   * two real commitments on the same minutes.
+   *
+   * Fails open to empty sets: nothing folds and nothing un-suppresses, which
+   * costs a duplicate on screen or a question already answered. Both are
+   * nuisances; a read error hiding a real clash is a missed appointment.
+   */
+  private async conflictKeys(
+    userId: string,
+  ): Promise<{ merged: Set<string>; distinct: Set<string> }> {
     const answered = await this.conflictDecisions
       .byUser(userId)
       .catch(() => [] as PlanConflictDecision[]);
-    return new Set(
-      answered.filter((d) => d.resolution === 'merged').map((d) => d.key),
-    );
+    const of = (r: PlanConflictDecision['resolution']) =>
+      new Set(answered.filter((d) => d.resolution === r).map((d) => d.key));
+    return { merged: of('merged'), distinct: of('distinct') };
   }
 
   private async hideSettledConflicts(
@@ -813,14 +834,32 @@ export class PlansService {
     uid: string,
   ): Promise<void> {
     if (isExternalEventUid(uid)) {
-      await this.overrides.upsert(userId, {
-        id: `${date}:${uid}`,
-        date,
-        uid,
-        op: 'exclude',
-        source: 'user',
-        createdAt: new Date().toISOString(),
-      });
+      // An imported event has no stored row to delete — it is re-injected in
+      // memory on every expand — so "remove it from today" can only be recorded
+      // as an `exclude`, the one signal the importer reads.
+      //
+      // Which makes this route BIDIRECTIONAL, and it has to be: if the block is
+      // already excluded, the caller is undoing the hide, and re-upserting the
+      // same exclude would silently re-affirm it. That was the bug — the Undo on
+      // "Hidden from this day" appeared to work and changed nothing, and there
+      // was no way back short of clearing the day. Deleting the exclusion is the
+      // only un-hide an imported event can have.
+      const excluded = await this.overrides
+        .byDate(userId, date)
+        .then((rows) => rows.some((o) => o.uid === uid && o.op === 'exclude'))
+        .catch(() => false);
+      if (excluded) {
+        await this.overrides.remove(userId, date, uid);
+      } else {
+        await this.overrides.upsert(userId, {
+          id: `${date}:${uid}`,
+          date,
+          uid,
+          op: 'exclude',
+          source: 'user',
+          createdAt: new Date().toISOString(),
+        });
+      }
       void this.availabilityNotifier.availabilityChanged(userId);
       this.planChanges.dayChanged(userId, date);
       return;
