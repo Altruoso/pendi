@@ -67,14 +67,6 @@
 	// unconditionally: without a handler the timeline still draws each mark, just
 	// read-only, and a host that hasn't wired the resolution surface should keep
 	// that rather than lose the marks entirely.
-	//
-	// Spread rather than named, only because day-timeline.svelte belongs to a
-	// parallel track: this keeps the branch type-checking on its own, and the
-	// post-merge cleanup is two named props with exactly these names.
-	const timelineConflictProps = $derived({
-		conflicts,
-		...(view?.resolveConflict ? { onResolveConflict: view.resolveConflict } : {})
-	});
 	// The timeline marks DOUBLE-BOOKINGS only — a suspected duplicate is a
 	// question about the feed, not about the day, so it gets no mark there. This
 	// line is therefore the only way to reach one from the timeline surface, and
@@ -309,7 +301,8 @@
 			     single source/target element; the summary/controls around it fade in. -->
 			<div style="view-transition-name: day-canvas">
 				<DayTimeline
-					{...timelineConflictProps}
+					{conflicts}
+					onResolveConflict={view?.resolveConflict}
 					blocks={v.blocks}
 					energyCurve={v.energyCurve}
 					date={v.date}
