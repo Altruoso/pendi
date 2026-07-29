@@ -120,26 +120,36 @@ body {
 	animation: draw 2.4s cubic-bezier(0.45, 0, 0.2, 1) 0.3s forwards;
 }
 
-/* Chat demo: phrases rotate via keyframes. */
-@keyframes phrase {
-	0%,
-	100% {
-		opacity: 0;
-		transform: translateY(8px);
-	}
-	6%,
-	27% {
-		opacity: 1;
-		transform: none;
-	}
-	33% {
-		opacity: 0;
-		transform: translateY(-8px);
-	}
-}
+/* Chat demo: one phrase at a time.
+ *
+ * This used to be five staggered keyframe delays (`i * 3s`) over a 12s cycle,
+ * which is a trap: the delays only stay distinct if the stagger times the count
+ * equals the cycle. Five phrases 3s apart need 15s, so the fifth delay landed on
+ * 12s, congruent to 0s, and the first and last phrases sat on top of each other
+ * permanently. Driving the index in JS removes the arithmetic entirely, so
+ * adding a sixth phrase cannot resurrect it.
+ *
+ * The stack is a 1x1 grid rather than absolute positioning: every phrase
+ * occupies the same cell, so the box is always as tall as the LONGEST phrase.
+ * That fixes two things at once. A phrase that wraps to two lines on a narrow
+ * screen no longer overflows into the paragraph below (the old fixed h-8 clipped
+ * it), and the box does not resize as phrases rotate, so nothing under it jumps.
+ */
 .phrase {
-	animation: phrase 12s ease-in-out infinite;
-	animation-delay: var(--p, 0s);
+	grid-area: 1 / 1;
+	opacity: 0;
+	transform: translateY(8px);
+	transition:
+		opacity 0.28s ease,
+		transform 0.28s ease;
+}
+/* The incoming phrase waits for the outgoing one to finish leaving. A plain
+   crossfade puts two different sentences on the same pixels at half opacity,
+   which is the unreadable moment even when the phases are correct. */
+.phrase.is-showing {
+	opacity: 1;
+	transform: none;
+	transition-delay: 0.3s;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -157,11 +167,19 @@ body {
 		stroke-dashoffset: 0;
 		animation: none;
 	}
-	.phrase {
-		animation: none;
+	/* No rotation at all: the phrases become a plain list. The stack drops out
+	   of grid so they flow instead of piling into one cell, which is what the
+	   old `position: static` was reaching for but could not deliver while the
+	   container was pinned to a single line's height. */
+	.phrase-stack {
+		display: block;
 	}
 	.phrase {
 		opacity: 1;
-		position: static;
+		transform: none;
+		transition: none;
+	}
+	.phrase + .phrase {
+		margin-top: 0.35rem;
 	}
 }
