@@ -1,28 +1,28 @@
 <script lang="ts" module>
 	// Gradient/filter ids must be unique per instance and identical between the
-	// prerender and hydration passes — a module counter gives both.
+	// prerender and hydration passes, and a module counter gives both.
 	let instance = 0;
 </script>
 
 <script lang="ts">
 	// A theatrical spotlight, modeled the way the geometry actually works: a
-	// light cone intersecting the floor plane yields an ellipse (a conic — the
-	// Dandelin construction), and the visible beam is the lamp head joined by
-	// tangent lines to that ellipse. In 2D that flattens to:
+	// light cone intersecting the floor plane yields an ellipse (a conic, by
+	// the Dandelin construction), and the visible beam is the lamp head joined
+	// by tangent lines to that ellipse. In 2D that flattens to:
 	//
 	//   head edge (⊥ to beam axis, at the TOP of the box)
 	//        \         /
 	//         \       /     ← quad sides = tangent lines
-	//      (—— ellipse ——)  ← pool: axis-aligned, at the BOX'S BOTTOM-CENTER
+	//      (--- ellipse ---)  ← pool: axis-aligned, at the BOX'S BOTTOM-CENTER
 	//
 	// The POOL IS THE ANCHOR: place the box so its bottom-center sits where
 	// the highlight should land; the head hangs from the box's top edge,
-	// leaning away by `tilt`. Width and height are independent — height sets
+	// leaning away by `tilt`. Width and height are independent: height sets
 	// the throw of the beam, width the size of the pool.
 	let {
 		/** Box width in px (also the viewBox width). */
 		width = 400,
-		/** Box height in px — the beam's throw. Independent of width. */
+		/** Box height in px, the beam's throw. Independent of width. */
 		height = 520,
 		/** Beam-axis lean off vertical, degrees. Positive → head to the right of the pool. */
 		tilt = -10,
@@ -156,7 +156,7 @@
 		filter="url(#sl-blur-{uid})"
 	/>
 
-	<!-- Dust motes: born, drift, gone — twice per loop, never in sync. -->
+	<!-- Dust motes: born, drift, gone, twice per loop and never in sync. -->
 	{#each dust as d, i (i)}
 		<circle
 			class="dust"
