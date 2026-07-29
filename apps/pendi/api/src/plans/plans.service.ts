@@ -7,6 +7,8 @@ import type {
   GeneratedDayPlan,
   HealthSnapshot,
   OnboardingProfile,
+  PlanConflict,
+  PlanConflictDecision,
   Project,
   ProjectStep,
   Pursuit,
@@ -21,7 +23,7 @@ import {
   blockSlug,
   buildBaseSchedule,
   computeProjectAllocation,
-  externalEventOverrides,
+  externalEventAnchors,
   isExternalEventUid,
   resolveSchedule,
   expandSchedule,
@@ -29,6 +31,7 @@ import {
   sortSteps,
   wakeOverrideOf,
 } from '@pendi/engine';
+import type { ExternalEventAnchors } from '@pendi/engine';
 import type { ProjectAllocation, ProjectMember } from '@pendi/types';
 import { essentialsToBreaks } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
@@ -42,6 +45,7 @@ import {
   ProjectRepository,
   ProjectStepRepository,
   ProjectMemberRepository,
+  PlanConflictDecisionRepository,
   PursuitRepository,
   type DayCopy,
 } from '@pendi/data';
@@ -101,6 +105,11 @@ export class PlansService {
     private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly planChanges: PlanChangeNotifier,
     private readonly ent: EntitlementService,
+    // APPENDED, not slotted in beside `calendarSources` where it would read
+    // better: `plans.service.overrides.spec.ts` constructs this service
+    // positionally, so inserting a parameter in the middle silently re-aims
+    // every dependency that test pins by index.
+    private readonly conflictDecisions: PlanConflictDecisionRepository,
   ) {}
 
   /**
@@ -172,19 +181,33 @@ export class PlansService {
   }
 
   /**
-   * Ids of the calendars the user has switched ON. Events from a disabled
-   * source stay stored (re-enabling is instant and costs no re-sync) but must
-   * stop shaping the day — the Life-tab toggle promises exactly that, and the
-   * per-day event query keys only on `(user, date)`, so the filter has to
-   * happen here. A read failure yields an empty set, i.e. no imported anchors:
-   * a broken calendar read may quietly cost the day its meetings, never
-   * quietly reinstate a calendar the user turned off.
+   * The calendars the user has switched ON, as `id → user-given name`.
+   *
+   * Two jobs in one read, because they must agree. The KEYS are the gate: events
+   * from a disabled source stay stored (re-enabling is instant and costs no
+   * re-sync) but must stop shaping the day — the Life-tab toggle promises
+   * exactly that, and the per-day event query keys only on `(user, date)`, so
+   * the filter has to happen here. The VALUES are provenance: a block the
+   * timeline says came from "Work" and not just "a calendar" needs the label the
+   * user themselves gave that source, and this is the only place it is known.
+   * Deriving the two separately is how a name ends up attached to a source the
+   * gate already dropped.
+   *
+   * A read failure yields an empty map, i.e. no imported anchors: a broken
+   * calendar read may quietly cost the day its meetings, never quietly reinstate
+   * a calendar the user turned off.
    */
-  private async enabledCalendarSourceIds(userId: string): Promise<Set<string>> {
+  private async enabledCalendarSources(
+    userId: string,
+  ): Promise<Map<string, string>> {
     const sources = await this.calendarSources
       .listByUser(userId)
       .catch(() => [] as CalendarSource[]);
-    return new Set(sources.filter((s) => s.enabled !== false).map((s) => s.id));
+    return new Map(
+      sources
+        .filter((s) => s.enabled !== false)
+        .map((s) => [s.id, s.name] as const),
+    );
   }
 
   /**
@@ -234,23 +257,34 @@ export class PlansService {
     // same role commitments play (docs/SCHEDULING.md). They ride in as
     // IN-MEMORY `add` overrides that are never written back: persisting them
     // would feed them into the outbound .ics and echo every imported event
-    // straight back out of Pendi. `externalEventOverrides` also stamps the
+    // straight back out of Pendi. `externalEventAnchors` also stamps the
     // `extcal-` uid prefix the feed filters on, and honours the user's own
     // `exclude` overrides so "not on my day today" still wins. Best-effort: a
     // calendar read must never be able to break the day.
-    const externalOverrides = await this.externalEvents
+    //
+    // `sourceNames` carries the user's own label for each connected calendar
+    // through to the block, so the timeline can say "from Work" instead of "from
+    // somewhere". The engine cannot look it up: it never sees `calendar_source`.
+    //
+    // `externalEventAnchors` and not the thinner `externalEventOverrides`
+    // wrapper: the latter throws away `notes`, and the per-day import ceiling
+    // used to bite in silence — a person whose afternoon is missing from the
+    // timeline is owed the sentence that says why.
+    const external = await this.externalEvents
       .byUserAndDate(userId, date)
-      .then(async (events) =>
-        externalEventOverrides(events, {
+      .then(async (events) => {
+        const sourceNames = await this.enabledCalendarSources(userId);
+        return externalEventAnchors(events, {
           excludedUids: new Set(
             overrides.filter((o) => o.op === 'exclude').map((o) => o.uid),
           ),
-          enabledSourceIds: await this.enabledCalendarSourceIds(userId),
-        }),
-      )
-      .catch(() => [] as DayOverride[]);
-    const dayOverrides = externalOverrides.length
-      ? [...overrides, ...externalOverrides]
+          enabledSourceIds: new Set(sourceNames.keys()),
+          sourceNames,
+        });
+      })
+      .catch(() => ({ overrides: [], notes: [] }) as ExternalEventAnchors);
+    const dayOverrides = external.overrides.length
+      ? [...overrides, ...external.overrides]
       : overrides;
     // Tomorrow's explicit wake (if any) lets tonight's bedtime back-plan.
     const nextWakeOverride = wakeOverrideOf(
@@ -365,14 +399,22 @@ export class PlansService {
       projectAllocWindows,
       actuals,
       nowMin: opts.nowMin,
+      // What the import pass had to say for itself (today: the ceiling dropped
+      // events). The engine cannot derive it — a dropped event never became an
+      // override, so by expansion time it has left no trace.
+      externalNotes: external.notes,
     });
+
+    // The engine reports the clashes it refuses to repair; the standing answers
+    // to them live here, so hiding the settled ones is this layer's job.
+    const surfaced = await this.hideSettledConflicts(userId, plan);
 
     // The deterministic plan is done; resolving the words on top of it (durable
     // warm copy + the cached Claude rewrite) is its own concern.
     return this.resolveCopy({
       userId,
       date,
-      plan,
+      plan: surfaced,
       profile,
       health,
       pursuits,
@@ -385,6 +427,62 @@ export class PlansService {
       refine: (opts.refine ?? false) && (await this.aiRefineAllowed(userId)),
       refresh: opts.refresh,
     });
+  }
+
+  /**
+   * Drop the clashes this user has already answered.
+   *
+   * IN THE SERVICE AND NOT THE ENGINE, deliberately. The conflict pass is a pure
+   * function of the day's blocks; a person's standing answers are neither an
+   * input to that computation nor derivable from it, and pushing them down would
+   * mean every caller of `expandSchedule` — the on-device path, the free/busy
+   * intersection, every test — has to carry a user's decision set to get a
+   * correct day out.
+   *
+   * EVERY resolution suppresses, not just two of them. `PlanConflictDecision`
+   * defines all three as permanent statements about the PAIR rather than about
+   * one morning, precisely so a standing 09:00 clash between a work calendar and
+   * a family calendar stops asking after the first answer; re-raising a settled
+   * question because the answer happened to be `merged` is the thing the table
+   * exists to prevent. `merged` does carry one instruction beyond suppression —
+   * "these two imported events are the same real meeting", which a future
+   * generation folds into a single block carrying both sources — and until the
+   * engine takes decisions as an input, suppression is the safe half of it:
+   * both blocks stay on the day, nothing is moved and nothing is dropped.
+   *
+   * WHICH IS THE RULE FOR THIS WHOLE FILE. Filtering never touches `blocks`.
+   * Two imported events that overlap keep overlapping exactly as their calendars
+   * wrote them — Pendi never moves what it does not own — and a decision changes
+   * only whether the person is asked about it again. Undoing the decision
+   * (`DELETE /plans/conflicts/decisions/:key`) brings the question straight back,
+   * which it could not do if answering had edited the day.
+   *
+   * `undefined` in stays `undefined` out: absent means "the pass did not run",
+   * which is NOT "no conflicts", and a filter must not quietly upgrade one into
+   * the other. A failed read of the decisions suppresses nothing — being asked
+   * again about something you settled is a nuisance; never being shown a real
+   * clash is a missed appointment.
+   */
+  private async hideSettledConflicts(
+    userId: string,
+    plan: GeneratedDayPlan,
+  ): Promise<GeneratedDayPlan> {
+    const conflicts = plan.conflicts;
+    if (!conflicts?.length) return plan;
+    const answered = await this.conflictDecisions
+      .byUser(userId)
+      .catch(() => [] as PlanConflictDecision[]);
+    if (!answered.length) return plan;
+    // `PlanConflictDecision.key` IS the `PlanConflict.id` being answered — one
+    // canonical spelling from `planConflictId`, so this is a plain lookup and
+    // never a re-derivation.
+    const settled = new Set(answered.map((d) => d.key));
+    const remaining: PlanConflict[] = conflicts.filter(
+      (c) => !settled.has(c.id),
+    );
+    return remaining.length === conflicts.length
+      ? plan
+      : { ...plan, conflicts: remaining };
   }
 
   /**
@@ -533,34 +631,51 @@ export class PlansService {
     }
     // Same enabled-source gate as the single-day path: a calendar the user
     // switched off must not shape the balance lens either, or the history
-    // would disagree with the days it summarizes.
-    const enabledSourceIds = await this.enabledCalendarSourceIds(userId);
-    const overridesFor = (date: string): DayOverride[] => {
+    // would disagree with the days it summarizes. Provenance rides along for the
+    // same reason — one read, one shape, so the two paths cannot disagree about
+    // which calendar a block came from.
+    const sourceNames = await this.enabledCalendarSources(userId);
+    const enabledSourceIds = new Set(sourceNames.keys());
+    // `externalEventAnchors`, the same entry point the single-day path uses.
+    // Cross-source reconciliation, provenance and the ceiling note are ONE
+    // behaviour; a lens that reached them through a different door would
+    // eventually describe a different week than the days it summarizes.
+    const anchorsFor = (date: string): ExternalEventAnchors => {
       const own = byDate.get(date) ?? [];
       const ext = externalByDate.get(date);
-      if (!ext?.length) return own;
-      return [
-        ...own,
-        ...externalEventOverrides(ext, {
-          excludedUids: new Set(
-            own.filter((o) => o.op === 'exclude').map((o) => o.uid),
-          ),
-          enabledSourceIds,
-        }),
-      ];
+      if (!ext?.length) return { overrides: own, notes: [] };
+      const anchors = externalEventAnchors(ext, {
+        excludedUids: new Set(
+          own.filter((o) => o.op === 'exclude').map((o) => o.uid),
+        ),
+        enabledSourceIds,
+        sourceNames,
+      });
+      return {
+        overrides: [...own, ...anchors.overrides],
+        notes: anchors.notes,
+      };
     };
     const out: BalanceDay[] = [];
     for (let i = 0; i < days; i++) {
       const date = addDays(from, i);
       const resolved = resolveSchedule(versions, date);
       const blocks = resolved ? resolved.blocks : buildBaseSchedule(profile);
+      const anchors = anchorsFor(date);
       const plan = expandSchedule(
         blocks,
         profile,
         date,
         undefined,
-        overridesFor(date),
-        { actuals: actualsByDate.get(date) },
+        anchors.overrides,
+        {
+          actuals: actualsByDate.get(date),
+          // Forwarded even though `BalanceDay` has nowhere to show it: the two
+          // paths differing in what they hand the engine is how they start
+          // computing different days, and a note is one `conflictNotes` entry
+          // away from being surfaced here the moment there is a place for it.
+          externalNotes: anchors.notes,
+        },
       );
       if (plan.balance) {
         const logged = actualsByDate.get(date);
@@ -607,7 +722,7 @@ export class PlansService {
     // they are stripped here and never persisted.
     //
     // AN IMPORTED CALENDAR ANCHOR IS NEVER PERSISTED AS AN `add`. Its `add`
-    // lives only in memory (`externalEventOverrides`), so the client — which
+    // lives only in memory (`externalEventAnchors`), so the client — which
     // sees `recurring: false` and therefore sends `op: 'add'` for any this-day
     // edit — would write a SECOND add for the same uid: the day would render
     // the meeting twice forever, and the stored add would flow straight into
@@ -663,7 +778,7 @@ export class PlansService {
    *
    *  For an imported calendar anchor there is no row to remove — its `add` is
    *  in-memory — so "take this off my day" is an `exclude`, which is what
-   *  `externalEventOverrides` reads and the only thing that can keep the anchor
+   *  `externalEventAnchors` reads and the only thing that can keep the anchor
    *  off the day. Deleting nothing and reporting success would let the block
    *  reappear behind a "Removed" toast. */
   async removeOverride(
