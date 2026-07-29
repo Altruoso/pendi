@@ -1135,13 +1135,13 @@ export const PlanBlock = z.object({
    * the overwhelmingly common case, which is why this is optional rather than a
    * defaulted empty list. See {@link BlockOrigin}.
    *
-   * NOT YET POPULATED. This is the field renderers actually read, and today it
-   * is ALWAYS absent — not because every block is Pendi's own, but because
-   * `toPlanBlock` builds its result from a hand-enumerated field list and the
-   * `add` path synthesizes its master field-by-field, so neither carries
-   * `origin` across. Wiring both is W1's job. Do not read "absent" as "Pendi's
-   * own" until it is, and do not expect `tsc` to warn you: the field is optional
-   * at every hop, so a value set upstream vanishes silently.
+   * This is the field renderers read, and it is populated: `toPlanBlock` carries
+   * it through for a recurring master, and the `add` path carries it off the
+   * override patch every imported event arrives on. Both had to be wired by
+   * hand, because each builds its result from an enumerated field list rather
+   * than a spread — and `tsc` cannot police that, since the field is optional at
+   * every hop, so a value set upstream would vanish without a word. Anything
+   * added to that chain has to name `origin` explicitly.
    */
   origin: BlockOrigin.optional(),
 });
@@ -1848,11 +1848,10 @@ export const RecurringBlock = z.object({
    * override patch before turning it into a `PlanBlock`, so provenance would
    * otherwise be dropped in the middle of the chain.
    *
-   * NOT YET WIRED IN THE ENGINE: `toPlanBlock` builds its result from a
-   * hand-enumerated field list rather than spreading, and the `add` path
-   * synthesizes its master field-by-field — neither reads `origin` today, so
-   * setting it here currently goes nowhere and `tsc` will not tell you, because
-   * the field is optional at every hop. Wiring both is W1's job.
+   * `toPlanBlock` reads it and both of its callers set it — the `add` path from
+   * the patch, the recurring path from the merged master. Neither spreads, so a
+   * new field-by-field construction has to name `origin` or it will drop it in
+   * silence; the field is optional at every hop, so `tsc` will not object.
    */
   origin: BlockOrigin.optional(),
 });
@@ -1912,7 +1911,9 @@ export const OverridePatch = z
      *
      * This is the choke point — every external event becomes a block through an
      * `OverridePatch` — so without it here provenance cannot reach the timeline
-     * at all. See the wiring caveat on `RecurringBlock.origin`.
+     * at all. `externalEventAnchors` mints it (one entry per calendar that
+     * delivered the meeting) and the engine's `add` path carries it onto the
+     * block. See `RecurringBlock.origin` for the hop in between.
      */
     origin: BlockOrigin,
   })
