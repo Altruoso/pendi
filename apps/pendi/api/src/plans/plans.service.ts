@@ -275,6 +275,7 @@ export class PlansService {
       .then(async (events) => {
         const sourceNames = await this.enabledCalendarSources(userId);
         return externalEventAnchors(events, {
+          mergedPairs: await this.mergedConflictKeys(userId),
           excludedUids: new Set(
             overrides.filter((o) => o.op === 'exclude').map((o) => o.uid),
           ),
@@ -463,6 +464,27 @@ export class PlansService {
    * again about something you settled is a nuisance; never being shown a real
    * clash is a missed appointment.
    */
+  /**
+   * The `PlanConflict.id`s this user answered `merged` — "those two imported
+   * events are the same real meeting".
+   *
+   * Fed to the importer so the pair actually folds into ONE anchor. Suppressing
+   * the question without folding would leave the day showing two blocks after
+   * the user said there was one, which is the opposite of what they told us.
+   *
+   * Fails open to an empty set: a failed read means nothing folds, which shows
+   * a duplicate that could have been tidied — strictly better than a read error
+   * making a real commitment disappear.
+   */
+  private async mergedConflictKeys(userId: string): Promise<Set<string>> {
+    const answered = await this.conflictDecisions
+      .byUser(userId)
+      .catch(() => [] as PlanConflictDecision[]);
+    return new Set(
+      answered.filter((d) => d.resolution === 'merged').map((d) => d.key),
+    );
+  }
+
   private async hideSettledConflicts(
     userId: string,
     plan: GeneratedDayPlan,
@@ -636,6 +658,10 @@ export class PlansService {
     // which calendar a block came from.
     const sourceNames = await this.enabledCalendarSources(userId);
     const enabledSourceIds = new Set(sourceNames.keys());
+    // Read once for the whole range: the same fold has to apply to every day in
+    // it, or the balance view and the day view disagree about how many meetings
+    // the user has.
+    const mergedPairs = await this.mergedConflictKeys(userId);
     // `externalEventAnchors`, the same entry point the single-day path uses.
     // Cross-source reconciliation, provenance and the ceiling note are ONE
     // behaviour; a lens that reached them through a different door would
@@ -645,6 +671,7 @@ export class PlansService {
       const ext = externalByDate.get(date);
       if (!ext?.length) return { overrides: own, notes: [] };
       const anchors = externalEventAnchors(ext, {
+        mergedPairs,
         excludedUids: new Set(
           own.filter((o) => o.op === 'exclude').map((o) => o.uid),
         ),

@@ -5,7 +5,7 @@ import type {
   Goal,
   OnboardingProfile,
 } from "@pendi/types";
-import { isValidConflictSpan } from "@pendi/types";
+import { isValidConflictSpan, planConflictId } from "@pendi/types";
 import { resolveDayConflicts } from "./resolve-day.js";
 import {
   buildBaseSchedule,
@@ -606,5 +606,91 @@ describe("imported events are the day's fixed anchors", () => {
     const wd = plan.blocks.find((b) => b.uid === "wind-down");
     expect(wd).toBeDefined();
     expect(minutesOf(wd!.start)).toBeGreaterThanOrEqual(23 * 60);
+  });
+});
+
+describe("merged pairs fold into one anchor", () => {
+  // The user answered "these are the same event". Suppressing the question
+  // without folding leaves the day showing two blocks after they said there was
+  // one — the answer would change nothing they can see, which is the opposite
+  // of what they were told would happen.
+  const twoBridges = (): ExternalEvent[] => [
+    {
+      id: "a",
+      sourceId: "work",
+      uid: "abc@corp",
+      title: "Sprint review",
+      start: "2026-07-20T14:00:00.000Z",
+      end: "2026-07-20T15:00:00.000Z",
+      date: "2026-07-20",
+      allDay: false,
+    },
+    {
+      id: "b",
+      sourceId: "personal",
+      // A bridge rewrote the UID, so foreign-uid reconciliation cannot see it.
+      uid: "xyz@bridge",
+      title: "Sprint review",
+      start: "2026-07-20T14:00:00.000Z",
+      end: "2026-07-20T15:00:00.000Z",
+      date: "2026-07-20",
+      allDay: false,
+    },
+  ];
+
+  const names = new Map([
+    ["work", "Work"],
+    ["personal", "Personal"],
+  ]);
+
+  it("stays two anchors until the user says otherwise", () => {
+    const { overrides } = externalEventAnchors(twoBridges(), {
+      sourceNames: names,
+    });
+    expect(overrides).toHaveLength(2);
+  });
+
+  it("folds to one anchor carrying BOTH calendars once merged", () => {
+    const events = twoBridges();
+    const uids = events.map((e) => externalEventUid(e)).sort();
+    const key = planConflictId("suspected_duplicate", uids);
+
+    const { overrides } = externalEventAnchors(events, {
+      sourceNames: names,
+      mergedPairs: new Set([key]),
+    });
+
+    expect(overrides).toHaveLength(1);
+    const sources = overrides[0]?.patch?.origin?.sources ?? [];
+    expect(sources.map((s) => s.name).sort()).toEqual(["Personal", "Work"]);
+    // The surviving uid is deterministic, so the exclude overrides written
+    // against it keep matching tomorrow.
+    expect(overrides[0]?.uid).toBe(uids[0]);
+  });
+
+  it("keeps the meeting's real time — a fold is not a reschedule", () => {
+    const events = twoBridges();
+    const uids = events.map((e) => externalEventUid(e)).sort();
+    const before = externalEventAnchors(events, {
+      sourceNames: names,
+    }).overrides.map((o) => [o.patch?.startLocal, o.patch?.durationMin]);
+    const { overrides } = externalEventAnchors(events, {
+      sourceNames: names,
+      mergedPairs: new Set([planConflictId("suspected_duplicate", uids)]),
+    });
+    expect([
+      overrides[0]?.patch?.startLocal,
+      overrides[0]?.patch?.durationMin,
+    ]).toEqual(before[0]);
+  });
+
+  it("ignores a merged key that names a pair not on this day", () => {
+    const { overrides } = externalEventAnchors(twoBridges(), {
+      sourceNames: names,
+      mergedPairs: new Set([
+        planConflictId("suspected_duplicate", ["extcal-zzz", "extcal-yyy"]),
+      ]),
+    });
+    expect(overrides).toHaveLength(2);
   });
 });

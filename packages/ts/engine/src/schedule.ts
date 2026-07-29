@@ -33,7 +33,11 @@ import type {
   NatureTag,
   TimeWindow,
 } from "@pendi/types";
-import { breakDurationMin, essentialsToBreaks } from "@pendi/types";
+import {
+  breakDurationMin,
+  essentialsToBreaks,
+  planConflictId,
+} from "@pendi/types";
 import {
   awakeWindow,
   parseClock,
@@ -1137,6 +1141,17 @@ export interface ExternalEventOverrideOptions {
    * Ids missing from the map fall back to {@link UNNAMED_CALENDAR_SOURCE}.
    */
   sourceNames?: ReadonlyMap<string, string>;
+  /**
+   * `PlanConflict.id`s the user answered `merged` — "these two imported events
+   * are the same real meeting". Each one folds its pair into a SINGLE anchor
+   * carrying both calendars in `origin.sources`.
+   *
+   * Without this the answer is suppression-only: the question stops being asked
+   * and the day still shows two blocks, which is the opposite of what the user
+   * just said. Ids are built with `planConflictId`, so they match whatever the
+   * detector emitted and whatever the decision row stored.
+   */
+  mergedPairs?: ReadonlySet<string>;
   /** Ceiling on injected anchors (defaults to {@link MAX_EXTERNAL_EVENTS_PER_DAY}). */
   max?: number;
 }
@@ -1194,6 +1209,71 @@ export interface ExternalEventAnchors {
  * meeting, and picking a winner is the only honest option that does not invent a
  * span neither calendar sent.
  */
+/**
+ * Fold groups the user has declared to be the same real meeting.
+ *
+ * Cross-source reconciliation already merges on the foreign UID, which RFC 5545
+ * makes globally unique — but some bridges rewrite UIDs, so the same meeting can
+ * arrive twice under different ones. The detector raises that as a
+ * `suspected_duplicate` and NEVER merges on the similarity alone; this is where
+ * the user's "yes, same event" is honoured.
+ *
+ * Union-find, so a chain (a~b, b~c) collapses to one anchor rather than two.
+ * The survivor is the lexicographically smallest uid, matching how
+ * `planConflictId` sorts, so the surviving block is stable day to day — a
+ * different survivor each morning would orphan the exclude overrides written
+ * against it.
+ */
+function foldMergedPairs(
+  groups: Map<string, ExternalEvent[]>,
+  mergedPairs?: ReadonlySet<string>,
+): Map<string, ExternalEvent[]> {
+  if (!mergedPairs?.size || groups.size < 2) return groups;
+
+  const uids = [...groups.keys()];
+  const parent = new Map(uids.map((u) => [u, u]));
+  const find = (u: string): string => {
+    let r = u;
+    while (parent.get(r) !== r) r = parent.get(r) as string;
+    return r;
+  };
+  for (let i = 0; i < uids.length; i++) {
+    for (let j = i + 1; j < uids.length; j++) {
+      const a = uids[i] as string;
+      const b = uids[j] as string;
+      if (!mergedPairs.has(planConflictId("suspected_duplicate", [a, b]))) {
+        continue;
+      }
+      const ra = find(a);
+      const rb = find(b);
+      if (ra === rb) continue;
+      // Smallest uid wins, so the survivor does not depend on iteration order.
+      parent.set(ra < rb ? rb : ra, ra < rb ? ra : rb);
+    }
+  }
+
+  const out = new Map<string, ExternalEvent[]>();
+  for (const [uid, members] of groups) {
+    const root = find(uid);
+    const g = out.get(root);
+    if (g) g.push(...members);
+    else out.set(root, [...members]);
+  }
+  // Members drive both the anchor's time and its `origin` order, and the caller
+  // takes members[0] as the meeting — so re-sort after folding, or a merged pair
+  // would take its start from whichever uid happened to sort first.
+  for (const g of out.values()) {
+    g.sort((a, b) => (a.start < b.start ? -1 : 1));
+  }
+  // The per-day ceiling keeps the EARLIEST meetings, which is only true if the
+  // map is still in start order after folding changed some groups' first member.
+  return new Map(
+    [...out.entries()].sort((x, y) =>
+      (x[1][0]?.start ?? "") < (y[1][0]?.start ?? "") ? -1 : 1,
+    ),
+  );
+}
+
 export function externalEventAnchors(
   events: ExternalEvent[],
   opts: ExternalEventOverrideOptions = {},
@@ -1215,11 +1295,13 @@ export function externalEventAnchors(
     else groups.set(uid, [e]);
   }
 
+  const folded = foldMergedPairs(groups, opts.mergedPairs);
+
   const out: DayOverride[] = [];
   const notes: string[] = [];
   let eligible = 0;
   let dropped = 0;
-  for (const [uid, members] of groups) {
+  for (const [uid, members] of folded) {
     if (excluded.has(uid)) continue;
     // MIGRATION SHIM (see {@link externalEventLegacyUid}). A dismissal saved
     // before the uid scheme changed points at `extcal-<sourceId>-<foreignUid>`,

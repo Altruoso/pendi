@@ -94,7 +94,12 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 				return engine.externalEventAnchors(events, {
 					excludedUids: new Set(own.filter((o) => o.op === 'exclude').map((o) => o.uid)),
 					enabledSourceIds: new Set(sourceNames.keys()),
-					sourceNames
+					sourceNames,
+					// "Yes, those two are the same meeting" has to reach the importer,
+					// or the pair keeps rendering as two blocks after the user said it
+					// was one — the answer would suppress the question and change
+					// nothing they can see.
+					mergedPairs: await mergedConflictKeys()
 				});
 			})
 			.catch(() => ({ overrides: [] as DayOverride[], notes: [] as string[] }));
@@ -150,9 +155,24 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	 * `undefined` in stays `undefined` out, because absent means "the pass did
 	 * not run" and never "no conflicts"; a failed read suppresses nothing, since
 	 * being re-asked is a nuisance and a hidden clash is a missed appointment.
-	 * And nothing here touches `blocks`: answering a clash never moves, folds or
-	 * drops an imported event — Pendi never moves what it does not own.
+	 *
+	 * THIS function never touches `blocks` — it only decides what still gets
+	 * asked. The one answer that does change the day is `merged`, and it acts
+	 * upstream in the importer (see `mergedConflictKeys`), folding a pair the
+	 * user identified as one meeting into one anchor. That is not Pendi moving
+	 * something it does not own: no time changes, and the fold is the user's own
+	 * statement about their calendars being honoured.
 	 */
+	/** The clashes answered `merged`, for the importer to fold. Fails open to an
+	 *  empty set: nothing folds, which shows a duplicate that could have been
+	 *  tidied — better than a read error making a real commitment vanish. */
+	async function mergedConflictKeys(): Promise<Set<string>> {
+		const answered = await repos.planConflictDecisions
+			.byUser(LOCAL_USER)
+			.catch(() => [] as PlanConflictDecision[]);
+		return new Set(answered.filter((d) => d.resolution === 'merged').map((d) => d.key));
+	}
+
 	async function hideSettledConflicts(plan: GeneratedDayPlan): Promise<GeneratedDayPlan> {
 		const conflicts = plan.conflicts;
 		if (!conflicts?.length) return plan;
