@@ -38,10 +38,3 @@
 		{/if}
 	{/each}
 </div>
-
-<style>
-	/* Safari still paints a disclosure triangle without this. */
-	summary::-webkit-details-marker {
-		display: none;
-	}
-</style>

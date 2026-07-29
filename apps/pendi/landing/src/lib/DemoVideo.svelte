@@ -13,6 +13,19 @@
 	 * set until playback actually starts, which (since nothing loads until the
 	 * click) means never, for anyone who doesn't press play.
 	 */
+	// Imported rather than referenced from static/ so Vite content-hashes them
+	// into _app/immutable/, where nginx already serves `max-age=31536000,
+	// immutable`. Out of static/ they kept their filenames, so the cache had to
+	// be capped at a week in case the bytes behind a name ever changed, and
+	// replacing one in place needed a CDN purge to be visible. A hash in the
+	// filename makes both problems go away: new bytes mean a new URL.
+	import posterAvif from '$lib/assets/demo-poster.avif?url';
+	import posterAvif960 from '$lib/assets/demo-poster-960w.avif?url';
+	import posterAvif640 from '$lib/assets/demo-poster-640w.avif?url';
+	import posterWebp from '$lib/assets/demo-poster.webp?url';
+	import posterWebp960 from '$lib/assets/demo-poster-960w.webp?url';
+	import posterWebp640 from '$lib/assets/demo-poster-640w.webp?url';
+
 	let { id, title }: { id: string; title: string } = $props();
 
 	let playing = $state(false);
@@ -39,18 +52,22 @@
 			class="group focus-visible:ring-ring absolute inset-0 h-full w-full cursor-pointer focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
 		>
 			<picture>
+				<!-- 960w exists because the gap between 640 and 1280 was doing real
+				     damage: a 648px-wide box on any display denser than 1x needs more
+				     than 640 CSS px of pixels, so it jumped straight to the 1280w file
+				     and downloaded roughly twice the bytes it could use. -->
 				<source
 					type="image/avif"
-					srcset="/demo-poster-640w.avif 640w, /demo-poster.avif 1280w"
+					srcset="{posterAvif640} 640w, {posterAvif960} 960w, {posterAvif} 1280w"
 					sizes="(min-width: 1152px) 1088px, calc(100vw - 2.5rem)"
 				/>
 				<source
 					type="image/webp"
-					srcset="/demo-poster-640w.webp 640w, /demo-poster.webp 1280w"
+					srcset="{posterWebp640} 640w, {posterWebp960} 960w, {posterWebp} 1280w"
 					sizes="(min-width: 1152px) 1088px, calc(100vw - 2.5rem)"
 				/>
 				<img
-					src="/demo-poster.webp"
+					src={posterWebp}
 					alt=""
 					width="1280"
 					height="720"

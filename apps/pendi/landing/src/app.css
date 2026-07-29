@@ -77,6 +77,58 @@ body {
 	-webkit-font-smoothing: antialiased;
 }
 
+/* ── Component styles that used to live in <style> blocks ──
+ *
+ * These are here for one reason: SvelteKit forces Vite's `cssCodeSplit` on and
+ * ignores an attempt to turn it off, so every component carrying a <style>
+ * block gets its own stylesheet and its own render-blocking request. Three of
+ * them did, and two were 638 and 61 bytes. A round trip each, on the critical
+ * path, for less CSS than this comment.
+ *
+ * The tradeoff is that Svelte no longer scopes them, so the selectors below
+ * have to earn their globalness by being specific enough not to collide. That
+ * is the same bargain the entrance-choreography classes underneath already
+ * make, which is why these sit next to them rather than in a separate file.
+ */
+
+/* HeroCard: pointer tilt. The transform itself is an inline style, since it
+   carries per-pointer custom properties. */
+.hero-card {
+	transition: transform 0.18s ease-out;
+	will-change: transform;
+}
+
+/* Spotlight: dust motes drifting through the beam. */
+.dust {
+	opacity: 0;
+	animation: dust-drift var(--dur) ease-in-out var(--del) infinite;
+	will-change: transform, opacity;
+}
+@keyframes dust-drift {
+	0% {
+		transform: translate(0, 0);
+		opacity: 0;
+	}
+	16% {
+		opacity: var(--peak);
+	}
+	48% {
+		opacity: calc(var(--peak) * 0.25);
+	}
+	72% {
+		opacity: calc(var(--peak) * 0.8);
+	}
+	100% {
+		transform: translate(var(--dx), var(--dy));
+		opacity: 0;
+	}
+}
+
+/* FaqList: Safari still paints a disclosure triangle without this. */
+summary::-webkit-details-marker {
+	display: none;
+}
+
 /* ── Entrance choreography (CSS only; JS just flips a class) ── */
 .reveal {
 	opacity: 0;
@@ -166,6 +218,14 @@ body {
 	.draw-path {
 		stroke-dashoffset: 0;
 		animation: none;
+	}
+	.hero-card {
+		transition: none;
+		transform: none !important;
+	}
+	.dust {
+		animation: none;
+		opacity: 0.18;
 	}
 	/* No rotation at all: the phrases become a plain list. The stack drops out
 	   of grid so they flow instead of piling into one cell, which is what the

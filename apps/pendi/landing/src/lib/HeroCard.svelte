@@ -3,22 +3,38 @@
 	// draws in, blocks stagger on, a drizzle band sits where the rain will be,
 	// and dinner runs side-by-side with an episode: overlap as a feature.
 	// Pointer tilt is ~20 lines of rAF; no animation library earns its bytes here.
+	//
+	// Both the measure and the write happen inside the rAF callback, and that
+	// ordering is the whole point. Reading getBoundingClientRect() in the
+	// pointermove handler instead forces a synchronous layout every time the
+	// pointer moves: the previous frame's setProperty dirtied layout, so the read
+	// cannot be answered from the last computed geometry and the browser has to
+	// recompute it on the spot. Pointermove fires far more often than the display
+	// refreshes, so that is several forced layouts per frame, and it showed up as
+	// tens of milliseconds of reflow in the field data. Inside rAF the browser has
+	// already laid out for this frame, so the read is free and the write only
+	// dirties the next one.
 	let card: HTMLElement | null = $state(null);
 	let raf = 0;
+	let pointer = { x: 0, y: 0 };
 
 	function tilt(e: PointerEvent) {
 		if (!card || e.pointerType !== 'mouse') return;
-		const r = card.getBoundingClientRect();
-		const x = (e.clientX - r.left) / r.width - 0.5;
-		const y = (e.clientY - r.top) / r.height - 0.5;
-		cancelAnimationFrame(raf);
+		pointer = { x: e.clientX, y: e.clientY };
+		if (raf) return;
 		raf = requestAnimationFrame(() => {
-			card?.style.setProperty('--rx', `${(-y * 4).toFixed(2)}deg`);
-			card?.style.setProperty('--ry', `${(x * 6).toFixed(2)}deg`);
+			raf = 0;
+			if (!card) return;
+			const r = card.getBoundingClientRect();
+			const x = (pointer.x - r.left) / r.width - 0.5;
+			const y = (pointer.y - r.top) / r.height - 0.5;
+			card.style.setProperty('--rx', `${(-y * 4).toFixed(2)}deg`);
+			card.style.setProperty('--ry', `${(x * 6).toFixed(2)}deg`);
 		});
 	}
 	function rest() {
 		cancelAnimationFrame(raf);
+		raf = 0;
 		card?.style.setProperty('--rx', '0deg');
 		card?.style.setProperty('--ry', '0deg');
 	}
@@ -133,16 +149,3 @@
 		watch while you eat. Overlaps are a feature.
 	</p>
 </div>
-
-<style>
-	.hero-card {
-		transition: transform 0.18s ease-out;
-		will-change: transform;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.hero-card {
-			transition: none;
-			transform: none !important;
-		}
-	}
-</style>
