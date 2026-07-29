@@ -952,6 +952,36 @@ export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
  */
 export const DEFAULT_NOTIFY_LEAD_MIN = 10;
 
+/**
+ * Where a block came from, when it did not come from Pendi.
+ *
+ * Keyed by the `calendar_source` ROW, never by vendor: a new backend is a new
+ * source row, not a schema change. The row's `kind` already carries which
+ * transport it speaks, and nothing here should ever learn a brand name.
+ *
+ * PLURAL because RFC 5545 makes `UID` globally unique per event, so one real
+ * meeting legitimately arrives from several connected calendars at once — the
+ * same standup on a work feed and a personal one is ONE block that knows both
+ * sources, not two blocks stacked on each other.
+ *
+ * `name` is denormalized deliberately. A `PlanBlock` is a generated artifact,
+ * rebuilt on every read and never persisted, so it cannot go stale — and the
+ * renderer would otherwise have to fetch the source list just to name a block.
+ */
+export const BlockOrigin = z.object({
+  sources: z
+    .array(
+      z.object({
+        /** The `calendar_source` row id. */
+        id: z.string(),
+        /** That source's user-given label ("Work", "Family"). */
+        name: z.string(),
+      }),
+    )
+    .min(1),
+});
+export type BlockOrigin = z.infer<typeof BlockOrigin>;
+
 /** A single planned block within a day. */
 export const PlanBlock = z.object({
   id: z.string(),
@@ -1095,6 +1125,10 @@ export const PlanBlock = z.object({
       wrapUp: z.string().max(200).optional(),
     })
     .optional(),
+  /** Which connected calendar(s) this block came in from. Absent = Pendi's own
+   *  — the overwhelmingly common case, which is why this is optional rather
+   *  than a defaulted empty list. See {@link BlockOrigin}. */
+  origin: BlockOrigin.optional(),
 });
 export type PlanBlock = z.infer<typeof PlanBlock>;
 
@@ -1588,6 +1622,45 @@ export const DayCutoff = z.object({
 });
 export type DayCutoff = z.infer<typeof DayCutoff>;
 
+/**
+ * What kind of clash this is. An ENUM so a new kind is a value, not a schema
+ * change — the resolution surface switches on it and nothing else needs to move.
+ */
+export const PlanConflictKind = z.enum([
+  /** Two things Pendi cannot move sit on the same minutes. The user has to
+   *  decide, because Pendi shuffling either one would be rewriting a
+   *  commitment it does not own. */
+  "double_booked",
+  /** Two IMPORTED events that look like the same real meeting arriving from
+   *  two connected calendars, but whose foreign UIDs differ so they could not
+   *  be merged automatically. Pendi asks; it never merges on a guess. */
+  "suspected_duplicate",
+]);
+export type PlanConflictKind = z.infer<typeof PlanConflictKind>;
+
+/**
+ * A clash the day cannot resolve on its own.
+ *
+ * Deliberately NOT a repair instruction: Pendi surfaces the collision and the
+ * user decides. Overlapping blocks are a supported rendering (the timeline packs
+ * them side by side), so this type is about SEMANTICS — "these two genuinely
+ * fight" — not about layout.
+ */
+export const PlanConflict = z.object({
+  /** `<kind>:<uids, sorted, joined>`. Stable across regenerations of the same
+   *  day AND across days for a recurring clash, so a decision taken once keeps
+   *  matching instead of re-asking every morning. */
+  id: z.string(),
+  kind: PlanConflictKind,
+  /** The clashing blocks' uids, SORTED — identity must not depend on the order
+   *  the placer happened to emit them in. */
+  blockUids: z.array(z.string()).min(2),
+  /** The overlapping span, in wake-unfolded minutes, for pointing at it. */
+  overlapStartMin: z.number().int(),
+  overlapEndMin: z.number().int(),
+});
+export type PlanConflict = z.infer<typeof PlanConflict>;
+
 export const GeneratedDayPlan = z.object({
   date: z.iso.date(),
   intro: z.string(),
@@ -1602,6 +1675,18 @@ export const GeneratedDayPlan = z.object({
   quota: QuotaReport.optional(),
   /** Human-readable notes from per-day conflict resolution ("wind-down moved…"). */
   conflictNotes: z.array(z.string()).default([]),
+  /**
+   * Clashes the day could not resolve on its own, awaiting the user's call.
+   *
+   * Distinct from `conflictNotes` above, which is prose ABOUT repairs the engine
+   * already made. This is structured, points at specific blocks, and is
+   * deliberately un-repaired.
+   *
+   * `.optional()` and not `.default([])` like its neighbour: this is a new field
+   * on an existing entity, and a default would make it REQUIRED on the inferred
+   * output type, breaking every construction site (CLAUDE.md, foundation wave).
+   */
+  conflicts: z.array(PlanConflict).optional(),
   /** Soft "prefer not to, after this" lines, derived from tonight's sleep. */
   cutoffs: z.array(DayCutoff).default([]),
   /** A one-off wake time the user set for THIS date ("marathon at 5am") —
@@ -1650,6 +1735,12 @@ export const RecurringBlock = z.object({
   notifyAtStart: z.boolean().optional(),
   /** Minutes of head start for that nudge. Absent = {@link DEFAULT_NOTIFY_LEAD_MIN}. */
   notifyLeadMin: z.number().int().min(0).max(120).optional(),
+  /** Which connected calendar(s) seeded this block. Present only on the
+   *  in-memory blocks built from imported events — a PERSISTED recurring master
+   *  is always Pendi's own. Carried here because `toPlanBlock` copies only
+   *  `RecurringBlock` fields, so provenance has to exist on every hop from the
+   *  override patch to the rendered block. See {@link BlockOrigin}. */
+  origin: BlockOrigin.optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
 
@@ -1698,6 +1789,12 @@ export const OverridePatch = z
     notifyAtStart: z.boolean(),
     /** Minutes of head start for that nudge. */
     notifyLeadMin: z.number().int().min(0).max(120),
+    /** Which connected calendar(s) an imported event came from. Set only on the
+     *  IN-MEMORY `add` overrides the importer synthesizes — never persisted,
+     *  because a row the user wrote is theirs by definition. This is the choke
+     *  point: every external event becomes a block through an `OverridePatch`,
+     *  so without it here provenance cannot reach the timeline at all. */
+    origin: BlockOrigin,
   })
   .partial();
 export type OverridePatch = z.infer<typeof OverridePatch>;
@@ -1717,6 +1814,54 @@ export const DayOverride = z.object({
   createdAt: z.iso.datetime(),
 });
 export type DayOverride = z.infer<typeof DayOverride>;
+
+/**
+ * What the user decided about a clash. All three are PERMANENT — they are
+ * statements about the pair, not about one date, so a recurring clash stops
+ * asking after the first answer.
+ *
+ * "Hide this one just for today" is deliberately NOT here: that is an ordinary
+ * `exclude` override and already exists. Keeping it out means this table never
+ * becomes a second, parallel way to change a day.
+ */
+export const PlanConflictResolution = z.enum([
+  /** Keep both, stop flagging it. The user looked and decided the overlap is
+   *  fine — two things they intend to do at once, or one they will sort out
+   *  in the moment. */
+  "accepted",
+  /** These two imported events ARE the same real meeting. Future generations
+   *  fold them into one block carrying both sources. */
+  "merged",
+  /** They look alike but are genuinely different meetings. Never ask again. */
+  "distinct",
+]);
+export type PlanConflictResolution = z.infer<typeof PlanConflictResolution>;
+
+/** A user's standing answer to one clash, keyed by {@link PlanConflict.id}. */
+export const PlanConflictDecision = z.object({
+  id: z.string(),
+  /** The {@link PlanConflict.id} this answers — unique per user. */
+  key: z.string(),
+  resolution: PlanConflictResolution,
+  createdAt: z.iso.datetime(),
+});
+export type PlanConflictDecision = z.infer<typeof PlanConflictDecision>;
+
+/**
+ * Input to record a decision (server assigns id + createdAt).
+ *
+ * The shared contract between the resolution sheet and its LLM tool: both send
+ * exactly this, so the manual path and the assisted path cannot drift ("AI is a
+ * feature, never a gate" — every tool maps 1:1 to a form the user can drive
+ * themselves).
+ */
+export const SavePlanConflictDecisionRequest = z.object({
+  key: z.string().min(1),
+  resolution: PlanConflictResolution,
+});
+export type SavePlanConflictDecisionRequest = z.infer<
+  typeof SavePlanConflictDecisionRequest
+>;
 
 /** Input to append a schedule version (server assigns id + createdAt). */
 export const ScheduleUpdateRequest = z.object({
@@ -7014,6 +7159,47 @@ export const CalendarFeed = z.object({
   token: z.string(),
   createdAt: z.iso.datetime(),
   rotatedAt: z.iso.datetime().optional(),
+
+  /**
+   * The PUBLIC free/busy token. Its PRESENCE is the on-switch — there is no
+   * separate `enabled` flag, because two fields can disagree and this one
+   * cannot: absent means the route has nothing to resolve, so "off" answers 404
+   * by construction rather than by remembering a WHERE clause. Disabling UNSETs
+   * it, so re-enabling later mints a genuinely NEW url instead of resurrecting
+   * one the user retired.
+   */
+  publicToken: z.string().optional(),
+  publicCreatedAt: z.iso.datetime().optional(),
+  publicRotatedAt: z.iso.datetime().optional(),
+  /**
+   * Secret that makes the public feed's UIDs opaque. SERVER-ONLY — it must never
+   * reach {@link CalendarFeedResponse}.
+   *
+   * A Pendi block uid is `goal-<label-slug>` / `commit-<label-slug>`, so
+   * publishing it verbatim would put the user's goal and commitment names in the
+   * one document whose entire purpose is to reveal only WHEN. Salting with a
+   * stored secret rather than with `publicToken` also stops whoever holds the
+   * url from confirming a guessed label by recomputing the hash.
+   */
+  publicSalt: z.string().optional(),
+
+  /**
+   * Monotonic content revision. Everything that makes a conditional GET possible
+   * hangs off this: DTSTAMP, LAST-MODIFIED, SEQUENCE, and the cross-replica
+   * cache check. Bumped by every schedule/override write.
+   *
+   * Deliberately NOT derived from data timestamps: `DayOverride` has no
+   * `updatedAt`, and removing an override DELETES the row, so a deletion is
+   * invisible to any max(timestamp) derivation.
+   *
+   * ABSENT means 0 — rows minted before this field existed.
+   */
+  revision: z.number().int().nonnegative().optional(),
+  /** When `revision` last advanced. ABSENT falls back to
+   *  `rotatedAt ?? createdAt` — NEVER to `now`, which would reintroduce exactly
+   *  the per-render instability this field exists to remove, and would do it
+   *  silently (every ETag would miss). */
+  revisedAt: z.iso.datetime().optional(),
 });
 export type CalendarFeed = z.infer<typeof CalendarFeed>;
 
@@ -7023,5 +7209,9 @@ export const CalendarFeedResponse = z.object({
   url: z.string(),
   createdAt: z.iso.datetime(),
   rotatedAt: z.iso.datetime().optional(),
+  /** Present ⇔ the busy-only link is switched on. Never carries `publicSalt`. */
+  publicToken: z.string().optional(),
+  publicUrl: z.string().optional(),
+  publicRotatedAt: z.iso.datetime().optional(),
 });
 export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse>;

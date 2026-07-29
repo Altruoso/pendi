@@ -6,6 +6,7 @@ import type {
 	CreateTimeSliceRequest,
 	RecordProgressRequest,
 	ImportCalendarFileRequest,
+	SavePlanConflictDecisionRequest,
 	UpdateCalendarSourceRequest,
 	FinishPushRequest,
 	HealthSnapshot,
@@ -417,17 +418,40 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		deleteHealthSnapshot: async () => {},
 		getFriends: async () => [],
 		getMeetups: async () => [],
-		calendarIcsUrl: () => serverOnly('Calendar feeds'),
 		// Calendar interop, local mode. Publishing a feed and polling a
 		// subscription URL both need a reachable server, so they stay serverOnly.
 		// FILE IMPORT DOES NOT: a user-picked .ics is parsed on-device with the
 		// shared `parseIcs` from @pendi/engine and written to the local
 		// external_event table, so local mode keeps the full import capability.
 		// Do NOT wrap importCalendarFile in serverOnly.
+		//
+		// The PUBLIC busy feed is serverOnly for the same reason as the private
+		// one — there is no origin for anybody to subscribe to.
 		getCalendarFeed: () => serverOnly('Calendar feeds'),
 		rotateCalendarFeed: () => serverOnly('Calendar feeds'),
 		calendarFeedUrl: () => serverOnly('Calendar feeds'),
+		calendarPublicFeedUrl: () => serverOnly('Calendar feeds'),
+		enableCalendarPublicFeed: () => serverOnly('Calendar feeds'),
+		disableCalendarPublicFeed: () => serverOnly('Calendar feeds'),
+		rotateCalendarPublicFeed: () => serverOnly('Calendar feeds'),
 		syncCalendarSource: () => serverOnly('Calendar subscription URLs'),
+		// Plan conflicts are NOT serverOnly: the offline path generates its own
+		// days, so it detects its own clashes and must be able to settle them.
+		// Gating resolution on connectivity would leave a local user staring at a
+		// warning they have no way to answer.
+		getPlanConflictDecisions: () => repos.planConflictDecisions.byUser(LOCAL_USER),
+		savePlanConflictDecision: async (input: SavePlanConflictDecisionRequest) => {
+			const row = {
+				id: input.key,
+				key: input.key,
+				resolution: input.resolution,
+				createdAt: nowIso()
+			};
+			await repos.planConflictDecisions.upsert(LOCAL_USER, row);
+			return row;
+		},
+		removePlanConflictDecision: (key: string) =>
+			repos.planConflictDecisions.remove(LOCAL_USER, key),
 		getCalendarSources: () => repos.calendarSources.listByUser(LOCAL_USER),
 		getExternalEvents: (from: string, to?: string) =>
 			repos.externalEvents.byUserAndDateRange(LOCAL_USER, from, to ?? from),

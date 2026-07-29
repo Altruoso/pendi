@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   CalendarFeedResponse,
+  PlanConflictDecision,
+  type SavePlanConflictDecisionRequest,
   CalendarSource,
   CalendarSourceList,
   CalendarSyncResult,
@@ -927,22 +929,50 @@ export class PendiClient {
     return (await this.post(`/plans/schedule/recreate`, {})) as ScheduleVersion;
   }
 
-  /** URL for the subscribable recurring calendar (fetch with the bearer token). */
-  calendarIcsUrl(): string {
-    return `${this.resolveBaseUrl()}/plans/calendar.ics`;
+  // ── Plan conflicts: the user's standing answers ──────────────────────────
+
+  /** Every clash this user has already answered. The clashes themselves ride on
+   *  the generated day; this is what suppresses the ones already settled. */
+  async getPlanConflictDecisions(): Promise<PlanConflictDecision[]> {
+    return z
+      .array(PlanConflictDecision)
+      .parse(await this.json(`/plans/conflicts/decisions`));
   }
 
-  // ── Calendar interop: outbound feed ──────────────────────────────────────
+  /** Record a decision about one clash. Idempotent — answering twice replaces. */
+  async savePlanConflictDecision(
+    input: SavePlanConflictDecisionRequest,
+  ): Promise<PlanConflictDecision> {
+    return PlanConflictDecision.parse(
+      await this.post(`/plans/conflicts/decisions`, input),
+    );
+  }
+
+  /** Undo a decision — the clash starts being surfaced again. */
+  async removePlanConflictDecision(key: string): Promise<void> {
+    await this.del(`/plans/conflicts/decisions/${encodeURIComponent(key)}`, {
+      allow404: true,
+    });
+  }
+
+  // ── Calendar interop: outbound feeds ─────────────────────────────────────
 
   /** Token-authenticated subscription URL for the user's plan — the value the
-   *  user pastes into another calendar app. Unlike {@link calendarIcsUrl} it
-   *  needs no bearer token (external clients can't send one); the token IS the
-   *  credential, so treat it as a secret and revoke by rotating. */
+   *  user pastes into another calendar app. It needs no bearer token (external
+   *  calendar clients cannot send one); the token IS the credential, so treat it
+   *  as a secret and revoke by rotating. */
   calendarFeedUrl(token: string): string {
     return `${this.resolveBaseUrl()}/calendar/feed/${encodeURIComponent(token)}.ics`;
   }
 
-  /** The user's feed token + ready-to-paste URL (minted on first read). */
+  /** URL for the PUBLIC busy-only feed. Shareable by design — it says only WHEN,
+   *  never WHAT — but still a capability: rotating it revokes it. */
+  calendarPublicFeedUrl(token: string): string {
+    return `${this.resolveBaseUrl()}/calendar/public/${encodeURIComponent(token)}.ics`;
+  }
+
+  /** The user's feed token + ready-to-paste URL (minted on first read). Carries
+   *  the public busy link too, when the user has switched it on. */
   async getCalendarFeed(): Promise<CalendarFeedResponse> {
     return CalendarFeedResponse.parse(await this.json(`/calendar/feed`));
   }
@@ -951,6 +981,28 @@ export class PendiClient {
   async rotateCalendarFeed(): Promise<CalendarFeedResponse> {
     return CalendarFeedResponse.parse(
       await this.post(`/calendar/feed/rotate`, {}),
+    );
+  }
+
+  /** Switch the public busy-only link ON (off by default). Idempotent. */
+  async enableCalendarPublicFeed(): Promise<CalendarFeedResponse> {
+    return CalendarFeedResponse.parse(
+      await this.post(`/calendar/feed/public/enable`, {}),
+    );
+  }
+
+  /** Switch it OFF. The url stops resolving immediately; turning it back on
+   *  later mints a NEW one rather than resurrecting the retired link. */
+  async disableCalendarPublicFeed(): Promise<CalendarFeedResponse> {
+    return CalendarFeedResponse.parse(
+      await this.post(`/calendar/feed/public/disable`, {}),
+    );
+  }
+
+  /** Fresh public token — the revoke button for the busy link. */
+  async rotateCalendarPublicFeed(): Promise<CalendarFeedResponse> {
+    return CalendarFeedResponse.parse(
+      await this.post(`/calendar/feed/public/rotate`, {}),
     );
   }
 

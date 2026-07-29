@@ -6,6 +6,7 @@ import {
 import { DashboardRepository } from "./repositories/dashboard.repository";
 import {
   OverrideRepository,
+  PlanConflictDecisionRepository,
   ScheduleRepository,
 } from "./repositories/plans.repository";
 import {
@@ -102,6 +103,7 @@ export interface PendiRepositories {
   avatars: AvatarRepository;
   schedules: ScheduleRepository;
   overrides: OverrideRepository;
+  planConflictDecisions: PlanConflictDecisionRepository;
   trackedMedia: TrackedMediaRepository;
   mediaReleases: MediaReleaseRepository;
   todos: TodoRepository;
@@ -196,6 +198,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     avatars: new AvatarRepository(handle),
     schedules: new ScheduleRepository(handle),
     overrides: new OverrideRepository(handle),
+    planConflictDecisions: new PlanConflictDecisionRepository(handle),
     trackedMedia,
     mediaReleases: new MediaReleaseRepository(handle, trackedMedia),
     todos: new TodoRepository(handle, reminders, todoDependents),
