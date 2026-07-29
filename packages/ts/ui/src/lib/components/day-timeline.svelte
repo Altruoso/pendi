@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { fmtClock, type PlanBlock, type EnergyPoint, type WeatherEvent } from '@pendi/types';
+	import {
+		fmtClock,
+		type PlanBlock,
+		type PlanConflict,
+		type EnergyPoint,
+		type WeatherEvent
+	} from '@pendi/types';
 	import { now, today, getLocalTimeZone } from '@internationalized/date';
 	import {
 		AlarmClock,
@@ -14,6 +20,8 @@
 		MoonStar,
 		X,
 		Plus,
+		CalendarDays,
+		CalendarClock,
 		Cloud,
 		CloudFog,
 		CloudDrizzle,
@@ -41,6 +49,7 @@
 		windowLabel,
 		type BlockPrecision
 	} from '$lib/internal/precision.js';
+	import { conflictMarkLabel, markDoubleBooked, sourceLabel } from '$lib/internal/provenance.js';
 	import EnergyCurve from './energy-curve.svelte';
 
 	let {
@@ -59,11 +68,13 @@
 		cutoffs = [],
 		recWake,
 		recWakeHint,
+		conflicts,
 		onEdit,
 		onMove,
 		onResize,
 		onAdd,
 		onRemove,
+		onResolveConflict,
 		hour12 = false,
 		focusedUid,
 		precisionOf,
@@ -101,6 +112,18 @@
 		 *  wake suggestion is visible where the bedtime decision happens, even
 		 *  when the wake itself lands on tomorrow's timeline. */
 		recWakeHint?: string;
+		/**
+		 * Clashes the day could not settle on its own (`GeneratedDayPlan.conflicts`).
+		 *
+		 * ABSENT means the conflict pass did not run; EMPTY means it ran and found
+		 * nothing. The timeline draws nothing for either and never implies a clean
+		 * day from the silence — the two states differ for the caller, not here.
+		 *
+		 * Spans are wake-unfolded minutes and can exceed 1440, which is why nothing
+		 * here draws them: the timeline's axis is clock minutes, and the blocks a
+		 * conflict names are already on it. Only `blockUids` is read.
+		 */
+		conflicts?: PlanConflict[];
 		/** CRUD callbacks — when present, blocks become interactive (drag/edit/add). */
 		onEdit?: (block: PlanBlock) => void;
 		onMove?: (block: PlanBlock, startMin: number) => void;
@@ -108,6 +131,16 @@
 		onAdd?: (startMin: number) => void;
 		/** Quick per-block remove (the × on each block) — removes from this day. */
 		onRemove?: (block: PlanBlock) => void;
+		/**
+		 * Tapping a clash marker hands back the `PlanConflict.id` behind it, and
+		 * the container opens whatever resolution surface it owns. The timeline
+		 * stays dumb: it knows which blocks fight, never what to do about it.
+		 *
+		 * Independent of the drag/add `interactive` gate on purpose — a read-only
+		 * surface (the onboarding preview, the marketing demo) still shows the
+		 * marker, it just is not a button there.
+		 */
+		onResolveConflict?: (conflictId: string) => void;
 		/** Render clock times on a 12-hour clock (AM/PM) instead of 24-hour. */
 		hour12?: boolean;
 		/** uid of a block to scroll into view + briefly highlight (e.g. from a
@@ -133,6 +166,30 @@
 	const snap = (m: number) => Math.round(m / STEP) * STEP;
 
 	const interactive = $derived(!!(onEdit || onMove || onResize || onAdd));
+
+	// ── Provenance + clashes ─────────────────────────────────────────────────
+	// Two per-block reads that have to survive the worst case a block can be in:
+	// 32px tall, in a shared lane, beside the very meeting it collides with. So
+	// both live in the header row alongside the icon chip — never on their own
+	// line, and never behind the `roomy` gate that hides the prose exactly when
+	// two blocks are packed side by side, which is precisely when a person needs
+	// to know which calendar each one came from.
+	const origins = $derived(blocks.map((b) => sourceLabel(b.origin)));
+	const clashes = $derived(markDoubleBooked(blocks, conflicts));
+	/**
+	 * The clash marker's chip.
+	 *
+	 * Warm amber — the same "worth a glance" register this component already uses
+	 * for the sunrise/sunset and easing-awake chips — and deliberately NOT
+	 * `destructive`, not red, and not the `bg-primary/10` the "done" chip owns.
+	 * A double-booking is information, not a failure: two things a person said
+	 * yes to landed on the same minutes, and Pendi is not going to rewrite either
+	 * commitment on its own. It gets its own slot rather than another edge
+	 * treatment because this block's borders are already spent on energy, on
+	 * window/waiting dashes, and on the running-now ring.
+	 */
+	const CLASH_CHIP =
+		'flex size-5 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400';
 
 	// ── Weather bands: calm tints behind the day, one per forecast stretch ────
 	const WX_HUE: Record<WeatherEvent['kind'], number> = {
@@ -968,6 +1025,8 @@
 						{@const wrapPx = (block.phases?.wrapUpMin ?? 0) * PX_PER_MIN}
 						{@const showPhases =
 							!!block.phases && !rough && blockH >= 56 && warmPx + wrapPx <= 0.5 * blockH}
+						{@const src = origins[i]}
+						{@const clash = block.uid ? clashes.get(block.uid) : undefined}
 						<!-- Room for prose: only when this block owns its column AND
 						     nothing is nested on top of it. -->
 						{@const roomy = place.cols < 2 && kids === 0}
@@ -1063,14 +1122,74 @@
 										{windowLabel({ start: nom.s, end: nom.e }, haloSpan(i, block))}
 									</span>
 								{:else}
-									<span class="text-muted-foreground text-[11px] tabular-nums"
+									<!-- `shrink-0 whitespace-nowrap`, matching the window branch above:
+									     the en-dash is a line-break opportunity, so a squeezed column
+									     would otherwise wrap "09:00–11:30" onto a second line inside a
+									     32px box and push the title out of sight. -->
+									<span
+										class="text-muted-foreground shrink-0 text-[11px] whitespace-nowrap tabular-nums"
 										>{hhmm(nom.s)}–{hhmm(nom.e)}</span
 									>
+								{/if}
+								{#if src}
+									<!-- Which of your calendars this came from — ALWAYS, not only when
+									     there is room for prose. Two names ("Work · Personal") mean one
+									     real meeting arrived on both feeds and was kept as one block,
+									     which is the whole visible payoff of reconciling them.
+
+									     It shrinks at the SAME rate as the title beside it, which is the
+									     behaviour we want precisely because flex weights shrinking by
+									     content width: a short "Work" barely moves, while a four-calendar
+									     label gives up most of the width it asked for and truncates to an
+									     ellipsis — and, on the narrowest lanes, to the glyph alone, which
+									     still keeps the `title` a hover/long-press away. `min-w-0` is what
+									     lets the inner `truncate` engage at all inside a flex row. -->
+									<span
+										class="text-muted-foreground/85 flex min-w-0 items-center gap-1 text-[11px]"
+										title={src.title}
+									>
+										<CalendarDays class="size-3 shrink-0" />
+										<span class="truncate">{src.text}</span>
+									</span>
 								{/if}
 								<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
 									{block.title}
 								</h3>
 								<span class="ml-auto flex shrink-0 items-center gap-1">
+									{#if clash}
+										{@const label = conflictMarkLabel(clash, !!onResolveConflict)}
+										<!-- Two things the day cannot move sit on the same minutes. The
+										     blocks still render side by side — that packing is correct and
+										     stays — so this adds only the SEMANTICS the layout cannot say:
+										     "these two genuinely fight."
+
+										     Glyph-only, and that is the design, not a shortcut: the chips
+										     in this row never shrink, so a word here would eat the title
+										     of every block in a shared lane — which is exactly the blocks
+										     that carry this mark. -->
+										{#if onResolveConflict}
+											<button
+												type="button"
+												class={cn(
+													CLASH_CHIP,
+													'cursor-pointer transition-colors hover:bg-amber-500/30 focus-visible:ring-2 focus-visible:ring-amber-500/50 focus-visible:outline-none'
+												)}
+												aria-label={label}
+												title={label}
+												onpointerdown={(e) => e.stopPropagation()}
+												onclick={(e) => {
+													e.stopPropagation();
+													onResolveConflict?.(clash.id);
+												}}
+											>
+												<CalendarClock class="size-3" />
+											</button>
+										{:else}
+											<span class={CLASH_CHIP} role="img" aria-label={label} title={label}>
+												<CalendarClock class="size-3" />
+											</span>
+										{/if}
+									{/if}
 									{#if kids > 0 && !rough}
 										<!-- This block contains others. They are drawn nested on top of
 										     it, so its own prose is suppressed; the count says what is
