@@ -6,6 +6,14 @@
 	import Seo from '$lib/seo/Seo.svelte';
 	import { reveal } from '$lib/reveal';
 	import { APP_URL, DISCORD_URL } from '$lib/site';
+	// Hashed by Vite so they inherit the immutable cache rule. See DemoVideo.
+	import bannerAvif from '$lib/assets/mobile-testing-banner.avif?url';
+	import bannerAvif750 from '$lib/assets/mobile-testing-banner-750w.avif?url';
+	import bannerAvif500 from '$lib/assets/mobile-testing-banner-500w.avif?url';
+	import bannerWebp from '$lib/assets/mobile-testing-banner.webp?url';
+	import bannerWebp750 from '$lib/assets/mobile-testing-banner-750w.webp?url';
+	import bannerWebp500 from '$lib/assets/mobile-testing-banner-500w.webp?url';
+	import bannerPng from '$lib/assets/mobile-testing-banner.png?url';
 	import { FAQ, HOME_FAQ } from '$lib/content/faq';
 	import { RIVALS } from '$lib/content/compare';
 	import {
@@ -493,16 +501,16 @@
 			<picture>
 				<source
 					type="image/avif"
-					srcset="/mobile-testing-banner-500w.avif 500w, /mobile-testing-banner.avif 1000w"
+					srcset="{bannerAvif500} 500w, {bannerAvif750} 750w, {bannerAvif} 1000w"
 					sizes="(min-width: 1152px) 1088px, calc(100vw - 2.5rem)"
 				/>
 				<source
 					type="image/webp"
-					srcset="/mobile-testing-banner-500w.webp 500w, /mobile-testing-banner.webp 1000w"
+					srcset="{bannerWebp500} 500w, {bannerWebp750} 750w, {bannerWebp} 1000w"
 					sizes="(min-width: 1152px) 1088px, calc(100vw - 2.5rem)"
 				/>
 				<img
-					src="/mobile-testing-banner.png"
+					src={bannerPng}
 					alt="Android and iOS testing access now available. Click to become one of the testers on Discord"
 					width="1000"
 					height="250"

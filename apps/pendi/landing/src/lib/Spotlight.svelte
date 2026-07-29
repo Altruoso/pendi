@@ -168,36 +168,3 @@
 		/>
 	{/each}
 </svg>
-
-<style>
-	.dust {
-		opacity: 0;
-		animation: dust-drift var(--dur) ease-in-out var(--del) infinite;
-		will-change: transform, opacity;
-	}
-	@keyframes dust-drift {
-		0% {
-			transform: translate(0, 0);
-			opacity: 0;
-		}
-		16% {
-			opacity: var(--peak);
-		}
-		48% {
-			opacity: calc(var(--peak) * 0.25);
-		}
-		72% {
-			opacity: calc(var(--peak) * 0.8);
-		}
-		100% {
-			transform: translate(var(--dx), var(--dy));
-			opacity: 0;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.dust {
-			animation: none;
-			opacity: 0.18;
-		}
-	}
-</style>
