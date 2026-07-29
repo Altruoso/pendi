@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { WeatherModule } from '../weather/weather.module';
 import { PlansController } from './plans.controller';
+import { PlanConflictsController } from './plan-conflicts.controller';
 import { PlansService } from './plans.service';
 import { AvailabilityService } from './availability.service';
 import { AvailabilityVisibilityService } from './availability-visibility.service';
@@ -19,7 +20,11 @@ import { ClaudeGenerator } from './claude.generator';
 
 @Module({
   imports: [WeatherModule, NotificationsModule],
-  controllers: [PlansController],
+  // `PlanConflictsController` is registered FIRST deliberately. `PlansController`
+  // ends with `@Get(':date.ics')`, and a single-segment pattern must never get
+  // the chance to swallow `/plans/conflicts/...`; declaring the specific routes
+  // ahead of the parameterised ones costs nothing and removes the question.
+  controllers: [PlanConflictsController, PlansController],
   providers: [
     PlansService,
     AvailabilityService,
