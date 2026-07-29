@@ -1,6 +1,0 @@
-# TypeScript and Svelte sources are text. A raw NUL byte in a string literal
-# once made conflicts.ts read as BINARY to git, so the single file holding all
-# conflict-detection logic showed no diff and every review of it was blind.
-*.ts text
-*.tsx text
-*.svelte text
