@@ -137,11 +137,121 @@ describe("a failed bump never fails the plan edit", () => {
   });
 });
 
+describe("no sixth mutator can land without a bump", () => {
+  // The hand-written cases above enumerate what exists TODAY; they cannot fail
+  // for a method nobody has written yet. This reflects over the prototypes and
+  // holds every FUTURE writer to the rule — the same instinct purge.test.ts
+  // applies to the schema template literal, for the same reason: a second list
+  // maintained by discipline drifts from the first.
+  const methods = (ctor: { prototype: object }) =>
+    Object.getOwnPropertyNames(ctor.prototype)
+      .filter((n) => n !== "constructor")
+      .map((name) => {
+        const d = Object.getOwnPropertyDescriptor(ctor.prototype, name);
+        return { name, body: String(d?.value ?? "") };
+      })
+      .filter(
+        (m) => m.body.startsWith("function") || /^\w|^async/.test(m.body),
+      );
+
+  const all = () => [
+    ...methods(ScheduleRepository).map((m) => ({ ...m, on: "Schedule" })),
+    ...methods(OverrideRepository).map((m) => ({ ...m, on: "Override" })),
+  ];
+
+  /** Writes against the two tables the outbound feed is rendered from. Both
+   *  addressing styles count: `DELETE override WHERE …` and the composite
+   *  `DELETE type::record('override', …)`. */
+  const writesPlanTables = (body: string) =>
+    /(CREATE|UPSERT|DELETE)[\s\S]{0,160}?['(\s](schedule|override)\b/.test(
+      body,
+    );
+
+  it("finds the methods (guards the reflection itself)", () => {
+    const names = all().map((m) => m.name);
+    expect(names).toContain("append");
+    expect(names).toContain("upsert");
+    expect(names).toContain("clearFrom");
+    expect(names).toContain("byDate");
+  });
+
+  it("every method that writes schedule/override also bumps", () => {
+    const offenders = all()
+      .filter((m) => writesPlanTables(m.body))
+      .filter((m) => !m.body.includes("bumped("))
+      .map((m) => `${m.on}.${m.name}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it("finds all five known bumpers, so the filter is not vacuously passing", () => {
+    expect(all().filter((m) => writesPlanTables(m.body))).toHaveLength(5);
+  });
+
+  it("reads do NOT bump — the rule is about writes, not traffic", () => {
+    const reads = all().filter((m) => ["byDate", "byRange"].includes(m.name));
+    expect(reads).toHaveLength(2);
+    for (const r of reads) expect(r.body).not.toContain("bumped(");
+  });
+});
+
+describe("resolve-time provenance never reaches a stored row", () => {
+  // `origin` carries a DENORMALIZED calendar name. Persisting it pins a label
+  // that outlives the source being renamed or deleted — and neither the source
+  // delete nor the purge list reaches inside `schedule.blocks` or
+  // `override.patch` to clean it up. It is also client-supplied on both
+  // `ScheduleUpdateRequest` and `SaveOverrideRequest`, so without stripping, a
+  // client could POST fabricated provenance and have Pendi render it as fact.
+  const origin = { sources: [{ id: "cs_abc", name: "Work" }] };
+
+  it("ScheduleRepository.append strips origin from every block", async () => {
+    const { calls, handle } = recording();
+    await new ScheduleRepository(handle as never).append("u1", {
+      ...version,
+      blocks: [
+        {
+          uid: "b1",
+          title: "Standup",
+          kind: "work",
+          activityType: "other",
+          rrule: "FREQ=DAILY",
+          startLocal: "09:00",
+          durationMin: 15,
+          energyRequirement: 0.3,
+          value: 0.5,
+          recommendation: "",
+          origin,
+        },
+      ],
+    });
+    expect(JSON.stringify(calls[0]?.params)).not.toContain("cs_abc");
+    expect(JSON.stringify(calls[0]?.params)).not.toContain("Work");
+  });
+
+  it("OverrideRepository.upsert strips origin from the patch", async () => {
+    const { calls, handle } = recording();
+    await new OverrideRepository(handle as never).upsert("u1", {
+      ...override,
+      patch: { title: "Standup", origin },
+    });
+    expect(JSON.stringify(calls[0]?.params)).not.toContain("cs_abc");
+    // The rest of the patch survives — this strips one field, not the payload.
+    expect(JSON.stringify(calls[0]?.params)).toContain("Standup");
+  });
+
+  it("an override with no patch still writes null, not a crash", async () => {
+    const { calls, handle } = recording();
+    await new OverrideRepository(handle as never).upsert("u1", {
+      ...override,
+      op: "exclude",
+    });
+    expect(calls[0]?.params).toBeTruthy();
+  });
+});
+
 describe("PlanConflictDecisionRepository", () => {
   it("upserts on the natural [user, key] id so answering twice replaces", async () => {
     const { calls, handle } = recording();
     await new PlanConflictDecisionRepository(handle as never).upsert("u1", {
-      id: "k",
       key: "double_booked:a|b",
       resolution: "accepted",
       createdAt: "2026-07-20T00:00:00.000Z",

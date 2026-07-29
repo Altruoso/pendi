@@ -11,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import type { CalendarFeedResponse } from '@pendi/types';
+import type { CalendarFeed, CalendarFeedResponse } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import {
   CalendarFeedService,
@@ -89,7 +89,7 @@ export class CalendarFeedController {
     @Req() req: Request,
   ): Promise<CalendarFeedResponse> {
     const feed = await this.feeds.getOrCreate(userId);
-    return { ...feed, url: feedUrlFrom(req, feed.token) };
+    return respond(feed, feedUrlFrom(req, feed.token));
   }
 
   /** Mint a fresh token. Existing subscriptions stop resolving immediately —
@@ -100,6 +100,30 @@ export class CalendarFeedController {
     @Req() req: Request,
   ): Promise<CalendarFeedResponse> {
     const feed = await this.feeds.rotate(userId);
-    return { ...feed, url: feedUrlFrom(req, feed.token, '/rotate') };
+    return respond(feed, feedUrlFrom(req, feed.token, '/rotate'));
   }
+}
+
+/**
+ * Name every field that leaves the server.
+ *
+ * NOT `{ ...feed, url }`. The row carries `publicSalt` — the secret that keeps
+ * the public feed's uids opaque — plus internal bookkeeping, and a spread does
+ * not trigger TypeScript's excess-property check, so that idiom would put the
+ * salt in the response body with nothing complaining. `CalendarFeedResponse`
+ * types those fields as `never` precisely so the spread fails to compile and
+ * lands you here instead.
+ */
+function respond(feed: CalendarFeed, url: string): CalendarFeedResponse {
+  return {
+    token: feed.token,
+    url,
+    createdAt: feed.createdAt,
+    ...(feed.rotatedAt ? { rotatedAt: feed.rotatedAt } : {}),
+    ...(feed.publicRotatedAt ? { publicRotatedAt: feed.publicRotatedAt } : {}),
+    // The public url is built by the track that owns the public route; until
+    // then only the token's presence is reported, which is what the settings
+    // surface reads to know whether the busy link is on.
+    ...(feed.publicToken ? { publicToken: feed.publicToken } : {}),
+  };
 }

@@ -56,6 +56,54 @@ const nowStamp = () => ICAL.Time.fromJSDate(new Date(), true);
  *  broad client coverage. */
 const REFRESH_INTERVAL = 'PT1H';
 
+/**
+ * How much a rendered document is allowed to say about a block.
+ *
+ * `busy` is the PUBLIC feed's only mode: same times, same recurrence, no titles,
+ * no notes, no categories.
+ */
+export type IcsDetail = 'full' | 'busy';
+
+/**
+ * The document's revision, from `calendar_feed`.
+ *
+ * Without one, DTSTAMP is `new Date()` per render, so no two responses are byte
+ * identical and no conditional GET can ever succeed. `at` drives DTSTAMP and
+ * LAST-MODIFIED (RFC 5545 §3.8.7.2 defines DTSTAMP as "when the information was
+ * last revised" in the absence of METHOD, so this is the literal reading);
+ * `sequence` drives SEQUENCE.
+ */
+export interface IcsRevision {
+  /** UTC instant the plan last changed. */
+  at: string;
+  /** Monotonic counter. Clamped to RFC 5545's INTEGER range by the renderer. */
+  sequence: number;
+}
+
+/**
+ * Options for {@link scheduleToICS}.
+ *
+ * A discriminated union rather than a flag bag so the compiler enforces the salt
+ * in busy mode: there must be no code path where the redactor falls back to
+ * publishing raw block uids, because those encode user labels
+ * (`goal-<label-slug>`, `commit-<label-slug>`).
+ *
+ * DECLARED HERE IN THE FOUNDATION, deliberately: the renderer track and the
+ * transport track both build against this signature, and if each authored its
+ * own they would collide on this file. The busy-mode behaviour itself is not
+ * implemented yet — `detail` and `revision` are accepted and currently ignored,
+ * so today every render is the existing full-detail one.
+ */
+export type ScheduleIcsOptions =
+  | { detail?: 'full'; calName?: string; revision?: IcsRevision }
+  | {
+      detail: 'busy';
+      /** Per-feed secret that makes published uids opaque. */
+      uidSalt: string;
+      calName?: string;
+      revision?: IcsRevision;
+    };
+
 function newCalendar(
   name: string,
   opts: { refresh?: boolean } = {},
@@ -141,9 +189,9 @@ function masterEvent(
 export function scheduleToICS(
   schedule: ScheduleVersion,
   overrides: DayOverride[] = [],
-  calName = 'Pendi',
+  opts: ScheduleIcsOptions = {},
 ): string {
-  const cal = newCalendar(calName, { refresh: true });
+  const cal = newCalendar(opts.calName ?? 'Pendi', { refresh: true });
   const stamp = nowStamp();
   const blocks = schedule.blocks.filter((b) => !isExternalBlockUid(b.uid));
   const byUid = new Map(blocks.map((b) => [b.uid, b]));

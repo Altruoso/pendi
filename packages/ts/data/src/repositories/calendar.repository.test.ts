@@ -108,7 +108,8 @@ describe("CalendarFeedRepository — the two token namespaces stay separate", ()
   it("resolvePublic filters `publicToken` — a private token cannot resolve it", async () => {
     const { r, calls } = repo([[]]);
     await r.resolvePublic("abc");
-    expect(calls[0]?.sql).toContain("WHERE publicToken = $tok");
+    expect(calls[0]?.sql).toContain("publicToken = $tok");
+    expect(calls[0]?.sql).not.toContain("WHERE token = $tok");
     expect(calls[0]?.params).toHaveProperty("tok", "abc");
   });
 
@@ -218,13 +219,103 @@ describe("CalendarFeedRepository — the public feed switch", () => {
     expect(sql).not.toContain("publicToken = ");
   });
 
-  it("rotatePublic keeps the existing salt so uids stay stable", async () => {
-    const { r, calls } = repo([[], [row()], [], [row()]]);
+  it("rotatePublic replaces the token but NOT the salt, so uids stay stable", async () => {
+    const on = row({ publicToken: "pub-old", publicSalt: "s" });
+    const { r, calls } = repo([
+      [],
+      [on],
+      [],
+      [row({ publicToken: "pub-new" })],
+    ]);
     await r.rotatePublic("u1");
     const sql =
       writes(calls).find((c) => c.sql.includes("publicRotatedAt"))?.sql ?? "";
     expect(sql).toContain("publicToken = $tok");
-    expect(sql).toContain("publicSalt = (publicSalt ?? $salt)");
+    // Rotating the url must not change every event's identity in every
+    // subscriber's calendar — that is what the salt being left alone buys.
+    expect(sql).not.toContain("publicSalt");
+  });
+
+  it("rotatePublic is a NO-OP when the feed is off — revoke must not enable", async () => {
+    // The bug this pins: `SET publicToken = $tok` unconditionally would turn the
+    // revoke button into a publish button. A stale settings screen, a double-tap
+    // or a retried request would put a world-readable availability url back on a
+    // user who had deliberately switched it off, with nothing saying so.
+    const { r, calls } = repo([[], [row()]]); // row() has no publicToken → off
+    await r.rotatePublic("u1");
+    expect(writes(calls).some((c) => c.sql.includes("publicRotatedAt"))).toBe(
+      false,
+    );
+    expect(
+      writes(calls).some((c) => c.sql.includes("publicToken = $tok")),
+    ).toBe(false);
+  });
+
+  it("disable then enable mints a DIFFERENT token, not the retired one", async () => {
+    const { r: d, calls: dc } = repo([[], [], [row()]]);
+    await d.disablePublic("u1");
+    // disable UNSETs, so the row that enable sees has no publicToken and the
+    // `??` guard falls through to a freshly minted secret.
+    const { r: e, calls: ec } = repo([[], [row()], [], [row()]]);
+    await e.enablePublic("u1");
+    const minted = writes(ec).find((c) => c.sql.includes("publicToken"))?.params
+      .tok;
+    expect(minted).toBeTruthy();
+    expect(writes(dc)[0]?.sql).toContain("UNSET");
+  });
+});
+
+describe("CalendarFeedRepository — an absent token must never resolve a row", () => {
+  // SurrealDB compares an ABSENT COLUMN equal to a NONE bind, so
+  // `WHERE token = $tok` with nothing bound matches the first row lacking the
+  // column. On the public route every opted-OUT user's row lacks publicToken,
+  // so this would serve the availability of someone who never opted in.
+  it("resolvePrivate refuses an empty token without querying", async () => {
+    const { r, calls } = repo([[{ id: "u1" }]]);
+    expect(await r.resolvePrivate("")).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("resolvePublic refuses an empty token without querying", async () => {
+    const { r, calls } = repo([[{ id: "u1", publicSalt: "s" }]]);
+    expect(await r.resolvePublic("")).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("resolvePublic also excludes absent columns in SQL, belt and braces", async () => {
+    const { r, calls } = repo([[]]);
+    await r.resolvePublic("abc");
+    expect(calls[0]?.sql).toContain("publicToken != NONE");
+  });
+});
+
+describe("CalendarFeedRepository — legacy rows", () => {
+  // The production shape before this feature: no revision, no public fields.
+  const legacy = { token: "tok", createdAt: "2026-01-01T00:00:00.000Z" };
+
+  it("getOrCreate parses a legacy row and reports revision 0", async () => {
+    const { r } = repo([[], [legacy]]);
+    const feed = await r.getOrCreate("u1");
+    expect(feed.token).toBe("tok");
+    expect(feed.revision).toBeUndefined();
+    expect(feed.publicToken).toBeUndefined();
+  });
+
+  it("getOrCreate does not overwrite a legacy row's token", async () => {
+    const { r, calls } = repo([[], [legacy]]);
+    await r.getOrCreate("u1");
+    // The `??` guards are what make this safe; a CONTENT write would have
+    // replaced the row and handed the user a new subscription url unasked.
+    expect(writes(calls)[0]?.sql).toContain("token = (token ?? $tok)");
+  });
+
+  it("a legacy row resolves with revision 0 and a stable stamp", async () => {
+    const { r } = repo([[{ id: "u1", createdAt: "2026-01-01T00:00:00.000Z" }]]);
+    expect(await r.resolvePrivate("tok")).toEqual({
+      userId: "u1",
+      revision: 0,
+      revisedAt: "2026-01-01T00:00:00.000Z",
+    });
   });
 });
 

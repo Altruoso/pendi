@@ -964,9 +964,14 @@ export const DEFAULT_NOTIFY_LEAD_MIN = 10;
  * same standup on a work feed and a personal one is ONE block that knows both
  * sources, not two blocks stacked on each other.
  *
- * `name` is denormalized deliberately. A `PlanBlock` is a generated artifact,
- * rebuilt on every read and never persisted, so it cannot go stale — and the
- * renderer would otherwise have to fetch the source list just to name a block.
+ * `name` is denormalized so the renderer does not have to fetch the source list
+ * to label a block. That is only safe because origin is a RESOLVE-TIME value:
+ * it is stamped onto in-memory blocks while a day is generated and must never
+ * reach a stored row, or a renamed or deleted calendar's label would be pinned
+ * in the user's data forever. The invariant is ENFORCED, not assumed —
+ * `ScheduleRepository.append` and `OverrideRepository.upsert` strip it on write
+ * (see `stripOrigin` in plans.repository.ts). Do not add a third persistence
+ * path without stripping there too.
  */
 export const BlockOrigin = z.object({
   sources: z
@@ -1646,18 +1651,34 @@ export type PlanConflictKind = z.infer<typeof PlanConflictKind>;
  * them side by side), so this type is about SEMANTICS — "these two genuinely
  * fight" — not about layout.
  */
+/**
+ * Separator between the uids in a {@link PlanConflict.id}.
+ *
+ * Exported and pinned because that id becomes the PERSISTED
+ * `plan_conflict_decision.key`: changing this after release orphans every
+ * decision a user has ever made, and they start being asked about settled
+ * clashes again. `|` is not legal in a block uid (they are slugs —
+ * `goal-<label>`, `commit-<label>-<i>`, `extcal-<hash>`), so it cannot collide.
+ */
+export const PLAN_CONFLICT_UID_SEPARATOR = "|";
+
 export const PlanConflict = z.object({
-  /** `<kind>:<uids, sorted, joined>`. Stable across regenerations of the same
-   *  day AND across days for a recurring clash, so a decision taken once keeps
-   *  matching instead of re-asking every morning. */
+  /** `<kind>:<uids sorted, joined by {@link PLAN_CONFLICT_UID_SEPARATOR}>`.
+   *  Stable across regenerations of the same day AND across days for a
+   *  recurring clash, so a decision taken once keeps matching instead of
+   *  re-asking every morning. */
   id: z.string(),
   kind: PlanConflictKind,
   /** The clashing blocks' uids, SORTED — identity must not depend on the order
    *  the placer happened to emit them in. */
   blockUids: z.array(z.string()).min(2),
-  /** The overlapping span, in wake-unfolded minutes, for pointing at it. */
-  overlapStartMin: z.number().int(),
-  overlapEndMin: z.number().int(),
+  /** The overlapping span as MINUTES FROM MIDNIGHT on the plan's own date, the
+   *  same frame `PlanBlock.start`/`end` resolve to. It may exceed 1440: a night
+   *  owl's day is unfolded past midnight rather than wrapped, so an 01:00 clash
+   *  on a day that began at 08:00 reads as 1500, not 60. Unbounded above for
+   *  that reason; never negative. */
+  overlapStartMin: z.number().int().min(0),
+  overlapEndMin: z.number().int().min(0),
 });
 export type PlanConflict = z.infer<typeof PlanConflict>;
 
@@ -1682,9 +1703,17 @@ export const GeneratedDayPlan = z.object({
    * already made. This is structured, points at specific blocks, and is
    * deliberately un-repaired.
    *
-   * `.optional()` and not `.default([])` like its neighbour: this is a new field
-   * on an existing entity, and a default would make it REQUIRED on the inferred
-   * output type, breaking every construction site (CLAUDE.md, foundation wave).
+   * ABSENT MEANS "the conflict pass did not run", NOT "no conflicts". An empty
+   * array means it ran and found none. The two are genuinely different — a plan
+   * from a path that predates the pass (a cached day, an offline generation
+   * before the engine track lands) must not claim a clean bill of health — which
+   * is why this is `.optional()` rather than mirroring the `.default([])` on
+   * `conflictNotes` directly above. A default would erase that distinction, and
+   * would also make the field REQUIRED on the inferred output type, breaking
+   * every construction site (CLAUDE.md, foundation wave).
+   *
+   * So: render nothing when absent, render nothing when empty, and never infer
+   * "this day is fine" from either.
    */
   conflicts: z.array(PlanConflict).optional(),
   /** Soft "prefer not to, after this" lines, derived from tonight's sleep. */
@@ -1735,11 +1764,22 @@ export const RecurringBlock = z.object({
   notifyAtStart: z.boolean().optional(),
   /** Minutes of head start for that nudge. Absent = {@link DEFAULT_NOTIFY_LEAD_MIN}. */
   notifyLeadMin: z.number().int().min(0).max(120).optional(),
-  /** Which connected calendar(s) seeded this block. Present only on the
-   *  in-memory blocks built from imported events — a PERSISTED recurring master
-   *  is always Pendi's own. Carried here because `toPlanBlock` copies only
-   *  `RecurringBlock` fields, so provenance has to exist on every hop from the
-   *  override patch to the rendered block. See {@link BlockOrigin}. */
+  /**
+   * Which connected calendar(s) seeded this block. Present only on the
+   * IN-MEMORY masters synthesized from imported events while a day resolves; a
+   * stored recurring master is always Pendi's own, and `ScheduleRepository`
+   * strips this on write to keep that true even when a client sends one.
+   *
+   * It exists on this hop because the engine rebuilds a `RecurringBlock` from an
+   * override patch before turning it into a `PlanBlock`, so provenance would
+   * otherwise be dropped in the middle of the chain.
+   *
+   * NOT YET WIRED IN THE ENGINE: `toPlanBlock` builds its result from a
+   * hand-enumerated field list rather than spreading, and the `add` path
+   * synthesizes its master field-by-field — neither reads `origin` today, so
+   * setting it here currently goes nowhere and `tsc` will not tell you, because
+   * the field is optional at every hop. Wiring both is W1's job.
+   */
   origin: BlockOrigin.optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
@@ -1789,11 +1829,17 @@ export const OverridePatch = z
     notifyAtStart: z.boolean(),
     /** Minutes of head start for that nudge. */
     notifyLeadMin: z.number().int().min(0).max(120),
-    /** Which connected calendar(s) an imported event came from. Set only on the
-     *  IN-MEMORY `add` overrides the importer synthesizes — never persisted,
-     *  because a row the user wrote is theirs by definition. This is the choke
-     *  point: every external event becomes a block through an `OverridePatch`,
-     *  so without it here provenance cannot reach the timeline at all. */
+    /**
+     * Which connected calendar(s) an imported event came from. Set only on the
+     * IN-MEMORY `add` overrides the importer synthesizes; `OverrideRepository`
+     * strips it on write, because a row the user saved is theirs by definition
+     * and a stored calendar name would outlive the source being renamed or
+     * deleted.
+     *
+     * This is the choke point — every external event becomes a block through an
+     * `OverridePatch` — so without it here provenance cannot reach the timeline
+     * at all. See the wiring caveat on `RecurringBlock.origin`.
+     */
     origin: BlockOrigin,
   })
   .partial();
@@ -1837,11 +1883,17 @@ export const PlanConflictResolution = z.enum([
 ]);
 export type PlanConflictResolution = z.infer<typeof PlanConflictResolution>;
 
-/** A user's standing answer to one clash, keyed by {@link PlanConflict.id}. */
+/**
+ * A user's standing answer to one clash.
+ *
+ * `key` IS the identity — it is the {@link PlanConflict.id} being answered, and
+ * the record is stored under `[user, key]`. There is deliberately no separate
+ * `id`: a second field carrying the same value is one more thing every writer
+ * has to remember to keep in sync, and nothing here needs a surrogate.
+ */
 export const PlanConflictDecision = z.object({
-  id: z.string(),
   /** The {@link PlanConflict.id} this answers — unique per user. */
-  key: z.string(),
+  key: z.string().min(1),
   resolution: PlanConflictResolution,
   createdAt: z.iso.datetime(),
 });
@@ -7209,9 +7261,28 @@ export const CalendarFeedResponse = z.object({
   url: z.string(),
   createdAt: z.iso.datetime(),
   rotatedAt: z.iso.datetime().optional(),
-  /** Present ⇔ the busy-only link is switched on. Never carries `publicSalt`. */
+  /** Present ⇔ the busy-only link is switched on. */
   publicToken: z.string().optional(),
   publicUrl: z.string().optional(),
   publicRotatedAt: z.iso.datetime().optional(),
 });
-export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse>;
+
+/**
+ * The wire shape, with the row's secrets made UNREPRESENTABLE.
+ *
+ * `publicSalt?: never` is a compile-time barrier, not documentation. The obvious
+ * way to build this response is `{ ...feed, url }`, and a spread does NOT trigger
+ * TypeScript's excess-property check — so a plain `CalendarFeedResponse` return
+ * type would let the salt onto the wire silently. Typing the field as `never`
+ * makes `string | undefined` unassignable, so the spread fails to compile and
+ * the author is forced to name every field that leaves the server.
+ *
+ * The salt is what keeps the public feed's uids opaque; leaking it to a browser
+ * hands anyone with the url the ability to confirm a guessed block label by
+ * recomputing the hash, which is the one thing the busy feed exists to prevent.
+ */
+export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse> & {
+  publicSalt?: never;
+  revision?: never;
+  revisedAt?: never;
+};

@@ -436,13 +436,12 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		rotateCalendarPublicFeed: () => serverOnly('Calendar feeds'),
 		syncCalendarSource: () => serverOnly('Calendar subscription URLs'),
 		// Plan conflicts are NOT serverOnly: the offline path generates its own
-		// days, so it detects its own clashes and must be able to settle them.
-		// Gating resolution on connectivity would leave a local user staring at a
-		// warning they have no way to answer.
+		// days, so it finds its own clashes and must be able to settle them.
+		// Gating resolution on connectivity would leave a local user looking at
+		// two blocks they cannot tell Pendi how to reconcile.
 		getPlanConflictDecisions: () => repos.planConflictDecisions.byUser(LOCAL_USER),
 		savePlanConflictDecision: async (input: SavePlanConflictDecisionRequest) => {
 			const row = {
-				id: input.key,
 				key: input.key,
 				resolution: input.resolution,
 				createdAt: nowIso()

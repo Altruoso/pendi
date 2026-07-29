@@ -176,26 +176,23 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS calendar_source_user ON calendar_source FIELDS user;
     DEFINE INDEX IF NOT EXISTS external_event_source_uid ON external_event FIELDS sourceId, uid UNIQUE;
     DEFINE INDEX IF NOT EXISTS external_event_user_date ON external_event FIELDS user, date;
-    -- ONE index, not the usual _user + composite pair. (user, key) leads with
-    -- user, so it already serves both the uniqueness constraint and every
-    -- user-scoped read and purge; a separate plan_conflict_decision_user would
-    -- sort AFTER it by name, never be chosen, and cost a write on every insert
-    -- for nothing -- exactly the dead weight described above.
+    -- ONE index, not the usual _user + composite pair. (user, key) LEADS with
+    -- user, so it already serves the uniqueness constraint, every user-scoped
+    -- read, and the purge; a separate plan_conflict_decision_user would index a
+    -- prefix of this one and be maintained on every write for nothing.
     DEFINE INDEX IF NOT EXISTS plan_conflict_decision_key ON plan_conflict_decision FIELDS user, key UNIQUE;
-    -- Named _token_public, NOT _public_token, so it sorts AFTER
-    -- calendar_feed_token. Name order decides between candidates (see above), and
-    -- the private-feed lookup (WHERE token = $tok) is the hot path on an
-    -- unauthenticated route -- it must keep its index. An index named
-    -- calendar_feed_public_token would sort FIRST while carrying no \`token\`
-    -- column, which is the precise shape of the regression documented above.
+    -- PLAIN, not UNIQUE. Verified against the pinned 3.1.3: UNIQUE on this
+    -- sparse column does build cleanly over rows that lack it, so that is not
+    -- the reason -- the reason is simply that uniqueness here would be
+    -- decorative. The value is 32 CSPRNG bytes read with LIMIT 1, so a collision
+    -- is a 2^-256 event, and the index exists to make the lookup indexed rather
+    -- than to constrain anything.
     --
-    -- PLAIN, not UNIQUE, deliberately. \`publicToken\` is SPARSE: every row minted
-    -- before the public feed existed, and every user who has not opted in, has no
-    -- value at all. DEFINE INDEX rebuilds over existing rows on every boot, so if
-    -- SurrealDB treats duplicate NONE as a uniqueness violation this statement
-    -- fails and the API does not start. Uniqueness would be decorative anyway --
-    -- the value is 32 CSPRNG bytes and the lookup is LIMIT 1, so a collision is a
-    -- 2^-256 event, not a correctness concern.
+    -- On the name: it sorts after calendar_feed_token, which is tidy but NOT
+    -- load-bearing. Contrary to the note at the top of this file, 3.1.3 chooses
+    -- only among indexes that actually COVER the predicate column -- an index on
+    -- publicToken is never a candidate for WHERE token = $tok, whatever it is
+    -- called. Name order breaks ties between genuine candidates, nothing more.
     DEFINE INDEX IF NOT EXISTS calendar_feed_token_public ON calendar_feed FIELDS publicToken;
   `);
 }

@@ -29,7 +29,35 @@ function bumped(
   db: Parameters<typeof bumpCalendarRevision>[0],
   userId: string,
 ) {
+  // Fired, not awaited, by every caller: it already swallows its own rejection,
+  // so nothing downstream needs it to finish, and awaiting would double the
+  // round trips on the user's own response path — `remove` is the drag-a-block
+  // and undo interaction, and `recreate` issues three of these in one request.
   return bumpCalendarRevision(db, userId).catch(() => {});
+}
+
+/**
+ * Drop resolve-time provenance before a row is written.
+ *
+ * `origin` names a connected calendar, and it is stamped onto in-memory blocks
+ * while a day is generated. Persisting it would pin a denormalized calendar name
+ * into the user's data, where it outlives the source being renamed or deleted —
+ * and neither `CalendarSourceRepository.remove` nor the purge list reaches
+ * inside `schedule.blocks` or `override.patch` to clean it up.
+ *
+ * It also closes a smaller hole: `ScheduleUpdateRequest.blocks` and
+ * `SaveOverrideRequest.patch` are client-supplied, so without this a client
+ * could POST fabricated provenance ("this came from your Work calendar") and
+ * have Pendi store and render it as fact.
+ *
+ * The type comments on `RecurringBlock.origin` / `OverridePatch.origin` state
+ * this invariant; THIS is what enforces it.
+ */
+function stripOrigin<T extends { origin?: unknown }>(
+  value: T,
+): Omit<T, "origin"> {
+  const { origin: _dropped, ...rest } = value;
+  return rest;
 }
 
 /** Append-only schedule versions (record id = the version's uuid). */
@@ -54,17 +82,21 @@ export class ScheduleRepository extends BaseRepository {
       `CREATE type::record('schedule', $sid) CONTENT $data;`,
       {
         sid: id,
-        data: { ...rest, user: userId },
+        data: {
+          ...rest,
+          blocks: rest.blocks.map((b) => stripOrigin(b)),
+          user: userId,
+        },
       },
     );
-    await bumped(this.db, userId);
+    void bumped(this.db, userId);
   }
 
   async clearByUser(userId: string): Promise<void> {
     await this.db.query(`DELETE schedule WHERE ${USER_WHERE};`, {
       uid: userId,
     });
-    await bumped(this.db, userId);
+    void bumped(this.db, userId);
   }
 }
 
@@ -83,14 +115,14 @@ export class OverrideRepository extends BaseRepository {
           date: override.date,
           uid: override.uid,
           op: override.op,
-          patch: override.patch ?? null,
+          patch: override.patch ? stripOrigin(override.patch) : null,
           source: override.source,
           createdAt: override.createdAt,
           user: userId,
         },
       },
     );
-    await bumped(this.db, userId);
+    void bumped(this.db, userId);
   }
 
   async remove(userId: string, date: string, uid: string): Promise<void> {
@@ -98,7 +130,7 @@ export class OverrideRepository extends BaseRepository {
       `DELETE type::record('override', [$uid, $date, $blockUid]);`,
       { uid: userId, date, blockUid: uid },
     );
-    await bumped(this.db, userId);
+    void bumped(this.db, userId);
   }
 
   async clearFrom(userId: string, fromDate: string): Promise<void> {
@@ -106,7 +138,7 @@ export class OverrideRepository extends BaseRepository {
       `DELETE override WHERE ${USER_WHERE} AND date >= $from;`,
       { uid: userId, from: fromDate },
     );
-    await bumped(this.db, userId);
+    void bumped(this.db, userId);
   }
 
   byDate(userId: string, date: string): Promise<DayOverride[]> {
@@ -164,14 +196,15 @@ export class PlanConflictDecisionRepository extends BaseRepository {
          WHERE ${USER_WHERE};`,
       { uid: userId },
     );
-    return (rows ?? [])
-      .map((r) =>
-        PlanConflictDecision.safeParse({
-          ...this.plain(r),
-          id: String(r.key ?? ""),
-        }),
-      )
-      .flatMap((p) => (p.success ? [p.data] : []));
+    return (
+      (rows ?? [])
+        // No surrogate id is grafted on: `key` is the identity, and
+        // `PlanConflictDecision.key` is `.min(1)`, so a row that somehow lost it
+        // fails the parse and is dropped rather than parsing as a decision about
+        // the empty conflict.
+        .map((r) => PlanConflictDecision.safeParse(this.plain(r)))
+        .flatMap((p) => (p.success ? [p.data] : []))
+    );
   }
 
   async upsert(userId: string, decision: PlanConflictDecision): Promise<void> {

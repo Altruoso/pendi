@@ -96,6 +96,11 @@ export class CalendarFeedRepository extends BaseRepository {
    * never 401 and never a distinguishable "that existed once".
    */
   async resolvePrivate(token: string): Promise<FeedResolution | null> {
+    // An empty token must never reach the query. SurrealDB compares an absent
+    // COLUMN equal to a NONE bind, so `WHERE token = $tok` with nothing bound
+    // matches the first row that happens to lack the column and hands back a
+    // stranger's calendar. Cheap gate, catastrophic without it.
+    if (!token) return null;
     const [rows] = await this.db.query<[FeedRow[]]>(
       // `$token` is a SurrealDB-protected variable (session auth), so the bind
       // param is `$tok` while the COLUMN keeps its name — same workaround as
@@ -118,16 +123,27 @@ export class CalendarFeedRepository extends BaseRepository {
    * existed" are the same 404.
    */
   async resolvePublic(token: string): Promise<PublicFeedResolution | null> {
+    // See resolvePrivate: an absent column equals a NONE bind, and here EVERY
+    // opted-out user's row lacks `publicToken` — so an empty token would resolve
+    // one of them and publish the availability of someone who never opted in.
+    // The `!= NONE` is belt to this braces.
+    if (!token) return null;
     const [rows] = await this.db.query<[FeedRow[]]>(
       `SELECT meta::id(id) AS id, revision, revisedAt, rotatedAt, createdAt, publicSalt
-         FROM calendar_feed WHERE publicToken = $tok LIMIT 1;`,
+         FROM calendar_feed WHERE publicToken != NONE AND publicToken = $tok LIMIT 1;`,
       { tok: token },
     );
     const row = rows?.[0];
     const base = resolutionOf(row);
     if (!base) return null;
-    // A row with a publicToken always has a salt — they are minted together and
-    // cleared together. Bail rather than silently publishing raw uids.
+    // A row with a publicToken always has a salt: `enablePublic` mints them in
+    // one statement and `disablePublic` UNSETs them in one statement, and
+    // mintSecret() cannot return "". So this is unreachable through any code
+    // path — it is the last line of defence for a hand-edited row, and it fails
+    // CLOSED, because the alternative is publishing `goal-<their-label>` uids in
+    // a world-readable document. Note `??` would not heal an empty-string salt
+    // (it guards NONE, not ""), which is the other reason to refuse rather than
+    // try to repair here.
     const salt = typeof row?.publicSalt === "string" ? row.publicSalt : "";
     if (!salt) return null;
     return { ...base, salt };
@@ -188,21 +204,26 @@ export class CalendarFeedRepository extends BaseRepository {
     return this.getOrCreate(userId);
   }
 
-  /** Fresh public token, same feed and same salt. */
+  /**
+   * Fresh public token, same feed and same salt (so subscribers get a new url
+   * without every event changing identity).
+   *
+   * A NO-OP when the public feed is off. Presence of `publicToken` is the
+   * on-switch, so an unconditional `SET publicToken = $tok` here would make the
+   * REVOKE button an enable button: a stale settings screen, a double-tap, or a
+   * retried request would publish the availability of somebody who had
+   * deliberately turned it off, with nothing on screen saying so. Rotating
+   * something that is off has no meaning; switching it on is a separate,
+   * explicit act.
+   */
   async rotatePublic(userId: string): Promise<CalendarFeed> {
-    await this.getOrCreate(userId);
+    const current = await this.getOrCreate(userId);
+    if (!current.publicToken) return current;
     await this.db.query(
       `UPSERT type::record('calendar_feed', $uid) SET
          publicToken = $tok,
-         publicSalt = (publicSalt ?? $salt),
-         publicCreatedAt = (publicCreatedAt ?? $now),
          publicRotatedAt = $now;`,
-      {
-        uid: userId,
-        tok: mintSecret(),
-        salt: mintSecret(),
-        now: new Date().toISOString(),
-      },
+      { uid: userId, tok: mintSecret(), now: new Date().toISOString() },
     );
     const row = await this.get(userId);
     if (!row) throw new Error("calendar_feed row vanished after rotatePublic");
