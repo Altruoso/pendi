@@ -1,17 +1,17 @@
+import { createHash } from 'node:crypto';
 import ICAL from 'ical.js';
 import { EXTERNAL_EVENT_UID_PREFIX, isExternalEventUid } from '@pendi/engine';
 import type {
   ScheduleVersion,
   DayOverride,
-  GeneratedDayPlan,
   RecurringBlock,
 } from '@pendi/types';
 
 /**
  * iCalendar (RFC 5545) at the edge — rendered from the typed schedule/overrides,
  * never the canonical store. `scheduleToICS` emits the real recurring calendar
- * (master VEVENTs with RRULE + RECURRENCE-ID/EXDATE overrides) for subscription;
- * `dayToICS` emits a single expanded day. Built with `ical.js`.
+ * (master VEVENTs with RRULE + RECURRENCE-ID/EXDATE overrides) for subscription.
+ * Built with `ical.js`.
  *
  * TIMES ARE DELIBERATELY FLOATING (no TZID, no VTIMEZONE). A Pendi day is a
  * shape — "focus at 09:00" — not an instant, and it follows the viewer wherever
@@ -163,11 +163,10 @@ export function icsRevisionFor(
  * publishing raw block uids, because those encode user labels
  * (`goal-<label-slug>`, `commit-<label-slug>`).
  *
- * DECLARED HERE IN THE FOUNDATION, deliberately: the renderer track and the
- * transport track both build against this signature, and if each authored its
- * own they would collide on this file. The busy-mode behaviour itself is not
- * implemented yet — `detail` and `revision` are accepted and currently ignored,
- * so today every render is the existing full-detail one.
+ * DECLARED IN THE FOUNDATION, deliberately: the renderer track and the transport
+ * track both build against this signature, and if each authored its own they
+ * would collide on this file. Both fields are now honoured — see
+ * {@link redactToBusy} for `detail` and {@link stampRevision} for `revision`.
  */
 export type ScheduleIcsOptions =
   | { detail?: 'full'; calName?: string; revision?: IcsRevision }
@@ -178,6 +177,144 @@ export type ScheduleIcsOptions =
       calName?: string;
       revision?: IcsRevision;
     };
+
+/** The calendar name a busy render publishes, so SUMMARY can stay terse. */
+const BUSY_CAL_NAME = 'Pendi — Busy';
+
+/**
+ * The ONLY properties a busy VEVENT may inherit from the full render. SUMMARY
+ * and TRANSP are absent because {@link redactToBusy} writes them itself, after
+ * this list has done its work.
+ *
+ * An ALLOW-LIST, applied as one post-pass over the FINISHED document rather than
+ * a set of `if (!busy)` guards sprinkled through the builders. The difference is
+ * the whole point: a property somebody adds to the full renderer tomorrow —
+ * LOCATION, ATTENDEE, a URL back into the app — is absent from this set and is
+ * therefore dropped without anyone remembering it exists. It fails CLOSED. A
+ * deny-list, or per-property guards, fail OPEN: the new property ships to a
+ * world-readable URL and nothing complains.
+ *
+ * `ics.spec.ts` restates this list instead of importing it and asserts a real
+ * render is a subset of its copy. So widening THIS set is what has to be
+ * argued for: do it without widening the spec's copy and the build breaks,
+ * which puts the decision in front of a human at the only moment it matters.
+ *
+ * NOTE THE ABSENCE OF `STATUS`. Free/busy time keys off TRANSP (RFC 5545
+ * §3.8.2.7), which is what we set; STATUS says something else entirely. STATUS
+ * of CONFIRMED asserts a level of commitment a Pendi block does not have, and
+ * TENTATIVE invites clients to render the block as not-really-busy, which is the
+ * opposite of what a busy feed is for. Neither is needed, so neither is emitted.
+ */
+const BUSY_ALLOWED_PROPERTIES: ReadonlySet<string> = new Set([
+  'uid',
+  'dtstamp',
+  'dtstart',
+  'dtend',
+  'duration',
+  'rrule',
+  'rdate',
+  'exdate',
+  'recurrence-id',
+  'sequence',
+  'last-modified',
+]);
+
+/** RFC 5545 §3.8.7.4 types SEQUENCE as INTEGER, i.e. a signed 32-bit maximum. */
+const MAX_SEQUENCE = 2_147_483_647;
+
+const clampSequence = (n: number): number =>
+  Number.isFinite(n) ? Math.min(Math.max(0, Math.floor(n)), MAX_SEQUENCE) : 0;
+
+/**
+ * An opaque, per-feed-stable UID for a published busy event.
+ *
+ * Block uids encode user labels — `schedule.ts` builds `goal-${slug(label)}` and
+ * `commit-${slug(label)}` — so a public feed that published them raw would say
+ * `UID:goal-therapy-tuesdays@pendi.io` to anyone holding the URL and defeat the
+ * entire feature. Hashing under the feed's own secret salt keeps the uid stable
+ * for the subscriber (so clients update rather than duplicate events) while
+ * making it useless to anyone else, and makes uids uncorrelatable BETWEEN feeds.
+ *
+ * The NUL separator makes the salt/uid boundary unambiguous, so no
+ * (salt, uid) pair can collide with a different one by concatenating the same
+ * way. 128 bits of the digest is far more than a collision-free uid namespace
+ * needs and keeps the line short.
+ *
+ * The input is the UID **as rendered** — a master and its RECURRENCE-ID override
+ * carry byte-identical UIDs by construction, so they hash to the same opaque uid
+ * and stay linked as one series.
+ */
+const busyUid = (uidSalt: string, renderedUid: string): string =>
+  `busy-${createHash('sha256')
+    .update(uidSalt, 'utf8')
+    .update('\0', 'utf8')
+    .update(renderedUid, 'utf8')
+    .digest('hex')
+    .slice(0, 32)}@pendi.io`;
+
+/**
+ * Reduce one finished VEVENT to "this person is busy": nothing but times and
+ * recurrence survive, the uid becomes opaque, the title becomes `Busy`.
+ *
+ * Applied to the assembled component — masters, RECURRENCE-ID overrides and
+ * one-off adds all go through the same pass, so there is no shape of event that
+ * can miss it.
+ */
+function redactToBusy(
+  ve: InstanceType<typeof ICAL.Component>,
+  uidSalt: string,
+): void {
+  const renderedUid = String(ve.getFirstPropertyValue('uid') ?? '');
+  // Snapshot the names BEFORE removing anything. `getAllProperties()` hands back
+  // a view over the underlying jCal array; removing while iterating it mutates
+  // the thing being iterated and silently skips entries — which here means a
+  // property survives into a public feed.
+  const present = new Set(ve.getAllProperties().map((p) => p.name));
+  for (const name of present) {
+    if (!BUSY_ALLOWED_PROPERTIES.has(name)) ve.removeAllProperties(name);
+  }
+  ve.updatePropertyWithValue('uid', busyUid(uidSalt, renderedUid));
+  ve.updatePropertyWithValue('summary', 'Busy');
+  ve.updatePropertyWithValue('transp', 'OPAQUE');
+}
+
+/**
+ * The UTC stamp a render is pinned to: the feed's revision instant when it has
+ * one, otherwise the render clock.
+ *
+ * A malformed `at` degrades to the render clock rather than emitting an invalid
+ * DTSTAMP — the property is REQUIRED, so junk there is worse than an unstable
+ * body.
+ */
+const stampFor = (
+  revision: IcsRevision | undefined,
+): InstanceType<typeof ICAL.Time> => {
+  if (!revision) return nowStamp();
+  const ms = Date.parse(revision.at);
+  return Number.isFinite(ms)
+    ? ICAL.Time.fromJSDate(new Date(ms), true)
+    : nowStamp();
+};
+
+/**
+ * Pin a VEVENT to the document's revision.
+ *
+ * LAST-MODIFIED is the same instant as DTSTAMP by construction (RFC 5545
+ * §3.8.7.2 defines DTSTAMP, absent a METHOD, as when the information was last
+ * revised — so for a published calendar the two ARE the same fact), and SEQUENCE
+ * is the feed's counter. Without this every render carries `new Date()` and no
+ * two responses are byte-identical, which makes a conditional GET impossible in
+ * principle: an ETag over the body never matches, and every subscriber
+ * re-downloads the whole calendar every hour forever.
+ */
+function stampRevision(
+  ve: InstanceType<typeof ICAL.Component>,
+  revision: IcsRevision,
+  stamp: InstanceType<typeof ICAL.Time>,
+): void {
+  ve.updatePropertyWithValue('last-modified', stamp);
+  ve.updatePropertyWithValue('sequence', clampSequence(revision.sequence));
+}
 
 function newCalendar(
   name: string,
@@ -259,15 +396,35 @@ function masterEvent(
  * VEVENT per block, with each override applied as an EXDATE (skip), a
  * RECURRENCE-ID override (modify), or a standalone event (add).
  *
+ * ONE renderer, two detail levels — never a `scheduleToBusyICS` twin. The
+ * recurrence machinery below is hard-won: {@link firstOccurrence}'s DTSTART
+ * anchoring, the EXDATE / RECURRENCE-ID / add layering, the external-block
+ * exclusion. A parallel copy would drift from it, and for the public feed the
+ * drift mode is a privacy leak. `busy` is therefore a post-pass over exactly the
+ * same document, not a second path through the same problem.
+ *
  * Imported external blocks are excluded — see {@link EXTERNAL_BLOCK_UID_PREFIX}.
+ * THAT EXCLUSION HOLDS IN BUSY MODE TOO, and the honest consequence is that the
+ * public feed UNDER-REPORTS how busy the user is: an imported meeting occupies
+ * real time that the feed shows as free. Both reasons to keep it survive the
+ * move to free/busy. Republishing a third party's meeting times to a
+ * world-readable URL is a disclosure Pendi has no consent for — the user
+ * consented to importing that calendar, not to broadcasting it — and dropping
+ * the filter would reopen the echo loop the prefix exists to close, where a
+ * calendar Pendi imports from also subscribes back to Pendi. The settings copy
+ * has to say so; a feed that quietly under-reports is a feature, a feed that
+ * under-reports and claims otherwise is a bug.
  */
 export function scheduleToICS(
   schedule: ScheduleVersion,
   overrides: DayOverride[] = [],
   opts: ScheduleIcsOptions = {},
 ): string {
-  const cal = newCalendar(opts.calName ?? 'Pendi', { refresh: true });
-  const stamp = nowStamp();
+  const busy = opts.detail === 'busy' ? opts : null;
+  const cal = newCalendar(opts.calName ?? (busy ? BUSY_CAL_NAME : 'Pendi'), {
+    refresh: true,
+  });
+  const stamp = stampFor(opts.revision);
   const blocks = schedule.blocks.filter((b) => !isExternalBlockUid(b.uid));
   const byUid = new Map(blocks.map((b) => [b.uid, b]));
   const masters = new Map<string, InstanceType<typeof ICAL.Component>>();
@@ -332,26 +489,13 @@ export function scheduleToICS(
     }
   }
 
-  return cal.toString();
-}
-
-/** A single expanded day as plain (non-recurring) events. Imported external
- *  blocks are excluded — see {@link EXTERNAL_BLOCK_UID_PREFIX}. */
-export function dayToICS(plan: GeneratedDayPlan): string {
-  const cal = newCalendar(`Pendi — ${plan.date}`);
-  const stamp = nowStamp();
-  for (const b of plan.blocks) {
-    if (isExternalBlockUid(b.uid)) continue;
-    const ve = new ICAL.Component('vevent');
-    ve.updatePropertyWithValue('uid', `${b.id}@pendi.io`);
-    ve.updatePropertyWithValue('dtstamp', stamp);
-    ve.updatePropertyWithValue('dtstart', localTime(b.start));
-    ve.updatePropertyWithValue('dtend', localTime(b.end));
-    ve.updatePropertyWithValue('summary', b.title);
-    if (b.recommendation)
-      ve.updatePropertyWithValue('description', b.recommendation);
-    ve.updatePropertyWithValue('categories', b.kind);
-    cal.addSubcomponent(ve);
+  // ONE post-pass over the finished document. Both steps run here, after every
+  // builder above has had its say, precisely so neither can be forgotten by
+  // whoever adds the next kind of event.
+  for (const ve of cal.getAllSubcomponents('vevent')) {
+    if (opts.revision) stampRevision(ve, opts.revision, stamp);
+    if (busy) redactToBusy(ve, busy.uidSalt);
   }
+
   return cal.toString();
 }

@@ -8,10 +8,8 @@ import {
   Param,
   Post,
   Query,
-  Res,
   UseGuards,
 } from '@nestjs/common';
-import type { Response } from 'express';
 import {
   GenerateDayPlanRequest,
   LogCycleActualsRequest,
@@ -24,10 +22,8 @@ import {
   type ScheduleVersion,
 } from '@pendi/types';
 import { WeatherService } from '../weather/weather.service';
-import { scheduleToICS, dayToICS } from './ics';
-import { OverrideRepository } from './plans.repository';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { PlansService, today, addDays } from './plans.service';
+import { PlansService, today } from './plans.service';
 import { ReflectionService } from './reflection.service';
 
 @Controller('plans')
@@ -36,7 +32,6 @@ export class PlansController {
   constructor(
     private readonly plans: PlansService,
     private readonly weather: WeatherService,
-    private readonly overrides: OverrideRepository,
     private readonly reflection: ReflectionService,
   ) {}
 
@@ -163,42 +158,5 @@ export class PlansController {
     @CurrentUserId() userId: string,
   ): Promise<ScheduleVersion> {
     return this.plans.recreate(userId);
-  }
-
-  /** Subscribable recurring calendar: the standing schedule + overrides. */
-  @Get('calendar.ics')
-  async calendar(
-    @CurrentUserId() userId: string,
-    @Res({ passthrough: true }) res: Response,
-  ): Promise<string> {
-    const resolved = await this.plans.getSchedule(userId, today());
-    if (!resolved) throw new NotFoundException('No schedule yet');
-    const overrides = await this.overrides.byRange(
-      userId,
-      addDays(today(), -30),
-      addDays(today(), 90),
-    );
-    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="pendi.ics"');
-    return scheduleToICS(resolved, overrides);
-  }
-
-  /** Download a single day as an iCalendar file: `GET /plans/2026-06-10.ics`. */
-  @Get(':date.ics')
-  async exportDay(
-    @Param('date') date: string,
-    @CurrentUserId() userId: string,
-    @Res({ passthrough: true }) res: Response,
-  ): Promise<string> {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      throw new BadRequestException('Date must be YYYY-MM-DD');
-    }
-    const plan = await this.plans.generateForDate(userId, date);
-    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="pendi-${date}.ics"`,
-    );
-    return dayToICS(plan);
   }
 }

@@ -106,9 +106,6 @@ end, location? }`. Days and hours come from the profile (no Mon–Fri / 9–5
 - `POST /plans/schedule` — append a schedule version (a temporary one is a higher
   priority with a bounded range).
 - `POST /plans/override` — save a per-day adjustment (skip/move/swap/outcome).
-- `GET /plans/calendar.ics` and `GET /plans/:date.ics` — **deprecated one-shot
-  downloads** (`Content-Disposition: attachment`), bearer-authenticated and unused
-  by any client. A downloaded file never updates. Use the feed below.
 
 ### Outbound calendar feeds
 
@@ -120,30 +117,29 @@ existed" and "used to" is an oracle for someone walking the token space.
 - `GET /calendar/feed/:token.ics` — the PRIVATE feed: the standing schedule as a
   subscribable recurring calendar (master `RRULE` + `RECURRENCE-ID`/`EXDATE`),
   rendered at request time, so schedule edits show up on the subscriber's next poll.
-- Imported (`extcal-`) events are excluded, so a plan that subscribes to a calendar
-  which subscribes back to Pendi cannot echo events into a loop.
+- `GET /calendar/public/:token.ics` — the PUBLIC free/busy feed. **Off by default**;
+  presence of `publicToken` on the `calendar_feed` row is the on-switch, so
+  disabling it makes the URL 404 by construction, indistinguishable from a token
+  that never existed. Same times and recurrence, every event reduced to `Busy`.
+  Block uids encode user labels (`goal-<slug>`), so they are salted with
+  `publicSalt` and hashed before publication — publishing them raw would defeat the
+  entire feature.
+- Imported (`extcal-`) events are excluded from **both**. For the private feed that
+  stops a plan which subscribes to a calendar that subscribes back to Pendi from
+  echoing events into a loop; for the public one it also avoids republishing a third
+  party's meeting times to a world-readable URL. The honest consequence is that the
+  busy feed **under-reports** how busy you are, and the settings copy says so.
+- `DTSTAMP`/`LAST-MODIFIED`/`SEQUENCE` come from `calendar_feed.revision` via
+  `icsRevisionFor`, which also folds in the render day — a ranged `ScheduleVersion`
+  reaching its `validFrom` changes the document with no write at all, and a
+  `SEQUENCE` that did not move there would let clients discard the update. ETags
+  hash the rendered body; `If-None-Match` answers 304.
 
 ### Planned, not yet built
 
-Everything below is designed and has its shared vocabulary in place, but **no route,
-renderer, or UI exists yet**. Treat it as the target, not as behaviour you can call.
+Designed, with its shared vocabulary in place, but nothing populates or serves it
+yet. Treat it as the target, not as behaviour you can call.
 
-- **`GET /calendar/public/:token.ics` — a PUBLIC free/busy feed.** Off by default;
-  presence of `publicToken` on the `calendar_feed` row is the on-switch, so
-  disabling it makes the URL 404 by construction. Same times and recurrence, every
-  event reduced to `Busy`. Block uids encode user labels (`goal-<slug>`), so they
-  must be salted with `publicSalt` and hashed before publication — publishing them
-  raw would defeat the entire feature. Imported events stay excluded here too,
-  which additionally avoids republishing a third party's meeting times to a
-  world-readable URL; the honest consequence is that the busy feed
-  **under-reports** how busy you are, and the settings copy has to say so.
-- **`DTSTAMP`/`LAST-MODIFIED`/`SEQUENCE` from `calendar_feed.revision`.** Today
-  `ics.ts` stamps `DTSTAMP` with the render clock and emits neither of the other
-  two, so no two responses are byte-identical and a conditional GET can never
-  succeed. `revision` and `revisedAt` are already written by every schedule and
-  override write; wiring them into the renderer is what makes ETags possible.
-  `ScheduleIcsOptions`/`IcsRevision` in `ics.ts` are the agreed signature and are
-  currently accepted and ignored.
 - **`GET /plans/conflicts/decisions`, `POST` one, `DELETE /:key`.** Client methods
   and the `plan_conflict_decision` table exist; the routes do not. Decisions are
   permanent and not date-scoped — a decision is about the pair of blocks, not about
