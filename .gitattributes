@@ -1,18 +1,6 @@
-# FloraSynth vendored binaries + tree render assets are tracked with Git LFS so
-# the ~20 MB of native libs, wasm, and textures don't bloat the git object store.
-# Contributors need git-lfs installed (`git lfs install`) to check these out.
-
-# Native FFI libraries + the WebAssembly build
-*.wasm filter=lfs diff=lfs merge=lfs -text
-*.dll filter=lfs diff=lfs merge=lfs -text
-*.dylib filter=lfs diff=lfs merge=lfs -text
-*.so filter=lfs diff=lfs merge=lfs -text
-
-# FloraSynth SDK bindings (Python + JavaScript packages)
-packages/florasynth/Bindings/*.zip filter=lfs diff=lfs merge=lfs -text
-packages/florasynth/Bindings/*.tgz filter=lfs diff=lfs merge=lfs -text
-
-# Bark + foliage textures (the vendored set + the copies the studio/widget serve)
-packages/florasynth/Textures/** filter=lfs diff=lfs merge=lfs -text
-apps/pendi/web/tree-studio/public/textures/** filter=lfs diff=lfs merge=lfs -text
-apps/pendi/web/static/florasynth/textures/** filter=lfs diff=lfs merge=lfs -text
+# TypeScript and Svelte sources are text. A raw NUL byte in a string literal
+# once made conflicts.ts read as BINARY to git, so the single file holding all
+# conflict-detection logic showed no diff and every review of it was blind.
+*.ts text
+*.tsx text
+*.svelte text

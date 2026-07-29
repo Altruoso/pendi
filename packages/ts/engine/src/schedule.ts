@@ -797,7 +797,16 @@ function toPlanBlock(
   // still a minute. `isoAt` folds 1440 to "00:00"; every consumer either unfolds
   // into the waking frame (`unfold(minutesOfISO(end))` → 1440) or wraps
   // (`durationMin`), so it reads as midnight rather than as the day's start.
-  const endMin = Math.min(startMin + rb.durationMin, 1440);
+  // ...EXCEPT when that would land back on the start. `isoAt` folds 1440 to
+  // "00:00", so a block starting at 00:00 and running the whole day renders
+  // start === end, and `durationMin` reads that wrap as ZERO. A full-day import
+  // (the common ICS spelling of an all-day event as DATE-TIME, so `allDay` is
+  // false) would then contribute nothing to the balance, be skipped by the
+  // conflict pass, yield an empty busy interval — and the placer would treat a
+  // completely booked day as free. One minute short of midnight is the honest
+  // reading there; every other case keeps the true 1440.
+  const rawEnd = Math.min(startMin + rb.durationMin, 1440);
+  const endMin = rawEnd % 1440 === startMin ? 1439 : rawEnd;
   return {
     id: `${date}-${rb.uid}`,
     uid: rb.uid,
@@ -1209,6 +1218,30 @@ export interface ExternalEventAnchors {
  * meeting, and picking a winner is the only honest option that does not invent a
  * span neither calendar sent.
  */
+/** Every kind a "same event" answer can be recorded against. */
+const CONFLICT_KINDS = ["suspected_duplicate", "double_booked"] as const;
+
+/** Do these two groups occupy any of the same minutes today? */
+function spansOverlap(
+  a: ExternalEvent[] | undefined,
+  b: ExternalEvent[] | undefined,
+): boolean {
+  if (!a?.length || !b?.length) return false;
+  const span = (g: ExternalEvent[]): [number, number] => [
+    Math.min(...g.map((e) => minutesOfISO(e.start))),
+    Math.max(
+      ...g.map((e) =>
+        e.end.slice(0, 10) === e.start.slice(0, 10)
+          ? minutesOfISO(e.end)
+          : 1440,
+      ),
+    ),
+  ];
+  const [as_, ae] = span(a);
+  const [bs, be] = span(b);
+  return as_ < be && bs < ae;
+}
+
 /**
  * Fold groups the user has declared to be the same real meeting.
  *
@@ -1241,9 +1274,24 @@ function foldMergedPairs(
     for (let j = i + 1; j < uids.length; j++) {
       const a = uids[i] as string;
       const b = uids[j] as string;
-      if (!mergedPairs.has(planConflictId("suspected_duplicate", [a, b]))) {
+      // BOTH kinds. The sheet offers "these are the same event" whenever every
+      // side is imported, and that branch is reached for `double_booked` far
+      // more often than for `suspected_duplicate` — two overlapping imports fall
+      // to double_booked whenever they share a source, their titles score under
+      // the similarity threshold, or the overlap covers under half of either.
+      // Matching only the duplicate spelling stored the answer, stopped the
+      // question, and left the day showing two blocks forever.
+      if (
+        !CONFLICT_KINDS.some((k) => mergedPairs.has(planConflictId(k, [a, b])))
+      ) {
         continue;
       }
+      // Same MEETING, not necessarily the same OCCURRENCE. The decision is
+      // permanent and not date-scoped, so on a day where the two land hours
+      // apart they are two different sittings and folding would silently delete
+      // one — a real commitment gone, with no note. Only fold what actually
+      // overlaps today.
+      if (!spansOverlap(groups.get(a), groups.get(b))) continue;
       const ra = find(a);
       const rb = find(b);
       if (ra === rb) continue;
@@ -1337,13 +1385,26 @@ export function externalEventAnchors(
         name: sourceNames?.get(m.sourceId) ?? UNNAMED_CALENDAR_SOURCE,
       });
     }
-    const startMin = minutesOfISO(e.start);
+    // The UNION of every member's span, not the first member's. Same-uid members
+    // always agree, so this is a no-op for ordinary cross-calendar
+    // reconciliation; it matters for a user-declared fold, where taking
+    // members[0] would show one calendar's time for a meeting the other puts
+    // elsewhere — Pendi moving an imported event, which it must never do.
+    const startMin = Math.min(...members.map((m) => minutesOfISO(m.start)));
     // An event may run past midnight (or, malformed, across days). It only owns
     // time on THIS day, so clamp the tail at the day boundary rather than
     // letting `durationMin`'s single wrap invent a plausible-looking length.
-    const sameDay = e.end.slice(0, 10) === e.start.slice(0, 10);
-    const raw = sameDay ? minutesOfISO(e.end) - startMin : 1440 - startMin;
-    const dur = Math.max(5, Math.min(1440, raw));
+    const endMin = Math.max(
+      ...members.map((m) =>
+        // An event may run past midnight (or, malformed, across days). It only
+        // owns time on THIS day, so clamp the tail at the boundary rather than
+        // letting a single wrap invent a plausible-looking length.
+        m.end.slice(0, 10) === m.start.slice(0, 10)
+          ? minutesOfISO(m.end)
+          : 1440,
+      ),
+    );
+    const dur = Math.max(5, Math.min(1440, endMin - startMin));
     const title = e.title.trim() || "Calendar event";
     out.push({
       id: uid,

@@ -668,6 +668,68 @@ describe("merged pairs fold into one anchor", () => {
     expect(overrides[0]?.uid).toBe(uids[0]);
   });
 
+  /** Two occurrences that genuinely differ in time — the case the old guard
+   *  could not see, because both its events were 14:00–15:00. */
+  const disagreeing = (): ExternalEvent[] => [
+    {
+      id: "a",
+      sourceId: "work",
+      uid: "abc@corp",
+      title: "Sprint review",
+      start: "2026-07-20T10:00:00.000Z",
+      end: "2026-07-20T11:00:00.000Z",
+      date: "2026-07-20",
+      allDay: false,
+    },
+    {
+      id: "b",
+      sourceId: "personal",
+      uid: "xyz@bridge",
+      title: "Sprint review",
+      start: "2026-07-20T10:30:00.000Z",
+      end: "2026-07-20T11:30:00.000Z",
+      date: "2026-07-20",
+      allDay: false,
+    },
+  ];
+
+  it("spans the UNION when the two calendars disagree — no busy minute lost", () => {
+    const events = disagreeing();
+    const uids = events.map((e) => externalEventUid(e)).sort();
+    const { overrides } = externalEventAnchors(events, {
+      sourceNames: names,
+      mergedPairs: new Set([planConflictId("suspected_duplicate", uids)]),
+    });
+    expect(overrides).toHaveLength(1);
+    // 10:00 → 11:30, not 10:00 → 11:00. Taking the first member's span would
+    // show, and notify, a meeting the other calendar says runs half an hour
+    // longer — Pendi shrinking an imported event.
+    expect(overrides[0]?.patch?.startLocal).toBe("10:00");
+    expect(overrides[0]?.patch?.durationMin).toBe(90);
+  });
+
+  it("does NOT fold occurrences that do not overlap today", () => {
+    // The decision is permanent and not date-scoped. On a day where the two
+    // series land hours apart they are different sittings, and folding would
+    // silently delete a real commitment.
+    const apart = disagreeing();
+    apart[1] = {
+      ...(apart[1] as ExternalEvent),
+      start: "2026-07-20T15:00:00.000Z",
+      end: "2026-07-20T16:00:00.000Z",
+    };
+    const uids = apart.map((e) => externalEventUid(e)).sort();
+    const { overrides } = externalEventAnchors(apart, {
+      sourceNames: names,
+      mergedPairs: new Set([planConflictId("suspected_duplicate", uids)]),
+    });
+    expect(overrides).toHaveLength(2);
+    expect(overrides.map((o) => o.patch?.startLocal).sort()).toEqual([
+      "10:00",
+      "15:00",
+    ]);
+  });
+
   it("keeps the meeting's real time — a fold is not a reschedule", () => {
     const events = twoBridges();
     const uids = events.map((e) => externalEventUid(e)).sort();
@@ -692,5 +754,29 @@ describe("merged pairs fold into one anchor", () => {
       ]),
     });
     expect(overrides).toHaveLength(2);
+  });
+});
+
+describe("a full-day import is not zero minutes", () => {
+  // `isoAt` folds 1440 to "00:00", so a block starting at midnight and running
+  // the whole day would render start === end and `durationMin` would read the
+  // wrap as ZERO — the balance counts nothing, the conflict pass skips it, the
+  // busy map is empty, and the placer treats a completely booked day as free.
+  it("keeps a 00:00 full-day block measurable", () => {
+    const { overrides } = externalEventAnchors([
+      {
+        id: "fd",
+        sourceId: "work",
+        uid: "offsite@corp",
+        title: "Offsite",
+        start: "2026-08-03T00:00:00.000Z",
+        end: "2026-08-05T18:00:00.000Z",
+        date: "2026-08-03",
+        allDay: false,
+      },
+    ]);
+    expect(overrides).toHaveLength(1);
+    expect(overrides[0]?.patch?.startLocal).toBe("00:00");
+    expect(overrides[0]?.patch?.durationMin).toBe(1440);
   });
 });
