@@ -217,17 +217,19 @@ export class CalendarFeedRepository extends BaseRepository {
    * explicit act.
    */
   async rotatePublic(userId: string): Promise<CalendarFeed> {
-    const current = await this.getOrCreate(userId);
-    if (!current.publicToken) return current;
+    // The guard is IN the statement, not a read before it. A read-then-write
+    // leaves a window where a `disablePublic` landing in between is undone by
+    // the write that follows — re-publishing a feed the user just switched off,
+    // which is the bug this method already shipped once in a wider form. A
+    // record-targeted UPDATE accepts a WHERE, so both become one operation, and
+    // UPDATE is non-creating so a user with no row is untouched either way.
     await this.db.query(
-      `UPSERT type::record('calendar_feed', $uid) SET
-         publicToken = $tok,
-         publicRotatedAt = $now;`,
+      `UPDATE type::record('calendar_feed', $uid)
+         SET publicToken = $tok, publicRotatedAt = $now
+         WHERE publicToken != NONE;`,
       { uid: userId, tok: mintSecret(), now: new Date().toISOString() },
     );
-    const row = await this.get(userId);
-    if (!row) throw new Error("calendar_feed row vanished after rotatePublic");
-    return row;
+    return this.getOrCreate(userId);
   }
 
   async remove(userId: string): Promise<void> {
@@ -247,7 +249,16 @@ interface FeedRow {
   publicSalt?: unknown;
 }
 
-/** What an unguarded feed route needs to render and to answer a conditional GET. */
+/**
+ * Who a feed token belongs to, and how far its STORED state has moved.
+ *
+ * Deliberately NOT "everything needed to answer a conditional GET". These two
+ * fields only advance on a WRITE, and a published calendar also changes on a
+ * date boundary with no write — a ranged schedule version reaching its
+ * `validFrom`, or the override window sliding. Deriving DTSTAMP / LAST-MODIFIED
+ * / SEQUENCE from these values alone publishes a changed document that claims it
+ * did not change. Fold the render day in with `icsRevisionFor` (plans/ics.ts).
+ */
 export interface FeedResolution {
   userId: string;
   /** `revision ?? 0` — rows minted before the field existed start at zero. */

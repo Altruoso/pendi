@@ -103,39 +103,53 @@ end, location? }`. Days and hours come from the profile (no Mon–Fri / 9–5
 ## Endpoints
 
 - `POST /plans/generate` — resolve + expand a day → `GeneratedDayPlan`.
-- `POST /plans/schedule` — append a schedule version (temporary = higher priority
-  - bounded range).
+- `POST /plans/schedule` — append a schedule version (a temporary one is a higher
+  priority with a bounded range).
 - `POST /plans/override` — save a per-day adjustment (skip/move/swap/outcome).
-- `GET /plans/conflicts/decisions`, `POST` one, `DELETE /:key` — the user's standing
-  answers to clashes. Permanent and not date-scoped: a decision is about the pair
-  of blocks, not about one morning. "Hide it just today" is an ordinary `exclude`
-  override and stays there.
 - `GET /plans/calendar.ics` and `GET /plans/:date.ics` — **deprecated one-shot
   downloads** (`Content-Disposition: attachment`), bearer-authenticated and unused
   by any client. A downloaded file never updates. Use the feed below.
 
 ### Outbound calendar feeds
 
-Both are token-in-the-path and unauthenticated, because no calendar client can send
-a bearer token. The token IS the credential; rotating it is the revoke button, and
-an unknown token answers **404, never 401** — any difference between "never existed"
-and "used to" is an oracle for someone walking the token space.
+A feed URL is token-in-the-path and unauthenticated, because no calendar client can
+send a bearer token. The token IS the credential; rotating it is the revoke button,
+and an unknown token answers **404, never 401** — any difference between "never
+existed" and "used to" is an oracle for someone walking the token space.
 
 - `GET /calendar/feed/:token.ics` — the PRIVATE feed: the standing schedule as a
   subscribable recurring calendar (master `RRULE` + `RECURRENCE-ID`/`EXDATE`),
   rendered at request time, so schedule edits show up on the subscriber's next poll.
-- `GET /calendar/public/:token.ics` — the PUBLIC free/busy feed. **Off by default**;
+- Imported (`extcal-`) events are excluded, so a plan that subscribes to a calendar
+  which subscribes back to Pendi cannot echo events into a loop.
+
+### Planned, not yet built
+
+Everything below is designed and has its shared vocabulary in place, but **no route,
+renderer, or UI exists yet**. Treat it as the target, not as behaviour you can call.
+
+- **`GET /calendar/public/:token.ics` — a PUBLIC free/busy feed.** Off by default;
   presence of `publicToken` on the `calendar_feed` row is the on-switch, so
-  disabling it makes the url 404 by construction. Same times and recurrence, every
-  event reduced to `Busy` with opaque uids — block uids encode user labels
-  (`goal-<slug>`), so they are salted and hashed before publication.
-- Imported (`extcal-`) events are excluded from **both**. For the private feed that
-  prevents an echo loop; for the public one it also avoids republishing a third
-  party's meeting times to a world-readable url. The consequence is honest and
-  stated in the UI: the busy feed **under-reports** how busy you are.
-- `DTSTAMP`/`LAST-MODIFIED`/`SEQUENCE` derive from `calendar_feed.revision`, bumped
-  by every schedule/override write, so a re-fetch diffs cleanly and conditional GETs
-  are possible at all.
+  disabling it makes the URL 404 by construction. Same times and recurrence, every
+  event reduced to `Busy`. Block uids encode user labels (`goal-<slug>`), so they
+  must be salted with `publicSalt` and hashed before publication — publishing them
+  raw would defeat the entire feature. Imported events stay excluded here too,
+  which additionally avoids republishing a third party's meeting times to a
+  world-readable URL; the honest consequence is that the busy feed
+  **under-reports** how busy you are, and the settings copy has to say so.
+- **`DTSTAMP`/`LAST-MODIFIED`/`SEQUENCE` from `calendar_feed.revision`.** Today
+  `ics.ts` stamps `DTSTAMP` with the render clock and emits neither of the other
+  two, so no two responses are byte-identical and a conditional GET can never
+  succeed. `revision` and `revisedAt` are already written by every schedule and
+  override write; wiring them into the renderer is what makes ETags possible.
+  `ScheduleIcsOptions`/`IcsRevision` in `ics.ts` are the agreed signature and are
+  currently accepted and ignored.
+- **`GET /plans/conflicts/decisions`, `POST` one, `DELETE /:key`.** Client methods
+  and the `plan_conflict_decision` table exist; the routes do not. Decisions are
+  permanent and not date-scoped — a decision is about the pair of blocks, not about
+  one morning. "Hide it just today" stays an ordinary `exclude` override.
+- **The conflict pass itself.** `GeneratedDayPlan.conflicts` is defined and nothing
+  populates it yet, which is exactly why absent means "the pass did not run".
 
 ## Sources
 

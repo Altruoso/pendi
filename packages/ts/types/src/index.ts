@@ -1130,9 +1130,19 @@ export const PlanBlock = z.object({
       wrapUp: z.string().max(200).optional(),
     })
     .optional(),
-  /** Which connected calendar(s) this block came in from. Absent = Pendi's own
-   *  — the overwhelmingly common case, which is why this is optional rather
-   *  than a defaulted empty list. See {@link BlockOrigin}. */
+  /**
+   * Which connected calendar(s) this block came in from. Absent = Pendi's own —
+   * the overwhelmingly common case, which is why this is optional rather than a
+   * defaulted empty list. See {@link BlockOrigin}.
+   *
+   * NOT YET POPULATED. This is the field renderers actually read, and today it
+   * is ALWAYS absent — not because every block is Pendi's own, but because
+   * `toPlanBlock` builds its result from a hand-enumerated field list and the
+   * `add` path synthesizes its master field-by-field, so neither carries
+   * `origin` across. Wiring both is W1's job. Do not read "absent" as "Pendi's
+   * own" until it is, and do not expect `tsc` to warn you: the field is optional
+   * at every hop, so a value set upstream vanishes silently.
+   */
   origin: BlockOrigin.optional(),
 });
 export type PlanBlock = z.infer<typeof PlanBlock>;
@@ -1655,30 +1665,61 @@ export type PlanConflictKind = z.infer<typeof PlanConflictKind>;
  * Separator between the uids in a {@link PlanConflict.id}.
  *
  * Exported and pinned because that id becomes the PERSISTED
- * `plan_conflict_decision.key`: changing this after release orphans every
- * decision a user has ever made, and they start being asked about settled
- * clashes again. `|` is not legal in a block uid (they are slugs —
- * `goal-<label>`, `commit-<label>-<i>`, `extcal-<hash>`), so it cannot collide.
+ * `plan_conflict_decision.key`: changing it after release orphans every decision
+ * a user has ever made, and they start being asked about clashes they already
+ * settled.
+ *
+ * Engine-generated uids cannot contain it — they are slugs (`goal-<label>`,
+ * `commit-<label>-<i>`, `extcal-<hash>`) run through charset filters. But
+ * `RecurringBlock.uid` and `DayOverride.uid` are bare strings a CLIENT supplies,
+ * so a uid holding a literal `|` would make `["a|b", "c"]` and `["a", "b|c"]`
+ * produce the same id — one stored decision silently answering two different
+ * clashes. Always build ids with {@link planConflictId}, which escapes it.
  */
 export const PLAN_CONFLICT_UID_SEPARATOR = "|";
 
+/**
+ * The canonical {@link PlanConflict.id} for a kind and a set of block uids.
+ *
+ * One implementation, because this value is persisted: two tracks deriving it
+ * independently is how the same clash ends up with two keys. Sorts (identity
+ * must not depend on the order the placer emitted blocks in) and percent-escapes
+ * the separator so the join is unambiguous for any uid a client can send.
+ */
+export function planConflictId(
+  kind: PlanConflictKind,
+  blockUids: readonly string[],
+): string {
+  const parts = [...blockUids]
+    .map((u) =>
+      u.replaceAll("%", "%25").replaceAll(PLAN_CONFLICT_UID_SEPARATOR, "%7C"),
+    )
+    .sort();
+  return `${kind}:${parts.join(PLAN_CONFLICT_UID_SEPARATOR)}`;
+}
+
 export const PlanConflict = z.object({
-  /** `<kind>:<uids sorted, joined by {@link PLAN_CONFLICT_UID_SEPARATOR}>`.
-   *  Stable across regenerations of the same day AND across days for a
-   *  recurring clash, so a decision taken once keeps matching instead of
-   *  re-asking every morning. */
+  /** Built by {@link planConflictId}. Stable across regenerations of the same
+   *  day AND across days for a recurring clash, so a decision taken once keeps
+   *  matching instead of re-asking every morning. */
   id: z.string(),
   kind: PlanConflictKind,
   /** The clashing blocks' uids, SORTED — identity must not depend on the order
    *  the placer happened to emit them in. */
   blockUids: z.array(z.string()).min(2),
-  /** The overlapping span as MINUTES FROM MIDNIGHT on the plan's own date, the
-   *  same frame `PlanBlock.start`/`end` resolve to. It may exceed 1440: a night
-   *  owl's day is unfolded past midnight rather than wrapped, so an 01:00 clash
-   *  on a day that began at 08:00 reads as 1500, not 60. Unbounded above for
-   *  that reason; never negative. */
-  overlapStartMin: z.number().int().min(0),
-  overlapEndMin: z.number().int().min(0),
+  /**
+   * The overlapping span in MINUTES FROM MIDNIGHT on the plan's own date — the
+   * frame `PlanBlock.start`/`end` resolve to, and the frame the timeline draws.
+   *
+   * NOT the placer's wake-unfolded frame, which runs past 1440 for a night owl.
+   * `toPlanBlock` clamps a block's end to 1439 and `clock()` wraps modulo 1440,
+   * so a rendered block can never sit outside this range — a conflict reported
+   * in unfolded minutes would point at a pixel that does not exist on the day it
+   * belongs to. Detectors working in unfolded minutes must fold back before
+   * emitting.
+   */
+  overlapStartMin: z.number().int().min(0).max(1439),
+  overlapEndMin: z.number().int().min(0).max(1439),
 });
 export type PlanConflict = z.infer<typeof PlanConflict>;
 
@@ -4806,6 +4847,13 @@ export type FreeGap = z.infer<typeof FreeGap>;
  * Availability visibility is grant-based: my free/busy is visible to someone
  * only if I've granted it — to EVERYONE I'm connected to, to a specific CIRCLE
  * (its members), or to a specific PERSON. Each grant is forever or expires.
+ *
+ * NOT THE ONLY DOOR. `CalendarFeed.publicToken` publishes the same free/busy
+ * information at an unauthenticated url, deliberately outside this model —
+ * every scope here names a relationship with another Pendi account, which means
+ * nothing for a link handed to someone who does not have Pendi. Do not try to
+ * express that feed as a scope value; do remember that anything answering "who
+ * can see when I'm free" must consult both.
  */
 export const AvailabilityScope = z.enum(["everyone", "circle", "person"]);
 export type AvailabilityScope = z.infer<typeof AvailabilityScope>;
@@ -7219,6 +7267,15 @@ export const CalendarFeed = z.object({
    * by construction rather than by remembering a WHERE clause. Disabling UNSETs
    * it, so re-enabling later mints a genuinely NEW url instead of resurrecting
    * one the user retired.
+   *
+   * THIS IS A SECOND AVAILABILITY-SHARING AXIS, deliberately outside
+   * {@link AvailabilityScope}. That model keys on a RELATIONSHIP with another
+   * Pendi account — everyone I'm connected to, a circle, a person, each with an
+   * expiry — and none of that is meaningful for a capability url handed to
+   * someone who does not have Pendi at all. So the two do not collapse into one
+   * another: in-app visibility is keyed to identity, this is keyed to a secret
+   * and revoked by rotating it. Anything that answers "who can see when I'm
+   * free" has to consult BOTH.
    */
   publicToken: z.string().optional(),
   publicCreatedAt: z.iso.datetime().optional(),
@@ -7243,6 +7300,11 @@ export const CalendarFeed = z.object({
    * Deliberately NOT derived from data timestamps: `DayOverride` has no
    * `updatedAt`, and removing an override DELETES the row, so a deletion is
    * invisible to any max(timestamp) derivation.
+   *
+   * A CHANGE MARKER, NOT A CHANGE COUNT. The bumps are fired and not awaited, so
+   * concurrent increments can collapse and the value can jump or skip. It stays
+   * monotonic, which is all `SEQUENCE` requires and all a cache check needs —
+   * but never infer "how many edits happened" from a delta.
    *
    * ABSENT means 0 — rows minted before this field existed.
    */

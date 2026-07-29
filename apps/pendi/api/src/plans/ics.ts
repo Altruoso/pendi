@@ -74,10 +74,52 @@ export type IcsDetail = 'full' | 'busy';
  * `sequence` drives SEQUENCE.
  */
 export interface IcsRevision {
-  /** UTC instant the plan last changed. */
+  /** UTC instant the published calendar last changed. */
   at: string;
   /** Monotonic counter. Clamped to RFC 5545's INTEGER range by the renderer. */
   sequence: number;
+}
+
+/**
+ * Derive the revision to render a feed at. **Always build an {@link IcsRevision}
+ * with this — never straight from `calendar_feed.revision`.**
+ *
+ * `revision` only moves when somebody WRITES a schedule or an override, and the
+ * published document also changes on a date boundary with no write at all:
+ *
+ *  - a ranged `ScheduleVersion` reaches its `validFrom` and starts resolving, so
+ *    the same block UIDs render with different times, rules and titles;
+ *  - the override window (`today ± 30/90`) slides an override in or out.
+ *
+ * Take the naive route and a subscriber sees a genuinely different VEVENT whose
+ * SEQUENCE has not advanced and whose DTSTAMP claims it was last revised weeks
+ * ago. RFC 5546 §2.1.4 makes SEQUENCE the significant-change signal, so clients
+ * that dedupe on (UID, SEQUENCE) discard the update — the calendar silently
+ * freezes on a retired schedule. That failure is invisible from the server.
+ *
+ * So both components fold in the render DAY. The cost is that an untouched
+ * calendar's stamp moves once per midnight, which costs each subscriber one
+ * non-304 fetch a day — nothing next to an hourly poll, and honest, because the
+ * document really can differ across that boundary. This is emphatically NOT the
+ * per-render `new Date()` stamp the design refuses: that one changes on every
+ * fetch and makes a conditional GET impossible in principle.
+ *
+ * Both terms are monotonic (revisions only increase, days only advance), so
+ * their sum is too — which is all SEQUENCE requires.
+ */
+export function icsRevisionFor(
+  feed: { revision: number; revisedAt: string },
+  renderDate: string,
+): IcsRevision {
+  const dayStartMs = Date.parse(`${renderDate}T00:00:00Z`);
+  const revisedMs = Date.parse(feed.revisedAt);
+  const at = Number.isFinite(dayStartMs)
+    ? new Date(Math.max(dayStartMs, revisedMs || 0)).toISOString()
+    : feed.revisedAt;
+  const days = Number.isFinite(dayStartMs)
+    ? Math.floor(dayStartMs / 86_400_000)
+    : 0;
+  return { at, sequence: Math.max(0, feed.revision) + Math.max(0, days) };
 }
 
 /**

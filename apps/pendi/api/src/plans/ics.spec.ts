@@ -4,7 +4,12 @@ import {
   RecurringBlock,
   ScheduleVersion,
 } from '@pendi/types';
-import { EXTERNAL_BLOCK_UID_PREFIX, dayToICS, scheduleToICS } from './ics';
+import {
+  EXTERNAL_BLOCK_UID_PREFIX,
+  dayToICS,
+  icsRevisionFor,
+  scheduleToICS,
+} from './ics';
 
 const block = (over: Partial<RecurringBlock> = {}): RecurringBlock =>
   RecurringBlock.parse({
@@ -209,5 +214,67 @@ describe('dayToICS', () => {
     expect(vevents(ics)).toHaveLength(1);
     expect(ics).toContain('Deep work');
     expect(ics).not.toContain('Standup');
+  });
+});
+
+describe('icsRevisionFor', () => {
+  const feed = { revision: 4, revisedAt: '2026-08-15T10:00:00.000Z' };
+
+  it('advances across a date boundary with NO write', () => {
+    // The failure it exists to stop: a ranged ScheduleVersion reaches its
+    // validFrom, so the same UIDs render with different times — but `revision`
+    // only moves on writes, so SEQUENCE would not advance and clients that
+    // dedupe on (UID, SEQUENCE) discard the update. RFC 5546 §2.1.4.
+    const before = icsRevisionFor(feed, '2026-08-31');
+    const after = icsRevisionFor(feed, '2026-09-01');
+    expect(after.sequence).toBeGreaterThan(before.sequence);
+    expect(Date.parse(after.at)).toBeGreaterThan(Date.parse(before.at));
+  });
+
+  it('is byte-stable for the same feed on the same day', () => {
+    // Without this an ETag can never match and no subscriber ever gets a 304.
+    expect(icsRevisionFor(feed, '2026-08-20')).toEqual(
+      icsRevisionFor(feed, '2026-08-20'),
+    );
+  });
+
+  it('advances on a write within the same day', () => {
+    const bumped = { revision: 5, revisedAt: '2026-08-20T12:00:00.000Z' };
+    expect(icsRevisionFor(bumped, '2026-08-20').sequence).toBeGreaterThan(
+      icsRevisionFor(feed, '2026-08-20').sequence,
+    );
+  });
+
+  it('keeps the write instant when the edit happened today', () => {
+    // A same-day edit is more precise than midnight, and still >= midnight.
+    const today = { revision: 1, revisedAt: '2026-08-20T09:30:00.000Z' };
+    expect(icsRevisionFor(today, '2026-08-20').at).toBe(
+      '2026-08-20T09:30:00.000Z',
+    );
+  });
+
+  it('never goes backwards as days advance', () => {
+    const days = ['2026-08-18', '2026-08-19', '2026-08-20', '2026-08-21'];
+    const seq = days.map((d) => icsRevisionFor(feed, d).sequence);
+    expect(seq).toEqual([...seq].sort((a, b) => a - b));
+    expect(new Set(seq).size).toBe(seq.length);
+  });
+
+  it('stays inside RFC 5545 INTEGER range', () => {
+    const r = icsRevisionFor(
+      { revision: 0, revisedAt: feed.revisedAt },
+      '2026-08-20',
+    );
+    expect(r.sequence).toBeGreaterThanOrEqual(0);
+    expect(r.sequence).toBeLessThan(2147483647);
+  });
+
+  it('survives a legacy row with revision 0 and an epoch stamp', () => {
+    const r = icsRevisionFor(
+      { revision: 0, revisedAt: new Date(0).toISOString() },
+      '2026-08-20',
+    );
+    expect(r.at).toBe('2026-08-20T00:00:00.000Z');
+    expect(r.sequence).toBeGreaterThan(0);
   });
 });

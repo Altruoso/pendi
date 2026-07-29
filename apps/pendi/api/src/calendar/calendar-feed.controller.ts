@@ -33,6 +33,11 @@ import {
  *  2. An unknown or rotated-away token answers 404, never 401 and never a
  *     distinct "expired". Any difference between "never existed" and "used to"
  *     is an oracle for someone walking the token space.
+ *  3. Every management route returns through {@link respond}. A repository
+ *     `CalendarFeed` carries `publicSalt`, and returning one directly — or
+ *     spreading it — puts that secret in the response body. The `never` fields
+ *     on `CalendarFeedResponse` only catch you if the handler declares that
+ *     return type, so this is a rule, not just a type.
  */
 @Controller('calendar/feed')
 export class CalendarFeedPublicController {
@@ -114,16 +119,25 @@ export class CalendarFeedController {
  * types those fields as `never` precisely so the spread fails to compile and
  * lands you here instead.
  */
-function respond(feed: CalendarFeed, url: string): CalendarFeedResponse {
+export function respond(
+  feed: CalendarFeed,
+  url: string,
+  publicUrl?: string,
+): CalendarFeedResponse {
   return {
     token: feed.token,
     url,
     createdAt: feed.createdAt,
     ...(feed.rotatedAt ? { rotatedAt: feed.rotatedAt } : {}),
     ...(feed.publicRotatedAt ? { publicRotatedAt: feed.publicRotatedAt } : {}),
-    // The public url is built by the track that owns the public route; until
-    // then only the token's presence is reported, which is what the settings
-    // surface reads to know whether the busy link is on.
-    ...(feed.publicToken ? { publicToken: feed.publicToken } : {}),
+    // Reported together: the settings surface reads `publicToken` to know
+    // whether the busy link is on, and `publicUrl` is what it shows. Both are
+    // absent when the feed is off, which is the same signal the route gives.
+    ...(feed.publicToken
+      ? {
+          publicToken: feed.publicToken,
+          ...(publicUrl ? { publicUrl } : {}),
+        }
+      : {}),
   };
 }

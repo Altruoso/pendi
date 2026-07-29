@@ -220,35 +220,35 @@ describe("CalendarFeedRepository — the public feed switch", () => {
   });
 
   it("rotatePublic replaces the token but NOT the salt, so uids stay stable", async () => {
-    const on = row({ publicToken: "pub-old", publicSalt: "s" });
-    const { r, calls } = repo([
-      [],
-      [on],
-      [],
-      [row({ publicToken: "pub-new" })],
-    ]);
+    const { r, calls } = repo([[], [], [row({ publicToken: "pub-new" })]]);
     await r.rotatePublic("u1");
     const sql =
       writes(calls).find((c) => c.sql.includes("publicRotatedAt"))?.sql ?? "";
     expect(sql).toContain("publicToken = $tok");
     // Rotating the url must not change every event's identity in every
-    // subscriber's calendar — that is what the salt being left alone buys.
+    // subscriber's calendar — that is what leaving the salt alone buys.
     expect(sql).not.toContain("publicSalt");
   });
 
-  it("rotatePublic is a NO-OP when the feed is off — revoke must not enable", async () => {
-    // The bug this pins: `SET publicToken = $tok` unconditionally would turn the
-    // revoke button into a publish button. A stale settings screen, a double-tap
-    // or a retried request would put a world-readable availability url back on a
-    // user who had deliberately switched it off, with nothing saying so.
-    const { r, calls } = repo([[], [row()]]); // row() has no publicToken → off
+  it("rotatePublic cannot enable a disabled feed, and guards ATOMICALLY", async () => {
+    // Two bugs pinned at once. First: `SET publicToken = $tok` unconditionally
+    // turned the revoke button into a publish button, putting a world-readable
+    // availability url back on a user who had switched it off.
+    //
+    // Second: the guard must be a WHERE and not a read-then-write, because a
+    // `disablePublic` landing between the check and the follow-up write would be
+    // silently undone by it — the same bug in a narrower window.
+    const { r, calls } = repo([[], [], [row()]]);
     await r.rotatePublic("u1");
-    expect(writes(calls).some((c) => c.sql.includes("publicRotatedAt"))).toBe(
-      false,
+    const sql =
+      writes(calls).find((c) => c.sql.includes("publicRotatedAt"))?.sql ?? "";
+    expect(sql).toContain("WHERE publicToken != NONE");
+    // UPDATE, not UPSERT: a rotate must never mint a feed row, and an UPSERT
+    // would create one regardless of the WHERE.
+    expect(sql).toContain("UPDATE");
+    expect(sql).not.toContain(
+      "UPSERT type::record('calendar_feed', $uid) SET\n         publicToken",
     );
-    expect(
-      writes(calls).some((c) => c.sql.includes("publicToken = $tok")),
-    ).toBe(false);
   });
 
   it("disable then enable mints a DIFFERENT token, not the retired one", async () => {
