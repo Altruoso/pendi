@@ -1690,11 +1690,18 @@ export function planConflictId(
   kind: PlanConflictKind,
   blockUids: readonly string[],
 ): string {
-  const parts = [...blockUids]
-    .map((u) =>
-      u.replaceAll("%", "%25").replaceAll(PLAN_CONFLICT_UID_SEPARATOR, "%7C"),
-    )
-    .sort();
+  // Sort RAW, escape after — deliberately in that order. Sorting the escaped
+  // forms orders `["a|", "ab"]` differently from the same array sorted raw, so
+  // `PlanConflict.blockUids` (which callers sort raw) would disagree with the
+  // order encoded in the id, and every caller would have to re-derive the
+  // canonical order differently. Escaping is injective per element and the
+  // separator cannot survive it, so the join is unambiguous either way; only the
+  // ordering differs, and matching the caller's is the useful choice.
+  const parts = [...blockUids].sort().map((u) =>
+    // `%` BEFORE `|`, or a uid holding a literal `%7C` would decode into a
+    // separator and reopen the collision one level down.
+    u.replaceAll("%", "%25").replaceAll(PLAN_CONFLICT_UID_SEPARATOR, "%7C"),
+  );
   return `${kind}:${parts.join(PLAN_CONFLICT_UID_SEPARATOR)}`;
 }
 
@@ -1708,20 +1715,46 @@ export const PlanConflict = z.object({
    *  the placer happened to emit them in. */
   blockUids: z.array(z.string()).min(2),
   /**
-   * The overlapping span in MINUTES FROM MIDNIGHT on the plan's own date — the
-   * frame `PlanBlock.start`/`end` resolve to, and the frame the timeline draws.
+   * The overlapping span in WAKE-UNFOLDED minutes from midnight of the plan's
+   * date: a day that runs past midnight keeps counting rather than wrapping, so
+   * a night owl's 00:30 reads as 1470, not 30. `overlapEndMin` may therefore
+   * exceed 1440, and an end of exactly 1440 means midnight (ends are exclusive).
    *
-   * NOT the placer's wake-unfolded frame, which runs past 1440 for a night owl.
-   * `toPlanBlock` clamps a block's end to 1439 and `clock()` wraps modulo 1440,
-   * so a rendered block can never sit outside this range — a conflict reported
-   * in unfolded minutes would point at a pixel that does not exist on the day it
-   * belongs to. Detectors working in unfolded minutes must fold back before
-   * emitting.
+   * This frame and not clock-minutes, because it is the only one that can
+   * express the answer. Every engine consumer of `PlanBlock.end` already
+   * un-folds it on the way in (`unfold(minutesOfISO(b.end))` in `resolve-day`,
+   * `schedule`, `projects`), and the repo's one overlap helper (`time.ts`
+   * `overlaps`) is defined on unfolded minutes — so a detector is necessarily
+   * written here. Folding back to 0–1439 before emitting is LOSSY: a 23:00→00:30
+   * against 23:45→01:00 overlaps on [1425, 1470], which folds to a start of 1425
+   * and an end of 30 — an inverted range that no bound on the individual fields
+   * can catch. The renderer folds for display; the data stays lossless.
+   *
+   * Bounded at 2879 (two days of minutes less one), which no single day's
+   * placement can exceed. Use {@link isValidConflictSpan} for the ordering
+   * invariant — it is a free predicate rather than a `.refine()` because a
+   * refinement on an entity schema makes `.omit()`/`.partial()` throw at module
+   * evaluation.
    */
-  overlapStartMin: z.number().int().min(0).max(1439),
-  overlapEndMin: z.number().int().min(0).max(1439),
+  overlapStartMin: z.number().int().min(0).max(2879),
+  overlapEndMin: z.number().int().min(0).max(2879),
 });
 export type PlanConflict = z.infer<typeof PlanConflict>;
+
+/**
+ * Is this conflict's span coherent — a real, non-empty stretch of time?
+ *
+ * A free predicate, NOT a `.refine()` on {@link PlanConflict}: a refinement on
+ * an entity schema makes `.omit()` and `.partial()` throw at module evaluation,
+ * which takes the API down at import and is invisible to `tsc`.
+ *
+ * The failure this catches is an end that was folded back into clock-minutes
+ * while its start was not, which reads as an overlap that ends before it begins.
+ */
+export const isValidConflictSpan = (c: {
+  overlapStartMin: number;
+  overlapEndMin: number;
+}): boolean => c.overlapEndMin > c.overlapStartMin;
 
 export const GeneratedDayPlan = z.object({
   date: z.iso.date(),

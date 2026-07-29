@@ -97,29 +97,62 @@ export interface IcsRevision {
  * that dedupe on (UID, SEQUENCE) discard the update — the calendar silently
  * freezes on a retired schedule. That failure is invisible from the server.
  *
- * So both components fold in the render DAY. The cost is that an untouched
- * calendar's stamp moves once per midnight, which costs each subscriber one
- * non-304 fetch a day — nothing next to an hourly poll, and honest, because the
- * document really can differ across that boundary. This is emphatically NOT the
- * per-render `new Date()` stamp the design refuses: that one changes on every
- * fetch and makes a conditional GET impossible in principle.
+ * So both components fold in the render DAY. Both terms are monotonic (revisions
+ * only increase, days only advance), so their sum is too — which is all SEQUENCE
+ * requires. This is emphatically NOT the per-render `new Date()` stamp the
+ * design refuses: that one changes on every fetch and makes a conditional GET
+ * impossible in principle.
  *
- * Both terms are monotonic (revisions only increase, days only advance), so
- * their sum is too — which is all SEQUENCE requires.
+ * TWO COSTS, both deliberate. An untouched calendar's stamp moves once per
+ * midnight, so each subscriber takes one non-304 fetch a day — nothing next to
+ * an hourly poll. The realer cost is that SEQUENCE advances nightly whether or
+ * not anything changed, so it no longer distinguishes "your schedule changed"
+ * from "it is tomorrow". That is acceptable HERE and would not be everywhere: a
+ * subscription feed is replaced wholesale on each poll, and SEQUENCE only
+ * carries decisive weight in iTIP (RFC 5546), which a published calendar never
+ * enters. Do not copy this into anything that emails an invitation.
+ *
+ * The precise alternative, considered and not taken: fold a fingerprint of the
+ * RESOLUTION INPUTS — the active `ScheduleVersion.id` plus the override-window
+ * bounds — so the stamp moves exactly when the document differs. It needs those
+ * inputs threaded from the render, which the foundation cannot see, and it buys
+ * a signal this feed does not spend. Revisit it if Pendi ever emits iTIP.
+ *
+ * `renderDate` is the LOCAL date the feed is being rendered for; `at` is the UTC
+ * instant of that date's start. East of UTC that instant leads the viewer's wall
+ * clock by their offset, so anything emitting an HTTP `Last-Modified` from it
+ * must clamp to now — a future `Last-Modified` breaks heuristic freshness.
+ *
+ * @throws if `renderDate` is not `YYYY-MM-DD`. Silently falling back would drop
+ * `sequence` by ~20,000 (the whole day term) and hand back a raw, possibly
+ * non-ISO `at` for a REQUIRED property — a SEQUENCE regression is exactly the
+ * failure this function exists to prevent, and `/plans/:date.ics` takes its date
+ * from the caller.
  */
 export function icsRevisionFor(
   feed: { revision: number; revisedAt: string },
   renderDate: string,
 ): IcsRevision {
-  const dayStartMs = Date.parse(`${renderDate}T00:00:00Z`);
+  const dayStartMs = /^\d{4}-\d{2}-\d{2}$/.test(renderDate)
+    ? Date.parse(`${renderDate}T00:00:00Z`)
+    : Number.NaN;
+  if (!Number.isFinite(dayStartMs)) {
+    throw new Error(
+      `icsRevisionFor: renderDate must be YYYY-MM-DD, got "${renderDate}"`,
+    );
+  }
+  // A corrupt `revisedAt` collapses to the epoch, which loses nothing: any
+  // modern render day already dominates it, so `at` is the day start either way.
   const revisedMs = Date.parse(feed.revisedAt);
-  const at = Number.isFinite(dayStartMs)
-    ? new Date(Math.max(dayStartMs, revisedMs || 0)).toISOString()
-    : feed.revisedAt;
-  const days = Number.isFinite(dayStartMs)
-    ? Math.floor(dayStartMs / 86_400_000)
-    : 0;
-  return { at, sequence: Math.max(0, feed.revision) + Math.max(0, days) };
+  const at = new Date(
+    Math.max(dayStartMs, Number.isFinite(revisedMs) ? revisedMs : 0),
+  ).toISOString();
+  return {
+    at,
+    sequence:
+      Math.max(0, feed.revision) +
+      Math.max(0, Math.floor(dayStartMs / 86_400_000)),
+  };
 }
 
 /**

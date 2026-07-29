@@ -221,14 +221,24 @@ export class CalendarFeedRepository extends BaseRepository {
     // leaves a window where a `disablePublic` landing in between is undone by
     // the write that follows — re-publishing a feed the user just switched off,
     // which is the bug this method already shipped once in a wider form. A
-    // record-targeted UPDATE accepts a WHERE, so both become one operation, and
-    // UPDATE is non-creating so a user with no row is untouched either way.
+    // record-targeted UPDATE accepts a WHERE, so guard and write are one
+    // operation.
+    //
+    // Fails CLOSED on the shapes `resolvePublic` also refuses. `!= NONE` alone
+    // is true for NULL and for "", so a hand-edited row in either state would be
+    // handed a live token here while `resolvePublic` still 404s it — settings
+    // would read "on" over a dead url. Neither state is reachable through any
+    // code path (disable UNSETs, and mintSecret cannot return ""); the two
+    // methods simply have to agree about that.
     await this.db.query(
       `UPDATE type::record('calendar_feed', $uid)
          SET publicToken = $tok, publicRotatedAt = $now
-         WHERE publicToken != NONE;`,
+         WHERE publicToken != NONE AND publicToken != NULL AND publicToken != '';`,
       { uid: userId, tok: mintSecret(), now: new Date().toISOString() },
     );
+    // Re-read through getOrCreate, which is also what mints the PRIVATE feed row
+    // for a user who has never had one — so a rotate on a rowless user creates
+    // their private feed while correctly leaving the public one off.
     return this.getOrCreate(userId);
   }
 

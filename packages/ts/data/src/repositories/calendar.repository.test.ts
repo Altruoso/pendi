@@ -242,13 +242,17 @@ describe("CalendarFeedRepository — the public feed switch", () => {
     await r.rotatePublic("u1");
     const sql =
       writes(calls).find((c) => c.sql.includes("publicRotatedAt"))?.sql ?? "";
+    // The guard must be a WHERE on the write itself.
     expect(sql).toContain("WHERE publicToken != NONE");
-    // UPDATE, not UPSERT: a rotate must never mint a feed row, and an UPSERT
-    // would create one regardless of the WHERE.
-    expect(sql).toContain("UPDATE");
-    expect(sql).not.toContain(
-      "UPSERT type::record('calendar_feed', $uid) SET\n         publicToken",
-    );
+    // And it must fail CLOSED on the same shapes resolvePublic refuses, or a
+    // row could be handed a live token whose feed still 404s.
+    expect(sql).toContain("publicToken != NULL");
+    expect(sql).toContain("publicToken != ''");
+    // UPDATE, not UPSERT: an UPSERT creates regardless of the WHERE, which would
+    // publish a feed for a user who never had one. Asserted on the guarded
+    // statement itself rather than by grepping the whole call log, so it cannot
+    // be satisfied by some other statement in the method.
+    expect(sql.trimStart().startsWith("UPDATE")).toBe(true);
   });
 
   it("disable then enable mints a DIFFERENT token, not the retired one", async () => {

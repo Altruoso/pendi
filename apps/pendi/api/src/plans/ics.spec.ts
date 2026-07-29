@@ -260,12 +260,41 @@ describe('icsRevisionFor', () => {
     expect(new Set(seq).size).toBe(seq.length);
   });
 
-  it('stays inside RFC 5545 INTEGER range', () => {
+  it('throws on a renderDate that is not YYYY-MM-DD', () => {
+    // Silently falling back would drop the ~20,000 day term, i.e. SEQUENCE goes
+    // BACKWARDS — the exact failure this function exists to prevent — and would
+    // return a raw, possibly non-ISO `at` for a REQUIRED property. The most
+    // plausible caller mistake is passing a full ISO datetime, since the
+    // implementation appends its own `T00:00:00Z`.
+    for (const bad of [
+      '',
+      'not-a-date',
+      '2026-8-5',
+      '20260820',
+      '2026-08-20T00:00:00.000Z',
+    ]) {
+      expect(() => icsRevisionFor(feed, bad)).toThrow(/YYYY-MM-DD/);
+    }
+  });
+
+  it('still returns a valid ISO instant when revisedAt is corrupt', () => {
+    // `at` drives DTSTAMP, which RFC 5545 requires — it may never be raw junk.
     const r = icsRevisionFor(
-      { revision: 0, revisedAt: feed.revisedAt },
+      { revision: 2, revisedAt: 'garbage' },
       '2026-08-20',
     );
-    expect(r.sequence).toBeGreaterThanOrEqual(0);
+    expect(r.at).toBe('2026-08-20T00:00:00.000Z');
+    expect(Number.isNaN(Date.parse(r.at))).toBe(false);
+  });
+
+  it('stays inside RFC 5545 INTEGER range at the far end of its domain', () => {
+    // A vacuous assertion on today's date proves nothing; push the day term to
+    // the edge of what a date can express and confirm the sum still fits.
+    const r = icsRevisionFor(
+      { revision: 1_000_000, revisedAt: feed.revisedAt },
+      '9999-12-31',
+    );
+    expect(r.sequence).toBeGreaterThan(0);
     expect(r.sequence).toBeLessThan(2147483647);
   });
 
