@@ -347,8 +347,12 @@
 					     time they are not. -->
 					<p class="text-sm text-muted-foreground">
 						For anyone who just needs to know when you're free. Every block reads simply Busy — no
-						titles, no notes, nothing about what you're doing. Events you've brought in from another
-						calendar stay out of it, so it shows your Pendi plan only.
+						titles, no notes, nothing about what you're doing.
+					</p>
+					<p class="text-sm text-muted-foreground">
+						It shows your Pendi plan only — meetings you've brought in from another calendar aren't
+						in it. So this link can say you're free at a time one of those has you booked. Worth
+						knowing before you send it to someone who'll plan around it.
 					</p>
 
 					{#if busyConfirmingOff}

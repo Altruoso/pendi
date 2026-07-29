@@ -49,7 +49,12 @@
 		windowLabel,
 		type BlockPrecision
 	} from '$lib/internal/precision.js';
-	import { conflictMarkLabel, markDoubleBooked, sourceLabel } from '$lib/internal/provenance.js';
+	import {
+		conflictMarkLabel,
+		isImported,
+		markDoubleBooked,
+		sourceLabel
+	} from '$lib/internal/provenance.js';
 	import EnergyCurve from './energy-curve.svelte';
 
 	let {
@@ -745,6 +750,14 @@
 
 	function startDrag(e: PointerEvent, block: PlanBlock, mode: 'move' | 'resize') {
 		if (!interactive) return;
+		// PENDI NEVER MOVES WHAT IT DOES NOT OWN. An imported block mirrors an
+		// event on someone else's calendar; dragging it here would write a local
+		// override that silently disagrees with the source, while the meeting had
+		// not moved for anybody else in the room. The resolution sheet says as
+		// much in words ("the change belongs in Work") and so does the block's
+		// detail row — this is what makes those sentences true rather than
+		// decorative. Gated at the one entry point so no call site can undo it.
+		if (isImported(block)) return;
 		if (mode === 'resize' && !onResize) return;
 		if (e.pointerType === 'touch') {
 			if (pending || drag) return;
@@ -1018,6 +1031,7 @@
 						{@const kids = drawable.children[i]?.length ?? 0}
 						{@const missed = block.outcome === 'fail'}
 						{@const fact = block.uid.startsWith('workout-')}
+						{@const imported = isImported(block)}
 						{@const bx = boxSpan(i, block)}
 						{@const blockTop = y(bx.s)}
 						{@const blockH = Math.max((bx.e - bx.s) * PX_PER_MIN - 4, MIN_BLOCK_H_PX)}
@@ -1057,6 +1071,7 @@
 								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
 								interactive &&
 									!fact &&
+									!imported &&
 									'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 							)}
 							style="top:{blockTop}px; height:{blockH}px; {xStyle(place, 1)}; z-index:{drag?.id ===
@@ -1268,7 +1283,7 @@
 									</p>
 								{/if}
 							{/if}
-							{#if interactive && onResize && !fact && !rough}
+							{#if !imported && interactive && onResize && !fact && !rough}
 								<!-- No resize handle on a window. Moving one is fine and stays:
 								     it relocates WHERE IN THE DAY the thing lives, which is the
 								     affordance §4.2 endorses, and the block still renders as a

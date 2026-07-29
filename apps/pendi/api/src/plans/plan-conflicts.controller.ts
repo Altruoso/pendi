@@ -21,7 +21,7 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
  * SEPARATE FROM `PlansController` on purpose: nothing here generates, mutates or
  * even reads a plan. A decision is a statement about a PAIR OF BLOCKS — "those
  * two really are the same meeting", "I know they overlap and it's fine" — and
- * recording one changes no day, moves nothing, and drops nothing. Pendi never
+ * `accepted` and `distinct` change no day; `merged` folds a pair the user says is one meeting, which alters no time. Pendi never
  * moves what it does not own; a clash between two imported events is reported so
  * the person can answer it, and the answer only stops the question being asked
  * again. "Hide it just today" is an ordinary `exclude` override and lives on

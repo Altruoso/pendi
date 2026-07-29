@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planConflictId, type PlanConflict } from '@pendi/types';
-import { conflictMarkLabel, markDoubleBooked, sourceLabel } from './provenance.js';
+import { conflictMarkLabel, isImported, markDoubleBooked, sourceLabel } from './provenance.js';
 
 const clash = (uids: string[], over: Partial<PlanConflict> = {}): PlanConflict => ({
 	id: planConflictId(over.kind ?? 'double_booked', uids),
@@ -124,5 +124,33 @@ describe('conflictMarkLabel', () => {
 		expect(
 			conflictMarkLabel({ id: 'x', count: 3, otherTitles: ['Standup', 'Review'] }, false)
 		).toBe('Also booked: Standup and Review. 3 overlaps here.');
+	});
+});
+
+describe('isImported — the guard that makes the copy true', () => {
+	// The resolution sheet tells the user "the change belongs in Work", and the
+	// block's detail row says an imported event has to be changed in its source
+	// calendar. Those sentences are only honest if the timeline actually refuses
+	// to drag or resize it, and this predicate is that refusal.
+	it('recognises a block by its provenance', () => {
+		expect(isImported({ uid: 'anything', origin: { sources: [{ id: 's', name: 'Work' }] } })).toBe(
+			true
+		);
+	});
+
+	it('still recognises one by uid if provenance failed to populate', () => {
+		// Two signals on purpose: a rule that must not fail open cannot rest on a
+		// single field some future path forgets to fill.
+		expect(isImported({ uid: 'extcal-9f2a' })).toBe(true);
+	});
+
+	it("leaves Pendi's own blocks alone", () => {
+		expect(isImported({ uid: 'goal-run' })).toBe(false);
+		expect(isImported({ uid: 'commit-work-0' })).toBe(false);
+		expect(isImported({})).toBe(false);
+	});
+
+	it('does not mistake a block that merely mentions the prefix mid-uid', () => {
+		expect(isImported({ uid: 'goal-extcal-reading' })).toBe(false);
 	});
 });

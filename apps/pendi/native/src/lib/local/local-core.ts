@@ -159,9 +159,10 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	 * THIS function never touches `blocks` — it only decides what still gets
 	 * asked. The one answer that does change the day is `merged`, and it acts
 	 * upstream in the importer (see `mergedConflictKeys`), folding a pair the
-	 * user identified as one meeting into one anchor. That is not Pendi moving
-	 * something it does not own: no time changes, and the fold is the user's own
-	 * statement about their calendars being honoured.
+	 * user identified as one meeting into one anchor spanning the UNION of what
+	 * both calendars claim. That is not Pendi moving something it does not own:
+	 * no busy minute is invented or dropped, and the fold is the user's own
+	 * statement about their own calendars being honoured.
 	 */
 	/** The clashes answered `merged`, for the importer to fold. Fails open to an
 	 *  empty set: nothing folds, which shows a duplicate that could have been

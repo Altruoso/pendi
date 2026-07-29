@@ -447,16 +447,15 @@ export class PlansService {
    * question because the answer happened to be `merged` is the thing the table
    * exists to prevent. `merged` does carry one instruction beyond suppression —
    * "these two imported events are the same real meeting", which a future
-   * generation folds into a single block carrying both sources — and until the
-   * engine takes decisions as an input, suppression is the safe half of it:
-   * both blocks stay on the day, nothing is moved and nothing is dropped.
+   * generation folds into a single block carrying both sources.
    *
-   * WHICH IS THE RULE FOR THIS WHOLE FILE. Filtering never touches `blocks`.
-   * Two imported events that overlap keep overlapping exactly as their calendars
-   * wrote them — Pendi never moves what it does not own — and a decision changes
-   * only whether the person is asked about it again. Undoing the decision
-   * (`DELETE /plans/conflicts/decisions/:key`) brings the question straight back,
-   * which it could not do if answering had edited the day.
+   * THIS function never touches `blocks` — it only decides what still gets
+   * asked, and `accepted` / `distinct` do nothing else at all. The one answer
+   * that changes a day is `merged`, and it acts upstream via
+   * `mergedConflictKeys`, in the importer. Undoing any decision
+   * (`DELETE /plans/conflicts/decisions/:key`) brings the question back and
+   * unfolds the pair, because nothing here was ever written to a stored block —
+   * Pendi still never moves what it does not own.
    *
    * `undefined` in stays `undefined` out: absent means "the pass did not run",
    * which is NOT "no conflicts", and a filter must not quietly upgrade one into

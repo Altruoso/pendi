@@ -22,6 +22,31 @@ import type { BlockOrigin, PlanConflict } from '@pendi/types';
  */
 export const SOURCE_SEPARATOR = ' · ';
 
+/**
+ * Uid prefix the engine stamps on a block seeded from a connected calendar.
+ * Duplicated from `@pendi/engine` deliberately: `@pendi/ui` depends only on
+ * `@pendi/types`, and a presentational package should not pull the scheduling
+ * engine in to answer one boolean.
+ */
+const EXTERNAL_UID_PREFIX = 'extcal-';
+
+/**
+ * Did this block come from someone else's calendar?
+ *
+ * Load-bearing, not cosmetic: this is what stops the timeline offering to drag
+ * or resize an imported event. Pendi never moves what it does not own, and a
+ * local override on an imported block would silently disagree with its source
+ * while the meeting had not moved for anybody else in the room. The resolution
+ * sheet says exactly that in words; this is what makes the sentence true.
+ *
+ * `origin` is the primary signal — minted in one place, alongside the import —
+ * and the uid prefix is a structural fallback, so a block still reads as
+ * imported if provenance failed to populate. Either alone would be a single
+ * point of failure for a rule that must not fail open.
+ */
+export const isImported = (block: { uid?: string; origin?: BlockOrigin }): boolean =>
+	!!block.origin || !!block.uid?.startsWith(EXTERNAL_UID_PREFIX);
+
 export type SourceLabel = {
 	/** The visible, truncatable text — the source names, joined. */
 	text: string;

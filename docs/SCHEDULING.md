@@ -99,6 +99,12 @@ end, location? }`. Days and hours come from the profile (no Mon–Fri / 9–5
   `conflicts` means the pass did not run, which is not the same as "no conflicts".
   Distinct from `conflictNotes`, which is prose about repairs the engine already
   made.
+- **One answer does change the day: `merged`.** Saying "these two imported events
+  are the same meeting" folds the pair into a single anchor spanning the UNION of
+  what both calendars claim, carrying both names in `origin`. That is not Pendi
+  moving something it does not own — no time is invented and none is dropped —
+  it is the user's own statement about their calendars being honoured. `accepted`
+  and `distinct` only stop the question.
 
 ## Endpoints
 
@@ -134,18 +140,6 @@ existed" and "used to" is an oracle for someone walking the token space.
   reaching its `validFrom` changes the document with no write at all, and a
   `SEQUENCE` that did not move there would let clients discard the update. ETags
   hash the rendered body; `If-None-Match` answers 304.
-
-### Planned, not yet built
-
-Designed, with its shared vocabulary in place, but nothing populates or serves it
-yet. Treat it as the target, not as behaviour you can call.
-
-- **`GET /plans/conflicts/decisions`, `POST` one, `DELETE /:key`.** Client methods
-  and the `plan_conflict_decision` table exist; the routes do not. Decisions are
-  permanent and not date-scoped — a decision is about the pair of blocks, not about
-  one morning. "Hide it just today" stays an ordinary `exclude` override.
-- **The conflict pass itself.** `GeneratedDayPlan.conflicts` is defined and nothing
-  populates it yet, which is exactly why absent means "the pass did not run".
 
 ## Sources
 
