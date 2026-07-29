@@ -106,9 +106,6 @@ end, location? }`. Days and hours come from the profile (no Mon–Fri / 9–5
 - `POST /plans/schedule` — append a schedule version (a temporary one is a higher
   priority with a bounded range).
 - `POST /plans/override` — save a per-day adjustment (skip/move/swap/outcome).
-- `GET /plans/calendar.ics` and `GET /plans/:date.ics` — **deprecated one-shot
-  downloads** (`Content-Disposition: attachment`), bearer-authenticated and unused
-  by any client. A downloaded file never updates. Use the feed below.
 
 ### Outbound calendar feeds
 
