@@ -7,6 +7,7 @@ import type {
 	HealthSnapshot,
 	LogPursuitProgressRequest,
 	OnboardingProfile,
+	PlanConflictDecision,
 	Project,
 	ProjectStep,
 	Pursuit,
@@ -70,24 +71,34 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 		// are never persisted, so they can never leak into an exported .ics.
 		// Local mode is a first-class planning surface: an imported .ics has to
 		// shape the day here too, or on-device import would be a read-only museum.
-		const externalOverrides = await repos.externalEvents
+		//
+		// `externalEventAnchors` is the SAME function the server calls, deliberately:
+		// cross-source merging, provenance and the ceiling note are one behaviour, and
+		// a second on-device implementation of it is a second thing to keep in step.
+		const external = await repos.externalEvents
 			.byUserAndDate(LOCAL_USER, date)
-			.then(async (events) =>
-				engine.externalEventOverrides(events, {
+			.then(async (events) => {
+				// A calendar the user switched off keeps its rows (re-enabling
+				// costs no re-import) but stops shaping days — the per-day event
+				// query keys only on (user, date), so the gate belongs here, the
+				// same way PlansService does it on the server. The same read
+				// carries each source's user-given NAME, which is what lets the
+				// timeline say which calendar a block arrived from; deriving the
+				// gate and the labels separately is how a name ends up on a source
+				// the gate already dropped.
+				const sourceNames = new Map(
+					(await repos.calendarSources.listByUser(LOCAL_USER))
+						.filter((s) => s.enabled !== false)
+						.map((s) => [s.id, s.name] as const)
+				);
+				return engine.externalEventAnchors(events, {
 					excludedUids: new Set(own.filter((o) => o.op === 'exclude').map((o) => o.uid)),
-					// A calendar the user switched off keeps its rows (re-enabling
-					// costs no re-import) but stops shaping days — the per-day event
-					// query keys only on (user, date), so the gate belongs here, the
-					// same way PlansService does it on the server.
-					enabledSourceIds: new Set(
-						(await repos.calendarSources.listByUser(LOCAL_USER))
-							.filter((s) => s.enabled !== false)
-							.map((s) => s.id)
-					)
-				})
-			)
-			.catch(() => [] as DayOverride[]);
-		const overrides = externalOverrides.length ? [...own, ...externalOverrides] : own;
+					enabledSourceIds: new Set(sourceNames.keys()),
+					sourceNames
+				});
+			})
+			.catch(() => ({ overrides: [] as DayOverride[], notes: [] as string[] }));
+		const overrides = external.overrides.length ? [...own, ...external.overrides] : own;
 		const nextDay = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 		const nextWakeOverride = engine.wakeOverrideOf(
 			await repos.overrides.byDate(LOCAL_USER, nextDay).catch(() => [])
@@ -109,7 +120,7 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 				.catch(() => [] as ProjectStep[]);
 			for (const s of steps) projectSteps[s.projectId]?.push(s);
 		}
-		return engine.expandSchedule(version.blocks, profile, date, undefined, overrides, {
+		const plan = engine.expandSchedule(version.blocks, profile, date, undefined, overrides, {
 			health,
 			nextWakeOverride,
 			pursuits,
@@ -117,8 +128,43 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 			projectSteps,
 			// The ideal timeline anchors at the real today, like the server.
 			projectsRefDate: todayStr(),
-			nowMin
+			nowMin,
+			// What the import pass had to say for itself (today: the ceiling
+			// dropped events). A missing afternoon is owed an explanation
+			// offline exactly as much as online.
+			externalNotes: external.notes
 		});
+		return hideSettledConflicts(plan);
+	}
+
+	/**
+	 * Drop the clashes this user has already answered — the on-device twin of
+	 * `PlansService.hideSettledConflicts`, and the reason plan conflicts are not
+	 * `serverOnly`: a local user generates their own days, so they find their own
+	 * clashes and must be able to settle them. Gating resolution on connectivity
+	 * would leave them staring at two blocks with no way to tell Pendi how the
+	 * two relate.
+	 *
+	 * Same rules as the server, on purpose. Every resolution suppresses (all
+	 * three are permanent statements about the PAIR, not about one morning);
+	 * `undefined` in stays `undefined` out, because absent means "the pass did
+	 * not run" and never "no conflicts"; a failed read suppresses nothing, since
+	 * being re-asked is a nuisance and a hidden clash is a missed appointment.
+	 * And nothing here touches `blocks`: answering a clash never moves, folds or
+	 * drops an imported event — Pendi never moves what it does not own.
+	 */
+	async function hideSettledConflicts(plan: GeneratedDayPlan): Promise<GeneratedDayPlan> {
+		const conflicts = plan.conflicts;
+		if (!conflicts?.length) return plan;
+		const answered = await repos.planConflictDecisions
+			.byUser(LOCAL_USER)
+			.catch(() => [] as PlanConflictDecision[]);
+		if (!answered.length) return plan;
+		// `PlanConflictDecision.key` IS the `PlanConflict.id` being answered, so
+		// this is a plain lookup rather than a second derivation of the identity.
+		const settled = new Set(answered.map((d) => d.key));
+		const remaining = conflicts.filter((c) => !settled.has(c.id));
+		return remaining.length === conflicts.length ? plan : { ...plan, conflicts: remaining };
 	}
 
 	async function requireProfile(): Promise<OnboardingProfile> {
