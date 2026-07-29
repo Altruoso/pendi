@@ -24,7 +24,6 @@ import {
   buildBaseSchedule,
   computeProjectAllocation,
   externalEventAnchors,
-  externalEventOverrides,
   isExternalEventUid,
   resolveSchedule,
   expandSchedule,
@@ -267,10 +266,10 @@ export class PlansService {
     // through to the block, so the timeline can say "from Work" instead of "from
     // somewhere". The engine cannot look it up: it never sees `calendar_source`.
     //
-    // `externalEventAnchors` and not the thinner `externalEventOverrides`,
-    // because the day's `conflictNotes` are in reach here: the per-day import
-    // ceiling used to bite in silence, and a person whose afternoon is missing
-    // from the timeline is owed the sentence that says why.
+    // `externalEventAnchors` and not the thinner `externalEventOverrides`
+    // wrapper: the latter throws away `notes`, and the per-day import ceiling
+    // used to bite in silence — a person whose afternoon is missing from the
+    // timeline is owed the sentence that says why.
     const external = await this.externalEvents
       .byUserAndDate(userId, date)
       .then(async (events) => {
@@ -637,33 +636,46 @@ export class PlansService {
     // which calendar a block came from.
     const sourceNames = await this.enabledCalendarSources(userId);
     const enabledSourceIds = new Set(sourceNames.keys());
-    const overridesFor = (date: string): DayOverride[] => {
+    // `externalEventAnchors`, the same entry point the single-day path uses.
+    // Cross-source reconciliation, provenance and the ceiling note are ONE
+    // behaviour; a lens that reached them through a different door would
+    // eventually describe a different week than the days it summarizes.
+    const anchorsFor = (date: string): ExternalEventAnchors => {
       const own = byDate.get(date) ?? [];
       const ext = externalByDate.get(date);
-      if (!ext?.length) return own;
-      return [
-        ...own,
-        ...externalEventOverrides(ext, {
-          excludedUids: new Set(
-            own.filter((o) => o.op === 'exclude').map((o) => o.uid),
-          ),
-          enabledSourceIds,
-          sourceNames,
-        }),
-      ];
+      if (!ext?.length) return { overrides: own, notes: [] };
+      const anchors = externalEventAnchors(ext, {
+        excludedUids: new Set(
+          own.filter((o) => o.op === 'exclude').map((o) => o.uid),
+        ),
+        enabledSourceIds,
+        sourceNames,
+      });
+      return {
+        overrides: [...own, ...anchors.overrides],
+        notes: anchors.notes,
+      };
     };
     const out: BalanceDay[] = [];
     for (let i = 0; i < days; i++) {
       const date = addDays(from, i);
       const resolved = resolveSchedule(versions, date);
       const blocks = resolved ? resolved.blocks : buildBaseSchedule(profile);
+      const anchors = anchorsFor(date);
       const plan = expandSchedule(
         blocks,
         profile,
         date,
         undefined,
-        overridesFor(date),
-        { actuals: actualsByDate.get(date) },
+        anchors.overrides,
+        {
+          actuals: actualsByDate.get(date),
+          // Forwarded even though `BalanceDay` has nowhere to show it: the two
+          // paths differing in what they hand the engine is how they start
+          // computing different days, and a note is one `conflictNotes` entry
+          // away from being surfaced here the moment there is a place for it.
+          externalNotes: anchors.notes,
+        },
       );
       if (plan.balance) {
         const logged = actualsByDate.get(date);
@@ -710,7 +722,7 @@ export class PlansService {
     // they are stripped here and never persisted.
     //
     // AN IMPORTED CALENDAR ANCHOR IS NEVER PERSISTED AS AN `add`. Its `add`
-    // lives only in memory (`externalEventOverrides`), so the client — which
+    // lives only in memory (`externalEventAnchors`), so the client — which
     // sees `recurring: false` and therefore sends `op: 'add'` for any this-day
     // edit — would write a SECOND add for the same uid: the day would render
     // the meeting twice forever, and the stored add would flow straight into
@@ -766,7 +778,7 @@ export class PlansService {
    *
    *  For an imported calendar anchor there is no row to remove — its `add` is
    *  in-memory — so "take this off my day" is an `exclude`, which is what
-   *  `externalEventOverrides` reads and the only thing that can keep the anchor
+   *  `externalEventAnchors` reads and the only thing that can keep the anchor
    *  off the day. Deleting nothing and reporting success would let the block
    *  reappear behind a "Removed" toast. */
   async removeOverride(

@@ -228,7 +228,7 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	}
 
 	/** Imported calendar anchors have no stored row to delete, so taking one off
-	 *  the day is an `exclude` — the only thing `externalEventOverrides` reads. */
+	 *  the day is an `exclude` — the only thing `externalEventAnchors` reads. */
 	async function removeOverride(date: string, uid: string): Promise<void> {
 		if (engine.isExternalEventUid(uid)) {
 			await repos.overrides.upsert(LOCAL_USER, {

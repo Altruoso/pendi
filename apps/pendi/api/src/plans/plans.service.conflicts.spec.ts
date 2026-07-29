@@ -17,24 +17,25 @@ jest.mock('@pendi/engine', () => {
   return {
     ...actual,
     externalEventAnchors: jest.fn(actual.externalEventAnchors),
-    externalEventOverrides: jest.fn(actual.externalEventOverrides),
   };
 });
 
 import * as engine from '@pendi/engine';
 import { PlansService } from './plans.service';
 
+// ONE spy for both paths, deliberately. `externalEventAnchors` is the single
+// door to reconciliation, provenance and the ceiling note; if a path ever went
+// back through the thinner `externalEventOverrides` wrapper this spy would stop
+// seeing it, and the assertion below would fail rather than quietly pass.
 const anchorsSpy = engine.externalEventAnchors as unknown as jest.Mock;
-const overridesSpy = engine.externalEventOverrides as unknown as jest.Mock;
 
-/** The options object the service handed the import pass, whichever entry point
- *  it went through. */
+/** The options object the service handed the import pass. */
 interface ImportOpts {
   sourceNames: ReadonlyMap<string, string>;
   enabledSourceIds: ReadonlySet<string>;
 }
-const lastImportOpts = (spy: jest.Mock): ImportOpts =>
-  spy.mock.calls.at(-1)?.[1] as ImportOpts;
+const lastImportOpts = (): ImportOpts =>
+  anchorsSpy.mock.calls.at(-1)?.[1] as ImportOpts;
 
 const DATE = '2026-06-09'; // a Tuesday
 
@@ -174,10 +175,7 @@ const filter = (
     }
   ).hideSettledConflicts('u1', planWith(conflicts ? { conflicts } : {}));
 
-beforeEach(() => {
-  anchorsSpy.mockClear();
-  overridesSpy.mockClear();
-});
+beforeEach(() => anchorsSpy.mockClear());
 
 describe('a settled clash is not raised again', () => {
   const clash = conflict(['commit-work-0', 'extcal-src1-e1']);
@@ -202,9 +200,11 @@ describe('a settled clash is not raised again', () => {
   });
 
   it('same uids, different KIND is a different clash and still asks', async () => {
-    // `planConflictId` keys on kind as well as uids, so answering "these two
-    // imports are not duplicates" must not also answer "are you sure you want
-    // to be in two places at once".
+    // `planConflictId` keys on kind as well as uids, so a stored key cannot
+    // leak across kinds. The engine already makes `suspected_duplicate`
+    // suppress `double_booked` for a pair, so one pair asks one question — this
+    // pins that the SUPPRESSION side agrees, and never widens a decision about
+    // one kind into an answer about another.
     const { service } = serviceWith({
       decisions: [
         decision(
@@ -277,7 +277,7 @@ describe('calendar provenance reaches the import pass', () => {
     });
     await service.generateForDate('u1', DATE);
     expect(anchorsSpy).toHaveBeenCalled();
-    const opts = lastImportOpts(anchorsSpy);
+    const opts = lastImportOpts();
     expect(opts.sourceNames.get('src-1')).toBe('Work');
     expect(opts.sourceNames.get('src-2')).toBe('Family');
   });
@@ -293,10 +293,47 @@ describe('calendar provenance reaches the import pass', () => {
       ],
     });
     await service.generateForDate('u1', DATE);
-    const opts = lastImportOpts(anchorsSpy);
+    const opts = lastImportOpts();
     expect([...opts.enabledSourceIds]).toEqual(['src-1']);
     expect(opts.sourceNames.has('src-2')).toBe(false);
     expect([...opts.sourceNames.keys()]).toEqual([...opts.enabledSourceIds]);
+  });
+
+  it('the name reaches the BLOCK, which is the whole visible point', async () => {
+    // The spies above prove the service handed the labels over; this proves
+    // they survive the trip and come out on the timeline. Without it a day
+    // reads "Calendar" for every imported block — correct, useless, and
+    // indistinguishable from working.
+    const { service } = serviceWith({
+      events: [event()],
+      sources: [{ id: 'src-1', name: 'Work', enabled: true }],
+    });
+    const plan = await service.generateForDate('u1', DATE);
+    const imported = plan.blocks.find((b) => b.uid.startsWith('extcal-'));
+    expect(imported?.origin?.sources.map((s) => s.name)).toEqual(['Work']);
+  });
+
+  it('no anchored block can ever read as the unnamed fallback', async () => {
+    // The engine falls back to `UNNAMED_CALENDAR_SOURCE` for an id it was given
+    // no name for. That fallback is UNREACHABLE from this service by
+    // construction — one `CalendarSource` read builds the gate and the labels
+    // together, so an id that survives the gate always has a name — and this
+    // pins the construction rather than the fallback. An event whose source is
+    // not in the enabled set does not get relabelled; it does not anchor the day
+    // at all, which is what the Life-tab toggle promises.
+    const { service } = serviceWith({
+      events: [
+        event({ sourceId: 'src-1' }),
+        event({ id: 'x', sourceId: 'gone', uid: 'e2' }),
+      ],
+      sources: [{ id: 'src-1', name: 'Work', enabled: true }],
+    });
+    const plan = await service.generateForDate('u1', DATE);
+    const imported = plan.blocks.filter((b) => b.uid.startsWith('extcal-'));
+    expect(imported).toHaveLength(1);
+    expect(
+      imported.flatMap((b) => b.origin?.sources.map((s) => s.name) ?? []),
+    ).not.toContain(engine.UNNAMED_CALENDAR_SOURCE);
   });
 
   it('the balance range path carries the same names', async () => {
@@ -307,7 +344,7 @@ describe('calendar provenance reaches the import pass', () => {
       sources: [{ id: 'src-1', name: 'Work', enabled: true }],
     });
     await service.balanceHistory('u1', DATE, DATE);
-    expect(overridesSpy).toHaveBeenCalled();
-    expect(lastImportOpts(overridesSpy).sourceNames.get('src-1')).toBe('Work');
+    expect(anchorsSpy).toHaveBeenCalled();
+    expect(lastImportOpts().sourceNames.get('src-1')).toBe('Work');
   });
 });
