@@ -1355,6 +1355,7 @@
 					{#each row.items as l, i (`${row.key}-${i}`)}
 						{@const Icon = l.Icon}
 						<span
+							data-slot="timeline-chip"
 							class={cn(
 								'bg-background/85 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap backdrop-blur-[2px]',
 								l.cls

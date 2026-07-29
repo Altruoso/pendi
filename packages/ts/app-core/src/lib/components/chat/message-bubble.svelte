@@ -380,6 +380,7 @@
 		<div class={constrained ? 'max-w-[min(85%,20rem)]' : 'max-w-[85%]'}>
 			<div
 				data-mid={message.id}
+				data-slot="message-bubble"
 				class={[
 					'rounded-2xl rounded-br-md px-3 py-2 text-sm break-words whitespace-pre-wrap transition-shadow',
 					failed ? 'bg-destructive/10 ring-1 ring-destructive/30' : 'bg-primary/10',
@@ -430,6 +431,7 @@
 			<div class="flex items-center gap-1">
 				<div
 					data-mid={message.id}
+					data-slot="message-bubble"
 					class="rounded-2xl rounded-bl-md border bg-card px-3 py-2 text-sm break-words whitespace-pre-wrap transition-shadow"
 				>
 					{@render body()}

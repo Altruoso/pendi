@@ -59,7 +59,11 @@
 		return grouped;
 	});
 
-	// Monday-start grid of the displayed month, padded with leading blanks.
+	// Monday-start grid of the displayed month, padded with blanks at BOTH ends.
+	// The trailing pad is not cosmetic: the grid paints its own gutters by
+	// showing `bg-border` through `gap-px`, so any slot left unfilled in the
+	// last row is a bare slab of the border color — invisible on a theme whose
+	// border is a hairline, a black rectangle on one whose border is ink.
 	const cells = $derived.by(() => {
 		const first = new CalendarDate(month.year, month.month, 1);
 		const daysInMonth = first.calendar.getDaysInMonth(first);
@@ -71,6 +75,7 @@
 			const date = new CalendarDate(month.year, month.month, d);
 			out.push({ date, key: iso(date) });
 		}
+		while (out.length % 7 !== 0) out.push(null);
 		return out;
 	});
 
@@ -116,7 +121,13 @@
 
 		{#each cells as cell, i (cell?.key ?? `pad-${i}`)}
 			{#if cell === null}
-				<div class="bg-muted/40 min-h-24"></div>
+				<!-- Opaque, not a tint: the grid's own gutters are painted with the
+				     border color (`bg-border` + `gap-px` on the parent), so a
+				     translucent cell composites over THAT, not over the page. On a
+				     theme whose border is ink rather than a faint hairline, a 40%
+				     tint reads as a black hole. Opaque muted is within ~0.03 L of
+				     the old blend on every existing theme. -->
+				<div class="bg-muted min-h-24"></div>
 			{:else}
 				{@const dayEntries = byDate[cell.key] ?? []}
 				<button

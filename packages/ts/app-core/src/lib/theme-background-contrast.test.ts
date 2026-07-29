@@ -66,7 +66,9 @@ const THEME_FOREGROUND: Record<Exclude<Theme, 'contrast' | 'system'>, Rgb> = {
 	dawn: oklchToRgb(0.3, 0.02, 60),
 	dusk: oklchToRgb(0.9, 0.013, 80),
 	light: oklchToRgb(0.129, 0.042, 264.695),
-	dark: oklchToRgb(0.984, 0.003, 247.858)
+	dark: oklchToRgb(0.984, 0.003, 247.858),
+	sand: oklchToRgb(0.24, 0.02, 65),
+	umber: oklchToRgb(0.92, 0.03, 88)
 };
 
 // The verified photo band: the sRGB mid-range a real photo's overall tone

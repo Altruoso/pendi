@@ -4,10 +4,14 @@
 
 // `system` follows the OS appearance live (the Apple light/dark experience),
 // resolving to the neutral `light` / `dark` themes.
-export type Theme = 'dawn' | 'dusk' | 'light' | 'dark' | 'contrast' | 'system';
+export type Theme = 'dawn' | 'dusk' | 'light' | 'dark' | 'contrast' | 'sand' | 'umber' | 'system';
 export type Accent = 'clementine' | 'sage' | 'terracotta' | 'sky' | 'lavender' | 'honey' | 'slate';
+/** Edge + elevation language — the one axis that is structural rather than
+ *  chromatic, so it composes with any {@link Theme} and any {@link Accent}
+ *  instead of dragging a palette along with it. */
+export type Style = 'default' | 'neobrutalist';
 // `apple` = the system font (SF Pro on macOS/iOS), for a native Apple feel.
-export type AppFont = 'default' | 'atkinson' | 'opendyslexic' | 'apple';
+export type AppFont = 'default' | 'atkinson' | 'opendyslexic' | 'apple' | 'grotesk';
 export type Clock = '12h' | '24h';
 
 // The background pref's types, shipped presets, and stored-shape guard live in
@@ -24,6 +28,9 @@ export * from './background.js';
 export interface Prefs {
 	theme: Theme;
 	accent: Accent;
+	/** How surfaces are drawn — edges and elevation, never color. Independent of
+	 *  `theme`, so Neobrutalist is available on Dusk, Dark, High contrast, … */
+	style: Style;
 	/** App-wide typeface — accessible alternatives swap body AND display faces. */
 	appFont: AppFont;
 	/** Bionic reading: bold the leading fixation of each word. */
@@ -61,7 +68,7 @@ export const VOICE_BITRATE_OPTIONS: { value: number; label: string }[] = [
 ];
 
 const KEY = 'pendi_prefs';
-const DARK_THEMES: Theme[] = ['dusk', 'dark'];
+const DARK_THEMES: Theme[] = ['dusk', 'dark', 'umber'];
 
 export const THEME_LABELS: Record<Theme, string> = {
 	dawn: 'Dawn',
@@ -69,7 +76,13 @@ export const THEME_LABELS: Record<Theme, string> = {
 	light: 'Light',
 	dark: 'Dark',
 	contrast: 'High contrast',
+	sand: 'Sand',
+	umber: 'Umber',
 	system: 'System'
+};
+export const STYLE_LABELS: Record<Style, string> = {
+	default: 'Soft',
+	neobrutalist: 'Neobrutalist'
 };
 export const ACCENT_LABELS: Record<Accent, string> = {
 	clementine: 'Clementine',
@@ -84,7 +97,8 @@ export const APP_FONT_LABELS: Record<AppFont, string> = {
 	default: 'Pendi default',
 	atkinson: 'Atkinson Hyperlegible',
 	opendyslexic: 'OpenDyslexic',
-	apple: 'Apple (SF Pro)'
+	apple: 'Apple (SF Pro)',
+	grotesk: 'Space Grotesk'
 };
 export const CLOCK_LABELS: Record<Clock, string> = {
 	'12h': '12-hour',
@@ -110,6 +124,7 @@ function defaults(): Prefs {
 	return {
 		theme: systemPrefersDark() ? 'dusk' : 'dawn',
 		accent: 'clementine',
+		style: 'default',
 		appFont: 'default',
 		bionic: false,
 		clock: localeClock(),
@@ -150,6 +165,13 @@ class PrefsStore {
 				if (raw) {
 					const stored = { ...base, ...JSON.parse(raw) };
 					stored.background = sanitizeBackground(stored.background);
+					// Neobrutalist shipped briefly as a THEME, carrying the sand palette
+					// with it. It is a style now, so split the old single value across
+					// the two axes rather than silently dropping someone back to Dawn.
+					if ((stored.theme as string) === 'neobrutalist') {
+						stored.theme = 'sand';
+						stored.style = 'neobrutalist';
+					}
 					this.current = stored;
 				}
 			} catch {
@@ -197,6 +219,10 @@ class PrefsStore {
 		// Resolve `system` to the concrete light/dark theme so the CSS matches.
 		el.dataset.theme = this.resolvedTheme;
 		el.dataset.accent = p.accent;
+		// Absent rather than "default", matching data-app-font: the CSS only ever
+		// keys off the opt-in value, so an unset attribute IS the default style.
+		if (p.style === 'default') delete el.dataset.style;
+		else el.dataset.style = p.style;
 		if (p.appFont === 'default') delete el.dataset.appFont;
 		else el.dataset.appFont = p.appFont;
 		el.classList.toggle('dark', this.isDark);

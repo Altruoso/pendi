@@ -14,7 +14,7 @@
 	let loading = $state(true);
 	let daypart = $state<Daypart | 'auto'>('auto');
 
-	const THEMES = ['dawn', 'dusk', 'light', 'dark', 'contrast'];
+	const THEMES = ['dawn', 'dusk', 'light', 'dark', 'contrast', 'sand', 'umber'];
 	const ACCENTS = ['clementine', 'sage', 'terracotta', 'sky', 'lavender', 'honey', 'slate'];
 	const DAYPARTS = ['auto', 'dawn', 'day', 'dusk', 'night'] as const;
 	const KITS = [
@@ -26,7 +26,7 @@
 		const root = document.documentElement;
 		root.dataset.theme = theme;
 		root.dataset.accent = accent;
-		root.classList.toggle('dark', theme === 'dusk' || theme === 'dark');
+		root.classList.toggle('dark', theme === 'dusk' || theme === 'dark' || theme === 'umber');
 	});
 
 	function replay() {

@@ -14,13 +14,22 @@
 				const p = JSON.parse(localStorage.getItem('pendi_prefs') || '{}');
 				const root = document.documentElement;
 				const osDark = matchMedia('(prefers-color-scheme: dark)').matches;
-				const theme = p.theme || (osDark ? 'dusk' : 'dawn');
+				let theme = p.theme || (osDark ? 'dusk' : 'dawn');
+				let style = p.style || 'default';
+				// Neobrutalist shipped briefly as a THEME carrying the sand palette; it
+				// is a style now. Same split the prefs store does, repeated here because
+				// this script paints before the store has loaded.
+				if (theme === 'neobrutalist') {
+					theme = 'sand';
+					style = 'neobrutalist';
+				}
 				// `system` follows the OS, resolving to the neutral light/dark themes.
 				const resolved = theme === 'system' ? (osDark ? 'dark' : 'light') : theme;
-				const dark = resolved === 'dusk' || resolved === 'dark';
+				const dark = resolved === 'dusk' || resolved === 'dark' || resolved === 'umber';
 				root.setAttribute('data-theme', resolved);
 				root.setAttribute('data-accent', p.accent || 'clementine');
 				if (p.appFont && p.appFont !== 'default') root.setAttribute('data-app-font', p.appFont);
+				if (style !== 'default') root.setAttribute('data-style', style);
 				root.classList.toggle('dark', dark);
 			} catch (e) {}
 		</script>

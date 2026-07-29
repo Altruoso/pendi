@@ -69,8 +69,13 @@
 		class="relative flex w-full touch-none items-center py-2 select-none data-[disabled]:opacity-50"
 	>
 		{#snippet children({ thumbItems })}
-			<span class="bg-muted relative h-2 w-full grow overflow-hidden rounded-full">
-				<SliderPrimitive.Range class="bg-primary absolute h-full" />
+			<!-- data-slot, not a border here: it lets the neobrutalist style reach the
+			     track without putting an edge on it in the default style. -->
+			<span
+				data-slot="slider-track"
+				class="bg-muted relative h-2 w-full grow overflow-hidden rounded-full"
+			>
+				<SliderPrimitive.Range data-slot="slider-range" class="bg-primary absolute h-full" />
 			</span>
 			{#if ticks}
 				{#each ticks as t (t)}
@@ -83,6 +88,7 @@
 			{#each thumbItems as thumb (thumb.index)}
 				<SliderPrimitive.Thumb
 					index={thumb.index}
+					data-slot="slider-thumb"
 					class="border-primary bg-background ring-ring/40 block size-5 rounded-full border-2 shadow-sm transition-colors focus-visible:ring-4 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
 				/>
 			{/each}

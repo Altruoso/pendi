@@ -711,7 +711,10 @@
 					{#if b.role === 'user'}
 						{@const embeds = b.text ? detectVideoEmbeds(b.text, embedHost) : []}
 						<div class="flex flex-col items-end gap-2">
-							<div class="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm">
+							<div
+								data-slot="message-bubble"
+								class="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5 text-sm"
+							>
 								{b.text}
 							</div>
 							{#each embeds as e (e.embedUrl)}
@@ -727,6 +730,7 @@
 								{#if b.text}
 									{@const embeds = detectVideoEmbeds(b.text, embedHost)}
 									<div
+										data-slot="message-bubble"
 										class="prose-sm rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-sm leading-relaxed [&_li]:my-0.5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4"
 									>
 										<!-- eslint-disable-next-line svelte/no-at-html-tags — model output sanitized via DOMPurify -->
@@ -796,7 +800,10 @@
 									</a>
 								{/if}
 								{#if !b.text && !b.tools.length && !b.pendingTool && streaming && i === bubbles.length - 1}
-									<div class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5">
+									<div
+										data-slot="message-bubble"
+										class="rounded-2xl rounded-bl-md border bg-card px-4 py-2.5"
+									>
 										<span class="inline-flex gap-1">
 											<span class="size-1.5 animate-bounce rounded-full bg-muted-foreground/60"
 											></span>
