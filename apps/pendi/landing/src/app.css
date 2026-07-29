@@ -1,4 +1,4 @@
-/* Pendi landing — the app's dawn/dusk language, self-contained (no workspace
+/* Pendi landing: the app's dawn/dusk language, self-contained (no workspace
    deps, so Vercel can build this directory alone). Body text rides the system
    stack for zero font cost; Fraunces (variable) carries the display voice. */
 @import 'tailwindcss';

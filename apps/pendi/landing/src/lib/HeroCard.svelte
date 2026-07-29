@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The product, miniaturized: a day that assembles itself. Energy curve
 	// draws in, blocks stagger on, a drizzle band sits where the rain will be,
-	// and dinner runs side-by-side with an episode — overlap as a feature.
+	// and dinner runs side-by-side with an episode: overlap as a feature.
 	// Pointer tilt is ~20 lines of rAF; no animation library earns its bytes here.
 	let card: HTMLElement | null = $state(null);
 	let raf = 0;

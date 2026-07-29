@@ -4,14 +4,14 @@
 	 *
 	 * A bare <iframe> costs ~1 MB of player JS, several third-party connections
 	 * and a chunk of main-thread time on EVERY page load, whether or not anyone
-	 * watches — which would undo the LCP and caching work the landing just had
+	 * watches, which would undo the LCP and caching work the landing just had
 	 * done to it. So the page ships a poster and mounts the real iframe only on
 	 * click, and the poster is served from our own origin (AVIF/WebP, hashed by
 	 * nginx's asset rule) instead of hotlinking i.ytimg.com.
 	 *
 	 * youtube-nocookie.com is the privacy-preserving host: no tracking cookie is
-	 * set until playback actually starts, which — since nothing loads until the
-	 * click — means never, for anyone who doesn't press play.
+	 * set until playback actually starts, which (since nothing loads until the
+	 * click) means never, for anyone who doesn't press play.
 	 */
 	let { id, title }: { id: string; title: string } = $props();
 

@@ -17,8 +17,8 @@
 		faqPage
 	} from '$lib/seo/schema';
 
-	// Product Hunt launch. The page has no in-page theme toggle — it follows
-	// prefers-color-scheme — so the badge is swapped by media query rather than
+	// Product Hunt launch. The page has no in-page theme toggle, it follows
+	// prefers-color-scheme, so the badge is swapped by media query rather than
 	// by state (see the <picture> in the hero). Same post, two art files.
 	const PH_URL =
 		'https://www.producthunt.com/products/pendi-a-day-actually-worth-living?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-pendi-a-day-actually-worth-living';
@@ -143,7 +143,7 @@
 		}
 	];
 
-	// The rest of the app, compact — everything ships today.
+	// The rest of the app, compact. Everything ships today.
 	const more = [
 		{
 			icon: '🗒',
@@ -194,7 +194,7 @@
 		}
 	];
 
-	// The receipts — every placement rule traces to one of these.
+	// The receipts: every placement rule traces to one of these.
 	const refs = [
 		{
 			t: 'Two-process model of sleep regulation (reappraisal)',
@@ -448,7 +448,7 @@
 				</p>
 
 				<!-- Two art files, one post. The page follows prefers-color-scheme with
-				     no toggle, so a <picture> media source is the whole mechanism —
+				     no toggle, so a <picture> media source is the whole mechanism:
 				     no JS, no flash of the wrong badge. -->
 				<a
 					use:reveal={360}
@@ -485,7 +485,7 @@
 			aria-label="Android and iOS testing access is now available. Join the Discord to become a tester"
 			class="block overflow-hidden rounded-2xl border border-border shadow-[0_18px_48px_-24px_oklch(0.3_0.05_55/0.4)] transition-transform hover:scale-[1.01] active:scale-[0.997]"
 		>
-			<!-- Source order IS the negotiation order — the browser takes the first
+			<!-- Source order IS the negotiation order: the browser takes the first
 			     type it understands. AVIF first: this banner's grainy dark background
 			     is exactly what WebP compresses badly, so AVIF lands ~50% smaller
 			     (29 KB vs 57 KB at 1000w) with no visible loss. WebP for the
@@ -597,7 +597,7 @@
 			Eight hours for sleep, eight for commitments, eight for you, and a planner that treats all
 			three as equally legitimate.
 		</p>
-		<!-- The social layer leads — it's the reason most people arrive. -->
+		<!-- The social layer leads: it's the reason most people arrive. -->
 		<div
 			use:reveal={120}
 			class="mt-10 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-center sm:p-8"
@@ -649,7 +649,7 @@
 			{/each}
 		</div>
 
-		<!-- The long tail, compact — nothing on the timeline got left out. -->
+		<!-- The long tail, compact. Nothing on the timeline got left out. -->
 		<h3 use:reveal class="mt-14 font-display text-xl font-semibold tracking-tight sm:text-2xl">
 			…and the rest of a full day
 		</h3>
@@ -673,7 +673,7 @@
 			{/each}
 		</div>
 
-		<!-- AI, named plainly — and on the user's terms. -->
+		<!-- AI, named plainly, and on the user's terms. -->
 		<div
 			use:reveal
 			class="mt-14 flex flex-col gap-5 rounded-2xl border border-primary/30 bg-card p-6 sm:flex-row sm:items-start sm:p-8"
@@ -779,7 +779,7 @@
 				Pendi: your goals, your gear, your shows. Nothing else.
 			</p>
 
-			<!-- The actual papers, numbered — every [n] above lands here. -->
+			<!-- The actual papers, numbered. Every [n] above lands here. -->
 			<div use:reveal={120} class="mt-4 rounded-2xl border border-border bg-background p-5">
 				<h3 class="text-sm font-medium">References</h3>
 				<ol class="mt-3 grid grid-cols-1 gap-x-8 gap-y-2.5 sm:grid-cols-2">
