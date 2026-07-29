@@ -1,5 +1,5 @@
 import type { CalendarFeedRepository } from '@pendi/data';
-import { RecurringBlock, type ScheduleVersion } from '@pendi/types';
+import { RecurringBlock, ScheduleVersion } from '@pendi/types';
 import type { OverrideRepository } from '../plans/plans.repository';
 import type { PlansService } from '../plans/plans.service';
 import type { Request } from 'express';
@@ -579,5 +579,79 @@ describe('apiRootFrom', () => {
     expect(
       feedUrlFrom(req('/api/calendar/feed'), 'a/b', '/calendar/feed'),
     ).toBe('http://localhost:3000/api/calendar/feed/a%2Fb.ics');
+  });
+});
+
+/**
+ * The cross-track property neither half could prove on its own.
+ *
+ * The transport passes `{detail:'busy', uidSalt}` and the renderer performs the
+ * redaction, so while those lived on separate branches the public route happily
+ * served full detail with the salt accepted and ignored — titles, notes and raw
+ * uids on a world-readable url. Each track was correct in isolation and the
+ * combination was not, which is exactly the class of defect a merge has to be
+ * asked about rather than assumed.
+ *
+ * Block uids encode user labels (`goal-<slug>`), so "the title is gone" is not
+ * enough — the uid has to be opaque too.
+ */
+describe('public feed redaction (renderer + transport together)', () => {
+  const revealing = () =>
+    ScheduleVersion.parse({
+      id: 'sched-secret',
+      validFrom: '2026-07-20',
+      createdAt: '2026-07-20T00:00:00.000Z',
+      blocks: [
+        RecurringBlock.parse({
+          uid: 'goal-therapy-tuesdays',
+          title: 'Therapy',
+          kind: 'personal',
+          rrule: 'FREQ=WEEKLY;BYDAY=TU',
+          startLocal: '17:00',
+          durationMin: 60,
+          recommendation: 'Bring the notebook.',
+        }),
+      ],
+    });
+
+  it('publishes WHEN and never WHAT', async () => {
+    const { svc, state } = makeService();
+    state.schedule = revealing();
+    const ics = await icsOf(svc.renderPublicByToken(PUBLIC, '10.9.0.1'));
+
+    expect(ics).toContain('BEGIN:VEVENT');
+    expect(ics).toContain('SUMMARY:Busy');
+    // The label, in every place it could surface.
+    expect(ics).not.toContain('Therapy');
+    expect(ics).not.toContain('therapy');
+    expect(ics).not.toContain('notebook');
+    expect(ics).not.toContain('DESCRIPTION');
+    expect(ics).not.toContain('CATEGORIES');
+    // The uid is the subtle one: `goal-therapy-tuesdays` names the goal.
+    expect(ics).not.toContain('goal-therapy-tuesdays');
+    expect(ics).toMatch(/UID:busy-[0-9a-f]{32}@pendi\.io/);
+  });
+
+  it('still says WHEN — the times survive redaction intact', async () => {
+    const { svc, state } = makeService();
+    state.schedule = revealing();
+    const pub = await icsOf(svc.renderPublicByToken(PUBLIC, '10.9.0.2'));
+    const priv = await icsOf(svc.renderByToken(KNOWN, '10.9.0.3'));
+
+    // A busy feed that loses the times is worse than useless — it is wrong.
+    for (const line of ['DTSTART:', 'RRULE:', 'DURATION:']) {
+      const from = (s: string) =>
+        s.split(/\r?\n/).filter((l) => l.startsWith(line));
+      expect(from(pub)).toEqual(from(priv));
+      expect(from(pub).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('the private feed is unaffected — it still carries full detail', async () => {
+    const { svc, state } = makeService();
+    state.schedule = revealing();
+    const ics = await icsOf(svc.renderByToken(KNOWN, '10.9.0.4'));
+    expect(ics).toContain('Therapy');
+    expect(ics).toContain('goal-therapy-tuesdays');
   });
 });
