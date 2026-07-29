@@ -1,18 +1,39 @@
 # Pendi
 
-> Pendi is an AI day-planning companion that learns your energy, rhythms, and life, then shapes days that fit how you actually feel — weather-aware, show-tracking, research-grounded, and gentle by design.
+> Pendi is an AI day planner that plans the whole day rather than only the work hours. It predicts alertness from a two-process circadian model, places demanding work at the peaks and restorative time in the dips, and keeps sleep, meals and wind-down as first-class blocks.
 
-Pendi is built for people whose hours nobody else decides: remote workers, freelancers, students, builders and solo founders, and small-business owners. Without an office to shape the morning, work expands to fill everything and rest, movement and relationships quietly lose; Pendi plans the whole day rather than just the work hours.
+Pendi is built for people whose hours nobody else decides: remote workers, freelancers, students, builders and solo founders, and small-business owners. Without an office to shape the morning, work expands to fill everything and rest, movement and relationships quietly lose.
 
-It plans around your energy using a two-process circadian model grounded in published sleep and chronobiology research: deep work lands where your mind peaks, rest where it dips. When life happens, you tell it in plain language ("my class runs till 11 tonight") and it makes the real edits, showing every change. Meals, wind-down, and sleep stay first-class parts of the plan, never afterthoughts. Pendi is free to start, with an optional paid AI layer; every AI touch is opt-in. Bring-your-own-key and a fully on-device mode are in development.
+The scheduling engine is deterministic and runs with zero AI keys configured. Alertness is circadian wake drive minus homeostatic sleep pressure, with phase set from the user's own mid-sleep point, sampled every 30 minutes. Placement scores every 15-minute-aligned candidate start by window match, energy-bias fit, closeness to the window centre, adjacency, and a penalty for high-demand work landing in the post-lunch dip. Projects use PERT three-point effort, one pooled critical-chain buffer, and a 5,000-iteration seeded Monte Carlo reporting P50 and P85 finish dates. Every placement rule traces to one of twenty-one cited papers. AI is an optional layer that converts plain language into the same forms a user can fill by hand, and it never invents the science. There are no streaks.
 
 ## Core
 
-- [Homepage](https://pendi.io/): product overview — features, how it works, and the research behind each scheduling rule
+- [Homepage](https://pendi.io/): product overview, features, how it works, and the research behind each scheduling rule
+- [FAQ](https://pendi.io/faq): how placement is computed, pricing, data handling, platform availability
+- [Compare](https://pendi.io/compare): capability tables against other planners and calendars, including the rows they win
 - [Open the app](https://app.pendi.io): the Pendi web app
-- [Demo video](https://www.youtube.com/watch?v=ACtSlBZwyA4): a walkthrough of Pendi as it stands today — a real timeline, the Life tab, and the chat making real edits
+- [Demo video](https://www.youtube.com/watch?v=ACtSlBZwyA4): a walkthrough of Pendi as it stands today, a real timeline, the Life tab, and the chat making real edits
 - [Privacy policy](https://app.pendi.io/privacy): how Pendi handles your data
 - [Terms of service](https://app.pendi.io/terms): terms of use
+
+## Built for
+
+- [Students](https://pendi.io/for/students): lectures and exams as fixed anchors, evening revision, exam-mode practice at the real slot time
+- [Freelancers](https://pendi.io/for/freelancers): capacity forecasting, honest over-commitment reporting, P85 as the date to quote
+- [Remote workers](https://pendi.io/for/remote-workers): rebuilding the edges a commute used to provide
+- [Builders and solo founders](https://pendi.io/for/founders): demanding blocks capped at three a day, finish ranges instead of dates
+- [Small-business owners](https://pendi.io/for/small-business-owners): breaks as anchors, honest overflow, day balance reporting
+
+## Compared with
+
+- [Pendi vs Tiimo](https://pendi.io/compare/tiimo): visual planning against computed placement and per-task activation cost
+- [Pendi vs Motion](https://pendi.io/compare/motion): work auto-scheduling against whole-day planning and Monte Carlo finish ranges
+- [Pendi vs Sunsama](https://pendi.io/compare/sunsama): a daily planning ritual against a plan that arrives already made
+- [Pendi vs Reclaim.ai](https://pendi.io/compare/reclaim): defending calendar slots against planning all 24 hours
+- [Pendi vs Structured](https://pendi.io/compare/structured): a timeline you fill against one derived from an energy curve
+- [Pendi vs Google Calendar](https://pendi.io/compare/google-calendar): storing decisions against making them
+- [Pendi vs Apple Calendar and Notes](https://pendi.io/compare/apple-calendar-and-notes): appointments and intentions that never meet
+- [Pendi vs Notion](https://pendi.io/compare/notion): a system you build against an engine shipped with the science
 
 ## Community
 

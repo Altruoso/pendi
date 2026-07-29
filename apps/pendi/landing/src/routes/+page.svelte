@@ -2,12 +2,20 @@
 	import DemoVideo from '$lib/DemoVideo.svelte';
 	import HeroCard from '$lib/HeroCard.svelte';
 	import Spotlight from '$lib/Spotlight.svelte';
+	import FaqList from '$lib/FaqList.svelte';
+	import Seo from '$lib/seo/Seo.svelte';
 	import { reveal } from '$lib/reveal';
-
-	// Where the real app lives — swap when the domain is wired up.
-	const APP_URL = 'https://app.pendi.io';
-	// The community + where Android/iOS testing access is handed out.
-	const DISCORD_URL = 'https://discord.gg/bgsWmRRMjZ';
+	import { APP_URL, DISCORD_URL } from '$lib/site';
+	import { FAQ, HOME_FAQ } from '$lib/content/faq';
+	import { RIVALS } from '$lib/content/compare';
+	import {
+		organization,
+		website,
+		softwareApplication,
+		videoObject,
+		webPage,
+		faqPage
+	} from '$lib/seo/schema';
 
 	// Product Hunt launch. The page has no in-page theme toggle — it follows
 	// prefers-color-scheme — so the badge is swapped by media query rather than
@@ -23,26 +31,67 @@
 	// structure: no one else decides these people's hours, which is exactly why a
 	// planner built for an office day fails them. Named plainly so a visitor can
 	// find themselves in the list rather than inferring it from features.
+	// Each row links to its own page. The roster copy stays here rather than
+	// being pulled from $lib/content/audiences: this is the one-line recognition
+	// hook, and the page behind it is the argument. Different jobs, different
+	// words. The slug is the only thing the two must agree on.
 	const audiences = [
 		{
+			slug: 'remote-workers',
 			who: 'Remote workers',
 			body: 'No commute to bookend the day, so work quietly leaks into all of it.'
 		},
 		{
+			slug: 'freelancers',
 			who: 'Freelancers',
 			body: 'Every hour is either billable or yours. Both deserve a place on the day.'
 		},
 		{
+			slug: 'students',
 			who: 'Students',
 			body: 'Lectures and exams on someone else’s calendar, and a life that doesn’t pause for either.'
 		},
 		{
+			slug: 'founders',
 			who: 'Builders & solo founders',
 			body: 'The thing you actually care about keeps losing to the thing that pays.'
 		},
 		{
+			slug: 'small-business-owners',
 			who: 'Small-business owners',
 			body: 'You’re the founder, the ops, and the person who forgot to eat lunch again.'
+		}
+	];
+
+	// The distinction, stated as a mechanism rather than a boast. Every left-hand
+	// cell is what a calendar or a visual planner genuinely does; every right-hand
+	// cell is a computation that exists in the engine. No competitor is named:
+	// the named comparisons live on /compare, where each claim can be checked
+	// against that product's own published pages.
+	const distinctions = [
+		{
+			them: 'A grid records the times you chose.',
+			us: 'Predicted alertness is computed every 30 minutes from circadian wake drive minus homeostatic sleep pressure, with the phase set by your own mid-sleep point. The day is placed against that curve.'
+		},
+		{
+			them: 'A task list holds intentions with no duration.',
+			us: 'Every step carries three-point effort. Given only a most-likely figure, the engine builds a spread around it and reports a finish as P50 and P85 from 5,000 seeded Monte Carlo runs.'
+		},
+		{
+			them: 'A planner shows you the day you built.',
+			us: 'The day re-resolves when reality breaks it: wind-down moves after a late class rather than dying, meals shift within 90 minutes, and anything that will not fit is reported instead of dropped.'
+		},
+		{
+			them: 'Rest is whatever is left after the work.',
+			us: 'Sleep, the first 30 minutes after waking, each break you keep and wind-down are laid as anchors before a single goal is considered.'
+		},
+		{
+			them: 'Consistency is enforced with streaks.',
+			us: 'There are none. A skipped block becomes a quiet note and the rest of the day is re-predicted from what actually happened.'
+		},
+		{
+			them: 'The scheduling logic is a black box.',
+			us: 'Every placement rule traces to one of the twenty-one papers listed below, and the AI never invents the science: it rewrites copy over an already-computed curve.'
 		}
 	];
 
@@ -272,6 +321,8 @@
 		}
 	];
 
+	const FAQ_COUNT = FAQ.length;
+
 	const phrases = [
 		'My class runs till 11 tonight…',
 		'It’s pouring — what about my run?',
@@ -281,46 +332,34 @@
 	];
 </script>
 
-<svelte:head>
-	<title>Pendi — a day actually worth living</title>
-	<meta
-		name="description"
-		content="A day planner for remote workers, freelancers, students and builders — anyone whose hours nobody else decides. Pendi learns your energy and rhythms and plans the whole day, not just the work hours. Research-grounded, weather-aware, gentle by design."
-	/>
-	<link rel="canonical" href="https://pendi.io" />
-	<meta property="og:title" content="Pendi — a day actually worth living" />
-	<meta
-		property="og:description"
-		content="For everyone whose hours nobody else decides. Pendi learns your energy and rhythms, and plans the whole day — not just the work hours."
-	/>
-	<meta property="og:type" content="website" />
-	<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-</svelte:head>
-
-<!-- ── Nav ─────────────────────────────────────────────────────────────── -->
-<header class="mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
-	<a href="/" class="font-display text-2xl font-semibold tracking-tight">Pendi</a>
-	<nav class="flex items-center gap-2 sm:gap-5" aria-label="Primary">
-		<a
-			href="#features"
-			class="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:block"
-		>
-			What it does
-		</a>
-		<a
-			href="#how"
-			class="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:block"
-		>
-			How it works
-		</a>
-		<a
-			href={APP_URL}
-			class="rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-transform hover:scale-[1.03] active:scale-[0.98]"
-		>
-			Open the app
-		</a>
-	</nav>
-</header>
+<!--
+	The title leads with the category nouns and keeps the brand line as the tail.
+	It reads slightly less like poetry than "Pendi — a day actually worth living"
+	did, and that trade is deliberate: two unrelated products already rank above
+	this page for the brand name, and a title with no category noun in it gives a
+	search engine nothing to tell them apart with. og:title keeps the original
+	line, because a shared link is read by a human who already knows what they
+	clicked.
+-->
+<Seo
+	title="Pendi — AI day planner &amp; productivity app"
+	socialTitle="Pendi — a day actually worth living"
+	description="AI day planner that plans your whole day, not just work hours. Predicts your energy from a circadian model; sleep, meals and rest stay real blocks. Free to start."
+	path="/"
+	nodes={[
+		organization(),
+		website(),
+		softwareApplication(),
+		videoObject(),
+		webPage({
+			path: '/',
+			title: 'Pendi — AI day planner & productivity app',
+			description:
+				'An AI day planner that places your whole day against a circadian energy model, for people whose hours nobody else decides.'
+		}),
+		faqPage('/', HOME_FAQ)
+	]}
+/>
 
 <main>
 	<!-- ── Hero ──────────────────────────────────────────────────────────── -->
@@ -356,8 +395,12 @@
 				<!-- The ICP, stated before the promise. Sentence case, not another
 				     tracked-caps kicker: the chat strip already owns that treatment,
 				     and repeating it turns a voice into scaffolding. -->
+				<!-- Carries the category noun as well as the ICP. A visitor who arrived
+				     from a search for "ai day planner" needs the first line on the page
+				     to confirm they are in the right place, and the promise below it
+				     does not do that on its own. -->
 				<p use:reveal={20} class="mb-4 text-sm font-medium text-primary-strong">
-					For everyone whose hours nobody else decides
+					AI day planner · for everyone whose hours nobody else decides
 				</p>
 				<h1
 					use:reveal={60}
@@ -460,7 +503,7 @@
 	     alternating rather than stacking three card-tinted strips in a row. A
 	     definition list, not the feature grid's cards: this is a roster of people,
 	     and repeating the card treatment would flatten it into more of the same. -->
-	<section class="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+	<section id="audiences" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-16 sm:px-8">
 		<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
 			Built for the days nobody else schedules.
 		</h2>
@@ -471,8 +514,16 @@
 		</p>
 		<dl use:reveal={140} class="mt-10 grid gap-x-12 sm:grid-cols-2">
 			{#each audiences as a (a.who)}
-				<div class="border-t border-border py-4">
-					<dt class="font-medium">{a.who}</dt>
+				<div class="group border-t border-border py-4">
+					<dt class="font-medium">
+						<a href="/for/{a.slug}" class="transition-colors hover:text-primary-strong">
+							{a.who}
+							<span
+								class="ml-1 inline-block text-primary opacity-0 transition-opacity group-hover:opacity-100"
+								aria-hidden="true">→</span
+							>
+						</a>
+					</dt>
 					<dd class="mt-1 text-sm leading-relaxed text-muted-foreground">{a.body}</dd>
 				</div>
 			{/each}
@@ -740,6 +791,71 @@
 		</div>
 	</section>
 
+	<!-- ── What makes it different ───────────────────────────────────────── -->
+	<!-- Placed after the references on purpose: the claim "we compute this" is
+	     worth more once the reader has just seen the papers each rule cites. -->
+	<section id="different" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20 sm:px-8">
+		<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+			Most planners store a day. This one derives one.
+		</h2>
+		<p use:reveal={80} class="mt-3 max-w-2xl leading-relaxed text-muted-foreground">
+			The difference is not the feature list, it is where the decision happens. A calendar or a
+			visual planner asks you what time something should be and then remembers your answer. Pendi
+			computes the answer, shows its working, and lets you overrule it.
+		</p>
+
+		<ul
+			use:reveal={140}
+			class="mt-10 grid gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-2"
+		>
+			{#each distinctions as d (d.them)}
+				<li class="bg-card p-6">
+					<p class="text-sm text-muted-foreground line-through decoration-border">{d.them}</p>
+					<p class="mt-2 text-sm leading-relaxed">{d.us}</p>
+				</li>
+			{/each}
+		</ul>
+
+		<div use:reveal={200} class="mt-10">
+			<h3 class="font-display text-xl font-semibold tracking-tight">
+				Side by side with what you use now
+			</h3>
+			<p class="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
+				Each of these lays out the capability table, the arithmetic behind one placement decision,
+				and the rows the other product genuinely wins.
+			</p>
+			<ul class="mt-5 flex flex-wrap gap-2">
+				{#each RIVALS as r (r.slug)}
+					<li>
+						<a
+							href="/compare/{r.slug}"
+							class="inline-block rounded-full border border-border bg-card px-4 py-2 text-sm transition-colors hover:border-primary/40 hover:bg-muted"
+						>
+							Pendi vs {r.short}
+						</a>
+					</li>
+				{/each}
+			</ul>
+		</div>
+	</section>
+
+	<!-- ── FAQ ───────────────────────────────────────────────────────────── -->
+	<section id="faq" class="border-y border-border bg-card/60">
+		<div class="mx-auto max-w-3xl scroll-mt-16 px-5 py-20 sm:px-8">
+			<h2 use:reveal class="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+				Questions people actually ask.
+			</h2>
+			<div use:reveal={80} class="mt-8">
+				<FaqList items={HOME_FAQ} />
+			</div>
+			<p use:reveal={140} class="mt-6 text-sm text-muted-foreground">
+				<a href="/faq" class="font-medium text-foreground underline-offset-4 hover:underline"
+					>All {FAQ_COUNT} questions</a
+				>, including data handling, health permissions and what happens without an AI key.
+			</p>
+		</div>
+	</section>
+
 	<!-- ── Closing CTA ───────────────────────────────────────────────────── -->
 	<section class="relative overflow-hidden">
 		<!-- One beam: box bottom-center under the button, head above the headline. -->
@@ -773,32 +889,3 @@
 		</div>
 	</section>
 </main>
-
-<!-- One row. The Altruoso credit is a clause, not its own bordered band — a
-     second full-width rule to carry four words read as a whole extra footer. -->
-<footer class="border-t border-border">
-	<div
-		class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:px-8"
-	>
-		<p>
-			<span class="font-display font-semibold text-foreground">Pendi</span>, made with warmth — an
-			<a
-				href="https://altruoso.com"
-				target="_blank"
-				rel="noreferrer"
-				class="font-medium text-foreground underline-offset-4 hover:underline">Altruoso</a
-			> product.
-		</p>
-		<nav class="flex items-center gap-4" aria-label="Legal">
-			<a
-				href="{APP_URL}/privacy"
-				class="underline-offset-4 transition-colors hover:text-foreground hover:underline"
-				>Privacy</a
-			>
-			<a
-				href="{APP_URL}/terms"
-				class="underline-offset-4 transition-colors hover:text-foreground hover:underline">Terms</a
-			>
-		</nav>
-	</div>
-</footer>
