@@ -330,6 +330,22 @@
 		'Cover my whole Dr. STONE backlog today',
 		'Break my thesis into steps I can actually start'
 	];
+
+	// Which phrase the chat strip is showing. An index modulo the array length
+	// cannot fall out of step with the number of phrases; the five staggered CSS
+	// delays it replaces could, and did (see the .phrase comment in app.css).
+	// 3.4s is the dwell plus the 0.58s handoff, so each phrase is legible for
+	// roughly the same time the old keyframes gave it.
+	let phraseIndex = $state(0);
+
+	$effect(() => {
+		// Reduced motion gets the static list the stylesheet renders instead.
+		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		const id = setInterval(() => {
+			phraseIndex = (phraseIndex + 1) % phrases.length;
+		}, 3400);
+		return () => clearInterval(id);
+	});
 </script>
 
 <!--
@@ -536,11 +552,11 @@
 			<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 				Life happened? Say it.
 			</p>
-			<div class="relative h-8 w-full max-w-xl" aria-hidden="true">
+			<div class="phrase-stack grid w-full max-w-xl" aria-hidden="true">
 				{#each phrases as p, i (p)}
 					<p
-						class="phrase absolute inset-0 font-display text-xl font-medium text-balance opacity-0 sm:text-2xl"
-						style="--p: {i * 3}s"
+						class="phrase font-display text-xl font-medium text-balance sm:text-2xl"
+						class:is-showing={i === phraseIndex}
 					>
 						“{p}”
 					</p>
