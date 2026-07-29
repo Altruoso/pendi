@@ -26,7 +26,7 @@
 	const blocks = [
 		{ t: '07:30', title: 'Gentle start', kind: 'movement', row: 1, d: 500 },
 		{ t: '09:00', title: 'Deep work', kind: 'work', row: 2, span: 2, d: 650 },
-		{ t: '13:30', title: 'Walk — beat the 16:00 drizzle', kind: 'movement', row: 4, d: 800 },
+		{ t: '13:30', title: 'Walk before the 16:00 drizzle', kind: 'movement', row: 4, d: 800 },
 		{ t: '17:00', title: 'Piano', kind: 'personal', row: 6, d: 950 }
 	];
 </script>
