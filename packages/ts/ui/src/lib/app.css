@@ -617,7 +617,13 @@
 	:is(
 		[data-slot='tabs-list']:not([data-variant='line']),
 		[data-slot='toggle-group-item'],
-		[data-slot='avatar']
+		[data-slot='avatar'],
+		/* The generic opt-in for a hand-rolled surface that owns no edge utility
+		   at all — a tinted sub-card like the weather widget's sunrise/sunset
+		   panes. Prefer this over adding `border` to the shared markup: the class
+		   would also put a hairline on the surface under the DEFAULT style, and
+		   one style is never allowed to change how the other one looks. */
+		[data-slot='surface']
 	) {
 	border-width: 2px;
 	border-style: solid;
@@ -659,6 +665,7 @@
 		[data-slot='toggle-group-item'],
 		[data-slot='tabs-list']:not([data-variant='line']),
 		[data-slot='slider-track'],
+		[data-slot='surface'],
 		/* And the general case, so hand-rolled surfaces stop needing a slot each:
 		   anything at CONTROL radius carrying an all-sides border. Chip rails,
 		   accent swatches, thumbnails and preview tiles all land here.

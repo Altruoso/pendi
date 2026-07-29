@@ -188,7 +188,10 @@
 			{#if hasSun}
 				<div class="mt-2 grid shrink-0 grid-cols-2 gap-2 border-t pt-2">
 					{#if weather.sunrise}
-						<div class="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5">
+						<div
+							data-slot="surface"
+							class="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5"
+						>
 							<Sunrise class="size-4 shrink-0 text-amber-500" />
 							<span class="min-w-0">
 								<span class="block text-[10px] tracking-wide text-muted-foreground uppercase"
@@ -199,7 +202,10 @@
 						</div>
 					{/if}
 					{#if weather.sunset}
-						<div class="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5">
+						<div
+							data-slot="surface"
+							class="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5"
+						>
 							<Sunset class="size-4 shrink-0 text-orange-500" />
 							<span class="min-w-0">
 								<span class="block text-[10px] tracking-wide text-muted-foreground uppercase"
