@@ -10,6 +10,7 @@
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
 	import * as Card from '$lib/components/ui/card/index.js';
+	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import * as Avatar from '$lib/components/ui/avatar/index.js';
 	import Slider from '$lib/components/slider.svelte';
 	import { Label } from '$lib/components/ui/label/index.js';
@@ -38,6 +39,7 @@
 	let toggle = $state(['bold']);
 	let selected = $state('medium');
 	let level = $state(45);
+	let dialogOpen = $state(false);
 </script>
 
 <Story name="Every control">
@@ -254,6 +256,22 @@
 
 		<section class="space-y-3 rounded-xl border p-4">
 			<Label class="text-sm font-medium">Panels &amp; elevation</Label>
+			<!-- Dialog is the one panel carrying no `shadow-*` of its own, so it was
+			     the one the style left outlined-but-flat. 4px to match sheet-content,
+			     since ResponsiveModal is a Dialog on desktop and a Sheet on phone. -->
+			<Dialog.Root bind:open={dialogOpen}>
+				<Dialog.Trigger
+					>{#snippet child({ props })}
+						<Button variant="outline" {...props}>Open dialog</Button>
+					{/snippet}</Dialog.Trigger
+				>
+				<Dialog.Content>
+					<Dialog.Header>
+						<Dialog.Title>Dialog</Dialog.Title>
+						<Dialog.Description>Ink ring plus a 4px hard offset.</Dialog.Description>
+					</Dialog.Header>
+				</Dialog.Content>
+			</Dialog.Root>
 			<Card.Root>
 				<Card.Header>
 					<Card.Title>Card</Card.Title>
