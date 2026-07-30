@@ -697,14 +697,26 @@
 	{#if awaitingVerification}
 		<div class="space-y-3">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
+			<!-- "We sent an email", not "we sent a verification link": if this address
+			     already has an account, no verification link exists to send and the
+			     API mails a "you already have an account" notice instead (see
+			     duplicate-signup-notice.plugin.ts). The old copy promised a link that
+			     for that person never arrives, and the wait below can never resolve.
+			     The wording covers BOTH outcomes without telling this client which
+			     one happened — saying so would make signup an oracle for whether an
+			     address is registered. Whoever opens the inbox learns the truth from
+			     the email itself, which is the one place it is safe to say. -->
 			<p class="text-muted-foreground">
-				We sent a verification link to <span class="font-medium text-foreground">{signupEmail}</span
-				>.
+				We sent an email to <span class="font-medium text-foreground">{signupEmail}</span>.
 				{#if verificationWait === 'off'}
 					Open it to verify your email, then log in to finish saving your setup.
 				{:else}
 					Open it on any device and we'll pick things up from here.
 				{/if}
+			</p>
+			<p class="text-sm text-muted-foreground">
+				Signed up before? The email will say so, and you can log in with your existing account
+				instead.
 			</p>
 			<!-- One live region for the whole wait, so a screen reader is told when
 			     it ends and not only when it starts. -->

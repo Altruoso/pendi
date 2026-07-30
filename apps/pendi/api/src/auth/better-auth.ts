@@ -5,6 +5,7 @@ import { surrealAdapter } from '@pendi/surreal-better-auth';
 import { importPKCS8, SignJWT } from 'jose';
 import type { Surreal } from 'surrealdb';
 import type { MailSender } from '../mail/mail.interface';
+import { duplicateSignupNotice } from './duplicate-signup-notice.plugin';
 import { verificationClaim } from './verification-claim.plugin';
 
 /** Better Auth's secondary-storage contract (session cache; TTL in seconds). */
@@ -424,6 +425,18 @@ export function createAuth(deps: AuthDeps) {
       // without the user retyping anything. Inert until the address is actually
       // verified; see verification-claim.plugin.ts for the security argument.
       verificationClaim(),
+      // The other half of that cliff. A signup on an address that ALREADY exists
+      // gets a synthetic user, so `sendOnSignUp` mails nobody and the claim above
+      // is inert by construction — a returning owner who forgot their account is
+      // parked on "check your inbox" for an email that was never sent. This mails
+      // that address instead, which tells the one person entitled to know without
+      // making signup an oracle for whether an address is registered.
+      duplicateSignupNotice({
+        mail: deps.mail,
+        webURL: deps.webURL,
+        onError: (err) =>
+          console.warn('[auth] duplicate-signup notice failed', err),
+      }),
       ...(deps.extraPlugins ?? []),
     ],
   });
