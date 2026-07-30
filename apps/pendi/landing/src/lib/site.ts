@@ -27,8 +27,14 @@ export const DEMO_VIDEO = {
 		'A walkthrough of Pendi as it stands today: a real timeline placed by the energy model, the Life tab, and the chat making real, visible edits to the day.',
 	/** ISO 8601 duration. */
 	duration: 'PT4M39S',
-	/** ISO 8601 date. Required by VideoObject; must not be in the future. */
-	uploadDate: '2026-07-28'
+	/**
+	 * ISO 8601 datetime **with an offset**, copied from what YouTube itself
+	 * publishes for this video. Required by VideoObject and must not be in the
+	 * future. A date alone is what Search Console rejects: it reads as an invalid
+	 * datetime AND as one missing a time zone, so Googlebot would otherwise
+	 * resolve the day in its own zone rather than ours.
+	 */
+	uploadDate: '2026-07-27T23:22:27-07:00'
 } as const;
 
 /**
