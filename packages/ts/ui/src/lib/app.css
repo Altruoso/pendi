@@ -573,6 +573,36 @@
 	--tw-ring-shadow: 0 0 0 2px var(--border);
 }
 
+/* …but the ring alone leaves a panel outlined and FLAT, and the style's rule is
+   elevation → offset shadow. Most panels already hook it: sheet/dropdown-sub
+   carry `shadow-lg`, popover/dropdown/select carry `shadow-md`, so the
+   `.shadow-*` overrides above turn those into hard offsets for free.
+   `dialog-content` and `card` carry NO shadow utility at all, so for them the
+   offset has to be created here or they are the only panels the style misses.
+
+   The dialog gets 4px — the same size `shadow-lg` maps to — specifically to
+   match `sheet-content`. ResponsiveModal renders a Dialog on desktop and a
+   Sheet on phone, so if the two took different offsets the SAME modal would
+   change weight across the breakpoint. Card is a static surface, so it takes
+   the 2px every other surface takes. Both restate the composed chain so the
+   ink ring set just above still renders. */
+:root[data-style='neobrutalist'] [data-slot='dialog-content'] {
+	box-shadow:
+		var(--tw-inset-shadow),
+		var(--tw-inset-ring-shadow),
+		var(--tw-ring-offset-shadow),
+		var(--tw-ring-shadow),
+		4px 4px 0 0 var(--border);
+}
+:root[data-style='neobrutalist'] [data-slot='card'] {
+	box-shadow:
+		var(--tw-inset-shadow),
+		var(--tw-inset-ring-shadow),
+		var(--tw-ring-offset-shadow),
+		var(--tw-ring-shadow),
+		2px 2px 0 0 var(--border);
+}
+
 /* ── Controls ────────────────────────────────────────────────────────────────
    shadcn's idiom for a control that only SOMETIMES shows an edge is to reserve
    `border border-transparent` and let a variant color it. Under a style whose

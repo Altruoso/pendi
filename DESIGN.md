@@ -150,6 +150,17 @@ Neobrutalist ships five structural overrides, all scoped to
   still recolors. The shadcn panels (card, dialog, popover, dropdown, select, sheet)
   draw their edge with `ring-1 ring-foreground/10`; that ring is re-pointed at the ink
   so panels don't stay hairline-soft under the one style that is about the edge.
+
+  The ring alone still leaves a panel outlined and **flat**, though, and most panels only
+  escape that by accident: sheet and dropdown-sub carry `shadow-lg`, popover/dropdown/
+  select carry `shadow-md`, so the overrides above give them a hard offset for free.
+  **`dialog-content` and `card` carry no shadow utility at all**, so their offset has to
+  be created explicitly or they are the only panels the style misses — which is exactly
+  how dialogs shipped looking un-styled. The dialog takes 4px (what `shadow-lg` maps to)
+  specifically to match `sheet-content`: `ResponsiveModal` is a Dialog on desktop and a
+  Sheet on phone, so different offsets would make the _same_ modal change weight across
+  the breakpoint.
+
 - **Controls that reserve a transparent edge get the ink.** shadcn's idiom for "this
   control only sometimes shows a border" is `border border-transparent`, colored by a
   variant — Button, Badge, Switch and Tabs trigger all do it, and Tabs list and
