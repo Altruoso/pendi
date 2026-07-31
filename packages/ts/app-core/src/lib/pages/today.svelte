@@ -1342,13 +1342,15 @@
 	});
 </script>
 
-<!-- Top padding is a phone-first number: 40px above a date row is a tenth of an
-     844px viewport spent before the day's first widget, and the board below is
-     already inset. It opens back up from `sm` where the room exists. -->
+<!-- Top padding is a phone-first number. 40px above a date row is a tenth of an
+     844px viewport spent before the day's first widget, and nothing above the
+     stepper needs separating from — the app chrome already ends there, and the
+     header carries its own bottom margin. 8px is the gap, not the frame; it
+     opens back up from `sm` where the room exists. -->
 <main
 	class={boardWide
-		? 'max-w-none px-6 pt-4 pb-28 sm:pt-10'
-		: 'mx-auto max-w-2xl px-5 pt-4 pb-28 sm:pt-10'}
+		? 'max-w-none px-6 pt-2 pb-28 sm:pt-10'
+		: 'mx-auto max-w-2xl px-5 pt-2 pb-28 sm:pt-10'}
 >
 	{#if view === 'auth'}
 		<div class="flex min-h-[60vh] items-center justify-center">
@@ -1368,9 +1370,13 @@
 					<ChevronLeft class="size-5" />
 				</Button>
 
-				<!-- Date + a compact "Back to today" tucked right beneath it, so
-				     off-today days get the reset without an empty reserved row. -->
-				<div class="flex min-w-0 flex-col items-center gap-1.5">
+				<!-- ONLY the date lives between the chevrons. "Back to today" used to sit
+				     in this column, which made the ROW grow by ~34px the moment you left
+				     today — and with `items-center` on the row, both chevrons slid down to
+				     re-centre against it. A control that moves when you press it is the one
+				     thing a stepper must not do, so the pill moved out to its own line
+				     below (it is conditional there too, so today still costs nothing). -->
+				<div class="flex min-w-0 items-center">
 					<!-- Tap the day to jump to any date; the chevrons still step day by day. -->
 					<Popover.Root bind:open={calOpen}>
 						<!-- ONE line, not two stacked. The label and the date sit on a shared
@@ -1415,19 +1421,6 @@
 							</div>
 						</Popover.Content>
 					</Popover.Root>
-
-					<!-- Only shows off-today, so the today view stays compact; a quiet
-					     pill under the date rather than its own reserved row. -->
-					{#if !isToday}
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={goToday}
-							class="h-7 rounded-full px-3 text-xs font-normal text-muted-foreground"
-						>
-							Back to today
-						</Button>
-					{/if}
 				</div>
 
 				<Button
@@ -1440,6 +1433,21 @@
 					<ChevronRight class="size-5" />
 				</Button>
 			</div>
+
+			<!-- Its own line, below the stepper: conditional here too, so today costs
+			     nothing, but appearing can no longer move the chevrons. -->
+			{#if !isToday}
+				<div class="flex justify-center">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={goToday}
+						class="h-7 rounded-full px-3 text-xs font-normal text-muted-foreground"
+					>
+						Back to today
+					</Button>
+				</div>
+			{/if}
 
 			{#if view === 'ready' && (openConflicts.length || plan?.conflictNotes?.length)}
 				<div class="space-y-2">
