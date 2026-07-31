@@ -1,37 +1,65 @@
 <script lang="ts">
-	// The daily-balance donut — a doorway into its detail. Space-filling: the donut
-	// grows to fill the MEASURED body (so a big desktop cell shows a big donut, not a
-	// small one marooned in blank space), and the chrome around it expands to use
-	// whatever room is left — legend, then the gentle state lines, then the
-	// ideal-vs-actual needs bars (beside the donut when there's width, stacked below
-	// when there's height). Reality over allotment: measured sleep/movement win
-	// (threaded in via ctx — the package can't reach the app's health snapshot
-	// directly). The tile carries the `wellbeing-donut` view-transition-name; tapping
-	// calls onOpen and the host morphs this donut into the detail.
+	// The daily-balance ring — how the day's 24 hours sit against your targets,
+	// and the doorway into the wellbeing detail (`onOpen` → `detail.svelte`,
+	// morphed through the shared `wellbeing-donut` view-transition name).
+	//
+	// DENSITY IS DECIDED BY THE MEASURED BOX, never by the size token: the same
+	// `tall` token is 124 × 264 on an iPhone SE and 300 × 616 on an iPad mini in
+	// portrait. `WidgetShell` owns the frame, the padding, the one-line header
+	// (suppressed at micro) and the measurement; this body reads the `ContentBox`
+	// it is handed and picks what fits. The old `cw < 150 && ch < 150` /
+	// `bw - donutPx > 150` pair is exactly the bug the tier ladder replaced.
+	//
+	// THE SHAPE OF THE LAYOUT. The ring is always on. Everything else is a BLOCK
+	// added in priority order while the ring keeps a floor of the box, so a small
+	// box shows fewer facts WHOLE rather than more of them clipped (DESIGN.md
+	// rule 2):
+	//
+	//   1. the needs — value against its band, as meters when they all fit and
+	//      the column has a second cell of width, as one-line facts otherwise
+	//   2. the REST of the ring — the slices the needs block did not already
+	//      name, in hours. The slices carry only an SVG <title>, which touch
+	//      never sees, so without this "Projects" and "Breaks & easing" are two
+	//      unnamed colours. It is the complement and not the whole ring on
+	//      purpose: the ring's Obligations slice excludes project time and the
+	//      quota's does not, so both on one tile is the same word against two
+	//      different numbers.
+	//   3. the lens legend — the three hairline arcs inside the ring.
+	//
+	// Every block's height is EXACT (explicit `leading-4`, a fixed-column grid
+	// rather than a wrap, meters whose line box Tailwind pins), so the budget
+	// cannot be off by a font: Atkinson and OpenDyslexic change the glyphs, not
+	// the line boxes, and a legend cell truncates instead of wrapping. The ring
+	// is the flexible one, so any error lands on it and nothing overflows.
+	//
+	// WHAT WAS CUT, AND WHERE IT WENT. The gloss: the header subtitle ("How
+	// today's hours sit"), the three quota state lines ("Sleep runs a little
+	// short", "You-time in a good place", …) and the needs bars' own notes ("runs
+	// short of the target", "plenty, spend some on something alive"). Each re-said
+	// in a sentence what the ring and the meter already show, and together they
+	// are what gave a 334 × 159 strip a scrollbar. The DATA is still here (the
+	// hours, the target, the meter); the sentences live in the detail, one tap
+	// away, which is where `composeFulfillment` already says the same thing with
+	// something to do about it.
+	//
+	// Reality over allotment: measured sleep/movement win (threaded in via ctx —
+	// the package cannot reach the app's health snapshot directly).
 	import type { WidgetProps } from '../../types.js';
+	import type { CycleNeedRow } from '@pendi/types';
 	import { cycleDonutModel } from '@pendi/engine';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import NeedsBars from '@pendi/ui/needs-bars';
-	import { HeartPulse, ChevronRight } from '@lucide/svelte';
+	import { HeartPulse } from '@lucide/svelte';
+	import WidgetShell from '../../widget-shell.svelte';
+	import { rowsThatFit, tierAtLeast, TIER_BREAKPOINTS, type ContentBox } from '../../sizes.js';
 
-	let { ctx, editing, onOpen }: WidgetProps = $props();
-
-	let cw = $state(0);
-	let ch = $state(0);
-	// The body region below the header — measured, so the donut sizes to real pixels.
-	let bw = $state(0);
-	let bh = $state(0);
+	let { ctx, editing, size, onOpen }: WidgetProps = $props();
 
 	const todayStr = new Date().toISOString().slice(0, 10);
 	const isPast = $derived(!ctx.isToday && ctx.date < todayStr);
-	const headerSub = $derived(
-		ctx.isToday ? "How today's hours sit" : isPast ? 'How that day sat' : 'How the day is planned'
-	);
+	// The only words inside the ring, and the only place the viewed day is named
+	// now that the header subtitle is gone.
 	const centerTitle = $derived(ctx.isToday ? 'Today' : isPast ? 'That day' : 'Planned');
-
-	// A tiny square cell shows the donut alone (no header); everything larger gets the
-	// header + a body that fills. Driven by the measured box, not a size token.
-	const tiny = $derived(cw > 0 && cw < 150 && ch < 150);
 
 	const model = $derived.by(() => {
 		if (!ctx.plan?.balance || !ctx.profile) return null;
@@ -48,179 +76,373 @@
 		}
 	});
 
-	// The donut fills the smaller body dimension (capped so it stays tasteful on huge
-	// canvases), so it grows with the cell instead of floating at a fixed size.
-	const donutPx = $derived(Math.round(Math.max(72, Math.min(bw || cw, bh || ch, 264))));
-	// Lay the needs bars BESIDE the donut when there's spare width; STACK legend +
-	// lines (+ bars) below when there's spare height; else just the donut.
-	const beside = $derived(bw - donutPx > 150);
-	// How much extra room there is to elaborate (extends the stacked chrome). On a
-	// short-wide cell (wide/banner) the donut fills the whole height, so this is ~0.
-	const roomBelow = $derived(bh - donutPx);
-	// The legend sits under the donut in BOTH layouts, so it only fits when the
-	// donut leaves it a row of height (~28px + the flex gap). Without this gate a
-	// short-wide cell stacked donut + legend PAST the body height and clipped both.
-	const legendFits = $derived(roomBelow > 40);
-	const below = $derived(!beside && legendFits);
-
 	const hoursish = (min: number): string => {
 		const h = Math.round(min / 30) / 2;
 		return h === Math.floor(h) ? `${h}h` : `${Math.floor(h)}½h`;
 	};
-	const lensLegend = $derived((model?.lenses ?? []).filter((l) => l.minutes > 0));
 
-	// Gentle one-line states, from the quota report.
-	const lines = $derived.by((): { dot: string; label: string }[] => {
-		const q = ctx.plan?.quota;
-		if (!q) return [];
-		const out = [
-			{
-				dot: 'var(--kind-rest)',
-				label: q.sleep.state === 'under' ? 'Sleep runs a little short' : 'Sleep on track'
-			},
-			{
-				dot: 'var(--kind-personal)',
-				label:
-					q.youTime.state === 'under'
-						? 'Your own time is thin'
-						: q.youTime.state === 'high'
-							? "Plenty of time that's yours"
-							: 'You-time in a good place'
-			}
-		];
-		if (ctx.profile?.quotas?.socialMin !== 0)
-			out.push({
-				dot: 'var(--kind-connection)',
-				label:
-					q.social.state === 'under'
-						? 'A quiet day for connection'
-						: q.social.state === 'high'
-							? 'A full, social day'
-							: 'Connection in a good place'
-			});
-		return out;
+	/** One legend cell: a colour, a name, and the hours it stands for. */
+	interface Chip {
+		key: string;
+		name: string;
+		hours: string;
+		color: string;
+	}
+	const chipOf = (s: { label: string; name?: string; minutes: number; color: string }): Chip => ({
+		key: s.label,
+		name: s.name ?? s.label,
+		hours: hoursish(s.minutes),
+		color: s.color
 	});
+
+	const needs = $derived<CycleNeedRow[]>(model?.needRows ?? []);
+	/** The meters, with the engine's gloss line dropped. `note` is the sentence
+	 *  that tells you what the bar means ("runs short of the target"); the bar,
+	 *  its band and its reading already say it, and the detail keeps the words. */
+	const meterRows = $derived(needs.map((r) => ({ ...r, note: null })));
+	/** The ring's own slices. Where the 24 hours actually go: the one reading the
+	 *  donut cannot give without a hover, which a phone does not have. */
+	const sliceChips = $derived((model?.segments ?? []).filter((s) => s.minutes > 0).map(chipOf));
+	/** The three cross-cutting arcs drawn inside the ring. */
+	const lensChips = $derived((model?.lenses ?? []).filter((l) => l.minutes > 0).map(chipOf));
+
+	// ── the block budget ──────────────────────────────────────────────────────
+	// Heights, in pixels, of everything this body can render. They are exact, not
+	// estimates: each is a line box Tailwind pins plus spacing this file sets.
+
+	/** A one-line fact row: `leading-4`. */
+	const LINE_PX = 16;
+	/** `space-y-1` between fact rows. */
+	const LINE_GAP = 4;
+	/** One `NeedsBars` row: the `text-sm` line box (20) + `mt-1` (4) + the 6 px
+	 *  meter, and 22 rather than 20 on the rows that carry a provenance chip
+	 *  ("measured"), whose border sits a pixel outside the line box. */
+	const METER_PX = 32;
+	/** `NeedsBars`' own `space-y-2.5`. */
+	const METER_GAP = 10;
+	/** A legend row: `leading-4`, in a grid with no row gap. */
+	const LEGEND_PX = 16;
+	/** `gap-2` between the blocks the body stacks. */
+	const BLOCK_GAP = 8;
+	/** Under this the ring stops reading as a ring at all. */
+	const RING_MIN = 56;
+	/**
+	 * Share of a STACKED box the ring keeps before any block is added. Without a
+	 * floor a tall column buries the widget's one picture under a wall of 11 px
+	 * rows; with it, a 300 × 616 tile is a ring with facts under it rather than a
+	 * list with a bookmark on top.
+	 */
+	const RING_SHARE = 0.55;
+	/**
+	 * Width a meter column needs. A meter row is a label, a reading and a track
+	 * side by side; that is a two-cell job, and {@link TIER_BREAKPOINTS.cell} is
+	 * where the ladder already puts the line between one cell and two.
+	 */
+	const METERS_MIN_W = TIER_BREAKPOINTS.cell;
+	/** Width one legend column needs to hold the longest name the engine emits
+	 *  ("Breaks & easing") AND its hours. Narrower than this the column keeps the
+	 *  NAME whole and drops the hours: naming the ring's colours is what a legend
+	 *  is for, and a whole fact beats a truncated pair (DESIGN.md rule 2). */
+	const LEGEND_COL_W = 124;
+	/**
+	 * Two typographic minimums for a fact row, measured rather than guessed: the
+	 * widest label the engine emits ("Obligations") beside the widest reading
+	 * ("3½h of 3½h" / "3½h/3½h") at 11 px, plus the dot and its gaps.
+	 *
+	 * Above {@link LINE_PROSE_W} the comparison is spelled out ("7h of 8h").
+	 * Between the two it goes compact ("7h/8h"). Below {@link LINE_TARGET_W} the
+	 * target is DROPPED rather than the label truncated: a 98 px column (the 320
+	 * phone's `tall`) fits one of them, and "You time 3½h" says more than
+	 * "You… 3½h/3½h". The comparison is still on every wider tile, on every
+	 * meter, and in the detail.
+	 */
+	const LINE_PROSE_W = 150;
+	const LINE_TARGET_W = 118;
+
+	/** What the body renders at one measured box. */
+	interface BodyPlan {
+		/** Facts BESIDE the ring rather than under it. */
+		row: boolean;
+		/** Width of the ring's column, `row` only. */
+		ringW: number;
+		/** Width the facts get, whichever way they sit. */
+		factsW: number;
+		meters: boolean;
+		/** How many one-line facts, when meters do not fit. */
+		lines: number;
+		/** Ring slices the needs block did not name, and how many rows they get. */
+		rest: Chip[];
+		restLines: number;
+		lensLines: number;
+		legendCols: number;
+		/** A legend column wide enough to carry its hours as well as its name. */
+		legendHours: boolean;
+	}
+
+	/**
+	 * Rule 2, applied: rank the facts, keep the ones that fit WHOLE.
+	 *
+	 * Pre-measure (`box.w`/`box.h` still 0) and at micro/nano this returns the
+	 * ring alone, which is the SMALLEST layout — a first paint can never be the
+	 * frame that overflows.
+	 */
+	function planFor(box: ContentBox): BodyPlan {
+		const solo: BodyPlan = {
+			row: false,
+			ringW: 0,
+			factsW: box.w,
+			meters: false,
+			lines: 0,
+			rest: [],
+			restLines: 0,
+			lensLines: 0,
+			legendCols: 1,
+			legendHours: false
+		};
+		if (!tierAtLeast(box.tier, 'strip') || !(box.w > 0) || !(box.h > 0) || !needs.length)
+			return solo;
+
+		// Side by side once the box is properly landscape, stacked otherwise. The
+		// ladder cannot answer this (`card` and `rich` cover both orientations), so
+		// the BOX does.
+		const row = box.landscape;
+		// A stacked ring is paid for before anything else; a ring beside the facts
+		// already owns its column's full height.
+		const floor = row ? 0 : Math.min(box.w, Math.round(box.h * RING_SHARE));
+		const budget = box.h - floor;
+
+		// Meters or one-line facts, decided BEFORE the ring takes its width — the
+		// answer is what the facts' minimum width is.
+		const metersH = needs.length * METER_PX + (needs.length - 1) * METER_GAP;
+		const widestFacts = row ? box.w - RING_MIN - BLOCK_GAP : box.w;
+		const meters =
+			widestFacts >= METERS_MIN_W && metersH + (row ? 0 : BLOCK_GAP) <= budget && metersH > 0;
+
+		let ringW = 0;
+		let factsW = box.w;
+		if (row) {
+			// The ring is a square of the row's height, and gives width back only
+			// when the facts would otherwise be unreadable.
+			ringW = Math.min(
+				box.h,
+				Math.max(RING_MIN, box.w - (meters ? METERS_MIN_W : LINE_PROSE_W) - BLOCK_GAP)
+			);
+			factsW = box.w - ringW - BLOCK_GAP;
+		}
+
+		// Blocks, in priority order, each paying for the gap above it. The ring is
+		// a sibling in the stacked layout and a separate column in the row one.
+		let used = 0;
+		let siblings = row ? 0 : 1;
+		const add = (h: number): boolean => {
+			const cost = h + (siblings > 0 ? BLOCK_GAP : 0);
+			if (h <= 0 || used + cost > budget) return false;
+			used += cost;
+			siblings++;
+			return true;
+		};
+
+		let lines = 0;
+		if (meters) {
+			add(metersH);
+		} else {
+			const room = budget - used - (siblings > 0 ? BLOCK_GAP : 0);
+			lines = Math.min(needs.length, rowsThatFit(room, LINE_PX, LINE_GAP));
+			if (lines > 0) add(lines * LINE_PX + (lines - 1) * LINE_GAP);
+		}
+
+		// A fixed-column grid, not a wrap: the height of `n` cells over `c` columns
+		// is then arithmetic rather than a guess about how wide a name renders in
+		// whichever of the app's five faces is loaded. Cells truncate.
+		const legendCols = Math.max(1, Math.floor(factsW / LEGEND_COL_W));
+		const legendHours = factsW / legendCols >= LEGEND_COL_W;
+		const addLegend = (count: number): number => {
+			if (count <= 0) return 0;
+			const rows = Math.ceil(count / legendCols);
+			return add(rows * LEGEND_PX) ? rows : 0;
+		};
+		// The complement of what the needs block just said, computed from the rows
+		// that really RENDERED — a truncated needs list hands its dropped needs
+		// back to the legend rather than losing them off the tile entirely.
+		const named = new Set((meters ? needs : needs.slice(0, lines)).map((r) => r.label));
+		const rest = sliceChips.filter((c) => !named.has(c.key));
+		const restLines = addLegend(rest.length);
+		const lensLines = addLegend(lensChips.length);
+
+		return {
+			row,
+			ringW,
+			factsW,
+			meters,
+			lines,
+			rest,
+			restLines,
+			lensLines,
+			legendCols,
+			legendHours
+		};
+	}
+
+	/**
+	 * The datum a compact fact row carries: the hours, and what they are measured
+	 * against. A CEILING is not a goal, so an obligations row shows its hours
+	 * alone rather than "5h of 8h", which would read as progress towards a target
+	 * nobody is aiming for.
+	 */
+	const factAmount = (r: CycleNeedRow, width: number): string => {
+		const value = hoursish(r.value);
+		if (r.ceilingMode || r.target == null || width < LINE_TARGET_W) return value;
+		const target = hoursish(r.target);
+		return width >= LINE_PROSE_W ? `${value} of ${target}` : `${value}/${target}`;
+	};
 </script>
 
-{#snippet legend()}
-	{#if lensLegend.length}
-		<ul class="flex max-w-full shrink-0 flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5">
-			{#each lensLegend as l (l.label)}
-				<li class="flex items-center gap-1 text-[11px] text-muted-foreground">
-					<span class="size-1.5 shrink-0 rounded-full" style="background: {l.color}"></span>
-					<span>{l.name ?? l.label}</span>
-					<span class="tabular-nums">{hoursish(l.minutes)}</span>
-				</li>
-			{/each}
-		</ul>
-	{/if}
+{#snippet ring()}
+	<!-- The SVG letterboxes itself into whatever box it is given (its own
+	     viewBox + the default `preserveAspectRatio`), so the ring is sized by the
+	     layout rather than by a number this file computes, and the pixels no
+	     block claimed are automatically the ring's. -->
+	<CycleDonut
+		segments={model!.segments}
+		ideal={model!.ideal}
+		lenses={model!.lenses}
+		{centerTitle}
+		centerSub=""
+		ariaLabel="How the day's 24 hours are shaped against your targets (the dashed inner ring)"
+		class="size-full"
+	/>
 {/snippet}
 
-{#snippet stateLines()}
-	{#if lines.length}
-		<ul class="w-full shrink-0 space-y-1">
-			{#each lines as l (l.dot)}
-				<li class="flex items-center gap-2 text-xs text-muted-foreground">
-					<span class="size-1.5 shrink-0 rounded-full" style="background: {l.dot}"></span>
-					{l.label}
-				</li>
-			{/each}
-		</ul>
-	{/if}
-{/snippet}
-
-{#snippet donut()}
-	<button
-		type="button"
-		class="block shrink-0"
-		style="width: {donutPx}px; height: {donutPx}px"
-		disabled={editing}
-		aria-label="Open wellbeing detail"
-		onclick={() => onOpen?.()}
-	>
-		<CycleDonut
-			segments={model!.segments}
-			ideal={model!.ideal}
-			lenses={model!.lenses}
-			{centerTitle}
-			centerSub=""
-			ariaLabel="How the day's 24 hours are shaped against your targets (the dashed inner ring)"
-			class="size-full"
+{#snippet quietRing(pulse: boolean)}
+	<svg viewBox="0 0 120 120" class="size-full {pulse ? 'animate-pulse' : ''}" aria-hidden="true">
+		<circle
+			cx="60"
+			cy="60"
+			r="46"
+			fill="none"
+			stroke="var(--muted)"
+			stroke-width="14"
+			opacity="0.6"
 		/>
-	</button>
+	</svg>
 {/snippet}
 
-<div
-	bind:clientWidth={cw}
-	bind:clientHeight={ch}
-	class="flex h-full w-full flex-col gap-2 overflow-hidden rounded-xl border p-3"
-	style="view-transition-name: wellbeing-donut"
->
-	{#if !tiny}
-		<button
-			type="button"
-			class="flex w-full shrink-0 items-center gap-2.5 text-left"
-			disabled={editing}
-			onclick={() => onOpen?.()}
-		>
-			<span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-				<HeartPulse class="size-4 text-primary" />
-			</span>
-			<span class="min-w-0 flex-1">
-				<span class="block font-display text-base font-semibold tracking-tight">Wellbeing</span>
-				<span class="block truncate text-xs text-muted-foreground">{headerSub}</span>
-			</span>
-			<ChevronRight class="size-4 shrink-0 text-muted-foreground" />
-		</button>
-	{/if}
+{#snippet facts(rows: CycleNeedRow[], width: number)}
+	<!-- `leading-4` pins the row at 16 px whatever face is loaded, which is what
+	     lets the budget above be arithmetic. `min-w-0` on the row is what makes
+	     the label's `truncate` do anything. -->
+	<ul class="w-full shrink-0 space-y-1 text-[11px] leading-4">
+		{#each rows as r (r.label)}
+			<li class="flex min-w-0 items-center gap-1.5">
+				<span class="size-1.5 shrink-0 rounded-full" style="background: {r.color}"></span>
+				<span class="min-w-0 truncate font-medium">{r.label}</span>
+				<span class="ml-auto shrink-0 text-muted-foreground tabular-nums"
+					>{factAmount(r, width)}</span
+				>
+			</li>
+		{/each}
+	</ul>
+{/snippet}
 
-	<div
-		bind:clientWidth={bw}
-		bind:clientHeight={bh}
-		class="flex min-h-0 w-full flex-1 overflow-hidden"
+{#snippet legend(chips: Chip[], lines: number, p: BodyPlan)}
+	<!-- A GRID with a fixed column count, not a wrapped flex row: `lines × 16` is
+	     then the block's real height in any of the app's five faces, so the budget
+	     that admitted it cannot be wrong about what it costs. -->
+	<ul
+		class="grid w-full shrink-0 gap-x-2.5 text-[11px] leading-4 text-muted-foreground"
+		style="grid-template-columns: repeat({p.legendCols}, minmax(0, 1fr))"
 	>
+		{#each chips.slice(0, lines * p.legendCols) as c (c.key)}
+			<li class="flex min-w-0 items-center gap-1">
+				<span class="size-1.5 shrink-0 rounded-full" style="background: {c.color}"></span>
+				<span class="min-w-0 truncate">{c.name}</span>
+				{#if p.legendHours}<span class="shrink-0 tabular-nums">{c.hours}</span>{/if}
+			</li>
+		{/each}
+	</ul>
+{/snippet}
+
+{#snippet blocks(p: BodyPlan)}
+	{#if p.meters}
+		<NeedsBars rows={meterRows} />
+	{:else if p.lines}
+		{@render facts(needs.slice(0, p.lines), p.factsW)}
+	{/if}
+	{#if p.restLines}
+		{@render legend(p.rest, p.restLines, p)}
+	{/if}
+	{#if p.lensLines}
+		{@render legend(lensChips, p.lensLines, p)}
+	{/if}
+{/snippet}
+
+<WidgetShell
+	title="Wellbeing"
+	icon={HeartPulse}
+	chevron
+	{size}
+	{editing}
+	onActivate={onOpen}
+	label="Open wellbeing"
+	class="wellbeing-tile"
+>
+	{#snippet children(box)}
+		{@const p = planFor(box)}
 		{#if model}
-			{#if beside}
-				<!-- Wide: donut (+ legend when it fits) on the left, needs bars filling the right. -->
-				<div class="flex w-full items-center gap-4">
-					<div class="flex shrink-0 flex-col items-center justify-center gap-2">
-						{@render donut()}
-						{#if legendFits}
-							{@render legend()}
-						{/if}
-					</div>
-					<div class="min-h-0 min-w-0 flex-1 self-stretch overflow-auto py-1">
-						<NeedsBars rows={model.needRows} />
+			{#if p.row}
+				<div class="flex h-full min-h-0 w-full items-stretch gap-2">
+					<div class="h-full shrink-0" style="width: {p.ringW}px">{@render ring()}</div>
+					<div class="flex min-h-0 min-w-0 flex-1 flex-col justify-center gap-2">
+						{@render blocks(p)}
 					</div>
 				</div>
 			{:else}
-				<!-- Tall/square: donut fills the width, legend + lines fill the height below. -->
-				<div class="flex w-full flex-col items-center justify-center gap-2 overflow-hidden">
-					{@render donut()}
-					{#if below}
-						{@render legend()}
-					{/if}
-					{#if below && roomBelow > 132}
-						{@render stateLines()}
-					{/if}
-					{#if below && roomBelow > 240}
-						<div class="min-h-0 w-full flex-1 overflow-auto pt-1">
-							<NeedsBars rows={model.needRows} />
-						</div>
-					{/if}
+				<!-- `justify-between` plus a ring capped at its own width: when the
+				     blocks and the ring do not use the whole column the surplus is
+				     spread BETWEEN them, instead of pooling into one dead band. -->
+				<div class="flex h-full min-h-0 w-full flex-col justify-between gap-2">
+					<div class="min-h-0 w-full flex-1" style="max-height: {box.w}px">{@render ring()}</div>
+					{@render blocks(p)}
 				</div>
 			{/if}
-		{:else if ctx.planLoading}
-			<div class="flex w-full items-center justify-center">
-				<div
-					class="animate-pulse rounded-full bg-muted/60"
-					style="width: {donutPx}px; height: {donutPx}px"
-				></div>
+		{:else if box.landscape}
+			<div class="flex h-full min-h-0 w-full items-stretch gap-3">
+				<div class="h-full shrink-0" style="width: {Math.min(box.h, box.w / 2)}px">
+					{@render quietRing(ctx.planLoading)}
+				</div>
+				{#if !ctx.planLoading && tierAtLeast(box.tier, 'strip')}
+					<p class="line-clamp-3 min-w-0 flex-1 self-center text-[11px] text-muted-foreground">
+						Nothing planned yet.
+					</p>
+				{/if}
 			</div>
 		{:else}
-			<p class="self-center text-sm text-muted-foreground">
-				Your cycle picture appears once the day is planned.
-			</p>
+			<!-- The quiet ring is deliberately UNCAPPED here (unlike the real one,
+			     which stops at square so the surplus can be spread between blocks):
+			     an empty tile has one caption and nothing to spread it between, so
+			     the ring owning the whole column is what keeps a 124 × 404 from
+			     being a circle with 250 px of nothing under it. -->
+			<div class="flex h-full min-h-0 w-full flex-col items-center justify-center gap-2">
+				<div class="min-h-0 w-full flex-1">{@render quietRing(ctx.planLoading)}</div>
+				{#if !ctx.planLoading && tierAtLeast(box.tier, 'strip')}
+					<p class="line-clamp-2 w-full shrink-0 text-center text-[11px] text-muted-foreground">
+						Nothing planned yet.
+					</p>
+				{/if}
+			</div>
 		{/if}
-	</div>
-</div>
+	{/snippet}
+</WidgetShell>
+
+<style>
+	/* The morph into the detail page, which carries the same name on its own
+	   root. It is a rule and not a `style=` attribute because the FRAME is the
+	   shell's element now and the shell only takes a `class` — and not a Tailwind
+	   arbitrary property (`[view-transition-name:…]`) because Tailwind 4.3 does
+	   not emit that one, so the transition would silently stop morphing with
+	   nothing on screen to show for it. `:global` because the class is handed to
+	   a child component, where Svelte's scoping hash never lands. */
+	:global(.wellbeing-tile) {
+		view-transition-name: wellbeing-donut;
+	}
+</style>
