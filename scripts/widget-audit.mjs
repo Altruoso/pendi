@@ -48,6 +48,10 @@ const ALL_WIDTHS = ["320", "360", "390", "430", "744", "tablet", "desktop"];
 /** Loopback by ADDRESS, not by name — see the note where the server is spawned. */
 const HOST = "127.0.0.1";
 
+/** Dead band worth mentioning. Rule 3 names "a dead 40%", so that is the bar —
+ *  reported, never a violation (see printReport). */
+const DEAD_BAND_NOTE = 0.4;
+
 /** The gallery's reference `WidgetShell` block. Not a registered widget, but it
  *  IS the worked example eleven tracks copy — so it is audited by the same
  *  instrument, on the same bar, rather than being taken on trust. */
@@ -411,10 +415,32 @@ function printReport(rows, args) {
       `${args.unconfigured ? " unconfigured" : ""}\n\n`,
   );
 
+  // Reported alongside the violations, never as one: `deadBand` landed
+  // mid-wave, and failing a track on a criterion it was never given would be
+  // its own kind of unfair. It catches what `fill` structurally cannot — a void
+  // between two edge-pinned groups, which a bounding box scores as 100%.
+  const voids = rows
+    .filter((r) => r.deadBand >= DEAD_BAND_NOTE && !bad.includes(r))
+    .sort((a, b) => b.deadBand - a.deadBand);
+  const writeVoids = () => {
+    if (!voids.length) return;
+    out.write(
+      `\n${voids.length} cell(s) pass every violation check but hold a dead band ` +
+        `over ${Math.round(DEAD_BAND_NOTE * 100)}% of the cell height —\n` +
+        `rule 3's "dead 40%", in the middle rather than at the edge. Not counted above.\n\n`,
+    );
+    for (const r of voids.slice(0, 12))
+      out.write(
+        `  ${r.widget} ${r.size} @ ${r.width}  ${r.w}×${r.h}  ` +
+          `band ${Math.round(r.deadBand * 100)}%  ${r.file}\n`,
+      );
+  };
+
   if (!bad.length) {
     out.write(
       "No violations. Nothing clips, nothing scrolls, nothing floats in its box.\n",
     );
+    writeVoids();
     return 0;
   }
 
@@ -426,6 +452,7 @@ function printReport(rows, args) {
     ["tier", (r) => r.tier],
     ["problem", (r) => problemOf(r)],
     ["fill", (r) => `${Math.round(r.fill * 100)}%`],
+    ["band", (r) => `${Math.round(r.deadBand * 100)}%`],
     ["png", (r) => r.file],
   ];
   const widths = cols.map(([head, get]) =>
@@ -442,6 +469,7 @@ function printReport(rows, args) {
     `\n${n((r) => r.clipped)} clipped · ${n((r) => r.scrolls)} scrolls · ` +
       `${n((r) => r.underfilled && !r.clipped && !r.scrolls)} underfilled only\n`,
   );
+  writeVoids();
   return 1;
 }
 
