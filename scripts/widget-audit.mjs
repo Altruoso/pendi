@@ -37,7 +37,28 @@ import { mkdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/**
+ * The checkout to audit: the nearest workspace root at or above `cwd`, falling
+ * back to the one this script lives in.
+ *
+ * Deriving it from the script's own path alone is a trap with worktrees. Running
+ * the MAIN repo's copy from inside a worktree then audits the MAIN repo, prints a
+ * perfectly plausible table of the pre-fix baseline, and tells a reviewer that a
+ * clean track is broken. Three tracks hit exactly that. cwd is what the caller
+ * meant; the script's location is only the fallback for a bare `node
+ * scripts/widget-audit.mjs` run from somewhere else entirely.
+ */
+function findRepo() {
+  for (let dir = process.cwd(); ; ) {
+    if (existsSync(join(dir, "pnpm-workspace.yaml"))) return dir;
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..");
+}
+
+const REPO = findRepo();
 const WIDGETS = join(REPO, "packages/ts/widgets");
 const WEB = join(REPO, "apps/pendi/web");
 
@@ -410,6 +431,7 @@ function printReport(rows, args) {
   );
   out.write(`PNGs: ${args.out}\n`);
   out.write(
+    `checkout:   ${REPO}\n` +
     `board state: theme=${args.theme} font=${args.font}` +
       `${args.editing ? " editing" : ""}${args.empty ? " empty-day" : ""}` +
       `${args.unconfigured ? " unconfigured" : ""}\n\n`,
