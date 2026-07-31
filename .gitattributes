@@ -1,0 +1,20 @@
+# Binary assets are stored DIRECTLY in git, not in LFS.
+#
+# They used to be LFS-tracked, but the `.gitattributes` that declared them was
+# removed while the pointer blobs stayed committed — so git had no filter to
+# resolve them, wrote the 131-byte pointer text verbatim on checkout, and every
+# fresh clone got a "wasm" whose first bytes were the pointer's own version line.
+# Prod served exactly that, with `content-type: application/wasm`, and the Tree
+# Studio died on `WebAssembly.instantiate(): expected magic word`. Nothing warned
+# us: `git status` was clean, because the index still held the LFS pairing of a
+# pointer blob with the real file's stat.
+#
+# Marking them binary keeps git from ever applying text munging (CRLF, diff
+# heuristics) to them, and documents the decision so nobody re-adds an LFS filter
+# without also migrating the objects.
+*.wasm binary
+*.dll binary
+*.dylib binary
+*.so binary
+*.tgz binary
+*.zip binary

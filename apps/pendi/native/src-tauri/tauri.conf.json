@@ -1,7 +1,7 @@
 {
 	"$schema": "https://schema.tauri.app/config/2",
 	"productName": "Pendi",
-	"version": "0.1.17",
+	"version": "0.1.18",
 	"identifier": "io.pendi.app",
 	"build": {
 		"frontendDist": "../build",
@@ -57,7 +57,7 @@
 		"android": {
 			"debugApplicationIdSuffix": ".debug",
 			"minSdkVersion": 26,
-			"versionCode": 1017
+			"versionCode": 1018
 		},
 		"iOS": {
         	"bundleVersion": "2.0.9",
