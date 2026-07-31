@@ -230,6 +230,20 @@ export interface WidgetContext {
 		list: Project[];
 		steps: Record<string, ProjectStep[]>;
 	};
+	/**
+	 * The static-asset cache epoch, when an admin has ever bumped one.
+	 *
+	 * A widget that builds a URL for a MUTABLE static asset — one served from a
+	 * stable path whose bytes can change under it, like the FloraSynth textures —
+	 * appends this so the browser treats a new epoch as a new resource. Those
+	 * files are served `max-age=604800` with no revalidation, so without it a
+	 * changed texture is invisible to anyone holding the old copy for a week, and
+	 * no redeploy or CDN purge reaches them.
+	 *
+	 * Undefined means never bumped; a widget then emits the bare URL rather than
+	 * `?v=undefined`. Use {@link stampAsset} rather than concatenating by hand.
+	 */
+	assetVersion?: number;
 	/** Per-placement opaque config (the board threads each placement's `config`
 	 *  slice in here; widget types read their own keys). */
 	config: Record<string, unknown>;

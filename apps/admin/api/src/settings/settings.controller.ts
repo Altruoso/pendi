@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Post,
   Put,
 } from '@nestjs/common';
 import type { ConfigRow } from '@pendi/data';
@@ -68,6 +69,22 @@ export class SettingsController {
       );
     }
     return this.settings.setBrand(kit as WelcomeKitValue, admin);
+  }
+
+  /** The current asset cache epoch, for showing the admin what it is now. */
+  @Get('assets')
+  getAssets(): Promise<ConfigRow | null> {
+    return this.settings.getAssets();
+  }
+
+  /**
+   * Bump the epoch. POST, not PUT: it is not idempotent — each call is a
+   * deliberate new epoch, and replaying it must bust again rather than settle on
+   * a value. Takes no body for the same reason the service picks the number.
+   */
+  @Post('assets/bust')
+  bustAssets(@CurrentAdmin() admin: AdminContext): Promise<ConfigRow | null> {
+    return this.settings.bustAssets(admin);
   }
 
   @Delete('discord')

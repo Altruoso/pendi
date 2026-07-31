@@ -6524,6 +6524,36 @@ export const BrandConfig = z.object({
 });
 export type BrandConfig = z.infer<typeof BrandConfig>;
 
+/**
+ * The cache epoch for MUTABLE static assets — the ones served from a stable URL
+ * whose bytes can change under it (the FloraSynth bark/foliage textures being
+ * the ones that bit us).
+ *
+ * nginx stamps images `Cache-Control: public, max-age=604800` with no
+ * `must-revalidate`, which is correct for an asset whose URL identifies its
+ * content and wrong for one whose URL is just a name. When the bytes behind such
+ * a name change, every browser that already has it keeps the old copy for a
+ * week and never asks — no redeploy, no CDN purge and no cache-rule change
+ * reaches it, because the client does not make a request at all.
+ *
+ * So the app appends `?v=<version>` to those URLs, and an admin can bump the
+ * number to change the cache KEY. It is deliberately a plain integer rather than
+ * a timestamp or hash: it has to be readable in a log, comparable at a glance,
+ * and typeable by a human in a hurry.
+ *
+ * Absent means "never bumped" — the app then omits the parameter entirely, so a
+ * fresh install's URLs stay clean and byte-identical to the ones nginx and
+ * Cloudflare already have cached.
+ *
+ * This can only reach URLs the APP BUILDS AT RUNTIME. An asset referenced from
+ * a static page's own HTML or CSS (the Tree Studio's markup) is not stamped by
+ * this and needs a content-hashed filename instead.
+ */
+export const AssetConfig = z.object({
+  version: z.number().int().min(0).optional(),
+});
+export type AssetConfig = z.infer<typeof AssetConfig>;
+
 // ── Billing & entitlement ────────────────────────────────────────────────────
 // The paywall gates ONLY Pendi-hosted AI. BYOK + on-device (local) are exempt.
 // One `subscription:<userId>` record is the single source of truth; every AI

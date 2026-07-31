@@ -34,6 +34,20 @@ export interface DiscordConfig {
 	updatedBy?: string;
 }
 
+/**
+ * The static-asset cache epoch singleton.
+ *
+ * `version` is absent until the epoch has ever been bumped — which is a real
+ * state, not a missing one: the app then stamps nothing onto its asset urls.
+ */
+export interface AssetCacheRow {
+	id: string;
+	version?: number;
+	enabled: boolean;
+	updatedAt: string;
+	updatedBy?: string;
+}
+
 /** Which illustration kit the signed-out welcome screen uses. */
 export type WelcomeKit = 'retro-warm' | 'pendulum';
 
@@ -445,6 +459,12 @@ export const adminApi = {
 			body: JSON.stringify({ url, enabled })
 		}),
 	deleteDiscord: () => request<{ ok: true }>('/settings/discord', { method: 'DELETE' }),
+
+	// App settings — the static-asset cache epoch ("make browsers re-fetch")
+	getAssets: () => request<AssetCacheRow | null>('/settings/assets'),
+	/** Bump the epoch. No body: the server picks the next number, so an admin
+	 *  cannot accidentally reuse one that clients already hold. */
+	bustAssets: () => request<AssetCacheRow>('/settings/assets/bust', { method: 'POST' }),
 
 	// App settings — the welcome-screen illustration kit
 	getBrand: () => request<BrandConfig | null>('/settings/brand'),

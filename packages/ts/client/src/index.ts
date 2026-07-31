@@ -124,6 +124,7 @@ import {
   NotificationQuietHours,
   NotificationQuietHoursState,
   SupportConfig,
+  AssetConfig,
   BrandConfig,
   VapidKeyResponse,
   type RegisterDeviceRequest,
@@ -811,6 +812,17 @@ export class PendiClient {
    *  admin-managed, empty when nothing is set. */
   async getBrandConfig(): Promise<BrandConfig> {
     return BrandConfig.parse(await this.json(`/config/brand`));
+  }
+
+  /**
+   * The static-asset cache epoch — admin-managed, empty until first bumped.
+   *
+   * Empty is the meaningful default: the app then stamps NOTHING onto its asset
+   * URLs, so a deployment that has never needed a bust serves the exact URLs
+   * nginx and the CDN already hold.
+   */
+  async getAssetConfig(): Promise<AssetConfig> {
+    return AssetConfig.parse(await this.json(`/config/assets`));
   }
 
   /** Env-driven media limits (upload cap) so the client gates uploads + sizes

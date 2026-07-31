@@ -11,6 +11,10 @@ const RECORD_ID = 'config:support';
 const BRAND_KEY = 'brand';
 const BRAND_RECORD_ID = 'config:brand';
 
+/** The config singleton key for the static-asset cache epoch. */
+const ASSET_KEY = 'assets';
+const ASSET_RECORD_ID = 'config:assets';
+
 /** Which illustration kit the signed-out welcome screen uses. */
 export type WelcomeKitValue = 'retro-warm' | 'pendulum';
 
@@ -77,6 +81,44 @@ export class SettingsService {
       recordId: BRAND_RECORD_ID,
       before: before ? { welcomeKit: before.welcomeKit } : null,
       after: after ? { welcomeKit: after.welcomeKit } : null,
+    });
+    return after;
+  }
+
+  /** The current static-asset cache epoch (null until it has ever been bumped). */
+  getAssets(): Promise<ConfigRow | null> {
+    return this.config.get(ASSET_KEY);
+  }
+
+  /**
+   * Bump the asset cache epoch — the "make every browser re-fetch" button.
+   *
+   * Increments rather than taking a value from the caller, because the number
+   * means nothing on its own: its only job is to DIFFER from the one clients
+   * already have. Letting an admin type it invites typing one that has been used
+   * before, which silently un-busts the cache for anyone still holding that
+   * version. Monotonic, server-side, from whatever is currently stored.
+   *
+   * Audited like every other config write, and worth auditing more than most:
+   * this is a change with no visible diff on any page, so the log is the only
+   * record that it happened and who did it.
+   */
+  async bustAssets(admin: AdminContext): Promise<ConfigRow | null> {
+    const before = await this.config.get(ASSET_KEY);
+    const current = typeof before?.version === 'number' ? before.version : 0;
+    const next = current + 1;
+    const after = await this.config.upsert(ASSET_KEY, {
+      version: next,
+      enabled: true,
+      updatedBy: admin.email,
+    });
+    await this.audit.record({
+      admin,
+      action: before ? 'update' : 'create',
+      entity: 'config',
+      recordId: ASSET_RECORD_ID,
+      before: before ? { version: current } : null,
+      after: { version: next },
     });
     return after;
   }

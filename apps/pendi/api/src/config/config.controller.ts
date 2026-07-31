@@ -1,6 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  AssetConfig,
   type BrandConfig,
   DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES,
   type MediaConfig,
@@ -37,6 +38,24 @@ export class ConfigController {
     const kit = WelcomeKit.safeParse(row?.welcomeKit);
     if (!kit.success) return {};
     return { welcomeKit: kit.data };
+  }
+
+  /**
+   * The static-asset cache epoch. Empty until an admin has bumped it, so a fresh
+   * deployment's asset URLs carry no query at all and stay byte-identical to
+   * whatever nginx and the CDN already hold.
+   *
+   * Public and unauthenticated on purpose: it is one integer, the app needs it
+   * before a session exists (the signed-out welcome screen paints assets too),
+   * and gating it behind auth would make the first paint wait on a login.
+   */
+  @Get('assets')
+  async assets(): Promise<AssetConfig> {
+    const row = await this.config.get('assets');
+    const parsed = AssetConfig.safeParse({ version: row?.version });
+    return parsed.success && parsed.data.version !== undefined
+      ? { version: parsed.data.version }
+      : {};
   }
 
   /** Media limits (env-driven) so the client gates uploads against the SAME cap

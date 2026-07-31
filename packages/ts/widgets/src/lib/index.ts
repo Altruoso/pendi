@@ -6,6 +6,7 @@
 // specialized aliases. Third-party widgets target @pendi/widget-sdk directly.
 export * from './types.js';
 export * from './sizes.js';
+export * from './asset-url.js';
 export * from './dashboards.svelte.js';
 export * from './registry.js';
 export { default as WidgetBoard } from './board.svelte';

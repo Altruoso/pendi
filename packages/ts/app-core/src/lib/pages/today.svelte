@@ -289,6 +289,33 @@
 	// What the widget board threads into every widget (none refetch the plan).
 	// app-core owns the singletons, so it builds the app-specific slices (clock
 	// preference, measured health, the to-do plate + its actions) here.
+	/**
+	 * The static-asset cache epoch, read once and handed to every widget.
+	 *
+	 * Widgets that build a url for a MUTABLE static asset (the tree's bark and
+	 * foliage textures) stamp it, so an admin bumping the epoch changes the cache
+	 * KEY and browsers holding a week-old copy fetch again. Without it a texture
+	 * whose bytes change under the same name is invisible to them until
+	 * `max-age=604800` expires, and no redeploy or CDN purge reaches it.
+	 *
+	 * Best-effort and non-blocking: undefined leaves urls exactly as they are, so
+	 * a slow or failed read costs nothing but the bust. On-device has no server
+	 * and `getAssetConfig()` throws ServerRequiredError SYNCHRONOUSLY, so the call
+	 * is skipped rather than caught — a `.catch` would never run.
+	 */
+	let assetVersion = $state<number | undefined>(undefined);
+	onMount(() => {
+		if (runtime.mode() === 'on-device') return;
+		try {
+			void api
+				.getAssetConfig()
+				.then((c) => (assetVersion = c.version))
+				.catch(() => {});
+		} catch {
+			/* no server in this mode — leave urls unstamped */
+		}
+	});
+
 	const widgetCtx = $derived.by(
 		(): WidgetContext => ({
 			// Never hand widgets a plan for a DIFFERENT day: while a day switch is
@@ -301,6 +328,7 @@
 			isToday,
 			planLoading: view === 'loading',
 			hour12: prefs.current.clock === '12h',
+			assetVersion,
 			measuredSleepMin: health.snapshot?.nights.find((n) => n.date === dateStr)?.asleepMin ?? null,
 			measuredMovementMin:
 				health.snapshot?.workoutHistory?.find((w) => w.date === dateStr)?.minutes ?? null,
