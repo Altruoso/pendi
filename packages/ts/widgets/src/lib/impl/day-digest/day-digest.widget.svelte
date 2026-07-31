@@ -10,9 +10,10 @@
 	// used to render five labelled sections at every size above `strip`, which on
 	// a 334 px phone block meant five half-sections behind a scrollbar. It now
 	// ranks every item into ONE stream by decision value (`digest-rows.ts`) and
-	// shows the top N that fit WHOLE, where N is `rowsIn(box, …)` and nothing
-	// else. The kind travels with the row as a labelled icon, so the section
-	// headers are gone without the information going with them.
+	// shows the top N that fit WHOLE, where N is what the box's own pixels pay
+	// for (`rowsThatFit`) and nothing else. The kind travels with the row as a
+	// labelled icon, so the section headers are gone without the information
+	// going with them.
 	//
 	// Layout comes from the MEASURED box the shell hands us, never from the size
 	// token: the same `tile` is 124 px on a 320 phone and 300 px on a 744 board,
@@ -21,10 +22,19 @@
 	//   nano/micro — one headline fact (the top-ranked kind's count) + its noun.
 	//   strip      — the stream, compact metas, no journal line (no height for it).
 	//   rail       — the stream with no meta column (124 px has no room beside a
-	//                title) + a one-word journal doorway.
+	//                title) but TWO lines per row, because one line of a 100 px
+	//                column is 11–17 characters — an ellipsis where the fact
+	//                should be — plus a one-word journal doorway.
 	//   card/rich  — the stream with its when/where column + the journal line;
 	//                two columns once the box is two grid cells wide AND there
 	//                are enough rows to fill both.
+	//
+	// And the rows SHARE THE BOX. Row count, row height and lines-per-row are all
+	// shares of the pixels this box has, never numbers keyed to the tier: the same
+	// `card` is a 264 px phone square and a 300 × 932 iPad-mini column, and a
+	// ceiling that suits the first leaves half of the second blank between the
+	// last row and the journal line (rule 6 — which the reach probe cannot see,
+	// because a hole in the MIDDLE keeps the bounding box honest).
 	//
 	// WHAT THE TILE IS. One tap target, one meaning: the whole frame opens the
 	// day's journal page, which renders the SAME day context in full (via
@@ -39,7 +49,7 @@
 		ROW_GAP_PX,
 		ROW_PX,
 		TIER_BREAKPOINTS,
-		rowsIn,
+		rowsThatFit,
 		tierAtLeast,
 		type ContentBox,
 		type ContentTier
@@ -171,25 +181,15 @@
 	};
 
 	/**
-	 * How tall a row may GROW into the box's leftover height. Rows share the slack
-	 * rather than leaving a hole above the journal line (rule 6), but a row that
-	 * grows without limit stops reading as a list and starts reading as a table of
-	 * cards, so each tier has a ceiling scaled to its box: about a tap target on a
-	 * phone-sized card, a comfortable list row on the big `rich` shapes (a 744
-	 * board's 2×2 is 616 px square, where eight items at 44 px leave a third of
-	 * the tile empty and the same eight at ~58 px fill it).
+	 * How many lines of the title a row may spend its slack on.
 	 *
-	 * This is a ceiling, never a budget: the row COUNT is `rowsIn` at `ROW_PX`, so
-	 * a box with no slack is unaffected by every number here.
+	 * Slack is spent on INFORMATION before it is spent on air: a 300 × 932 column
+	 * gives eight rows ~106 px each, and a row that wide-open should render its
+	 * fact whole rather than centre one ellipsised line in it. Two is the
+	 * ceiling — past that a tile row stops being a row and the tile starts being
+	 * the journal page it links to (DESIGN.md rule 4: detail is one tap away).
 	 */
-	const ROW_MAX_PX: Record<ContentTier, number> = {
-		nano: 16,
-		micro: 16,
-		strip: 36,
-		rail: 36,
-		card: 44,
-		rich: 64
-	};
+	const MAX_ROW_LINES = 2;
 
 	/** One rendered line of the stream: an item, or the "there are more" marker
 	 *  that always ends it when the day out-runs the box. */
@@ -197,7 +197,15 @@
 
 	/**
 	 * Rule 2 as this widget's layout: how many rows fit WHOLE after the doorway,
-	 * and how they are dealt into columns.
+	 * how tall each one really is, and how they are dealt into columns.
+	 *
+	 * EVERY NUMBER HERE COMES OFF THE BOX, not off the tier. The tier only picks
+	 * the type step (`ROW_PX`) and the doorway's height; the row count, the row's
+	 * height and the number of lines it renders are all shares of the pixels this
+	 * particular box has. A tier-keyed row CEILING is what left a 300 × 932
+	 * column with eight 44 px rows in its top third and half the tile blank above
+	 * the journal line — the reach probe cannot see a hole in the MIDDLE, but a
+	 * person can, and rule 6 is about the person.
 	 *
 	 * Two columns only when the box really is two grid cells wide AND there are
 	 * enough rows to fill both — a second column that runs out a third of the way
@@ -207,8 +215,22 @@
 	function streamFor(box: ContentBox) {
 		const tier = box.tier;
 		const footPx = JOURNAL_PX[tier];
-		const rowPx = ROW_PX[tier];
-		const per = rowsIn(box, { reserve: footPx ? footPx + ROW_GAP_PX : 0, rowPx });
+		/** One line of the row's own type step. */
+		const lineH = ROW_PX[tier];
+		// A single-cell-wide box hands the title 80–130 px, which is 11–17
+		// characters: an ellipsis where the fact should be, on the very font axis
+		// (Atkinson, OpenDyslexic) that people who need it read on. Rule 2 says
+		// fewer facts rendered WHOLE beats more rendered clipped, so a narrow box
+		// budgets two lines per row from the start and shows fewer rows.
+		// Width is a question for the BOX — the ladder answers it wrong, since
+		// `rail` outranks `strip` and is the narrowest box on the board.
+		const budgetLines = box.wide ? 1 : MAX_ROW_LINES;
+		const rowPx = lineH * budgetLines;
+		// The height the LIST really gets. Computed ONCE, because the row count
+		// and the row height have to be shares of the same pixels: `rowsIn` would
+		// re-do this subtraction for the count and leave the height guessing.
+		const listH = box.h - (footPx ? footPx + ROW_GAP_PX : 0);
+		const per = rowsThatFit(listH, rowPx);
 		const cols = box.w >= 2 * TIER_BREAKPOINTS.cell && rows.length > per ? 2 : 1;
 		const capacity = Math.max(0, per) * cols;
 		// The marker costs a row, so it only earns its place when at least one
@@ -223,6 +245,12 @@
 			const slice = cells.slice(c * perCol, (c + 1) * perCol);
 			if (slice.length) columns.push(slice);
 		}
+		// What one rendered row really gets: the list's height shared by the rows
+		// ACTUALLY in it (the longest column, so both columns keep one baseline).
+		// The rows are `flex-1`, so the browser does this division for real — this
+		// is the same division done in advance, and only to answer "does a second
+		// line of the title fit in that share?".
+		const slot = Math.max(rowPx, Math.floor((listH - (perCol - 1) * ROW_GAP_PX) / perCol));
 		// A day with nothing on it has no rows to protect, so the doorway earns its
 		// place at `strip` too: with the list empty, the tile IS the invitation
 		// rather than a label with a blank under it (DESIGN.md's empty-state rule).
@@ -231,8 +259,14 @@
 		const bare = !busy && columns.length === 0;
 		return {
 			columns,
+			perCol,
 			rowPx,
-			maxRowPx: Math.max(rowPx, ROW_MAX_PX[tier]),
+			/**
+			 * Lines of title per row. A narrow box already paid for its second line
+			 * in `rowPx`, so it always gets it; a wide one takes it only where the
+			 * slack pays — which is exactly where the old ceiling left a hole.
+			 */
+			lines: Math.max(budgetLines, Math.min(MAX_ROW_LINES, Math.floor(slot / lineH))),
 			foot: footPx > 0 || bare,
 			footPx: footPx > 0 ? footPx : JOURNAL_PX.card,
 			/** Nothing lands on this day (or the box holds no row at all). */
@@ -295,15 +329,15 @@
 		{:else}
 			{@const v = streamFor(box)}
 			{@const dense = tierAtLeast(box.tier, 'card')}
-			<!-- The stream. Every row is one line at every size, so the budget above
-			     can count them without knowing what they say. -->
+			<!-- The stream. Every row is `v.lines` lines tall at most, which is what
+			     the budget above counted, so it can size them without knowing what
+			     they say. `flex-1` and NO max-height: the rows share whatever the box
+			     really leaves, so the last one lands on the journal rule instead of
+			     hundreds of pixels above it. -->
 			{#if busy}
 				<ul class="flex min-h-0 flex-1 flex-col gap-1">
 					{#each Array.from({ length: v.skeleton }, (_, i) => i) as i (i)}
-						<li
-							class="flex min-w-0 flex-1 items-center"
-							style="min-height:{v.rowPx}px;max-height:{v.maxRowPx}px"
-						>
+						<li class="flex min-w-0 flex-1 items-center" style="min-height:{v.rowPx}px">
 							<span class="h-3 animate-pulse rounded bg-muted/60" style="width:{i % 2 ? 60 : 85}%"
 							></span>
 						</li>
@@ -325,10 +359,7 @@
 					{#each v.columns as col, ci (ci)}
 						<ul class="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
 							{#each col as cell (cell.row?.key ?? 'more')}
-								<li
-									class="flex min-w-0 flex-1 items-center gap-1.5"
-									style="min-height:{v.rowPx}px;max-height:{v.maxRowPx}px"
-								>
+								<li class="flex min-w-0 flex-1 items-center gap-1.5" style="min-height:{v.rowPx}px">
 									{#if cell.row}
 										{@const Icon = KIND_ICON[cell.row.kind]}
 										{@const meta = metaOf(cell.row, box)}
@@ -339,8 +370,13 @@
 												? `${KIND_LABEL[cell.row.kind]}, ${ROUGH_HINT}`
 												: KIND_LABEL[cell.row.kind]}
 										/>
-										<span class="min-w-0 flex-1 truncate {dense ? 'text-sm' : 'text-xs'}"
-											>{cell.row.text}</span
+										<!-- `line-clamp-2` is rule 5's multi-line form, and it is the
+										     shape a narrow box takes: the title is the fact, and half of
+										     it under an ellipsis is not the fact. -->
+										<span
+											class="min-w-0 flex-1 {dense ? 'text-sm' : 'text-xs'} {v.lines > 1
+												? 'line-clamp-2'
+												: 'truncate'}">{cell.row.text}</span
 										>
 										{#if meta}
 											<span
@@ -357,6 +393,13 @@
 										>
 									{/if}
 								</li>
+							{/each}
+							<!-- A short second column keeps its rows on the FIRST column's
+							     baseline: without these the browser shares the same height
+							     between fewer rows and the two columns drift apart. Empty, so
+							     they paint nothing and buy no reach in the probe. -->
+							{#each Array.from({ length: v.perCol - col.length }, (_, i) => i) as i (`pad-${i}`)}
+								<li class="flex-1" aria-hidden="true"></li>
 							{/each}
 						</ul>
 					{/each}
