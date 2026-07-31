@@ -55,11 +55,22 @@
 	//      A 616 × 616 block ends up with a 36 px headline where the tier table
 	//      alone said 18, which is the difference between a panel and a postage
 	//      stamp in the corner of it.
-	//   3. BETWEEN THE GROUPS, WHAT IS LEFT. The body is three blocks — the
-	//      subject (project line + panel), the facts, the road ahead ("Then" +
-	//      its steps) — welded internally at `s.gap` and separated by a `flex-1`
-	//      spacer. CSS divides the true residual between the GROUP boundaries, so
-	//      the box fills without a heading ever drifting off its own list.
+	//   3. THE AIR, DIVIDED BY THE ROW — not poured into two holes. The body is
+	//      three blocks: the subject (project line + panel), the facts, the road
+	//      ahead ("Then" + its steps). Handing the whole residual to the two group
+	//      BOUNDARIES filled the box on paper and produced a 300 × 932 column that
+	//      was 68% ink-free gutter — two 320 px voids with three tiny clusters
+	//      marooned between them, which the reach probe scores 100% and the band
+	//      probe under-reads because it only reports the TALLEST single strip.
+	//      Capping the gutters is not the answer either: the remainder then falls
+	//      at the bottom as one void bigger than either it replaced.
+	//      So every ROW grows too. Each row and each gutter takes an equal share of
+	//      the free space (`flex-grow`, so CSS divides what is really left rather
+	//      than what this file predicted): a row's text stays centred in a taller
+	//      box, and because a row's growth lands half above and half below its
+	//      text, a group boundary ends up almost exactly TWICE an intra-group gap
+	//      — the ratio DESIGN.md § Layout asks for, arrived at rather than
+	//      asserted. Nothing is capped, so nothing is left over.
 	//
 	// Everything that leaves a compact box is still on the tile one size up; there
 	// is no control here to drop, because the widget's one action is "open this
@@ -478,8 +489,7 @@
 	const HEAD_GROW_LINES = 3;
 	/**
 	 * Average glyph advance as a share of the type size, for estimating where a
-	 * HEADING wraps without measuring it — and the pre-measure fallback for
-	 * {@link bodyAdvance}.
+	 * HEADING wraps without measuring it.
 	 *
 	 * Deliberately GENEROUS (Inter measures ~0.50 for this copy; the app also ships
 	 * Atkinson and OpenDyslexic, which measure ~0.75). Erring wide can only
@@ -489,6 +499,8 @@
 	 * title also renders in `font-display` above `card`, a different face again,
 	 * which is the other reason this one stays an estimate: it is a height budget
 	 * with a safe direction to be wrong in, not a verdict about a row's text.
+	 *
+	 * A ROW'S FIT is not estimated at all — see {@link fitProbes}.
 	 */
 	const AVG_ADVANCE = 0.62;
 	/** The kind bar plus its gap, when a session placed one. */
@@ -511,60 +523,112 @@
 		text ? Math.max(1, Math.ceil((text.length * fontPx * AVG_ADVANCE) / Math.max(1, widthPx))) : 0;
 
 	/**
-	 * The BODY face's real advance, measured off a rendered sample instead of
-	 * assumed — because the two questions this file asks about width need opposite
-	 * kinds of wrong.
+	 * A ROW'S FIT IS MEASURED, NEVER ESTIMATED — every candidate string, in the
+	 * face the person is reading, at the type class the row will really be drawn
+	 * in.
 	 *
-	 * A HEIGHT estimate ({@link wrapLines}) may err wide all day: over-counting
-	 * lines only ever picks a smaller rung, and the clamp is computed from the room
-	 * that is really left, so it cannot clip. A ROW-FIT verdict cannot: the app
-	 * ships Inter (~0.50), Atkinson and OpenDyslexic (~0.75), and one constant
-	 * between them is wrong in both directions at once. Too narrow and OpenDyslexic
-	 * ellipsises the datum the moment the type grows — a 300 × 300 tile printing
-	 * "Shoot the process photos" whole while the 300 × 616 above it printed
-	 * "Shoot the process p…", which is the rule-2 inversion this whole gate exists
-	 * to stop. Too wide and Inter loses "Waiting on " from rows with room to spare.
+	 * An average advance cannot answer this question, and no slack constant can
+	 * rescue it, because THE ERROR IS PER STRING RATHER THAN GLOBAL. A sample
+	 * mixing narrow and wide letters measured ~4% lighter than "Waiting on Shoot
+	 * the process photos", so a sample-derived advance said a 334 px row fitted
+	 * when it missed by a character and a half: the 334 × 509 tower printed
+	 * "Waiting on Shoot the process phot…" while the 334 × 334 block ABOVE it
+	 * printed the same fact whole. That is the rule-2 inversion this gate exists to
+	 * stop — a taller box showing less — and widening the slack to cover it costs
+	 * Inter the framing on rows with room to spare, while narrowing it costs
+	 * OpenDyslexic the blocker's name. Both directions are wrong at once because
+	 * the quantity being approximated is not a constant.
 	 *
-	 * So the face is asked. The sample renders in the body's own font at the body's
-	 * own size, a ResizeObserver catches the person switching faces in settings,
-	 * and `document.fonts.ready` catches a webfont landing after first paint. Until
-	 * any of that happens the estimate stands, so SSR and the first frame behave
-	 * exactly as they did before.
+	 * So the strings are asked instead of modelled. Each renders once per type
+	 * class the ramp can put it on, in a hidden zero-box probe, and the layout
+	 * reads back real widths — a ResizeObserver catches the person switching faces
+	 * in settings and `document.fonts.ready` catches a webfont landing after first
+	 * paint. Until any of that has happened {@link PRE_MEASURE_ADVANCE} stands, so
+	 * SSR and the first frame still render something sane.
 	 */
-	const ADVANCE_SAMPLE = 'Waiting on the process photos, and the road ahead of it';
+	interface FitProbe {
+		text: string;
+		/** The project line is `font-medium`; a fact row is not, and 500-weight is
+		 *  measurably wider than 400 at the same size — measuring the wrong weight
+		 *  is just a subtler version of the estimate this replaces. */
+		bold: boolean;
+	}
+	const fitProbes = $derived.by<FitProbe[]>(() => {
+		const out: FitProbe[] = [];
+		const add = (text: string, bold: boolean) => {
+			if (!text || out.some((p) => p.text === text && p.bold === bold)) return;
+			out.push({ text, bold });
+		};
+		add(projectTitle, true);
+		for (const f of factsOf) {
+			add(f.long, false);
+			if (f.short) add(f.short, false);
+		}
+		for (const q of upcoming) add(q.title, false);
+		return out;
+	});
+	/** One probe per distinct body CLASS the ramp can put a row on — the class and
+	 *  not the pixel size, because a Tailwind type step may carry letter-spacing
+	 *  with it and a string measured without that is measured wrong. */
+	const BODY_CLASSES = [...new Set(SCALES.map((s) => s.body))];
+	const fitKey = (cls: string, text: string, bold: boolean) =>
+		`${cls}\u0000${bold ? 'b' : 'r'}${text}`;
 	let probeEl = $state<HTMLElement | null>(null);
-	let bodyAdvance = $state(AVG_ADVANCE);
+	/** Keyed by {@link fitKey} — a plain record, replaced wholesale, so the layout
+	 *  never reads a half-written table. */
+	let fitW = $state<Record<string, number>>({});
 	$effect(() => {
-		const el = probeEl;
-		if (!el || typeof ResizeObserver === 'undefined') return;
+		const root = probeEl;
+		// Read so the probe is re-observed when the copy itself changes (a new
+		// minute's clock string, a step edited under the tile).
+		const probes = fitProbes;
+		if (!root) return;
 		const read = () => {
-			const w = el.getBoundingClientRect().width;
-			const px = Number.parseFloat(getComputedStyle(el).fontSize);
-			if (!(w > 0) || !(px > 0)) return;
-			// Bounded, because a measurement this layout trusts must never come back
-			// as 0.02 (a hidden ancestor) or 4 (a transform) and take the tile with it.
-			bodyAdvance = Math.min(1.2, Math.max(0.35, w / (ADVANCE_SAMPLE.length * px)));
+			const next: Record<string, number> = {};
+			let n = 0;
+			for (const el of root.querySelectorAll<HTMLElement>('[data-fit]')) {
+				const [ci, pi] = (el.dataset.fit ?? '').split('-').map(Number);
+				const cls = BODY_CLASSES[ci];
+				const p = probes[pi];
+				if (!cls || !p) continue;
+				const w = el.getBoundingClientRect().width;
+				if (w > 0) {
+					next[fitKey(cls, p.text, p.bold)] = w;
+					n++;
+				}
+			}
+			if (n) fitW = next;
 		};
 		read();
 		document.fonts?.ready.then(read).catch(() => {});
+		if (typeof ResizeObserver === 'undefined') return;
 		const ro = new ResizeObserver(read);
-		ro.observe(el);
+		for (const el of root.querySelectorAll('[data-fit]')) ro.observe(el);
 		return () => ro.disconnect();
 	});
 
 	/**
-	 * Headroom on the fit verdict, because an AVERAGE advance is still an average:
-	 * a sample is a few per cent more space-heavy or less than the string being
-	 * judged, and a row decided at 100.5% of its width truncates by two characters
-	 * — which is exactly the failure the measurement was added to remove. Four per
-	 * cent covers the sample-mix error and the rounding under it, and costs at most
-	 * one rung of type.
+	 * The pre-measure fallback, for the one frame before the probe has reported (and
+	 * for SSR). Erring WIDE on purpose: the widest face the app ships measures
+	 * ~0.75, so 0.8 can only over-state a string, and over-stating can only pick the
+	 * shorter form or the smaller rung — never truncate one.
 	 */
-	const FIT_SLACK = 0.96;
+	const PRE_MEASURE_ADVANCE = 0.8;
+	/** Half a pixel of rounding guard. Layout resolves in 1/64ths and the column's
+	 *  width descends from a `clientWidth`, so a row judged EXACTLY equal to its
+	 *  column is a coin flip. Not slack: it does not scale with the string, so it
+	 *  cannot swallow a per-string error the way a percentage did. */
+	const FIT_EPSILON = 0.5;
 	/** Does this row still say itself on ONE line at this rung, in the face the
 	 *  person is actually reading? */
-	const oneLine = (text: string, fontPx: number, widthPx: number): boolean =>
-		!text || text.length * fontPx * bodyAdvance <= Math.max(1, widthPx) * FIT_SLACK;
+	const oneLine = (text: string, bold: boolean, s: Scale, widthPx: number): boolean => {
+		if (!text) return true;
+		const avail = Math.max(1, widthPx);
+		const w = fitW[fitKey(s.body, text, bold)];
+		return w === undefined
+			? text.length * s.bodyPx * PRE_MEASURE_ADVANCE <= avail
+			: w + FIT_EPSILON <= avail;
+	};
 
 	const NO_STEP = 'No step picked yet';
 
@@ -702,15 +766,16 @@
 		 * floor is rule 5 working as designed and never vetoes growth — what is
 		 * forbidden is truncation that growth CREATES.
 		 *
-		 * The verdict is measured in the face on screen ({@link bodyAdvance}), not
-		 * estimated: a constant between Inter and OpenDyslexic is wrong both ways at
-		 * once, and it was the OpenDyslexic direction that lost a blocker's name.
+		 * The verdict is the string's REAL width in the face on screen
+		 * ({@link fitProbes}), not an average advance: the error in an average is
+		 * per-string, so it is a few per cent either way on every row at once, and
+		 * this row missed by 0.5% of its column.
 		 */
 		const factW = (s: Scale) => Math.max(24, mainW - s.iconPx - ROW_ICON_GAP_PX);
 		/** The form a fact settles on at rung `s`: the fullest one its column can
 		 *  hold on one line. */
 		const formAt = (f: Fact, s: Scale) =>
-			f.short && !oneLine(f.long, s.bodyPx, factW(s)) ? f.short : f.long;
+			f.short && !oneLine(f.long, false, s, factW(s)) ? f.short : f.long;
 		// What each fact says at the tier's OWN rung is the baseline growth has to
 		// preserve. Test the shortest form instead and growth buys its type by
 		// quietly dropping "Waiting on" from a 616 px row with ample room for it —
@@ -725,9 +790,9 @@
 			);
 			const stepW = Math.max(24, queueW - BULLET_PX - ROW_ICON_GAP_PX);
 			return [
-				oneLine(projectTitle, s.bodyPx, leadW),
-				...floorForm.map((text) => oneLine(text, s.bodyPx, factW(s))),
-				...queue.map((q) => oneLine(q.title, s.bodyPx, stepW))
+				oneLine(projectTitle, true, s, leadW),
+				...floorForm.map((text) => oneLine(text, false, s, factW(s))),
+				...queue.map((q) => oneLine(q.title, false, s, stepW))
 			];
 		};
 		const floorFits = oneLiners(base);
@@ -794,38 +859,64 @@
 	}
 
 	/**
-	 * The empty state's MARK, in pixels — 0 where there should not be one.
+	 * The empty state's MARK, in pixels — 0 only where one genuinely cannot be
+	 * drawn.
 	 *
-	 * A type ramp alone cannot close a 616 × 932 box with one sentence in it: the
-	 * line is capped at a quarter of the height and at one line of the width, so
-	 * the result was ~1% ink floating dead centre — rule 3's failure, which the
-	 * reach probe misses only because the paragraph's BOX spans the body while its
-	 * ink does not. So above `card` the line gets a mark to belong to, and the two
-	 * read as one lockup instead of one orphan.
+	 * A type ramp alone cannot close a tall box with one sentence in it: the line
+	 * is capped at a quarter of the height and at one line of the width, so the
+	 * result was ~1% ink floating dead centre — rule 3's failure, which the reach
+	 * probe misses only because the paragraph's BOX spans the body while its ink
+	 * does not. So the line gets a mark to belong to, and the two read as one
+	 * lockup instead of one orphan.
 	 *
-	 * Two conditions, both about honesty rather than arithmetic:
-	 *  - `card` and up only. A 124 px tile has no room for a composition, and the
-	 *    small icon it already draws (where the shell has no header) is the right
-	 *    answer there.
-	 *  - the mark has to be a real presence — {@link EMPTY_MARK_MIN_SHARE} of the
-	 *    height. A narrow, very tall box (a 300 × 932 column) can only afford a
-	 *    mark its width allows, and a 160 px glyph adrift in 880 px of nothing is
-	 *    the failure it was meant to fix, wearing a bigger icon. There the line
-	 *    keeps the height, as it does below `card`.
+	 * IT IS DRAWN AT EVERY SIZE THAT CAN HOLD IT. Two earlier gates — `card` and
+	 * up, and a mark worth at least ~22% of the height — both fired hardest
+	 * exactly where the void was worst: a 159 × 509 phone column and a 300 × 932
+	 * one kept the bare centred line, 44–47% of each measuring ink-free. The
+	 * reasoning behind the share gate ("a 160 px glyph adrift in 880 px of
+	 * nothing") had the arithmetic backwards. Centred, the mark can only SHRINK
+	 * the void it sits in: dropping it takes the lockup from ~115 px of ink to
+	 * ~14 and turns two 38% bands into two 47% ones. A smaller mark is worse than
+	 * no mark only if it is not there.
 	 *
-	 * {@link EMPTY_MARK_MAX} is taste, not arithmetic: past roughly this size the
-	 * folder stops reading as a mark and starts reading as a wireframe of one.
+	 * So the size is proportional and the only conditions are physical: it has to
+	 * be big enough to read as a mark ({@link EMPTY_MARK_MIN_PX} — below that the
+	 * small inline icon is the right answer), and the lockup has to FIT, or the
+	 * mark buys reach by pushing the line out of the box.
+	 *
+	 * The shares are generous on both axes because the mark is the only ink an
+	 * empty tile has to fill its box with, and because the void was measured in
+	 * the boxes where one axis binds hard — a 159 px column (the width binds) and
+	 * a 124 px tile (the height does). {@link EMPTY_MARK_MAX} is taste, not
+	 * arithmetic: past roughly this size the folder stops reading as a mark and
+	 * starts reading as a wireframe of one.
 	 */
-	const EMPTY_MARK_W_SHARE = 0.6;
-	const EMPTY_MARK_H_SHARE = 0.45;
-	const EMPTY_MARK_MIN_SHARE = 0.22;
+	const EMPTY_MARK_W_SHARE = 0.85;
+	const EMPTY_MARK_H_SHARE = 0.62;
+	const EMPTY_MARK_MIN_PX = 24;
 	const EMPTY_MARK_MAX = 280;
-	function emptyMarkPx(box: ContentBox): number {
-		if (!tierAtLeast(box.tier, 'card')) return 0;
+	/** `gap-1.5` — between the mark and the line it belongs to. */
+	const EMPTY_GAP_PX = 6;
+	/**
+	 * How the empty state's air divides: this much over the mark and under the
+	 * line, one share between them.
+	 *
+	 * Equal thirds reach furthest, but the mark and its line stop reading as one
+	 * thing the moment the gap between them equals the gap to the edge of the tile
+	 * — the pair has to stay a pair (DESIGN.md § Layout: section gaps >
+	 * intra-section gaps, the same rule the filled body obeys). Half again is the
+	 * most separation the outside can take before a 124 × 404 corridor stops
+	 * reaching its box; past 2 it does. It is the one number here settled against
+	 * the probe rather than derived, because both constraints are real and they
+	 * pull opposite ways.
+	 */
+	const EMPTY_EDGE_WEIGHT = 1.5;
+	function emptyMarkPx(box: ContentBox, e: Scale): number {
 		const px = Math.floor(
 			Math.min(EMPTY_MARK_W_SHARE * box.w, EMPTY_MARK_H_SHARE * box.h, EMPTY_MARK_MAX)
 		);
-		return px >= EMPTY_MARK_MIN_SHARE * box.h ? px : 0;
+		if (px < EMPTY_MARK_MIN_PX) return 0;
+		return px + EMPTY_GAP_PX + e.bodyLine <= box.h ? px : 0;
 	}
 	/**
 	 * Lucide's stroke is 2 units of a 24-unit viewBox, so it scales WITH the glyph:
@@ -849,15 +940,15 @@
      (see the surplus note in the script). A heading a section-gap away from its
      own list has stopped being a heading — DESIGN.md § Layout, "section gaps >
      intra-section gaps". -->
-{#snippet roadAhead(s: Scale, steps: ProjectStep[])}
+{#snippet roadAhead(s: Scale, steps: ProjectStep[], grow: boolean)}
 	<span
 		class="flex min-w-0 shrink-0 items-center {s.label} font-medium tracking-wide text-muted-foreground/80 uppercase"
-		style="height:{s.row}px">Then</span
+		style="min-height:{s.row}px;flex-grow:{grow ? 1 : 0}">Then</span
 	>
 	{#each steps as step (step.id)}
 		<span
 			class="flex min-w-0 shrink-0 items-center gap-1.5 {s.body} text-muted-foreground"
-			style="height:{s.row}px"
+			style="min-height:{s.row}px;flex-grow:{grow ? 1 : 0}"
 		>
 			<span class="size-1.5 shrink-0 rounded-full bg-muted-foreground/40"></span>
 			<span class="min-w-0 flex-1 truncate">{step.title}</span>
@@ -865,10 +956,13 @@
 	{/each}
 {/snippet}
 
-<!-- The residual, handed to a group BOUNDARY. Empty and unlabelled on purpose:
-     it paints nothing, so it buys the tile no reach it has not earned. -->
-{#snippet gutter()}
-	<span class="min-h-0 w-full flex-1" aria-hidden="true"></span>
+<!-- A group BOUNDARY's share of the residual — one share, the same one a row
+     takes, which is what makes a boundary read as twice an intra-group gap
+     without either being computed (see the surplus note in the script). Empty and
+     unlabelled on purpose: it paints nothing, so it buys the tile no reach it has
+     not earned. -->
+{#snippet gutter(weight: number)}
+	<span class="min-h-0 w-full" style="flex:{weight} 1 0%" aria-hidden="true"></span>
 {/snippet}
 
 <WidgetShell
@@ -890,36 +984,41 @@
 			</div>
 		{:else if !focal}
 			{@const e = emptyScale(box)}
-			{@const mark = emptyMarkPx(box)}
+			{@const mark = emptyMarkPx(box, e)}
 			<!-- Quiet on purpose. A stalled or finished project earns no red state,
 			     no overdue marker and no "start something" nudge (§4.5). One short
-			     line — and from `card` up, a mark for it to belong to, so the tile
-			     is a composition that owns its box rather than a sentence adrift in
-			     the middle of one. -->
-			<div
-				class="flex h-full min-h-0 w-full flex-col items-center gap-1.5 text-muted-foreground {mark
-					? 'justify-center'
-					: ''}"
-			>
+			     line — and wherever a mark fits, a mark for it to belong to, so the
+			     tile is a composition that owns its box rather than a sentence adrift
+			     in the middle of one.
+			     THE AIR IS DIVIDED, HERE TOO. Centring the pair as one lump is right
+			     in a square tile and wrong in a 159 × 509 corridor, where it leaves
+			     ~38% dead above it and the same below. Three equal gutters — over the
+			     mark, between the pair, under the line — collapse to nothing when
+			     there is nothing to divide (a 124 px tile keeps its tight lockup) and
+			     open into an even three-part composition when the box is a column.
+			     Same rule as the filled state: the surplus goes to the parts, never
+			     into one hole. -->
+			<div class="flex h-full min-h-0 w-full flex-col items-center gap-1.5 text-muted-foreground">
 				{#if mark}
+					{@render gutter(EMPTY_EDGE_WEIGHT)}
 					<FolderKanban
 						class="shrink-0 text-primary/25"
 						style="width:{mark}px;height:{mark}px;stroke-width:{emptyMarkStroke(mark)}"
 					/>
-				{:else if headless(box.tier) && tierAtLeast(box.tier, 'micro')}
-					<!-- Only where the shell has no header to carry the icon; above that
-					     it would be the same glyph twice, floating over the line, and
-					     below it the 20 px is the difference between the line fitting
-					     and not. -->
-					<FolderKanban class="size-5 shrink-0 text-primary/60" />
+					{@render gutter(1)}
+					<p class="w-full shrink-0 truncate text-center {e.body}">{emptyLine}</p>
+					{@render gutter(EMPTY_EDGE_WEIGHT)}
+				{:else}
+					<!-- No room for a mark at all. The shell's own header carries the icon
+					     wherever it has one; below `strip` it has none, and there the 20 px
+					     is the difference between the line fitting and not. -->
+					{#if headless(box.tier) && tierAtLeast(box.tier, 'micro')}
+						<FolderKanban class="size-5 shrink-0 text-primary/60" />
+					{/if}
+					<p class="flex min-h-0 w-full flex-1 items-center justify-center text-center {e.body}">
+						{emptyLine}
+					</p>
 				{/if}
-				<p
-					class="w-full text-center {e.body} {mark
-						? 'shrink-0 truncate'
-						: 'flex min-h-0 flex-1 items-center justify-center'}"
-				>
-					{emptyLine}
-				</p>
 			</div>
 		{:else}
 			{@const L = layoutFor(box)}
@@ -929,12 +1028,16 @@
 				     twice over, because without it on the flex ancestor `truncate`
 				     does nothing.
 				     THREE GROUPS — the subject, the facts, the road ahead — welded
-				     internally at `s.gap` and parted by a `flex-1` gutter, so CSS
-				     divides the true residual between the group BOUNDARIES. Flat
-				     children under `justify-between` divided it between every leaf
-				     instead, which fills the box (the reach probe was happy) and
-				     dissolves the composition: "Then" ended up as far from its own
-				     first step as two unrelated facts were from each other. -->
+				     internally at `s.gap`, parted by a gutter, and EVERY row and
+				     gutter taking an equal `flex-grow` share of what is really left.
+				     Flat children under `justify-between` divided the residual between
+				     every leaf and dissolved the composition ("Then" as far from its
+				     own first step as two unrelated facts were from each other);
+				     giving it all to the two boundaries instead rebuilt the hole one
+				     size larger (68% of a 300 × 932 column was gutter). A share per
+				     row lands the air as rhythm, and a boundary still reads as twice
+				     an intra-group gap because a row's own share falls half above and
+				     half below its text. -->
 				<div class="flex min-h-0 min-w-0 flex-1 flex-col" style="gap:{s.gap}px">
 					<!-- THE SUBJECT: what this is, and what it is part of. -->
 					<div class="flex min-w-0 shrink-0 flex-col" style="gap:{s.gap}px">
@@ -987,17 +1090,22 @@
 						</div>
 					</div>
 
-					<!-- THE FACTS, in decision order. -->
+					<!-- THE FACTS, in decision order. The group takes one share of the
+					     residual per ROW it holds and passes each row its own, so the air
+					     lands as rhythm inside the list rather than as a hole beside it. -->
 					{#if L.facts.length}
-						{@render gutter()}
-						<div class="flex min-w-0 shrink-0 flex-col" style="gap:{s.gap}px">
+						{@render gutter(1)}
+						<div
+							class="flex min-w-0 shrink-0 flex-col"
+							style="gap:{s.gap}px;flex-grow:{L.facts.length}"
+						>
 							{#each L.facts as f (f.key)}
 								{@const Icon = f.icon}
 								<span
 									class="flex min-w-0 shrink-0 items-center gap-1.5 {s.body} {f.own
 										? 'text-foreground'
 										: 'text-muted-foreground'}"
-									style="height:{s.row}px"
+									style="min-height:{s.row}px;flex-grow:1"
 								>
 									<Icon class="{s.icon} shrink-0 opacity-70" />
 									{#if f.lead}<span class="sr-only">{f.lead} </span>{/if}
@@ -1011,9 +1119,12 @@
 
 					<!-- THE ROAD AHEAD, where it did not get its own column. -->
 					{#if !L.split && L.queue.length}
-						{@render gutter()}
-						<div class="flex min-w-0 shrink-0 flex-col" style="gap:{s.gap}px">
-							{@render roadAhead(s, L.queue)}
+						{@render gutter(1)}
+						<div
+							class="flex min-w-0 shrink-0 flex-col"
+							style="gap:{s.gap}px;flex-grow:{L.queue.length + 1}"
+						>
+							{@render roadAhead(s, L.queue, true)}
 						</div>
 					{/if}
 				</div>
@@ -1025,12 +1136,16 @@
 					     `justify-between` it landed on a pitch of its own — three steps
 					     ~74 px apart against the facts' ~41 px, aligned with nothing but
 					     the last row, and a 54 px hole under its own heading that grew to
-					     the whole column whenever the queue came down to one step. -->
+					     the whole column whenever the queue came down to one step. That is
+					     also why its rows do NOT take the residual the main column's do:
+					     this column holds a different number of rows, so an equal share
+					     here would be a different pitch, and two columns beating at two
+					     tempos is the thing being avoided. -->
 					<div
 						class="flex min-w-0 shrink-0 basis-[38%] flex-col justify-center"
 						style="gap:{s.gap}px"
 					>
-						{@render roadAhead(s, L.queue)}
+						{@render roadAhead(s, L.queue, false)}
 					</div>
 				{/if}
 			</div>
@@ -1038,10 +1153,13 @@
 	{/snippet}
 </WidgetShell>
 
-<!-- The face, asked rather than assumed — see `bodyAdvance`. `invisible` rather
-     than `sr-only`: the sample has to lay out at its real width to be measurable,
-     it must not be announced, and `visibility: hidden` is the one state the ink
-     probe already skips, so it buys the tile no reach it has not earned.
+<!-- THE STRINGS THEMSELVES, asked rather than modelled — see `fitProbes`. Every
+     candidate row, once per type class the ramp can put it on, so the fit verdict
+     is a measurement and not an average.
+     `invisible` rather than `sr-only`: each sample has to lay out at its real
+     width to be measurable, it must not be announced, and `visibility: hidden` is
+     the one state the ink probe already skips, so it buys the tile no reach it has
+     not earned.
      The 0 × 0 clipping wrapper is the load-bearing part. `position: fixed` resolves
      against the nearest TRANSFORMED ancestor, not the viewport, and gridstack
      transforms a cell while it is dragged — so a bare fixed span would suddenly
@@ -1049,10 +1167,20 @@
      overflow, which gridstack's own `overflow-y: auto` turns into a scrollbar
      around a tile that fits. A zero-box wrapper contributes none, and clipping
      the paint costs nothing that is already invisible: `getBoundingClientRect`
-     still reports the sample's own natural width. -->
+     still reports each sample's own natural width. `w-max` + `whitespace-pre` is
+     what stops the 0 px wrapper wrapping every sample to one glyph per line. -->
 <span
 	aria-hidden="true"
 	class="pointer-events-none invisible fixed top-0 left-0 h-0 w-0 overflow-hidden"
 >
-	<span bind:this={probeEl} class="whitespace-pre">{ADVANCE_SAMPLE}</span>
+	<span bind:this={probeEl}>
+		{#each BODY_CLASSES as cls, ci (cls)}
+			{#each fitProbes as p, pi ((p.bold ? 'b' : 'r') + p.text)}
+				<span
+					data-fit="{ci}-{pi}"
+					class="block w-max whitespace-pre {cls} {p.bold ? 'font-medium' : ''}">{p.text}</span
+				>
+			{/each}
+		{/each}
+	</span>
 </span>
