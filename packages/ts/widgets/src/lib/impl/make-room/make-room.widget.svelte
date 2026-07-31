@@ -325,9 +325,12 @@
 	 * cannot recompute a plan — and gating it on a CAPABILITY would re-open this
 	 * same hole through data instead of through pixels.
 	 *
-	 * (`tierAtLeast(box.tier, 'card')` already implies `box.wide`: the tier is the
-	 * BODY's and `wide` is the FRAME's width ≥ 224, and the body is the narrower
-	 * of the two. So this is strictly a subset of the gate it replaces.)
+	 * (`tierAtLeast(box.tier, 'card')` already implies `box.wide`, so this is
+	 * strictly a SUBSET of the `box.wide` gate it replaces — it can only ever
+	 * remove a dismiss, never add one where there wasn't one. `contentBox` reads
+	 * both facts off the FRAME it is handed, and `contentTier` only returns
+	 * `card`/`rich` once BOTH axes clear `TIER_BREAKPOINTS.cell`, which is the
+	 * same 224 px `wide` tests the width against.)
 	 */
 	const undoable = (box: ContentBox) => tierAtLeast(box.tier, 'card');
 </script>
