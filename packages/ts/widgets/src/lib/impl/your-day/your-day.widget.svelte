@@ -224,40 +224,71 @@
 	const MORE_PX = 14;
 
 	/**
-	 * The empty day's CTA step. `lg` is `h-9` — `TAP_MIN_PX` exactly — and the
-	 * smaller boxes take a smaller pill, which costs nothing: the TAP TARGET is
-	 * the whole tile (the shell makes the frame the button), so the pill is the
-	 * VISIBLE AFFORDANCE rule 8 asks for and not a second, smaller control.
+	 * ── The empty day, sized from the BOX ──────────────────────────────────────
+	 *
+	 * The empty day is the one state with no facts to rank, so what has to fill
+	 * the box is the state itself — and a tier step cannot do that: `card` spans
+	 * everything from 264 × 264 to 300 × 932, so one constant across it is either a
+	 * speck in the tall box or too big for the small one. It was a tier step, and
+	 * a 616 × 616 tile got a 40 px mark, a `text-sm` line and a pill — three specks
+	 * the old layout then STRETCHED to the corners to look full.
+	 *
+	 * So one measured budget drives all of it: {@link emptyPlan} sizes the mark
+	 * from the box, and the line and the pill step with the mark. One cluster,
+	 * centred, that grows with the box instead of being spread across it.
+	 *
+	 * WHY NOT `@pendi/ui`'s `EmptyState`. It is the house's page-section pattern
+	 * and its metrics are fixed — a `size-6` mark, a `text-sm` line, `p-6` — so its
+	 * cluster cannot grow with a box that ranges from 264 px to 616 px square. It
+	 * was tried here: composed at `card`+ it measured 47–54 % reach on 30 of the 63
+	 * empty cells, i.e. the same "specks in a big box" failure with a dashed border
+	 * around it — and that border is a SECOND frame inside the shell's own
+	 * `rounded-xl border`, which a page section (which has no frame of its own)
+	 * never has to deal with. Same three parts, same vocabulary (`buttonVariants`
+	 * for the pill), sized to the tile.
 	 */
-	const CTA_SIZE: Record<ContentTier, ButtonSize> = {
-		nano: 'xs',
-		micro: 'xs',
-		strip: 'xs',
-		rail: 'xs',
-		card: 'sm',
-		rich: 'lg'
+	interface EmptyPlan {
+		/** The mark's px size. Bounded by BOTH axes — a share of the width so it
+		 *  never crowds a 100 px rail, a smaller share of the height so the line and
+		 *  the pill always sit under it — and capped, so the biggest board stops
+		 *  scaling before the mark becomes the widget. */
+		mark: number;
+		/** Stroke in DEVICE px. A lucide glyph's stroke is 2 units of a 24-unit
+		 *  viewBox, so at 138 px it renders ~11 px thick and the calm mark turns
+		 *  into a cartoon; `absoluteStrokeWidth` pins it here instead. */
+		stroke: number;
+		/** Gap between the three parts. Scales with the box so a tall column reads
+		 *  as a composed cluster rather than a huddle — but BOUNDED, because an
+		 *  unbounded gap is the stretch this replaced. */
+		gap: number;
+		text: string;
+		cta: ButtonSize;
+	}
+	const emptyPlan = (box: ContentBox): EmptyPlan => {
+		const mark = Math.round(Math.max(20, Math.min(160, Math.min(box.w * 0.7, box.h * 0.28))));
+		return {
+			mark,
+			stroke: Math.max(2, Math.min(5, mark / 22)),
+			gap: Math.round(Math.max(6, Math.min(24, box.h * 0.05))),
+			// The line and the pill step WITH the mark, off the same budget: the
+			// three are one cluster, and a 138 px mark over a 12 px line reads as a
+			// caption under a picture rather than as a sentence with a mark.
+			text: mark >= 96 ? 'text-lg' : mark >= 56 ? 'text-sm' : 'text-xs',
+			// `lg` is `h-9` — `TAP_MIN_PX` exactly — and the smaller boxes take a
+			// smaller pill, which costs nothing: the TAP TARGET is the whole tile
+			// (the shell makes the frame the button), so the pill is the VISIBLE
+			// AFFORDANCE rule 8 asks for and not a second, smaller control.
+			cta: mark >= 96 ? 'lg' : mark >= 56 ? 'sm' : 'xs'
+		};
 	};
-	/** The empty day's icon step. Only boxes with two cells of height render it —
-	 *  a strip spends its one row on the line and the pill. */
-	const EMPTY_ICON: Record<ContentTier, string> = {
-		nano: 'size-4',
-		micro: 'size-4',
-		strip: 'size-4',
-		rail: 'size-5',
-		card: 'size-6',
-		rich: 'size-10'
-	};
-	/** The empty day's line step. It is the only sentence on the tile, so it takes
-	 *  a step ABOVE a list row from `card` up — `text-sm` is a whisper in a 616 px
-	 *  box, and the line is the whole message there. */
-	const EMPTY_TEXT: Record<ContentTier, string> = {
-		nano: 'text-xs',
-		micro: 'text-xs',
-		strip: 'text-xs',
-		rail: 'text-xs',
-		card: 'text-sm',
-		rich: 'text-base'
-	};
+	/**
+	 * The narrowest body the long CTA label survives. "Plan your day" plus the
+	 * chevron and the pill's own padding measures ~140 px at the small step, so
+	 * anything under this truncates the verb out of its own button — which is why
+	 * a 124 px rail says "Plan". Measured, not a tier: `card` spans 264 → 616 px of
+	 * width and the two boxes want different labels.
+	 */
+	const CTA_LONG_MIN_PX = 150;
 	/**
 	 * The loading skeleton's head block: two bars (8 + 12) with `gap-1` inside
 	 * `py-1.5`, i.e. 36 px of content. It is the SKELETON's height, not the real
@@ -379,7 +410,7 @@
 {/snippet}
 
 {#snippet emptyDay(text: string, box: ContentBox)}
-	{@const tier = box.tier}
+	{@const plan = emptyPlan(box)}
 	<!-- DESIGN.md's empty state is "a line + a single CTA to plan", and the CTA is
 	     what a 616 × 932 tower was missing: one muted sentence in that box is the
 	     "float in the box" failure, in the state a freshly-onboarded person sees.
@@ -397,21 +428,46 @@
 	     not a bespoke chip, and `shellLabel` says the same sentence to a screen
 	     reader that the pill says on screen.
 
-	     The line keeps `flex-1` and centres in it: the body is filled by the text,
-	     not by a cluster huddled in the middle of a dead field (rule 6). -->
-	<div class="flex min-h-0 flex-1 flex-col items-center gap-2">
+	     ONE CLUSTER, CENTRED — never three specks stretched to the corners. The
+	     line used to take `flex-1`, which pinned the mark under the header and the
+	     pill to the bottom edge with 400 px of nothing between them. That scores a
+	     perfect reach (the bounding box spans the cell) and reads as broken, which
+	     is the exact failure rule 6 names: what fills a box is CONTENT that grew
+	     with it, never three small things spread across it. So the mark, the line
+	     and the pill all scale off one measured budget ({@link emptyPlan}) and sit
+	     in a bounded, centred stack. -->
+	<div class="flex min-h-0 flex-1 flex-col items-center justify-center" style:gap="{plan.gap}px">
 		{#if box.tall}
-			<CalendarClock class="{EMPTY_ICON[tier]} shrink-0 text-primary/70" />
+			<CalendarClock
+				size={plan.mark}
+				strokeWidth={plan.stroke}
+				absoluteStrokeWidth
+				class="shrink-0 text-primary/70"
+			/>
 		{/if}
+		<!-- Three lines where there are two cells of height, two where there is one.
+		     "It fits" is a claim about a FACE: at 124 px OpenDyslexic takes three
+		     lines for the sentence Inter takes two, and a flat `line-clamp-2` cut it
+		     to "Nothing planned…" — losing the one word ("yet") that makes the line
+		     warm rather than a verdict. A tall box has the rows to spare. -->
 		<p
-			class="flex min-h-0 w-full flex-1 items-center justify-center px-1 text-center text-muted-foreground {EMPTY_TEXT[
-				tier
-			]}"
+			class="px-1 text-center {box.tall
+				? 'line-clamp-3'
+				: 'line-clamp-2'} text-muted-foreground {plan.text}"
 		>
 			{text}
 		</p>
-		<span class="{buttonVariants({ variant: 'secondary', size: CTA_SIZE[tier] })} shrink-0">
-			<span class="truncate">{box.wide ? ctaLabel : ctaLabelShort}</span>
+		<!-- The pill spans a body under two cells of width. A 60 px pill centred in a
+		     100 px column is the same "floating in the box" reading the whole state
+		     was failing at, in miniature; at that width the pill IS the column's
+		     bottom edge, so it may as well own it. Two cells across, it hugs its
+		     label again — a 600 px button for two words is the opposite mistake. -->
+		<span
+			class="{buttonVariants({ variant: 'secondary', size: plan.cta })} shrink-0 {box.wide
+				? ''
+				: 'w-full'}"
+		>
+			<span class="truncate">{box.w >= CTA_LONG_MIN_PX ? ctaLabel : ctaLabelShort}</span>
 			<ChevronRight />
 		</span>
 	</div>
