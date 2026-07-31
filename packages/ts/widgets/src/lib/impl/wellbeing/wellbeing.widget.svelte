@@ -38,6 +38,34 @@
 	// the line boxes, and a legend cell truncates instead of wrapping. The ring
 	// is the flexible one, so any error lands on it and nothing overflows.
 	//
+	// THE SURPLUS IS THE OTHER HALF OF THE JOB, and it is the harder half here.
+	// The ring is an SVG that letterboxes (`viewBox` + the default
+	// `preserveAspectRatio`), so in a COLUMN it cannot grow past `box.w` however
+	// much height it is given: a 274 × 880 body (the 1×3 on a 744 board) holds
+	// 274 of ring and ~230 of blocks, and 376 px — 43% of the body — is left
+	// over. Height a widget cannot spend has to go somewhere, and where it goes
+	// is a design decision, not a leftover:
+	//
+	//   1. BUY INFORMATION with it first. A column too narrow to put a legend's
+	//      hours beside its name (`legendHours`) can afford to put them UNDER it
+	//      when there is spare height — a whole fact recovered, not a hole.
+	//   2. Spend what is left as RHYTHM — extra pixels in EVERY gap, the ones
+	//      between ROWS included, and weighted so a gap between blocks stays
+	//      {@link BLOCK_RHYTHM_W}× a gap between two rows of one block.
+	//      `justify-between` spread it between the BLOCKS only, which is three
+	//      ~136 px holes with one legend row floating in each; the same 376 px
+	//      weighted over every gap is 37 px between meters and 82 px between
+	//      blocks, so the tile reads as three groups instead of eight strays.
+	//   3. Centre the remainder. `rhythm` is capped ({@link RHYTHM_MAX}) because
+	//      past that a gap stops reading as spacing and starts reading as a
+	//      hole again; whatever the cap refuses is split above and below the
+	//      whole stack, where it is margin rather than a void inside the layout.
+	//
+	// The ring is NOT given the surplus, and that is deliberate: a taller ring
+	// box letterboxes the same circle inside more air, which measures as filled
+	// (the probe takes an `<svg>`'s own box as ink) while looking exactly as
+	// empty. The pixels have to be spent where they can be seen.
+	//
 	// WHAT WAS CUT, AND WHERE IT WENT. The gloss: the header subtitle ("How
 	// today's hours sit"), the three quota state lines ("Sleep runs a little
 	// short", "You-time in a good place", …) and the needs bars' own notes ("runs
@@ -227,6 +255,26 @@
 	 */
 	const LINE_PROSE_W = 150;
 	const LINE_TARGET_W = 118;
+	/**
+	 * The most a single gap may grow when the surplus is spread as rhythm.
+	 *
+	 * Rhythm is the answer to "this box is taller than the widget has facts";
+	 * past a point it stops being spacing and becomes the dead band it was meant
+	 * to remove. 40 is above the widest ROW gap any board actually asks for (the
+	 * 744 `column`, 376 px over a weighted ten gaps ≈ 37), so the cap is a guard
+	 * against a box we have not seen rather than a limit that bites on one we
+	 * have; whatever it refuses is centred, not pooled.
+	 */
+	const RHYTHM_MAX = 40;
+	/** How much more of the surplus a gap BETWEEN blocks takes than a gap between
+	 *  two rows of the same block. Proximity is what makes the meters read as one
+	 *  group and the legend as another; equal shares erase it. */
+	const BLOCK_RHYTHM_W = 2;
+	/** The quiet ring's stroke and its inset, as a share of the box's short side —
+	 *  the proportions of the real donut (`stroke-width: 14`, outer edge at 53 of
+	 *  a 120 viewBox), so the empty tile and the planned one are the same object. */
+	const GHOST_STROKE = 0.117;
+	const GHOST_INSET = 0.055;
 
 	/** What the body renders at one measured box. */
 	interface BodyPlan {
@@ -246,6 +294,14 @@
 		legendCols: number;
 		/** A legend column wide enough to carry its hours as well as its name. */
 		legendHours: boolean;
+		/** Too narrow for the hours BESIDE the name, tall enough for them UNDER
+		 *  it — the first thing the surplus buys, because it is a fact rather
+		 *  than a space. Costs one extra {@link LEGEND_PX} per legend row. */
+		legendStack: boolean;
+		/** Pixels added to EVERY gap in the stacked layout, so height the ring
+		 *  cannot absorb reads as rhythm instead of as three holes. 0 in the row
+		 *  layout, where the ring already owns the full height. */
+		rhythm: number;
 	}
 
 	/**
@@ -266,7 +322,9 @@
 			restLines: 0,
 			lensLines: 0,
 			legendCols: 1,
-			legendHours: false
+			legendHours: false,
+			legendStack: false,
+			rhythm: 0
 		};
 		if (!tierAtLeast(box.tier, 'micro') || !(box.w > 0) || !(box.h > 0) || !needs.length)
 			return solo;
@@ -307,24 +365,35 @@
 
 		// Blocks, in priority order, each paying for the gap above it. The ring is
 		// a sibling in the stacked layout and a separate column in the row one.
+		//
+		// The two SLOT counts are the gaps rhythm can grow into: `blockSlots` is
+		// the one above each block, `rowSlots` the ones between a block's own
+		// rows. Counting only the block gaps is what made the surplus three
+		// holes — the rows are where spacing has to land for it to read as
+		// spacing — and counting them as one number is what made the meters as
+		// far apart as the blocks.
 		let used = 0;
 		let siblings = row ? 0 : 1;
-		const add = (h: number): boolean => {
+		let blockSlots = 0;
+		let rowSlots = 0;
+		const add = (h: number, innerGaps = 0): boolean => {
 			const cost = h + (siblings > 0 ? BLOCK_GAP : 0);
 			if (h <= 0 || used + cost > budget) return false;
 			used += cost;
+			if (siblings > 0) blockSlots++;
 			siblings++;
+			rowSlots += innerGaps;
 			return true;
 		};
 
 		let lines = 0;
 		if (meters) {
-			add(metersH);
+			add(metersH, needs.length - 1);
 		} else {
 			const room = budget - used - (siblings > 0 ? BLOCK_GAP : 0);
 			const most = detailed ? needs.length : 1;
 			lines = Math.min(most, rowsThatFit(room, LINE_PX, LINE_GAP));
-			if (lines > 0) add(lines * LINE_PX + (lines - 1) * LINE_GAP);
+			if (lines > 0) add(lines * LINE_PX + (lines - 1) * LINE_GAP, lines - 1);
 		}
 
 		// A fixed-column grid, not a wrap: the height of `n` cells over `c` columns
@@ -335,7 +404,7 @@
 		const addLegend = (count: number): number => {
 			if (count <= 0) return 0;
 			const rows = Math.ceil(count / legendCols);
-			return add(rows * LEGEND_PX) ? rows : 0;
+			return add(rows * LEGEND_PX, rows - 1) ? rows : 0;
 		};
 		// The complement of what the needs block just said, computed from the rows
 		// that really RENDERED — a truncated needs list hands its dropped needs
@@ -344,6 +413,29 @@
 		const rest = detailed ? sliceChips.filter((c) => !named.has(c.key)) : [];
 		const restLines = addLegend(rest.length);
 		const lensLines = detailed ? addLegend(lensChips.length) : 0;
+
+		// ── what to do with the height nothing claimed ─────────────────────────
+		// The ring takes what is left of the column, up to square — past that it
+		// is an SVG letterboxing in a taller box, which is air wearing the ring's
+		// name. So the real surplus is what remains once the ring is square.
+		const ringH = row ? 0 : Math.min(box.w, Math.max(0, box.h - used));
+		let spare = row ? 0 : Math.max(0, box.h - used - ringH);
+
+		// A fact first: hours the column is too narrow to put BESIDE the name go
+		// under it, if the surplus can pay for the row it costs. Only worth it
+		// when there are legend rows to improve, and only when the whole legend
+		// can afford it — half a legend in two lines is noise.
+		const legendRows = restLines + lensLines;
+		const legendStack = !legendHours && legendRows > 0 && spare >= legendRows * LEGEND_PX;
+		if (legendStack) spare -= legendRows * LEGEND_PX;
+
+		// The rest becomes rhythm — in every gap there is, but NOT in equal shares:
+		// a gap BETWEEN blocks takes {@link BLOCK_RHYTHM_W} times what a gap
+		// between two rows of the same block does. Spread it evenly and the meters
+		// end up as far from each other as they are from the legend, which is a
+		// list of eight unrelated rows; weighted, the eye still reads three groups.
+		const weighted = rowSlots + BLOCK_RHYTHM_W * blockSlots;
+		const rhythm = weighted > 0 ? Math.min(RHYTHM_MAX, Math.floor(spare / weighted)) : 0;
 
 		return {
 			row,
@@ -355,7 +447,9 @@
 			restLines,
 			lensLines,
 			legendCols,
-			legendHours
+			legendHours,
+			legendStack,
+			rhythm
 		};
 	}
 
@@ -389,31 +483,51 @@
 	/>
 {/snippet}
 
-{#snippet quietRing(pulse: boolean)}
-	<svg viewBox="0 0 120 120" class="size-full {pulse ? 'animate-pulse' : ''}" aria-hidden="true">
-		<circle
-			cx="60"
-			cy="60"
-			r="46"
+{#snippet quietRing(pulse: boolean, w: number, h: number)}
+	<!-- The same object as the real ring, drawn quiet — and it takes the SHAPE of
+	     the box rather than letterboxing a circle inside it. A `viewBox` that IS
+	     the measured body means the stroke never distorts, and `rx` = half the
+	     short side keeps it a circle wherever the box is square (the tile, the
+	     block) and eases it into a capsule where the box is a column. The old
+	     fixed `0 0 120 120` could only ever paint a `box.w` circle, so a 274 × 880
+	     empty tile was a small ghost marooned in 600 px of nothing. -->
+	{@const s = Math.max(6, Math.round(Math.min(w, h) * GHOST_STROKE))}
+	{@const pad = Math.round(Math.min(w, h) * GHOST_INSET) + s / 2}
+	<svg
+		viewBox="0 0 {Math.max(w, 1)} {Math.max(h, 1)}"
+		class="size-full {pulse ? 'animate-pulse' : ''}"
+		aria-hidden="true"
+	>
+		<rect
+			x={pad}
+			y={pad}
+			width={Math.max(0, w - 2 * pad)}
+			height={Math.max(0, h - 2 * pad)}
+			rx={Math.max(0, (Math.min(w, h) - 2 * pad) / 2)}
 			fill="none"
 			stroke="var(--muted)"
-			stroke-width="14"
+			stroke-width={s}
 			opacity="0.6"
 		/>
 	</svg>
 {/snippet}
 
-{#snippet facts(rows: CycleNeedRow[], width: number)}
+{#snippet facts(rows: CycleNeedRow[], p: BodyPlan)}
 	<!-- `leading-4` pins the row at 16 px whatever face is loaded, which is what
 	     lets the budget above be arithmetic. `min-w-0` on the row is what makes
-	     the label's `truncate` do anything. -->
-	<ul class="w-full shrink-0 space-y-1 text-[11px] leading-4">
+	     the label's `truncate` do anything. The gap is `LINE_GAP` plus this box's
+	     share of the surplus — a flex column rather than `space-y-1` because that
+	     share is a number, not a Tailwind step. -->
+	<ul
+		class="flex w-full shrink-0 flex-col text-[11px] leading-4"
+		style="gap: {LINE_GAP + p.rhythm}px"
+	>
 		{#each rows as r (r.label)}
 			<li class="flex min-w-0 items-center gap-1.5">
 				<span class="size-1.5 shrink-0 rounded-full" style="background: {r.color}"></span>
 				<span class="min-w-0 truncate font-medium">{r.label}</span>
 				<span class="ml-auto shrink-0 text-muted-foreground tabular-nums"
-					>{factAmount(r, width)}</span
+					>{factAmount(r, p.factsW)}</span
 				>
 			</li>
 		{/each}
@@ -423,16 +537,27 @@
 {#snippet legend(chips: Chip[], lines: number, p: BodyPlan)}
 	<!-- A GRID with a fixed column count, not a wrapped flex row: `lines × 16` is
 	     then the block's real height in any of the app's five faces, so the budget
-	     that admitted it cannot be wrong about what it costs. -->
+	     that admitted it cannot be wrong about what it costs. `legendStack` makes
+	     a cell two of those lines — the name over its hours — on the columns too
+	     narrow to hold both side by side, which is the surplus buying a fact. -->
 	<ul
 		class="grid w-full shrink-0 gap-x-2.5 text-[11px] leading-4 text-muted-foreground"
-		style="grid-template-columns: repeat({p.legendCols}, minmax(0, 1fr))"
+		style="grid-template-columns: repeat({p.legendCols}, minmax(0, 1fr)); row-gap: {p.rhythm}px"
 	>
 		{#each chips.slice(0, lines * p.legendCols) as c (c.key)}
-			<li class="flex min-w-0 items-center gap-1">
-				<span class="size-1.5 shrink-0 rounded-full" style="background: {c.color}"></span>
-				<span class="min-w-0 truncate">{c.name}</span>
-				{#if p.legendHours}<span class="shrink-0 tabular-nums">{c.hours}</span>{/if}
+			<!-- `mt-[5px]` centres the 6 px dot on the first 16 px line box, which
+			     `items-center` cannot do once the cell is two lines tall. -->
+			<li class="flex min-w-0 items-start gap-1">
+				<span class="mt-[5px] size-1.5 shrink-0 rounded-full" style="background: {c.color}"></span>
+				{#if p.legendStack}
+					<span class="flex min-w-0 flex-col">
+						<span class="truncate">{c.name}</span>
+						<span class="truncate tabular-nums">{c.hours}</span>
+					</span>
+				{:else}
+					<span class="min-w-0 truncate">{c.name}</span>
+					{#if p.legendHours}<span class="shrink-0 tabular-nums">{c.hours}</span>{/if}
+				{/if}
 			</li>
 		{/each}
 	</ul>
@@ -440,9 +565,20 @@
 
 {#snippet blocks(p: BodyPlan)}
 	{#if p.meters}
-		<NeedsBars rows={meterRows} />
+		<!-- `NeedsBars` owns its own `space-y-2.5`, and the meters have to take part
+		     in the same rhythm as everything else or they stay a tight clump with a
+		     hole under it. The arbitrary variant is how a rhythm computed in pixels
+		     reaches a child component that only takes a `class` — and it lands on
+		     the same axis as the component's own spacing, so the two COLLAPSE
+		     (block boxes, adjacent siblings): the gap is `max(METER_GAP, rhythm)`,
+		     never their sum. That is why the budget can keep counting `METER_GAP`
+		     and still never overflow — the applied gap is at most what was planned,
+		     and the difference lands in the centring. `--wb-rhythm` is set by the
+		     branch below (0 in the row layout, where the meters keep their own
+		     10 px). -->
+		<NeedsBars rows={meterRows} class="[&>*+*]:mt-[var(--wb-rhythm,0px)]" />
 	{:else if p.lines}
-		{@render facts(ranked.slice(0, p.lines), p.factsW)}
+		{@render facts(ranked.slice(0, p.lines), p)}
 	{/if}
 	{#if p.restLines}
 		{@render legend(p.rest, p.restLines, p)}
@@ -466,25 +602,35 @@
 		{@const p = planFor(box)}
 		{#if model}
 			{#if p.row}
-				<div class="flex h-full min-h-0 w-full items-stretch gap-2">
+				<div class="flex h-full min-h-0 w-full items-stretch gap-2" style="--wb-rhythm: 0px">
 					<div class="h-full shrink-0" style="width: {p.ringW}px">{@render ring()}</div>
 					<div class="flex min-h-0 min-w-0 flex-1 flex-col justify-center gap-2">
 						{@render blocks(p)}
 					</div>
 				</div>
 			{:else}
-				<!-- `justify-between` plus a ring capped at its own width: when the
-				     blocks and the ring do not use the whole column the surplus is
-				     spread BETWEEN them, instead of pooling into one dead band. -->
-				<div class="flex h-full min-h-0 w-full flex-col justify-between gap-2">
+				<!-- The ring keeps its square cap — a taller box would letterbox the
+				     same circle in more air — so `rhythm` is what the height it cannot
+				     take is spent on: the same number of pixels in EVERY gap, this
+				     container's included. `justify-center` then holds whatever the cap
+				     refused, which is margin around the stack rather than a void
+				     inside it. -->
+				<div
+					class="flex h-full min-h-0 w-full flex-col justify-center"
+					style="gap: {BLOCK_GAP + BLOCK_RHYTHM_W * p.rhythm}px; --wb-rhythm: {p.rhythm}px"
+				>
 					<div class="min-h-0 w-full flex-1" style="max-height: {box.w}px">{@render ring()}</div>
 					{@render blocks(p)}
 				</div>
 			{/if}
 		{:else if box.landscape}
+			<!-- Landscape keeps the ring in its own column with the caption beside
+			     it: the ghost has to REACH both edges of a wide box, and a stadium
+			     stretched across 590 px reads as an arena, not as a quiet ring. -->
+			{@const side = Math.min(box.h, box.w / 2)}
 			<div class="flex h-full min-h-0 w-full items-stretch gap-3">
-				<div class="h-full shrink-0" style="width: {Math.min(box.h, box.w / 2)}px">
-					{@render quietRing(ctx.planLoading)}
+				<div class="h-full shrink-0" style="width: {side}px">
+					{@render quietRing(ctx.planLoading, side, box.h)}
 				</div>
 				{#if !ctx.planLoading && tierAtLeast(box.tier, 'micro')}
 					<p class="line-clamp-3 min-w-0 flex-1 self-center text-[11px] text-muted-foreground">
@@ -493,21 +639,26 @@
 				{/if}
 			</div>
 		{:else}
-			<!-- The quiet ring is deliberately UNCAPPED here (unlike the real one,
-			     which stops at square so the surplus can be spread between blocks):
-			     an empty tile has one caption and nothing to spread it between, so
-			     the ring owning the whole column is what keeps a 124 × 404 from
-			     being a circle with 250 px of nothing under it.
+			<!-- ONE object, not two marooned ones. The quiet ring takes the shape of
+			     the box (see the snippet) and the caption sits in its middle —
+			     exactly where "Today" sits once there IS a plan, so the empty tile
+			     and the planned one are the same composition. The old pair put a
+			     `box.w` circle in the centre of the column and pinned the caption to
+			     the far bottom edge, which is ~600 px of nothing on a 744 board.
 
-			     The caption stays down to `micro`, where the header is suppressed
-			     and the ring is quiet: without it a 124 px tile is an anonymous
-			     grey donut on an empty card, which is a shrug rather than a state.
-			     Two clamped lines cost ~32 px and the ring is the flexible one, so
-			     it simply gives them back. -->
-			<div class="flex h-full min-h-0 w-full flex-col items-center justify-center gap-2">
-				<div class="min-h-0 w-full flex-1">{@render quietRing(ctx.planLoading)}</div>
+			     The caption stays down to `micro`, where the header is suppressed:
+			     without it a 124 px tile is an anonymous grey donut on an empty card,
+			     which is a shrug rather than a state. It is clamped and held to the
+			     hole's width so it never crosses the stroke. -->
+			{@const s = Math.max(6, Math.round(Math.min(box.w, box.h) * GHOST_STROKE))}
+			{@const hole = box.w - 2 * (Math.round(Math.min(box.w, box.h) * GHOST_INSET) + s)}
+			<div class="relative grid h-full w-full place-items-center">
+				<div class="absolute inset-0">{@render quietRing(ctx.planLoading, box.w, box.h)}</div>
 				{#if !ctx.planLoading && tierAtLeast(box.tier, 'micro')}
-					<p class="line-clamp-2 w-full shrink-0 text-center text-[11px] text-muted-foreground">
+					<p
+						class="relative line-clamp-3 text-center text-[11px] leading-tight text-muted-foreground"
+						style="max-width: {Math.max(48, hole - 8)}px"
+					>
 						Nothing planned yet.
 					</p>
 				{/if}
