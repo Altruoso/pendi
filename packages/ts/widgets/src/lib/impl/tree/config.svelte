@@ -12,6 +12,7 @@
 	// are platform-aware"). The sibling settings panel already does this. It is
 	// height-capped and scrollable itself, so nothing here re-adds a `max-h`.
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
@@ -69,6 +70,20 @@
 	 *  The preset slug is the only human-readable thing a saved tree carries. */
 	const treeLabel = (item: LibraryItem): string =>
 		item.treeSpec?.presetId ? item.treeSpec.presetId.replace(/[_-]+/g, ' ') : 'Saved tree';
+
+	// Deleting a saved tree is irreversible and it is not scoped to this placement —
+	// the tree leaves the library, so every board that placed it loses it. That is a
+	// confirm, not a tap: DESIGN.md's Components section says destructive actions use
+	// an AlertDialog, and @pendi/ui already ships the loss-framed one the chat bubble,
+	// the circle detail and projects all use. It matters more here than it reads: the
+	// trigger sits on the corner of an ~85 px thumbnail in a 3-column grid, one finger
+	// width from the pick target it overlaps.
+	let pendingDelete = $state<LibraryItem | null>(null);
+	let confirmDeleteOpen = $state(false);
+	function askRemove(item: LibraryItem) {
+		pendingDelete = item;
+		confirmDeleteOpen = true;
+	}
 
 	async function remove(item: LibraryItem) {
 		if (!library) return;
@@ -143,7 +158,7 @@
 							type="button"
 							class="absolute top-1 right-1 grid size-7 place-items-center rounded-md bg-background/80 text-muted-foreground opacity-0 transition-opacity pointer-coarse:size-9 pointer-coarse:opacity-100 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
 							aria-label="Delete {treeLabel(item)}"
-							onclick={() => remove(item)}
+							onclick={() => askRemove(item)}
 						>
 							<Trash2 class="size-3.5" />
 						</button>
@@ -179,3 +194,19 @@
 		</div>
 	</div>
 </ResponsiveModal>
+
+<!-- A sibling of the picker, not a child: the shared ConfirmDialog portals to <body>
+     and stacks above the sheet, which is how projects/circle-detail nest theirs. -->
+<ConfirmDialog
+	bind:open={confirmDeleteOpen}
+	destructive
+	title="Delete this tree?"
+	description="It leaves your library for good, and any board that placed it loses it."
+	confirmLabel="Delete tree"
+	cancelLabel="Keep it"
+	onConfirm={() => {
+		const item = pendingDelete;
+		pendingDelete = null;
+		if (item) void remove(item);
+	}}
+/>
