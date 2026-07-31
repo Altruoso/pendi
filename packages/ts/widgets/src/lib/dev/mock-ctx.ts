@@ -157,7 +157,12 @@ const plan = GeneratedDayPlan.parse({
 		},
 		{
 			id: 'b5',
-			uid: 'u-project',
+			// A project session's uid is `project-<projectId>-<stepId>` — the shape the
+			// engine emits and the ONLY one `projectRefOfUid` resolves (it returns null
+			// for anything not so prefixed). A placeholder here silently costs the
+			// project widget its whole primary branch: no placed session, so no blocker
+			// and no logged-time facts, and every size renders "No time set yet".
+			uid: 'project-p1-p1s1',
 			title: 'Portfolio — write the case study',
 			start: at('13:30'),
 			end: at('15:00'),
@@ -165,6 +170,9 @@ const plan = GeneratedDayPlan.parse({
 			energy: 'medium',
 			activityType: 'focus',
 			recommendation: 'Open last week’s notes and write the first section straight through.',
+			// The engine writes what a step waits on onto the block; the widget reads it
+			// back as its "Waiting on …" fact. Present here so that fact is exercised.
+			blockedBy: 'Shoot the process photos',
 			natures: ['obligation'],
 			activationCost: 0.7,
 			activation: {
@@ -408,7 +416,10 @@ const projects = [
 		linkedGoalLabel: 'Piano',
 		log: [
 			{ at: at('14:00', -2), stepId: 'p1s1', deltaMin: 75 },
-			{ at: at('13:40', -1), stepId: 'p1s1', deltaMin: 90 }
+			{ at: at('13:40', -1), stepId: 'p1s1', deltaMin: 90 },
+			// TODAY — without an entry dated today the "45m logged today" fact never
+			// renders, and the widget is audited one fact row short of its real state.
+			{ at: at('11:20'), stepId: 'p1s1', deltaMin: 45 }
 		],
 		createdAt: at('09:00', -21)
 	})
