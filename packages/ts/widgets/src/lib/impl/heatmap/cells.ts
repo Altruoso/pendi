@@ -212,6 +212,144 @@ export function momentum(
 	return { currentStreak, daysSinceLast, longestStreak, windowTotal };
 }
 
+// ── Grid geometry: fitting 7 weekdays × N weeks into a MEASURED box ─────────
+// The heatmap used to size cells off the height alone and cap them at 16px, so a
+// 616 × 300 iPad-mini strip painted a 252 × 124 grid in the middle of it (39%
+// fill — the underfill probe caught exactly that), while a 124px-wide rail did
+// the opposite and trimmed a quarter down to five weeks. Both are the same
+// missing decision: WHICH WAY ROUND the grid should run in this box.
+//
+// So the fit is computed once, as data, for both orientations, and the better
+// one wins. Pure arithmetic on purpose — the widget needs the answer BEFORE it
+// lays out (to decide whether a chart region is worth reserving at all) and the
+// grid needs it to render, and neither can afford to measure the other first.
+
+/** Gap between day cells, px. Small enough that cells read as one field. */
+export const GRID_GAP_PX = 2;
+
+/**
+ * The smallest day cell that still reads as a day rather than as noise — and the
+ * size at which {@link cellVisual}'s "met the target" dot stops being drawable
+ * (`heatmap-grid` has always used 7 for that). Below this we show FEWER weeks
+ * rather than smaller cells: "a full year at sub-pixel size" is not history, it
+ * is texture.
+ */
+export const GRID_MIN_CELL_PX = 7;
+
+/**
+ * The largest day cell. Past roughly this a cell stops reading as a heatmap
+ * square and starts reading as a calendar tile, and the tallest box the board
+ * can hand out (a 2×3 tower on a 744 board is 616 × 932) is already filled on
+ * its long axis at this size.
+ */
+export const GRID_MAX_CELL_PX = 48;
+
+/** Height of the month-label ROW when weeks run across (a 9px line box + air). */
+export const GRID_LABEL_H_PX = 14;
+/** Width of the month-label GUTTER when weeks run down. Wider than the row is
+ *  tall because "Sep" is three glyphs across rather than one line down. */
+export const GRID_LABEL_W_PX = 24;
+
+/**
+ * Fewest weeks worth drawing (or the whole window, when it is shorter than this
+ * — a `month` span really is five weeks).
+ *
+ * Eight, i.e. two months, and it is deliberately not "as many as fit": below
+ * that the grid is a stamp in the corner of its region telling you less than the
+ * headline number already did, so the room goes to the value instead (rule 2).
+ * It is what keeps a 360-phone 1×1 from carrying a six-week thumbnail while the
+ * 390 one carries the whole quarter.
+ */
+export const GRID_MIN_WEEKS = 8;
+
+/** The px `n` cells of side `cell` occupy, gaps included. */
+export const gridSpanPx = (n: number, cell: number): number =>
+	n <= 0 ? 0 : n * cell + (n - 1) * GRID_GAP_PX;
+
+/** How the grid is laid out in a particular box. `null` = it does not fit
+ *  legibly and the caller should not reserve room for one. */
+export interface GridFit {
+	/** Weeks run DOWN the box (7 weekday COLUMNS) instead of across it. */
+	vertical: boolean;
+	/** Side of one day cell, px. */
+	cell: number;
+	/** How many weeks are drawn — the most recent ones. */
+	weeks: number;
+	/** The grid's own painted size, labels included. */
+	w: number;
+	h: number;
+}
+
+/** The largest cell at which `n` of them (plus gaps) fit inside `px`. */
+const cellFor = (px: number, n: number): number => Math.floor((px - GRID_GAP_PX * (n - 1)) / n);
+
+/**
+ * Fit one orientation. `minor` is the axis carrying the seven weekdays, `major`
+ * the one carrying the weeks.
+ *
+ * The cell is the largest that shows the WHOLE window on both axes, but never
+ * below {@link GRID_MIN_CELL_PX} — when the window will not fit at that floor we
+ * keep the cells legible and trim to the most recent weeks that do.
+ */
+function fitAxis(
+	minorPx: number,
+	majorPx: number,
+	weeks: number,
+	labelPx: number
+): { cell: number; weeks: number } | null {
+	const minor = minorPx - labelPx;
+	if (!(minor > 0) || !(majorPx > 0)) return null;
+	const raw = Math.min(cellFor(minor, 7), cellFor(majorPx, weeks));
+	const cell = Math.min(GRID_MAX_CELL_PX, Math.max(GRID_MIN_CELL_PX, raw));
+	// Seven weekdays are indivisible: a grid missing rows is not a heatmap.
+	if (gridSpanPx(7, cell) > minor) return null;
+	const shown = Math.min(weeks, Math.floor((majorPx + GRID_GAP_PX) / (cell + GRID_GAP_PX)));
+	return shown >= Math.min(weeks, GRID_MIN_WEEKS) ? { cell, weeks: shown } : null;
+}
+
+/**
+ * How to draw `weeks` weeks of days inside a `w` × `h` box, or `null` when no
+ * orientation fits legibly (the caller then spends the room on something else).
+ *
+ * The winner shows the MOST of the window; ties go to the bigger cell, which for
+ * an equal week count is the same as filling more of the box. That single rule
+ * is what turns a 124 × 264 rail from "five weeks across" into "the whole
+ * quarter down", and leaves the familiar GitHub row on the wide boxes where it
+ * belongs.
+ */
+export function gridFit(w: number, h: number, weeks: number, labels = false): GridFit | null {
+	if (!(w > 0) || !(h > 0) || !(weeks > 0)) return null;
+	// The label track always sits on the MINOR axis (a row above the weekdays, or
+	// a gutter beside them), so each orientation reserves its own measurement.
+	const labelH = labels ? GRID_LABEL_H_PX : 0;
+	const labelW = labels ? GRID_LABEL_W_PX : 0;
+	// Horizontal: weekdays down the height, weeks across the width (the classic).
+	const across = fitAxis(h, w, weeks, labelH);
+	// Vertical: weekdays across the width, weeks down the height.
+	const down = fitAxis(w, h, weeks, labelW);
+	const better =
+		!across || !down
+			? across
+				? { fit: across, vertical: false }
+				: down
+					? { fit: down, vertical: true }
+					: null
+			: down.weeks > across.weeks || (down.weeks === across.weeks && down.cell > across.cell)
+				? { fit: down, vertical: true }
+				: { fit: across, vertical: false };
+	if (!better) return null;
+	const { cell, weeks: shown } = better.fit;
+	const minor = gridSpanPx(7, cell) + (better.vertical ? labelW : labelH);
+	const major = gridSpanPx(shown, cell);
+	return {
+		vertical: better.vertical,
+		cell,
+		weeks: shown,
+		w: better.vertical ? minor : major,
+		h: better.vertical ? major : minor
+	};
+}
+
 // ── Aggregation for histogram / line on wide layouts ────────────────────────
 export type Bucket = 'day' | 'week' | 'month';
 

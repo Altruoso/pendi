@@ -1,13 +1,37 @@
 <script lang="ts">
-	// A GitHub-style cell heatmap that FITS its measured box — cells are sized to
-	// the smaller of (width/cols, height/rows) so 7 weekday rows always fit, never
-	// overflow. Weeks are columns (the year/quarter view). Pure presentational:
-	// counts in, styled cells out, shaded by the shared `cellVisual` (so a day looks
-	// identical here and in the retro-edit calendar). Two shading modes live in that
-	// helper: with a `target` (the daily goal) days are judged against it; without,
-	// they're judged relative to their own distribution. `onPick` makes each day a
-	// tappable/keyboard-navigable button (roving tabindex + arrow keys).
-	import { weekColumns, stats, fmtShort, type ISODate, MONTH_LABELS, parseISO } from './cells.js';
+	// A GitHub-style cell heatmap that FILLS its measured box. `gridFit` (cells.ts)
+	// decides two things from the box alone: which way round the grid runs — weeks
+	// ACROSS with the seven weekdays down (the classic row), or weeks DOWN with the
+	// weekdays across (a calendar column) — and how big a day cell can be while the
+	// whole window still fits. Whichever orientation shows more of the window wins.
+	//
+	// That replaces the old "size to the height, cap at 16px, trim the width": in a
+	// 616 × 300 strip the cap left a 252 × 124 grid floating in the middle (rule 6),
+	// and in a 124px rail the trim cut a quarter down to five weeks. When the window
+	// will not fit at a legible cell we still trim to the most RECENT weeks rather
+	// than shrinking cells into texture — legibility first, then history.
+	//
+	// Pure presentational: counts in, styled cells out, shaded by the shared
+	// `cellVisual` (so a day looks identical here and in the retro-edit calendar).
+	// Two shading modes live in that helper: with a `target` (the daily goal) days
+	// are judged against it; without, they're judged relative to their own
+	// distribution.
+	//
+	// READ-ONLY, deliberately. Days used to be individual buttons, but a day cell is
+	// 7–20px on every box a phone board hands out — an order under `TAP_MIN_PX`, and
+	// rule 7 says a control that can't hold that is dropped, not shrunk. Editing a
+	// past day lives on the widget's Edit button, which opens the month calendar
+	// where a day is a real target.
+	import {
+		weekColumns,
+		fmtShort,
+		gridFit,
+		GRID_GAP_PX,
+		GRID_LABEL_H_PX,
+		GRID_LABEL_W_PX
+	} from './cells.js';
+	import type { ISODate } from './cells.js';
+	import { MONTH_LABELS, parseISO, stats } from './cells.js';
 	import { cellVisual, type ShadeContext } from './palette.js';
 	import { createTip } from './tip.svelte.js';
 	import ChartTip from './chart-tip.svelte';
@@ -20,8 +44,7 @@
 		unit = '',
 		target,
 		weekStart = 0,
-		labels = false,
-		onPick
+		labels = false
 	}: {
 		counts: Record<ISODate, number>;
 		colorKey?: string;
@@ -31,8 +54,8 @@
 		/** The tracker's daily goal. When set (> 0), cells shade by fraction of it. */
 		target?: number;
 		weekStart?: number;
+		/** Month marks along the grid's leading edge — a `rich` extra, never on a tile. */
 		labels?: boolean;
-		onPick?: (date: ISODate) => void;
 	} = $props();
 
 	let cw = $state(0);
@@ -45,21 +68,13 @@
 
 	const cols = $derived<(ISODate | null)[][]>(weekColumns(end, weeks, weekStart));
 
-	const colCount = $derived(cols.length);
-	const labelH = $derived(labels ? 12 : 0);
-	const gap = 2;
-
-	// Square cells sized to FIT the box height (7 weekday rows are the constraint),
-	// capped so a tall box doesn't balloon them.
-	const cell = $derived.by(() => {
-		if (cw <= 0 || ch <= 0) return 10;
-		const byH = (ch - labelH - gap * 6) / 7;
-		return Math.max(3, Math.min(16, Math.floor(byH)));
-	});
-	// Render only the most RECENT columns that fit the width, so the grid never
-	// spills outside its box (columns are chronological, newest last).
-	const fitCols = $derived(cw <= 0 ? colCount : Math.max(1, Math.floor((cw + gap) / (cell + gap))));
-	const visibleCols = $derived(cols.length > fitCols ? cols.slice(cols.length - fitCols) : cols);
+	// The one layout decision, taken from the measured box. `null` before the box
+	// is measured (and in a box too small for seven legible weekdays), which paints
+	// nothing rather than a first frame of sub-pixel cells that then jumps.
+	const fit = $derived(gridFit(cw, ch, cols.length, labels));
+	// Columns are chronological, newest last — so a trim keeps the RECENT end.
+	const visibleCols = $derived(fit ? cols.slice(Math.max(0, cols.length - fit.weeks)) : []);
+	const cell = $derived(fit?.cell ?? 0);
 	const radius = $derived(Math.max(1, Math.round(cell * 0.22)));
 	// The shading inputs, computed once per series (`dist` only bites in no-target mode).
 	const shade = $derived<ShadeContext>({
@@ -71,54 +86,11 @@
 	// Only draw the outlier dot when the cell is big enough to actually read it.
 	const dot = $derived(cell >= 7 ? Math.max(3, Math.round(cell * 0.42)) : 0);
 
-	// Flatten the visible grid into ONE chronological list (column-major = oldest→
-	// newest), so the keyboard can rove across days with a single tab stop.
-	const flatCells = $derived(visibleCols.flat().filter((d): d is ISODate => d != null));
-	const cellIdx = $derived(new Map(flatCells.map((iso, i) => [iso, i])));
-	let focusIdx = $state(-1);
-	// Default focus to the most recent day; clamp when the visible range shrinks.
-	const activeIdx = $derived(
-		flatCells.length === 0
-			? 0
-			: focusIdx < 0
-				? flatCells.length - 1
-				: Math.min(focusIdx, flatCells.length - 1)
-	);
-
-	function onGridKey(e: KeyboardEvent) {
-		if (!onPick || flatCells.length === 0) return;
-		let next: number;
-		switch (e.key) {
-			case 'ArrowUp':
-				next = activeIdx - 1;
-				break;
-			case 'ArrowDown':
-				next = activeIdx + 1;
-				break;
-			case 'ArrowLeft':
-				next = activeIdx - 7;
-				break;
-			case 'ArrowRight':
-				next = activeIdx + 7;
-				break;
-			case 'Home':
-				next = 0;
-				break;
-			case 'End':
-				next = flatCells.length - 1;
-				break;
-			default:
-				return;
-		}
-		e.preventDefault();
-		next = Math.max(0, Math.min(flatCells.length - 1, next));
-		focusIdx = next;
-		wrap?.querySelector<HTMLElement>(`[data-cellidx="${next}"]`)?.focus();
-	}
-
-	// Month labels across the top: the column index where each month first appears.
+	// Month marks run along the grid's leading edge: across the top when weeks run
+	// across, down the left when they run down. Positioned by week index, so the
+	// same numbers serve both orientations.
 	const monthMarks = $derived.by(() => {
-		if (!labels) return [] as { col: number; label: string }[];
+		if (!labels || !fit) return [] as { col: number; label: string }[];
 		const out: { col: number; label: string }[] = [];
 		let last = -1;
 		visibleCols.forEach((col, i) => {
@@ -132,6 +104,8 @@
 		});
 		return out;
 	});
+
+	const step = $derived(cell + GRID_GAP_PX);
 </script>
 
 <div bind:this={wrap} bind:clientWidth={wrapW} class="relative h-full w-full">
@@ -142,54 +116,47 @@
 		class="flex h-full w-full items-center justify-center overflow-hidden"
 		onpointerleave={tip.leave}
 	>
-		<div class="flex flex-col" style="gap: {gap}px">
-			{#if labels}
-				<div class="relative" style="height: {labelH}px">
-					{#each monthMarks as m (m.col)}
-						<span
-							class="absolute text-[9px] text-muted-foreground"
-							style="left: {m.col * (cell + gap)}px">{m.label}</span
-						>
-					{/each}
-				</div>
-			{/if}
-			<div
-				class="grid"
-				style="gap: {gap}px; grid-auto-flow: column; grid-template-rows: repeat(7, {cell}px); grid-auto-columns: {cell}px;"
-				onkeydown={onGridKey}
-				role={onPick ? 'grid' : undefined}
-				aria-label={onPick ? 'Daily counts — arrow keys to move, Enter to edit a day' : undefined}
-			>
-				{#each visibleCols as group, gi (gi)}
-					{#each group as iso, ci (ci)}
-						{#if iso == null}
-							<div style="width: {cell}px; height: {cell}px"></div>
-						{:else}
-							{@const v = counts[iso] ?? 0}
-							{@const cv = cellVisual(v, shade)}
-							{@const vlabel = `${v}${unit ? ` ${unit}` : ''}`}
-							{@const dlabel = fmtShort(iso)}
-							{#if onPick}
-								<button
-									type="button"
-									class="relative cursor-pointer p-0 transition-transform hover:scale-110 focus:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-									style="width: {cell}px; height: {cell}px; border-radius: {radius}px; background: {cv.bg}; border: {cv.border}"
-									aria-label="{dlabel}: {vlabel}"
-									data-cellidx={cellIdx.get(iso)}
-									tabindex={cellIdx.get(iso) === activeIdx ? 0 : -1}
-									onpointerenter={(e) => tip.enter(e, wrap, vlabel, dlabel)}
-									onpointermove={(e) => tip.move(e, wrap, vlabel, dlabel)}
-									onpointerdown={(e) => tip.tap(e, wrap, vlabel, dlabel)}
-									onclick={() => onPick(iso)}
-								>
-									{#if cv.tier === 'high' && dot > 0}
-										<span
-											class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
-											style="width: {dot}px; height: {dot}px; background: var(--background)"
-										></span>
-									{/if}
-								</button>
+		{#if fit}
+			<div class="flex {fit.vertical ? 'flex-row' : 'flex-col'}" style="gap: {GRID_GAP_PX}px">
+				{#if labels}
+					<!-- The label track sits on the grid's leading edge and is sized in the
+					     cross axis only, so the grid's own box is unchanged by it. Down the
+					     side the marks are right-aligned against the grid; across the top
+					     they start at their week's column. -->
+					<div
+						class="relative shrink-0"
+						style={fit.vertical
+							? `width: ${GRID_LABEL_W_PX}px; height: ${fit.h}px`
+							: `height: ${GRID_LABEL_H_PX}px; width: ${fit.w}px`}
+					>
+						{#each monthMarks as m (m.col)}
+							<span
+								class="absolute text-[9px] leading-none text-muted-foreground"
+								style={fit.vertical
+									? `top: ${m.col * step}px; right: 4px`
+									: `left: ${m.col * step}px`}>{m.label}</span
+							>
+						{/each}
+					</div>
+				{/if}
+				<div
+					class="grid"
+					style="gap: {GRID_GAP_PX}px; grid-auto-flow: {fit.vertical
+						? 'row'
+						: 'column'}; {fit.vertical
+						? `grid-template-columns: repeat(7, ${cell}px); grid-auto-rows: ${cell}px;`
+						: `grid-template-rows: repeat(7, ${cell}px); grid-auto-columns: ${cell}px;`}"
+					role="presentation"
+				>
+					{#each visibleCols as group, gi (gi)}
+						{#each group as iso, ci (ci)}
+							{#if iso == null}
+								<div style="width: {cell}px; height: {cell}px"></div>
 							{:else}
+								{@const v = counts[iso] ?? 0}
+								{@const cv = cellVisual(v, shade)}
+								{@const vlabel = `${v}${unit ? ` ${unit}` : ''}`}
+								{@const dlabel = fmtShort(iso)}
 								<div
 									class="relative"
 									role="img"
@@ -201,17 +168,17 @@
 								>
 									{#if cv.tier === 'high' && dot > 0}
 										<span
-											class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
+											class="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
 											style="width: {dot}px; height: {dot}px; background: var(--background)"
 										></span>
 									{/if}
 								</div>
 							{/if}
-						{/if}
+						{/each}
 					{/each}
-				{/each}
+				</div>
 			</div>
-		</div>
+		{/if}
 	</div>
 	{#if tip.data}
 		<ChartTip
