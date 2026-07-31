@@ -16,20 +16,55 @@
 	} from '../../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
 	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
+	import type { Component } from 'svelte';
 	import { Button } from '@pendi/ui/button';
 	import TallyChart from '@pendi/ui/tally-chart';
-	import { onMount } from 'svelte';
+	import { overlay } from '@pendi/ui/overlay';
+	import { onMount, untrack } from 'svelte';
 	import TreeSettings from './settings.svelte';
 	import TreeConfig from './config.svelte';
 	import { resolveTracker, pruneTally } from '../../tree-tracker.js';
-	import { shapeOf } from '../../sizes.js';
+	import { contentBox, fallbackTierOf, tierAtLeast } from '../../sizes.js';
+	import { SHELL_PAD } from '../../shell-metrics.js';
 
 	let { ctx, editing, configuring, onConfigureDone, onConfigChange, size }: WidgetProps = $props();
 
-	// At tile size the 3D tree fills the cell with no room for overlay chrome, so we
-	// show just the living tree + tap-to-water; the tally chart, age badge, and the
-	// settings/fullscreen/log controls return at every larger shape.
-	const micro = $derived(shapeOf(size) === 'micro');
+	// The tile IS the canvas (the shell exempts this widget's frame for exactly
+	// that reason), so every layout decision here is "how much chrome can float
+	// over the tree before it hems the tree in" — and that is a question about the
+	// MEASURED box, never about the size token. The old `shapeOf(size) === 'micro'`
+	// answered it from the token, so an iPad-mini `tile` (a 300 x 300 box) hid the
+	// count, the trend and every control, while a 264 x 124 phone `wide` showed all
+	// four at once. Pre-measure falls back to the token's shape capped at `card`.
+	let cw = $state(0);
+	let ch = $state(0);
+	const box = $derived(contentBox(cw, ch, fallbackTierOf(size)));
+
+	// Chrome ladder, ranked by what it helps you decide:
+	//  1. the count against the goal + a way to add one — the reason the widget
+	//     exists, so it is on every tile at every size (DESIGN.md rule 8);
+	//  2. the fullscreen eye — the tree's detail surface, and from there settings;
+	//  3. the settings gear and the age badge — a second cell of WIDTH to sit
+	//     beside the count/eye without crowding a 124 px corner into it;
+	//  4. the day-by-day trend — a real second axis of information, so it waits
+	//     for a box with two cells on BOTH axes.
+	const showGear = $derived(box.wide);
+	const showAge = $derived(box.wide);
+	const showTrend = $derived(tierAtLeast(box.tier, 'card'));
+	const pad = $derived(SHELL_PAD[box.tier].class);
+	const trendH = $derived(tierAtLeast(box.tier, 'rich') ? 'h-12' : 'h-9');
+	// The empty plot is a drawing, so it scales with the box rather than sitting at
+	// one size inside a 616 x 932 tower.
+	const emptyIcon = $derived(
+		tierAtLeast(box.tier, 'rich') ? 'size-12' : tierAtLeast(box.tier, 'card') ? 'size-8' : 'size-6'
+	);
+	const emptyText = $derived(
+		tierAtLeast(box.tier, 'rich')
+			? 'text-base'
+			: tierAtLeast(box.tier, 'card')
+				? 'text-sm'
+				: 'text-xs'
+	);
 
 	// The widget OWNS its config UI (choose-a-tree). The board's edit-mode gear
 	// flips `configuring` (open on its rising edge); any close releases the board's
@@ -144,16 +179,22 @@
 	function tallyPatch(by = 1): { tally: Record<string, number> } {
 		return { tally: pruneTally({ ...tally, [ctx.date]: Math.max(0, todayCount + by) }) };
 	}
-	function logOne() {
-		update(tallyPatch(1));
-	}
 
+	/**
+	 * One of whatever this tree counts. THE single "add one" action, wired to every
+	 * surface that offers it — tapping the tree, the count chip on the tile, the
+	 * fullscreen button, the settings row.
+	 *
+	 * It used to be two: `water()` (tap the tree: +1 and grow) and `logOne()` (the
+	 * chip and the fullscreen "+1": tally only, tree unmoved). Same phrasing, same
+	 * pixel language, silently different results — the coin flip DESIGN.md rule 8
+	 * forbids. Growth is the reward for logging, so logging always waters.
+	 */
 	function water() {
-		if (!baked) return;
 		rainKey++; // rain on every watering gesture, grown or not
-		// Watering is one of whatever you're tracking — bump the day's tally, and grow
-		// the tree (unless it's at its cap), in one write to the shared tree treeState.
-		const grow = !fullGrown ? { waters: waters + 1 } : {};
+		// One write to the shared tree state: the day's tally, and the growth step
+		// unless the tree is already at its cap (or has no geometry to grow into).
+		const grow = baked && !fullGrown ? { waters: waters + 1 } : {};
 		update({ ...tallyPatch(1), ...grow });
 		pulse(fullGrown);
 	}
@@ -195,6 +236,16 @@
 		pulseTimer = setTimeout(() => (watered = false), cap ? 500 : 800);
 	}
 
+	// The fullscreen view is a full-bleed z-50 overlay, so it is exactly the case
+	// the overlay store exists for: declare it open and the app shell drops the
+	// floating nav pill, which would otherwise sit on top of the Water button.
+	$effect(() => {
+		if (!fullscreen) return;
+		// untrack: push() reads the overlay's own counter, so without this the effect
+		// would depend on its own write and re-run forever (the ResponsiveModal note).
+		return untrack(() => overlay.push());
+	});
+
 	// Close the fullscreen view on Escape.
 	$effect(() => {
 		if (!fullscreen) return;
@@ -215,27 +266,33 @@
 	onMount(() => () => clearTimeout(pulseTimer));
 </script>
 
+<!-- An empty plot: the sapling and its ONE line over a band of ground, so the tile
+     reads as a place a tree goes and reaches its box instead of floating a small
+     lump in the middle of a 300 px iPad-mini cell (DESIGN.md rule 6). -->
+{#snippet emptyPlot(Icon: Component<{ class?: string }>, label: string)}
+	<button
+		type="button"
+		class="flex size-full flex-col text-muted-foreground transition-colors hover:bg-muted/40"
+		onclick={() => (pickerOpen = true)}
+	>
+		<span class="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-2 text-center">
+			<Icon class={emptyIcon} />
+			<span class="{emptyText} max-w-full truncate font-medium">{label}</span>
+		</span>
+		<span class="h-1/3 w-full shrink-0 bg-gradient-to-b from-emerald-200/40 to-emerald-300/55"
+		></span>
+	</button>
+{/snippet}
+
 <div
+	bind:clientWidth={cw}
+	bind:clientHeight={ch}
 	class="relative size-full overflow-hidden rounded-xl border bg-gradient-to-b from-sky-300 via-sky-100 to-emerald-100"
 >
 	{#if !treeId}
-		<button
-			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40"
-			onclick={() => (pickerOpen = true)}
-		>
-			<Sprout class="size-6" />
-			<span class="text-xs font-medium">Plant a tree</span>
-		</button>
+		{@render emptyPlot(Sprout, 'Plant a tree')}
 	{:else if resolved === null}
-		<button
-			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40"
-			onclick={() => (pickerOpen = true)}
-		>
-			<TreePine class="size-6" />
-			<span class="text-xs">That tree is gone. Pick another.</span>
-		</button>
+		{@render emptyPlot(TreePine, 'Pick another tree')}
 	{:else}
 		<!-- The tree: drag/pinch to orbit, tap to water. Edit mode hands taps to the
 		     board (no controls), and the open fullscreen owns the camera instead. -->
@@ -261,68 +318,105 @@
 		{/if}
 
 		{#if baked}
-			{#if !micro}
-				<!-- The day's count trend, centred on today, as a soft bottom strip. -->
-				<div class="pointer-events-none absolute inset-x-0 bottom-0 h-9">
-					<TallyChart
-						data={tallyHistory}
-						today={ctx.date}
-						goal={tracker.goal}
-						color={tracker.graphColor}
-						compact
-						class="opacity-80"
-					/>
-				</div>
+			<!-- Chrome floats OVER the canvas as one column, so the corners can never
+			     land on top of each other the way four absolutely-placed badges did
+			     (the age pill used to sit in the trend line). `pointer-events-none`
+			     here, `pointer-events-auto` per control: every pixel the user is not
+			     aiming at a button still drags the camera. -->
+			<div class="pointer-events-none absolute inset-0 flex flex-col">
+				<div class="flex items-start gap-1 {pad}">
+					{#if showGear && !editing}
+						<button
+							type="button"
+							class="pointer-events-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
+							onclick={() => (settingsOpen = true)}
+							aria-label="Tree settings"
+						>
+							<Settings2 class="size-4" />
+						</button>
+					{/if}
 
-				<!-- Age. -->
-				<div
-					class="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900/70 backdrop-blur-sm"
-				>
-					<span>{age.toFixed(1)} yr</span>
-					{#if fullGrown}
-						<span class="text-emerald-700/60">· full grown</span>
+					<!-- The count IS the primary control: this widget exists to be logged
+					     to, so the chip survives every size, is a real tap target, and does
+					     exactly what tapping the tree does. Editing hands taps to the board,
+					     so it keeps the datum and drops the press. `max-w-full` + a
+					     truncating count because the symbol and the goal are user input:
+					     inside 124 px the honest failure is an ellipsis (rule 5), never a
+					     chip that overruns the frame. -->
+					{#snippet count()}
+						<span class="shrink-0 text-sm leading-none">{tracker.symbol}</span>
+						<span class="truncate tabular-nums">{todayCount}/{tracker.goal}</span>
+						{#if tierAtLeast(box.tier, 'rich')}
+							<span class="truncate opacity-70">{tracker.unit}</span>
+						{/if}
+					{/snippet}
+					{#if editing}
+						<span
+							class="ml-auto flex max-w-full min-h-7 min-w-0 items-center gap-1 rounded-full bg-white/85 px-2 text-[11px] font-medium shadow-sm backdrop-blur-sm"
+							style="color: {tracker.color}">{@render count()}</span
+						>
+					{:else}
+						<button
+							type="button"
+							class="pointer-events-auto ml-auto flex max-w-full min-h-7 min-w-0 items-center gap-1 rounded-full bg-white/85 px-2 text-[11px] font-medium shadow-sm backdrop-blur-sm transition-colors pointer-coarse:min-h-9 hover:bg-white"
+							style="color: {tracker.color}"
+							onclick={water}
+							aria-label="Water the tree. {todayCount} of {tracker.goal} {tracker.unit} today."
+						>
+							{@render count()}
+						</button>
 					{/if}
 				</div>
-			{/if}
 
-			<!-- Edit the tree + open the fullscreen view + log one of what it counts. -->
-			{#if !editing && !micro}
-				<button
-					type="button"
-					class="absolute left-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-					onclick={() => (settingsOpen = true)}
-					aria-label="Configure this tree"
-				>
-					<Settings2 class="size-4" />
-				</button>
-				<button
-					type="button"
-					class="absolute bottom-1.5 right-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-					onclick={() => (fullscreen = true)}
-					aria-label="Open the tree in fullscreen"
-				>
-					<Eye class="size-4" />
-				</button>
-				<button
-					type="button"
-					class="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-white/80 px-2 py-1 text-[11px] font-medium shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-					style="color: {tracker.color}"
-					onclick={logOne}
-					aria-label="Log one: {tracker.label}"
-				>
-					<span class="text-sm leading-none">{tracker.symbol}</span>
-					<span class="tabular-nums">{todayCount}/{tracker.goal}</span>
-				</button>
-			{/if}
-
-			{#if watered && !editing}
-				<div
-					class="pointer-events-none absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1 text-xs font-medium text-sky-600"
-				>
-					<Droplets class="size-4" />
-					<span>{atCap ? 'Thriving' : 'Watered'}</span>
+				<!-- Watering lands in the middle, where no corner chrome can reach it. -->
+				<div class="flex min-h-0 flex-1 items-center justify-center px-2">
+					{#if watered && !editing}
+						<span
+							class="flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-sky-700 shadow-sm backdrop-blur-sm"
+						>
+							<Droplets class="size-3.5 shrink-0" />
+							{atCap ? 'Thriving' : 'Watered'}
+						</span>
+					{/if}
 				</div>
-			{/if}
+
+				<div class="flex items-end gap-1 {pad}">
+					{#if showAge}
+						<span
+							class="min-w-0 truncate rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900/70 backdrop-blur-sm"
+						>
+							{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
+						</span>
+					{/if}
+					{#if !editing}
+						<button
+							type="button"
+							class="pointer-events-auto ml-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
+							onclick={() => (fullscreen = true)}
+							aria-label="Open the tree in fullscreen"
+						>
+							<Eye class="size-4" />
+						</button>
+					{/if}
+				</div>
+
+				<!-- The day-by-day trend, centred on today, as a soft bottom strip. Last
+				     in the column, so the badges above sit clear of the line, and over a
+				     breath of mist so the line reads against grass instead of vanishing
+				     into it. -->
+				{#if showTrend}
+					<div class="{trendH} shrink-0 bg-gradient-to-t from-white/55 to-transparent">
+						<TallyChart
+							data={tallyHistory}
+							today={ctx.date}
+							goal={tracker.goal}
+							color={tracker.graphColor}
+							compact
+							class="opacity-80"
+						/>
+					</div>
+				{/if}
+			</div>
 		{/if}
 	{/if}
 </div>
@@ -354,9 +448,12 @@
 			/>
 		{/if}
 
+		<!-- Top and bottom chrome clears the OS bars: this is a full-bleed fixed
+		     overlay, so on a phone `top-4`/`bottom-4` alone puts the back button under
+		     the status bar and the Water button under the system nav (AI.md). -->
 		<button
 			type="button"
-			class="absolute left-4 top-4 flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 text-sm font-medium text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
+			class="absolute left-4 top-[calc(1rem+env(safe-area-inset-top))] flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 text-sm font-medium text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
 			onclick={() => (fullscreen = false)}
 		>
 			<ArrowLeft class="size-4" /> Back
@@ -364,54 +461,51 @@
 
 		<button
 			type="button"
-			class="absolute right-4 top-4 grid size-9 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
+			class="absolute right-4 top-[calc(1rem+env(safe-area-inset-top))] grid size-9 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
 			onclick={() => (settingsOpen = true)}
-			aria-label="Edit the tree environment"
+			aria-label="Tree settings"
 		>
 			<Settings2 class="size-4" />
 		</button>
 
-		<div class="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 text-center">
-			<div class="text-base font-semibold text-emerald-950/80">{preset?.name ?? 'Your tree'}</div>
+		<div
+			class="pointer-events-none absolute left-1/2 top-[calc(1rem+env(safe-area-inset-top))] max-w-[45%] -translate-x-1/2 text-center"
+		>
+			<div class="truncate text-base font-semibold text-emerald-950/80">
+				{preset?.name ?? 'Your tree'}
+			</div>
 			<div class="text-xs text-emerald-900/60">
 				{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
 			</div>
 		</div>
 
 		<p
-			class="pointer-events-none absolute bottom-4 left-4 max-w-[40%] text-[11px] leading-snug text-emerald-900/50"
+			class="pointer-events-none absolute bottom-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] left-4 max-w-[40%] text-[11px] leading-snug text-emerald-900/50"
 		>
-			Drag to orbit, scroll or pinch to zoom, arrow keys to look around.
+			Drag to orbit, pinch to zoom.
 		</p>
 
+		<!-- The full reading of the tally lives here, in the detail: the tile carries
+		     "3/8", this carries what the 8 is counted in and the week behind it. -->
 		<div
-			class="absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/85 px-3 py-1.5 text-sm shadow-sm backdrop-blur-sm"
+			class="absolute bottom-[calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] left-1/2 flex max-w-[80%] -translate-x-1/2 items-center gap-2 rounded-full bg-white/85 px-3 py-1.5 text-sm shadow-sm backdrop-blur-sm"
 		>
 			<span class="text-base leading-none">{tracker.symbol}</span>
-			<span class="font-medium tabular-nums" style="color: {tracker.color}"
+			<span class="min-w-0 truncate font-medium tabular-nums" style="color: {tracker.color}"
 				>{todayCount}/{tracker.goal} {tracker.unit} today</span
 			>
-			<button
-				type="button"
-				class="rounded-full px-2.5 py-0.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
-				style="background: {tracker.color}"
-				onclick={logOne}
-			>
-				+1
-			</button>
 		</div>
 
-		{#if !fullGrown}
-			<Button size="sm" class="absolute bottom-4 right-4 gap-1.5" onclick={water}>
-				<Droplets class="size-4" /> Water
-			</Button>
-		{:else}
-			<div
-				class="absolute bottom-4 right-4 rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-700"
-			>
-				Thriving
-			</div>
-		{/if}
+		<!-- One Water button, always: watering a full-grown tree still counts the day
+		     (it just stops growing), so replacing it with a "Thriving" badge took the
+		     detail surface's only log control away at exactly the wrong moment. -->
+		<Button
+			size="sm"
+			class="absolute bottom-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] right-4 gap-1.5"
+			onclick={water}
+		>
+			<Droplets class="size-4" /> Water
+		</Button>
 	</div>
 {/if}
 
@@ -437,6 +531,6 @@
 	{tallyHistory}
 	{todayCount}
 	today={ctx.date}
-	onLog={logOne}
+	onLog={water}
 	onChange={(patch) => update(patch)}
 />
