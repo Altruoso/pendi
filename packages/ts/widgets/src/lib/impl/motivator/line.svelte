@@ -20,10 +20,19 @@
 	//          is a sixth of a 98 px column's width and nothing at all of its
 	//          height, and it gives the composition something at the top to answer
 	//          the affordance at the bottom.
-	//   card   + the greeting. The balanced 2x2 and the 616 x 300 mobile 2x1.
+	//   card   the balanced 2x2 and the 616 x 300 mobile 2x1.
 	//   rich   the same, set larger. There is no fourth fact to promote here, and
 	//          inventing one to fill a tower would be exactly the padding rule 3
 	//          is about.
+	//
+	// The greeting is NOT on that ladder, deliberately: it costs a 20 px row, so
+	// the question is whether the box has a row, which is an axis fact and not a
+	// rank (`box.tall` — see `showGreeting`). Every rung from `rail` up has one.
+	//
+	// And the SIZE of the line is not on it either. A tier says which decorations
+	// survive; how big the type gets is `fitFontPx` against the measured box,
+	// bounded by `MIN_CHARS_PER_LINE` so a tall narrow column sets a sentence
+	// rather than a ladder of single words.
 	//
 	// WHICH line, not just how big. The candidates are ranked by what they are
 	// worth to the person reading: the AI line (already sized to the tier), then
@@ -43,6 +52,7 @@
 		DEFAULT_FACE,
 		MAX_LINE_HEIGHT,
 		MAX_LINE_HEIGHT_PORTRAIT,
+		MIN_CHARS_PER_LINE,
 		faceLineHeight,
 		fitFontPx,
 		resetFaceMetrics,
@@ -176,7 +186,17 @@
 	// this row leaves unsaid is a quieter tile, while two of them disagreeing is
 	// the tile telling you the wrong time of day.
 	const helloSaid = $derived(HELLO_RE.test(aiLine ?? '') || HELLO_RE.test(ctx.plan?.intro ?? ''));
-	const showGreeting = $derived(ctx.isToday && tierAtLeast(tier, 'card') && !helloSaid);
+	// "Is there a whole row to spare" is a HEIGHT question, so it goes to the BOX
+	// (DESIGN.md: ask the ladder about layout, never about an axis). It used to be
+	// `tierAtLeast(tier, 'card')`, and a ladder comparison answers a different
+	// question than it looks like it does: `rail` ranks BELOW `card`, so the
+	// tallest boxes on the board — a 179 x 569 column, 101,851 px² — were refused
+	// the row that a 264 x 264 card got with a third less area, purely for being
+	// one cell wide. `box.tall` is the actual condition ("two cells down"), and it
+	// is true at `rail`, `card` and `rich` alike while staying false on the one
+	// shape that genuinely cannot spare 20 px: a 264 x 124 strip, whose whole body
+	// is ~102 px tall.
+	const showGreeting = $derived(ctx.isToday && box.tall && !helloSaid);
 	// The quote mark goes where the box has room to give it, which is an AXIS
 	// question and not a ladder one (`rail` outranks `strip` and is half its
 	// width). Beside the line when there are two cells across; ABOVE it on a
@@ -227,9 +247,6 @@
 			(glyphAbove ? glyphPx + 4 : 0) -
 			(showFoot ? (footChip ? chipPx + 4 : 20) : 0)
 	);
-	// Never let one line eat a third of the width or half the height: a size the
-	// box can technically hold is not a size it reads well at.
-	const maxPx = $derived(Math.min(MAX_PX, textW / 3.2, textH / 2));
 
 	// ── the face the line is set in ────────────────────────────────────────────
 
@@ -337,6 +354,21 @@
 	// ── fitting it ─────────────────────────────────────────────────────────────
 
 	/**
+	 * The ceiling on the type, on the two axes the MEASURE does not cover.
+	 *
+	 * `MAX_PX` keeps a 616 x 932 tower a poster rather than a billboard, and
+	 * `textH / 2` says one line may not eat half the height — under that a
+	 * two-line quote is a box with a hole down the middle of it.
+	 *
+	 * The width used to be here too, as a flat `textW / 3.2`. That was the right
+	 * idea with the arithmetic left out — a ~6-character minimum line is the
+	 * ladder, not a floor under it — and it is now `MIN_CHARS_PER_LINE`, applied
+	 * inside the fit where the wrap is, because "how many characters land on a
+	 * line" is answerable exactly there and only estimable here.
+	 */
+	const maxPx = $derived(Math.min(MAX_PX, textH / 2));
+
+	/**
 	 * Most lines this BOX will carry — a function of the measured height, not of
 	 * the tier alone.
 	 *
@@ -356,6 +388,11 @@
 	 * line can be here, so this is "how many of the smallest legible lines the
 	 * height could hold" — the fit then takes the LARGEST size within it, which
 	 * is what turns the extra height into bigger type instead of more fragments.
+	 *
+	 * This is the budget the HEIGHT allows; the fit narrows it again by what the
+	 * MEASURE allows (`minChars` — a 77-character sentence gets six lines, not
+	 * ten, however tall the box is). Two different questions, so two bounds: this
+	 * one cannot see the text, and that one cannot see the box.
 	 */
 	const maxLines = $derived.by(() => {
 		// Same reason `shown` reads it: a webfont finishing its load moves the
@@ -386,7 +423,8 @@
 			h: textH,
 			maxLines,
 			min: MIN_PX[tier],
-			max: maxPx
+			max: maxPx,
+			minChars: MIN_CHARS_PER_LINE
 		};
 		const attempt = (q: Quote) => {
 			const fit = fitFontPx(wordsOf(q.text), f, lim);
@@ -426,9 +464,18 @@
 		// than the words — small type still says something, and an overrun says
 		// nothing while looking broken. `min: 8` is low enough that every box the
 		// board can produce clears it.
+		//
+		// `minChars: 0` for the same reason `min` drops: the MEASURE is a
+		// legibility floor too, and this is the branch that has already given up
+		// on those. Left in, it bound the OpenDyslexic 124 px tile to two lines
+		// (28 characters over two) and set them at 10 px in a box that held three
+		// at 14 — a 53% fill, i.e. it turned "nothing fits" into a rule 3 underfill
+		// on the way past. `fitFontPx`'s own floor (never below what `min` needs)
+		// cannot catch that here, because `min` is 8 in this call and 8 px lines
+		// are wide enough to satisfy any measure.
 		let shortest = WARM_LINES[0];
 		for (const l of WARM_LINES) if (l.length < shortest.length) shortest = l;
-		const last = fitFontPx(wordsOf(shortest), f, { ...lim, min: 8, maxLines: 12 });
+		const last = fitFontPx(wordsOf(shortest), f, { ...lim, min: 8, maxLines: 12, minChars: 0 });
 		if (last.px) return { text: shortest, px: last.px, lines: last.lines, lh: last.lh };
 		// Not even that: the box has not been measured yet (the one frame before
 		// the shell's bindings land). Render the SMALLEST layout, which is what a

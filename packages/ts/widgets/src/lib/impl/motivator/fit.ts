@@ -59,6 +59,51 @@ export const MAX_LINE_HEIGHT = 1.6;
  */
 export const MAX_LINE_HEIGHT_PORTRAIT = 2;
 
+/**
+ * The narrowest MEASURE a line may be set at, in characters — averaged over the
+ * lines the text really wrapped onto, not over a guess about the face.
+ *
+ * Every other bound in {@link fitFontPx} is about the box: does the ink
+ * overrun, does the line count read as a wall. None of them is about the LINE,
+ * and a tall narrow box is where that gap opens up — a 153 px column with
+ * 480 px of height under it takes 43 px type happily, because 43 px type
+ * overruns neither bound. What it sets is "Good / morning, / Ash. / There's /
+ * studio time": seven characters a line, one sentence broken into a ladder of
+ * single words. The tile then reads as a list of fragments, which is the
+ * opposite of what it is for.
+ *
+ * 12 is ~2.2 words at English's ~5.5 characters plus a space, so the eye reads
+ * phrases rather than words. `text-wrap: balance` evens the rendered lines to
+ * within a word of each other, which is what makes the AVERAGE the thing you
+ * actually see rather than a number hiding one three-character line.
+ *
+ * WHY 12 AND NOT 14, measured rather than argued. The number trades against
+ * rule 3 (fill the box) and the two meet on the 1x3 phone column, where a 77
+ * character sentence is set in a 153 px measure with ~480 px of height under
+ * it. Every line is `chars / minChars` of the block, so the block can be at
+ * most `chars · W · lead / (minChars² · advance)` tall — quadratic in the
+ * measure, which is why one step of it moves the fill so far. Rendered, at the
+ * 390 and 430 columns:
+ *
+ *   minChars   set at   lines   real measure   fill   dead band
+ *   (none)     25 px      8      9.6 chars     74%      11%      ← the finding
+ *   12         20 px      6     12.8 chars     62%      25%
+ *   14         17 px      5     15.4 chars     56%      31%
+ *
+ * 14 lands ON the audit's underfill bar (`UNDERFILL_MIN` = 0.55) — a widget one
+ * rounding step from a rule 3 violation, and 17 px type in a 179 x 569 tile. 12
+ * takes the measure from 1.7 words a line to 2.3 and keeps 7 points of fill in
+ * hand. The boxes that can afford more already get more (a 616 x 300 strip sets
+ * 19 characters, a 574 x 181 banner 26) — this is a FLOOR, not a target.
+ *
+ * It never costs legibility: where a box is too narrow to afford the measure at
+ * all, {@link fitFontPx} keeps the line count the smallest legible size needs
+ * instead (see `measureCap` there), so the constraint can only ever make type
+ * that was too big smaller — never make a line unreadable, and never make a
+ * candidate unfittable that would have fitted without it.
+ */
+export const MIN_CHARS_PER_LINE = 12;
+
 /** The face a line is being set in — read off the rendered element, so the
  *  measurement follows the app's font axis (`--font-display`) rather than
  *  assuming Fraunces. */
@@ -183,6 +228,9 @@ export interface FitLimits {
 	/** Largest size, so a poster-sized tile gets poster-sized type without the
 	 *  first word running the full width on its own. */
 	max: number;
+	/** Narrowest MEASURE the line may be set at, averaged over the lines it
+	 *  wraps onto — see {@link MIN_CHARS_PER_LINE}. Omit (or 0) for no floor. */
+	minChars?: number;
 }
 
 /** A fitted line: the size, the lines it takes at that size, and the TIGHTEST
@@ -201,23 +249,47 @@ const NO_FIT: Fit = { px: 0, lines: 0, lh: LINE_HEIGHT };
  * The largest whole-pixel size at which `words` fit `lim`, and the line count
  * there — or `px: 0` when even `lim.min` overruns.
  *
- * Both constraints grow with the size (a bigger face means fewer characters per
- * line, so more lines, so more height), which makes "does it fit" monotone and
- * the search a binary one. The result is SOUND even where a face's tracking
- * makes that monotonicity approximate: `lo` is only ever moved to a size that
- * was measured and fit, so what comes back has been checked, never inferred.
+ * All three constraints tighten with the size — a bigger face means fewer
+ * characters per line, so more lines, so more height and a narrower measure —
+ * which makes "does it fit" monotone and the search a binary one. The result is
+ * SOUND even where a face's tracking makes that monotonicity approximate: `lo`
+ * is only ever moved to a size that was measured and fit, so what comes back
+ * has been checked, never inferred.
  */
 export function fitFontPx(words: string[], face: Face, lim: FitLimits): Fit {
 	const avail = lim.w - 1;
 	const room = lim.h - 1;
 	const lh = faceLineHeight(face);
 	if (!(avail > 0) || !(room > 0) || lim.maxLines < 1) return { ...NO_FIT, lh };
-	const at = (px: number): Fit => {
-		const n = linesAt(words, face, px, avail);
-		return n <= lim.maxLines && n * lh * px <= room ? { px, lines: n, lh } : { ...NO_FIT, lh };
-	};
 	const min = Math.floor(lim.min);
 	const max = Math.max(min, Math.floor(lim.max));
+
+	// THE MEASURE, expressed as a line count — because that is exactly what it
+	// is. A text of `chars` characters averages `chars / n` per line, so "at
+	// least `minChars` a line" is "at most `chars / minChars` lines", with no
+	// estimate of the face's advance anywhere in it. That matters: the obvious
+	// alternative (a size ceiling from an average advance) was measured against
+	// this widget's own copy and ran 13% narrow, because a sample sentence's
+	// letter mix is not the sentence being set — and greedy wrapping leaves a
+	// ragged tail the average knows nothing about. This asks the wrap itself.
+	const chars = words.reduce((n, w) => n + w.length, 0) + Math.max(0, words.length - 1);
+	const measureCap =
+		lim.minChars && lim.minChars > 0
+			? Math.max(1, Math.floor(chars / lim.minChars))
+			: Number.POSITIVE_INFINITY;
+	// ...but never below what the SMALLEST LEGIBLE size already needs. A 98 px
+	// column cannot hold twelve characters at 15 px in any face the app ships,
+	// and enforcing the measure there would reject every candidate in the pool and
+	// drop the widget through to its 8 px last resort — losing the measure AND
+	// the legibility. Where the floor is unaffordable the box keeps what it had,
+	// which also means this constraint can never turn a fit into a non-fit.
+	const floorLines = linesAt(words, face, min, avail);
+	const maxLines = Math.min(lim.maxLines, Math.max(floorLines, measureCap));
+
+	const at = (px: number): Fit => {
+		const n = linesAt(words, face, px, avail);
+		return n <= maxLines && n * lh * px <= room ? { px, lines: n, lh } : { ...NO_FIT, lh };
+	};
 	let best = at(min);
 	if (!best.px) return NO_FIT;
 	const top = at(max);
