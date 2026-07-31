@@ -804,12 +804,38 @@ export class DashboardStore {
 		);
 	}
 
+	/**
+	 * Place a new widget in the FIRST GAP it fits, scanning row by row — not at
+	 * `max(y + h)`, which is what this did before.
+	 *
+	 * The board runs `float: true`, so nothing compacts upward to close a hole. A
+	 * board with any gap in it therefore appended every new widget below the last
+	 * row, which on a 2-column phone is several screens down: the palette closed,
+	 * the board did not visibly change, and the widget read as "not added" (it was,
+	 * just off-screen). Filling the first hole keeps the add where the user can see
+	 * it; the caller scrolls to it as well, because a gap can still be below the
+	 * fold on a long board.
+	 */
 	add(type: string, size: WidgetSize, config?: Record<string, unknown>): string {
 		const { w, h } = SIZE_SPANS[size];
 		const uid = newUid();
 		this.updateActive((ws) => {
-			const y = ws.reduce((m, p) => Math.max(m, p.y + p.h), 0);
-			return [...ws, { uid, type, size, x: 0, y, w, h, ...(config ? { config } : {}) }];
+			const cols = GRID_BY_TYPE[this.active.type].columns;
+			// Clamp to the board: a span wider than the grid can never fit, and
+			// scanning for it would run to the bottom and place it there anyway.
+			const pw = Math.min(w, cols);
+			const hits = (x: number, y: number) =>
+				ws.some((p) => x < p.x + p.w && p.x < x + pw && y < p.y + p.h && p.y < y + h);
+			const bottom = ws.reduce((m, p) => Math.max(m, p.y + p.h), 0);
+			// First free cell, scanning left-to-right then down; a new row below the
+			// last one is always free, so the fallback is the old behaviour.
+			const spot = () => {
+				for (let y = 0; y <= bottom; y++) {
+					for (let x = 0; x + pw <= cols; x++) if (!hits(x, y)) return { x, y };
+				}
+				return { x: 0, y: bottom };
+			};
+			return [...ws, { uid, type, size, ...spot(), w: pw, h, ...(config ? { config } : {}) }];
 		});
 		this.persist();
 		return uid;

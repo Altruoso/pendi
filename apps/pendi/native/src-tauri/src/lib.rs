@@ -103,12 +103,19 @@ pub fn run() {
                 app.deep_link().register_all()?;
             }
 
+            // Dev-only console/file logging. Never fatal: the file target lives in
+            // app_log_dir, and stale state there (e.g. a `pendi.log` left by a build
+            // from before productName became "Pendi" — the same file on the
+            // simulator's case-insensitive host volume) makes it fail to open and
+            // would otherwise abort launch through the `.expect` on `run()` below.
             if cfg!(debug_assertions) {
-                app.handle().plugin(
+                if let Err(e) = app.handle().plugin(
                     tauri_plugin_log::Builder::default()
                         .level(log::LevelFilter::Info)
                         .build(),
-                )?;
+                ) {
+                    eprintln!("log plugin unavailable, continuing without it: {e}");
+                }
             }
             Ok(())
         })

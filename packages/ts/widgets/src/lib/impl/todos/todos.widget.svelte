@@ -771,9 +771,13 @@
      in the middle of a very large box. The `+` is therefore a character here
      rather than the lucide glyph the bar version uses. -->
 {#snippet emptyInvite()}
+	<!-- `items-stretch` IS NOT REDUNDANT — see the note on the tree's empty plot.
+	     WebKit through iOS 18 sets `align-items: flex-start` on `button`, so both
+	     rows below shrink-wrap and hug the left instead of centring across the
+	     invite. Chromium and iOS 26 don't, so the audit cannot catch this. -->
 	<button
 		type="button"
-		class="flex min-h-9 w-full min-w-0 flex-1 flex-col rounded-xl border border-dashed text-muted-foreground transition-colors hover:border-solid hover:bg-muted/60 hover:text-foreground"
+		class="flex min-h-9 w-full min-w-0 flex-1 flex-col items-stretch rounded-xl border border-dashed text-muted-foreground transition-colors hover:border-solid hover:bg-muted/60 hover:text-foreground"
 		onclick={() => openEditor(null)}
 		aria-label="Add a to-do"
 	>
