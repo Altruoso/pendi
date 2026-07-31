@@ -11,28 +11,38 @@
 	// and picks its layout off `box` — the tier for "how much layout", `box.wide` /
 	// `box.landscape` for the shape questions the ladder cannot answer:
 	//
-	//   micro  the open COUNT as the headline fact, plus the add control. No header
-	//          (the shell drops it), no list — 106 px of body holds one fact well or
-	//          four facts badly.
+	//   micro  the top of the LIST, plus a count line and the add control. The tile
+	//          that shipped here rendered the count as a 48 px numeral and nothing
+	//          else — "5 / on your plate / + Add" — which is the one fact a to-do
+	//          plate is least often opened for, inside the box the mobile board
+	//          actually seeds this widget at. 106 px of body (a 320 phone) holds two
+	//          titles whole, 141 px holds four; the header is suppressed at this tier
+	//          so the count moves to the foot line, where it names the tile as well
+	//          as counting it.
 	//   strip  header + as many single-line to-do rows as fit, with the add control
 	//          moved to a full-height column on the RIGHT: a landscape box has width
 	//          to spare and 40 px of height it very much does not (264 × 124 → four
 	//          rows instead of two).
-	//   rail   header + single-line rows + a full-width add button at the bottom. The
-	//          header CANNOT hold the control here: a 98 px body minus a 36 px button
-	//          leaves 56 px of title, i.e. "5 on y…" (rule 7 — a control that doesn't
-	//          fit is dropped, not shrunk; it moves, it doesn't disappear).
-	//   card   rows become real TAP TARGETS (a `TAP_MIN_PX` checkbox + a per-row
-	//          menu), done to-dos join the list, "+N more" says what didn't fit, and
-	//          the add + focus controls move into the shell header (16 px there
-	//          against 40 px for a bottom bar).
+	//   rail   the same rows, now TAPPABLE wherever a `TAP_MIN_PX` checkbox still
+	//          leaves a title worth reading, plus a full-width add button under them.
+	//          The header cannot hold the add control here: a 98 px body minus a
+	//          36 px button leaves 56 px of title (rule 7 — a control that doesn't
+	//          fit moves, it doesn't disappear).
+	//   card   done to-dos join the list, each row gains its own menu (edit / focus /
+	//          delete) and a chip, "+N more" says what didn't fit, and the add +
+	//          focus controls move into the shell header (16 px there against 40 px
+	//          for a bottom bar).
 	//   rich   the same, with each row grown to carry its second line (the first two
 	//          minutes / the next subtask) and the day's focus sessions in the foot.
 	//
 	// Rows GROW to fill the leftover instead of leaving a dead 40% (rule 6): the
 	// height is `list ÷ rows shown`, clamped between the tier's floor and a ceiling
 	// past which a row is just padding — and what a row RENDERS follows its height,
-	// so a taller row carries more rather than more air.
+	// so a taller row carries more rather than more air. Past that ceiling the
+	// remainder is NOT left between the last row and the foot (which is how a 932 px
+	// column opened a 120 px dead band above "1 done"): the list ends where its rows
+	// end, and what neither the rows nor the foot can spend goes to the add control,
+	// which grows into it as a drop zone. A plate always has room for one more.
 	//
 	// WHAT IS NOT ON THE TILE ANY MORE. The empty-state pitch ("Deadlines, errands,
 	// the small stuff…") is gone — an empty state gets one short line (rule 3). The
@@ -69,14 +79,26 @@
 	 *  A tappable row carries at most a title plus two 16 px lines (52 px) and a
 	 *  36 px checkbox, so ~28 px of air is generous and ~60 px reads as five
 	 *  unrelated bands rather than a list; an info row is one or two 11–14 px lines.
-	 *  Past this the leftover belongs to the box, not to the gaps between rows — a
-	 *  short list in a tall tile ENDS, and the foot line is its bottom edge.
+	 *  Past this the leftover belongs to the box, not to the gaps between rows — and
+	 *  it is spent on the add control (see `slack` in {@link ladderFor}), never left
+	 *  as a hole above the foot line.
 	 *
 	 *  A tappable row may go further than an info row because past `ROW_TWO_LINE` it
 	 *  gains a surface of its own: with a background it reads as a card and 100 px is
 	 *  generous, without one it is five paragraphs floating at even intervals. */
 	const ROW_MAX_TAP = 120;
 	const ROW_MAX_INFO = 88;
+	/** The narrowest title still worth putting beside a checkbox. Rule 8 gives a
+	 *  contested row to the CONTROL — but a row that keeps the control and prints
+	 *  "Send th…" has kept neither, so the checkbox rides only where twice a tap
+	 *  target is left for the words. That is the one line in this widget that is a
+	 *  sub-decision INSIDE a tier (sizes.ts sanctions those explicitly), and it puts
+	 *  a 320-phone rail (98 px of body → 58 px of title) on the priority dot and
+	 *  every other rail (≥ 78 px) on a real checkbox. */
+	const TITLE_MIN_PX = 2 * TAP_MIN_PX;
+	/** The inset a row wears once it is tall enough to carry a surface (`px-2`), and
+	 *  the only other thing between the box's edge and the words. */
+	const ROW_PAD_PX = 16;
 	/** A row starts carrying a second line here, and a third here — content follows
 	 *  the height it was given rather than leaving it blank. */
 	const ROW_TWO_LINE = 52;
@@ -217,28 +239,27 @@
 	}
 
 	/**
-	 * The number's type step, chosen from the room it actually has — a fit check,
-	 * not a taste call.
+	 * The count's type step at `nano`, chosen from the room it actually has — a fit
+	 * check, not a taste call. (`nano` is smaller than any cell the shipped boards
+	 * hand out; it is the floor for embedded previews and denser grids.)
 	 *
 	 * Each step needs ~1.75× its font size, NOT 1×. `leading-none` makes the LINE box
 	 * the font size, but the inline box inside it is the face's own ascent + descent,
 	 * which overflows a `leading-none` line on a tall face — and the app ships five
-	 * (`--font`): OpenDyslexic clipped a 36 px number inside a 46 px slot on a 320 px
-	 * phone tile while Inter fitted, which is exactly the "it fits" claim that is
-	 * only ever true of the face it was measured in.
+	 * (`--font`): OpenDyslexic clipped a 36 px number inside a 46 px slot while Inter
+	 * fitted, which is exactly the "it fits" claim that is only ever true of the face
+	 * it was measured in.
 	 */
 	const numberClass = (h: number) =>
-		h >= 84
-			? 'text-5xl'
-			: h >= 63
-				? 'text-4xl'
-				: h >= 53
-					? 'text-3xl'
-					: h >= 42
-						? 'text-2xl'
-						: h >= 35
-							? 'text-xl'
-							: 'text-base';
+		h >= 63
+			? 'text-4xl'
+			: h >= 53
+				? 'text-3xl'
+				: h >= 42
+					? 'text-2xl'
+					: h >= 35
+						? 'text-xl'
+						: 'text-base';
 
 	/**
 	 * Rule 2 for this widget, in one place: what the measured box can hold.
@@ -246,35 +267,59 @@
 	 * `box.h` is the WHOLE body, so every fixed thing this body renders — the add
 	 * control when it lives under the list, the foot line — is subtracted BEFORE
 	 * the rows are counted. The rows then grow to spend whatever is left, up to the
-	 * point where a row is only padding.
+	 * point where a row is only padding; past that the add control takes the rest.
 	 */
 	function ladderFor(box: ContentBox) {
-		const tap = tierAtLeast(box.tier, 'card');
+		/** The balanced 2×2 and up — where a row can afford chrome around the title. */
+		const full = tierAtLeast(box.tier, 'card');
 		const rich = tierAtLeast(box.tier, 'rich');
-		const list = tap ? ordered : openOrdered;
-		// A landscape box (a strip) puts the add control BESIDE the list, where it
-		// costs width it has; anywhere else it goes under it and costs height. An
-		// empty plate always takes the labelled version under the line.
-		const beside = box.landscape && list.length > 0;
-		// Where the add control lives. From `card` up the shell header holds it (16 px
-		// there against 40 px for a bar) — EXCEPT on an empty plate, where the one
-		// thing to do is add the first to-do and a bare `+` glyph is a poor invitation;
-		// the header then keeps only its focus control, so there is still exactly one
-		// add affordance on screen. In board edit mode nothing is operable, so no
-		// control renders at all and every pixel goes to what the tile is showing.
-		const addHere =
-			!editing && (!tap || list.length === 0) && box.h >= ADD_PX + ROW_PX[box.tier] + ROW_GAP_PX;
-		const addRes = addHere && !beside ? ADD_PX + ROW_GAP_PX : 0;
+		/** The shell suppresses its header below `strip`, so at `micro` the tile has
+		 *  to name itself — the count line at the foot is what does it. */
+		const named = tierAtLeast(box.tier, 'strip');
+		// Ticking a to-do off is half of what a plate is FOR, so the checkbox is not
+		// a `card`-and-up luxury (rule 8): it rides wherever a row can hold rule 7's
+		// 36 px AND still leave `TITLE_MIN_PX` for the words. `box.tall` gates it to
+		// boxes with two grid rows of height, because a single-row box spends the
+		// same pixels on FOUR single-line facts instead of two tappable ones and
+		// rule 2 prefers the four. What that comes to: every 1×2 and 1×3 rail wider
+		// than a 320 phone's, and every `card`/`rich`.
+		const tap = full || (box.tall && box.w - TAP_MIN_PX - ROW_GAP_PX >= TITLE_MIN_PX);
+		/** The per-row menu is SECONDARY (rule 7) — a second 36 px column the narrow
+		 *  boxes cannot spare. Edit / focus / delete stay reachable from `card` up
+		 *  and in the editor the add control opens. */
+		const menu = full;
+		/** Does a row's SECOND line have room to say anything? "Write one sente…" in
+		 *  62 px is not a sentence, and the height it costs buys a second line of
+		 *  TITLE instead — which is the same width test as the checkbox, run against
+		 *  the surface a tall row wears. */
+		const subLines = box.w - TAP_MIN_PX - ROW_GAP_PX - ROW_PAD_PX >= TITLE_MIN_PX;
+		/** A done to-do is a nice thing to see and a poor use of the two rows a
+		 *  264 × 124 strip has, so it waits for the balanced card. */
+		const list = full ? ordered : openOrdered;
+		// Where the add control lives. From `card` up the shell header holds it
+		// (16 px there against 40 px for a bar) — EXCEPT on an empty plate, where the
+		// one thing to do is add the first to-do and a bare `+` glyph is a poor
+		// invitation. Below `card` there is no header control at all (`actionFrom`),
+		// so the body always carries it. In board edit mode nothing is operable, so
+		// no control renders and every pixel goes to what the tile is showing.
+		const bodyAdd = !editing && (!full || list.length === 0);
+		// A landscape box (a strip) puts that control BESIDE the list, where it costs
+		// width it has; anywhere else it goes under it and costs height.
+		const beside = bodyAdd && box.landscape && list.length > 0;
+		const addRes = bodyAdd && !beside ? ADD_PX + ROW_GAP_PX : 0;
 		const rowBase = tap ? TAP_MIN_PX : ROW_PX[box.tier];
-		// The foot is the residue: what didn't fit, what got finished, and the day's
-		// focus sessions (the last only where `rich` has the width for a phrase). Its
-		// PRESENCE is decided without its own height, so it can never be the reason
-		// it is needed — and it is the widget's bottom edge, which is what keeps a
-		// short list in a tall box from floating (rule 6).
+		// The foot is the residue: the count where no header carries it, what didn't
+		// fit, what got finished, and the day's focus sessions (the last only where
+		// `rich` has the width for a phrase). Its PRESENCE is decided without its own
+		// height, so it can never be the reason it is needed.
 		const focusFoot = rich && ctx.todos.focusCount > 0;
-		const overflows = tap && list.length > rowsIn(box, { reserve: addRes, rowPx: rowBase });
-		const doneCount = tap ? todos.length - open.length : 0;
-		const footRes = overflows || focusFoot || doneCount > 0 ? FOOT_PX + ROW_GAP_PX : 0;
+		const countFoot = !named && open.length > 0;
+		// "+N more" is a fact about the list and costs a row of the list to say, so
+		// it waits for a box with rows to spare: a 264 × 124 strip fits FOUR titles
+		// or three and a line saying two are missing, and rule 2 takes the four.
+		const overflows = full && list.length > rowsIn(box, { reserve: addRes, rowPx: rowBase });
+		const doneCount = full ? todos.length - open.length : 0;
+		const footRes = countFoot || overflows || focusFoot || doneCount > 0 ? FOOT_PX + ROW_GAP_PX : 0;
 
 		const listH = box.h - addRes - footRes;
 		const n = Math.min(list.length, rowsIn(box, { reserve: addRes + footRes, rowPx: rowBase }));
@@ -288,24 +333,45 @@
 						)
 					)
 				: rowBase;
+		// What the rows could not spend, because a row past its ceiling is padding.
+		// It goes to the add control rather than to a hole above the foot line: on a
+		// 300 × 932 column six capped rows leave 120 px, which used to open a dead
+		// band and now opens a drop zone. That is also why a `card`-and-up tile with
+		// a short list takes its add control BACK out of the header — one add
+		// affordance, in the place that has the room for it.
+		const slack = listH - (n > 0 ? n * rowH + (n - 1) * ROW_GAP_PX : 0);
+		const addHere = bodyAdd || (!editing && full && slack >= ADD_PX + ROW_GAP_PX);
 		const more = list.length - n;
-		const foot = [
-			more > 0 ? `+${more} more` : null,
-			doneCount > 0 ? `${doneCount} done` : null,
-			focusFoot
-				? `${ctx.todos.focusCount} focus session${ctx.todos.focusCount === 1 ? '' : 's'} today`
-				: null
-		]
-			.filter(Boolean)
-			.join(' · ');
+		const foot = countFoot
+			? `${open.length} on your plate`
+			: [
+					more > 0 ? `+${more} more` : null,
+					doneCount > 0 ? `${doneCount} done` : null,
+					focusFoot
+						? `${ctx.todos.focusCount} focus session${ctx.todos.focusCount === 1 ? '' : 's'} today`
+						: null
+				]
+					.filter(Boolean)
+					.join(' · ');
 
 		return {
 			tap,
+			menu,
+			subLines,
 			rows: list.slice(0, n),
 			rowH,
 			foot: footRes ? foot : '',
 			addHere,
 			beside,
+			/** The empty plate at `card` and up: the body IS the invitation, rather
+			 *  than one line at the vertical centre and a bar welded to the bottom
+			 *  edge of a 616 px tile. */
+			invite: addHere && full && list.length === 0,
+			/** Nothing to list — as opposed to "nothing FITS", which is the
+			 *  pre-measure frame and paints no consoling line it would contradict. */
+			empty: list.length === 0,
+			/** The add control spends the leftover instead of sitting on it. */
+			addGrows: addHere && !beside && full && slack > 0,
 			/** One chip at `card`, the lot at `rich`, none where the dot speaks. */
 			chipMax: box.wide ? (rich ? 3 : 1) : 0
 		};
@@ -327,10 +393,38 @@
 	</button>
 {/snippet}
 
+<!-- The empty plate at `card` and up. The body IS the invitation: one dashed zone
+     that owns the whole box, with the line and the call to action as its two
+     halves, instead of "All clear" floating at the vertical centre of a 616 px
+     tile with a 36 px bar welded to the bottom edge (rule 6).
+
+     The two spans are each `flex-1` on purpose. It reads as one centred pair
+     (`items-end` above the middle, `items-start` below it) AND each half owns the
+     height it is centred in — which is the same thing rule 6 asks a text block to
+     do, and the only arrangement the gallery's reach probe can see, since it
+     measures leaves and an icon beside the words would shrink the pair to a dot
+     in the middle of a very large box. The `+` is therefore a character here
+     rather than the lucide glyph the bar version uses. -->
+{#snippet emptyInvite()}
+	<button
+		type="button"
+		class="flex min-h-9 w-full min-w-0 flex-1 flex-col rounded-xl border border-dashed text-muted-foreground transition-colors hover:border-solid hover:bg-muted/60 hover:text-foreground"
+		onclick={() => openEditor(null)}
+		aria-label="Add a to-do"
+	>
+		<span class="flex min-h-0 flex-1 items-end justify-center px-2 pb-0.5 text-sm">All clear</span>
+		<span class="flex min-h-0 flex-1 items-start justify-center px-2 pt-0.5 text-xs font-medium"
+			>+ Add a to-do</span
+		>
+	</button>
+{/snippet}
+
 <!-- The header's controls, rendered by the shell from `card` up (`actionFrom`), so
      the shell KNOWS whether a control is on screen rather than guessing from a
-     snippet that may emit nothing — which is also why the empty-plate variant is a
-     DIFFERENT snippet rather than an `{#if}` inside this one. -->
+     snippet that may emit nothing. The focus control is unconditional for exactly
+     that reason — what varies is the `+`, which stands down wherever the BODY is
+     already carrying an add affordance (an empty plate's invitation, or the drop
+     zone a short list leaves behind). One add affordance on screen, always. -->
 {#snippet focusControl()}
 	<button
 		type="button"
@@ -342,23 +436,25 @@
 	</button>
 {/snippet}
 
-{#snippet headerControls()}
+{#snippet headerControls(box: ContentBox)}
 	{@render focusControl()}
-	<button
-		type="button"
-		class="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-		aria-label="Add a to-do"
-		onclick={() => openEditor(null)}
-	>
-		<Plus class="size-4" />
-	</button>
+	{#if !ladderFor(box).addHere}
+		<button
+			type="button"
+			class="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+			aria-label="Add a to-do"
+			onclick={() => openEditor(null)}
+		>
+			<Plus class="size-4" />
+		</button>
+	{/if}
 {/snippet}
 
 <!-- An INFO row: no checkbox, because a 36 px tap target is four of these and the
      compact tiers exist to show what is on the plate, not to work it. -->
-{#snippet infoRow(t: Todo, h: number, chipMax: number)}
+{#snippet infoRow(t: Todo, h: number, chipMax: number, subLines: boolean)}
 	{@const chips = chipsFor(t, chipMax, false)}
-	{@const subs = h >= ROW_TWO_LINE ? sublines(t).slice(0, 1) : []}
+	{@const subs = h >= ROW_TWO_LINE && subLines ? sublines(t).slice(0, 1) : []}
 	<li
 		class="flex min-w-0 shrink-0 items-center gap-2 rounded-lg {h >= ROW_TWO_LINE
 			? 'bg-muted/30 px-1.5'
@@ -367,7 +463,13 @@
 	>
 		<span class="size-1.5 shrink-0 rounded-full {dotOf(t)}"></span>
 		<span class="flex min-w-0 flex-1 flex-col justify-center">
-			<span class="truncate {h >= 30 ? 'text-sm' : 'text-xs'}">{t.title}</span>
+			<!-- A tall row with no second line to carry gives the height back to the
+			     title, rather than centring three clipped words in a band. -->
+			<span
+				class="{subs.length === 0 && h >= ROW_TWO_LINE ? 'line-clamp-2' : 'truncate'} {h >= 30
+					? 'text-sm'
+					: 'text-xs'}">{t.title}</span
+			>
 			{#each subs as s, i (i)}
 				<span class="truncate text-[11px] leading-4 text-muted-foreground">{s}</span>
 			{/each}
@@ -382,13 +484,15 @@
 
 <!-- A TAPPABLE row: the checkbox is the point of a to-do list, so it gets rule 7's
      36 px in both axes, and the row's own menu keeps edit / focus / delete
-     reachable. NO negative margins in here, however much a `-mx-1.5` would buy the
-     title back: a negative margin puts the control outside the list's padding box,
-     which is a real `scrollWidth` overrun inside an `overflow-hidden` parent — the
-     probe called every card and rich cell CLIPPED for exactly 6 px of it. -->
-{#snippet tapRow(t: Todo, h: number, chipMax: number)}
+     reachable wherever the width runs to a second control. NO negative margins in
+     here, however much a `-mx-1.5` would buy the title back: a negative margin puts
+     the control outside the list's padding box, which is a real `scrollWidth`
+     overrun inside an `overflow-hidden` parent — the probe called every card and
+     rich cell CLIPPED for exactly 6 px of it. -->
+{#snippet tapRow(t: Todo, h: number, chipMax: number, menu: boolean, subLines: boolean)}
 	{@const chips = chipsFor(t, chipMax, true)}
-	{@const subs = h >= ROW_TWO_LINE ? sublines(t).slice(0, h >= ROW_THREE_LINE ? 2 : 1) : []}
+	{@const subs =
+		h >= ROW_TWO_LINE && subLines ? sublines(t).slice(0, h >= ROW_THREE_LINE ? 2 : 1) : []}
 	<li
 		class="group flex min-w-0 shrink-0 items-center gap-1 rounded-lg transition-colors hover:bg-muted/50 {h >=
 		ROW_TWO_LINE
@@ -404,8 +508,13 @@
 			/>
 		</span>
 		<span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+			<!-- A tall row with nothing else to say gives the height back to the title:
+			     a 120 px band holding one clipped line is the same dead space rule 6
+			     objects to, one row further in. -->
 			<span
-				class="truncate text-sm {t.status === 'done' ? 'text-muted-foreground line-through' : ''}"
+				class="{subs.length === 0 && h >= ROW_TWO_LINE
+					? 'line-clamp-2'
+					: 'truncate'} text-sm {t.status === 'done' ? 'text-muted-foreground line-through' : ''}"
 			>
 				{t.title}
 			</span>
@@ -418,27 +527,29 @@
 				>{c.label}</span
 			>
 		{/each}
-		<DropdownMenu.Root>
-			<DropdownMenu.Trigger
-				class="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
-				aria-label="Options for {t.title}"
-			>
-				<EllipsisVertical class="size-4" />
-			</DropdownMenu.Trigger>
-			<DropdownMenu.Content align="end">
-				{#if t.status === 'open'}
-					<DropdownMenu.Item onclick={() => openEditor(t)}>
-						<Pencil class="size-4" /> Edit details
+		{#if menu}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger
+					class="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-muted focus-visible:opacity-100"
+					aria-label="Options for {t.title}"
+				>
+					<EllipsisVertical class="size-4" />
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end">
+					{#if t.status === 'open'}
+						<DropdownMenu.Item onclick={() => openEditor(t)}>
+							<Pencil class="size-4" /> Edit details
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onclick={() => ctx.todos.startFocus(t)}>
+							<Timer class="size-4" /> Start a focus session
+						</DropdownMenu.Item>
+					{/if}
+					<DropdownMenu.Item class="text-destructive" onclick={() => ctx.todos.remove(t)}>
+						<Trash2 class="size-4" /> Delete
 					</DropdownMenu.Item>
-					<DropdownMenu.Item onclick={() => ctx.todos.startFocus(t)}>
-						<Timer class="size-4" /> Start a focus session
-					</DropdownMenu.Item>
-				{/if}
-				<DropdownMenu.Item class="text-destructive" onclick={() => ctx.todos.remove(t)}>
-					<Trash2 class="size-4" /> Delete
-				</DropdownMenu.Item>
-			</DropdownMenu.Content>
-		</DropdownMenu.Root>
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		{/if}
 	</li>
 {/snippet}
 
@@ -448,45 +559,20 @@
 	{size}
 	{editing}
 	actionFrom="card"
-	action={editing ? undefined : todos.length ? headerControls : focusControl}
+	action={editing ? undefined : headerControls}
 >
 	{#snippet children(box)}
 		{@const l = ladderFor(box)}
-		{#if !tierAtLeast(box.tier, 'strip')}
-			<!-- micro: ONE headline fact. The number OWNS the height it is centred in
-			     (rule 6) rather than hugging its content and pinning the lump to an
-			     edge — that is exactly what the underfill probe measures. -->
-			{@const freeH = box.h - (l.addHere ? ADD_PX + ROW_GAP_PX : 0)}
-			{@const caption = freeH - FOOT_PX - ROW_GAP_PX >= 24}
-			{@const capH = caption ? freeH - FOOT_PX - ROW_GAP_PX : freeH}
-			<div class="flex h-full min-h-0 w-full flex-col gap-1" class:pointer-events-none={editing}>
-				{#if open.length}
-					<!-- No `overflow-hidden` here on purpose: with the headroom above, a
-					     face taller still than OpenDyslexic paints a pixel into the frame's
-					     own padding rather than being cut inside its own box. -->
-					<p
-						class="flex min-h-0 flex-1 items-center justify-center text-center font-display leading-none font-semibold tabular-nums {numberClass(
-							capH
-						)}"
-					>
-						{open.length}
-					</p>
-					{#if caption}
-						<p
-							class="h-4 shrink-0 truncate text-center text-[10px] leading-4 text-muted-foreground"
-						>
-							on your plate
-						</p>
-					{/if}
-				{:else}
-					<p
-						class="flex min-h-0 flex-1 items-center justify-center overflow-hidden text-center text-sm text-muted-foreground"
-					>
-						All clear
-					</p>
-				{/if}
-				{#if l.addHere}{@render addControl('Add', 'h-9 w-full')}{/if}
-			</div>
+		{#if box.tier === 'nano'}
+			<!-- Smaller than any cell the shipped boards hand out (an embedded preview,
+			     a denser grid): ONE glyph, owning the height it is centred in. -->
+			<p
+				class="flex h-full min-h-0 items-center justify-center text-center font-display leading-none font-semibold tabular-nums {numberClass(
+					box.h
+				)}"
+			>
+				{open.length}
+			</p>
 		{:else}
 			<div
 				class="flex h-full min-h-0 w-full gap-1 {l.beside ? '' : 'flex-col'}"
@@ -494,18 +580,26 @@
 			>
 				<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
 					{#if l.rows.length}
-						<ul class="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden">
+						<!-- `shrink-0`, NOT `flex-1`: the list ends where its rows end. Left
+						     to grow it stretched to the container's bottom and pushed the
+						     foot line down with it, which is the 120 px dead band a 300 × 932
+						     column opened between "Renew the library books" and "1 done".
+						     The leftover is spent below, on the add control. -->
+						<ul class="flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden">
 							{#each l.rows as t (t.id)}
 								{#if l.tap}
-									{@render tapRow(t, l.rowH, l.chipMax)}
+									{@render tapRow(t, l.rowH, l.chipMax, l.menu, l.subLines)}
 								{:else}
-									{@render infoRow(t, l.rowH, l.chipMax)}
+									{@render infoRow(t, l.rowH, l.chipMax, l.subLines)}
 								{/if}
 							{/each}
 						</ul>
-					{:else}
+					{:else if l.invite}
+						{@render emptyInvite()}
+					{:else if l.empty}
 						<!-- One short line, never a pitch (rule 3) — and not a restatement of
-						     the header two lines above it either. -->
+						     the header two lines above it either. It owns the height and
+						     centres inside it, so the compact tiers fill their box. -->
 						<p
 							class="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden text-center text-sm text-muted-foreground"
 						>
@@ -517,15 +611,21 @@
 							{l.foot}
 						</p>
 					{/if}
+					{#if l.addHere && !l.beside && !l.invite}
+						<!-- Under the list, growing into whatever the rows could not spend so
+						     a short list in a tall tile ends in a drop zone rather than in a
+						     hole. The label follows the width the box really has; the 36 px
+						     never does (rule 7). -->
+						{@render addControl(
+							box.wide ? 'Add a to-do' : 'Add',
+							l.addGrows ? 'min-h-9 w-full flex-1' : 'h-9 w-full'
+						)}
+					{/if}
 				</div>
-				{#if l.addHere}
-					<!-- Beside the list on a landscape strip (width it has, height it does
-					     not), under it everywhere else. The label truncates; the 36 px
-					     never does. -->
-					{@render addControl(
-						l.beside ? null : 'Add a to-do',
-						l.beside ? 'h-full w-9' : 'h-9 w-full'
-					)}
+				{#if l.addHere && l.beside}
+					<!-- Beside the list on a landscape strip: width it has, 40 px of height
+					     it very much does not. -->
+					{@render addControl(null, 'h-full w-9')}
 				{/if}
 			</div>
 		{/if}
