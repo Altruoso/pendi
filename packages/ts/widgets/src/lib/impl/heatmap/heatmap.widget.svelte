@@ -25,12 +25,19 @@
 	// (`GRID_MIN_CELL_PX` × 7 + gaps = 61), so at that ONE box the grid drops and
 	// the value owns the space. It comes back the moment the box can hold it — a
 	// 430-phone tile fits the whole quarter at 9px cells.
+	//
+	// THE TILE IS THE WHOLE WIDGET: `heatmap` declares no `detail` in `registry.ts`
+	// (DESIGN.md rule 4 names it), so no `onActivate` is passed. The shell would
+	// otherwise paint the entire frame as pressable — cursor, hover, and a full-tile
+	// `role="button"` on a read-only tracker — for a press that only pushes
+	// `?w=heatmap` onto history and renders nothing. Restore it in the same change
+	// that lands a detail component, not before.
 	import type { WidgetProps } from '../../types.js';
 	import { trackerSignalDef } from '@pendi/types';
 	import { tierAtLeast, type ContentBox, type ContentTier } from '../../sizes.js';
 	import WidgetShell from '../../widget-shell.svelte';
 	import { Plus, Pencil, BarChart3 } from '@lucide/svelte';
-	import { todayISO, addDays, series, gridFit, type ISODate } from './cells.js';
+	import { todayISO, addDays, dayWindow, series, gridFit, type ISODate } from './cells.js';
 	import { baseColor } from './palette.js';
 	import HeatmapGrid from './heatmap-grid.svelte';
 	import MiniBars from './mini-bars.svelte';
@@ -38,8 +45,10 @@
 	import HeatmapConfig from './config.svelte';
 	import HeatmapEditor from './editor.svelte';
 
-	let { ctx, size, editing, configuring, onConfigureDone, onConfigChange, onOpen }: WidgetProps =
-		$props();
+	// `onOpen` is deliberately NOT destructured: there is no detail surface to open
+	// (see the note above), and a tile that looks pressable and does nothing is
+	// worse than one that doesn't.
+	let { ctx, size, editing, configuring, onConfigureDone, onConfigChange }: WidgetProps = $props();
 
 	// ── config UI ownership (board gear ⇄ our modal) ──
 	let configOpen = $state(false);
@@ -106,6 +115,30 @@
 	const weeks = $derived(Math.ceil(windowDays / 7));
 	const ser = $derived(tracker ? series(counts, end, windowDays, SPAN_BUCKET[span]) : []);
 
+	// What the WINDOW says, as opposed to what today says. Two facts the headline
+	// number cannot carry — how much in total, and on how many days — and the whole
+	// reason a 2×2 is worth more than a 1×1 (rule 2): before this, a 616 × 616 block
+	// showed exactly the same two facts as a 124px tile. Both are datums, not a
+	// gloss on them, and neither is a streak: nothing here rewards a run or mourns
+	// a break (rule 9).
+	const SPAN_WORD: Record<HeatSpan, string> = {
+		month: 'this month',
+		quarter: 'this quarter',
+		year: 'this year'
+	};
+	const windowStats = $derived.by(() => {
+		let total = 0;
+		let days = 0;
+		for (const iso of dayWindow(end, windowDays)) {
+			const v = counts[iso] ?? 0;
+			if (v > 0) {
+				days++;
+				total += v;
+			}
+		}
+		return { total, days };
+	});
+
 	// Honor the configured representation at EVERY size, including the smallest
 	// tile — the chart never silently swaps to another type. What DOES change with
 	// the box is whether there is room for one at all.
@@ -118,20 +151,33 @@
 	// is the overflow it was meant to prevent.
 
 	/** Height of the value block when it sits above the chart: the numeral's line
-	 *  box (`leading-none`, so exactly the type step) + 2px + the caption.
+	 *  box (`leading-none`, so exactly the type step) + 2px + the caption's own
+	 *  `leading-none` line box.
 	 *
-	 *  `micro` is the numeral ALONE — at that tier the caption is the fact that
-	 *  gives way (rule 2), because the twelve px it costs are the difference
-	 *  between a 390-phone tile showing the whole quarter and showing six weeks of
-	 *  it in a corner. The unit comes back the moment the tile has no chart to make
-	 *  room for, and the header has been naming the tracker all along. */
+	 *  `micro` pays the twelve px for the caption like every other tier: an
+	 *  unlabelled numeral above a heatmap dense with logged days reads as a total
+	 *  and contradicts the grid, and "today" is the one word that fixes it. It
+	 *  costs the grid nothing at 159 (the cell is pinned by the width there, so the
+	 *  same fourteen weeks fit either way) and `nano` is one glyph by definition. */
 	const HERO_H: Record<ContentTier, number> = {
 		nano: 26,
-		micro: 28,
+		micro: 38,
 		strip: 40,
 		rail: 44,
 		card: 48,
 		rich: 56
+	};
+	/** Height of the summary line under the value in a STACKED layout, its top gap
+	 *  included. Zero below `card`: a 124–181px tile spends every px it has on the
+	 *  headline number and the grid. In a SIDE layout it costs nothing at all — it
+	 *  goes in the value column, which is the part of those boxes that was empty. */
+	const STAT_H: Record<ContentTier, number> = {
+		nano: 0,
+		micro: 0,
+		strip: 0,
+		rail: 0,
+		card: 18,
+		rich: 20
 	};
 	/** Width of the value block when it sits BESIDE the chart (landscape boxes). */
 	const HERO_W: Record<ContentTier, number> = {
@@ -184,12 +230,14 @@
 		if (effView === 'heatmap') return !!gridFit(w, h, weeks, axisAt(t));
 		return w >= 48 && h >= MIN_TREND_PX + (axisAt(t) ? 12 : 0);
 	}
-	/** The caption under the value. The unit is a DATUM ("2 episodes", not "2");
-	 *  "today" is what makes the number legible. Below `strip` there is only room
-	 *  for one of them. */
+	/** The caption under the value. The unit is a DATUM ("2 episodes", not "2") and
+	 *  "today" is what makes the number legible — but only one of them fits below
+	 *  `strip`, and it is "today": the header is already carrying the noun (it says
+	 *  "Episodes"), so spending that line on the unit says the same word twice and
+	 *  leaves the number unqualified. */
 	function caption(t: ContentTier): string {
 		if (!unit) return 'today';
-		return tierAtLeast(t, 'strip') ? `${unit} today` : unit;
+		return tierAtLeast(t, 'strip') ? `${unit} today` : 'today';
 	}
 </script>
 
@@ -203,10 +251,33 @@
 	{/if}
 {/snippet}
 
+<!-- What the window says, from `card` up. One line where it sits under the value
+     in a stacked layout, stacked itself where it sits in the value COLUMN — a
+     140px column truncates "42 episodes this quarter" to nothing useful. -->
+{#snippet summary(t: ContentTier, oneLine: boolean)}
+	{@const s = windowStats}
+	{@const amount = `${fmtVal(s.total)}${unit ? ` ${unit}` : ''}`}
+	{@const logged = `${s.days} days logged`}
+	{#if oneLine}
+		<span class="min-w-0 shrink-0 truncate text-[11px] leading-tight text-muted-foreground"
+			>{amount} {SPAN_WORD[span]}{tierAtLeast(t, 'rich') ? ` · ${logged}` : ''}</span
+		>
+	{:else}
+		<div class="flex min-w-0 shrink-0 flex-col text-[11px] leading-tight text-muted-foreground">
+			<span class="truncate">{amount}</span>
+			<span class="truncate">{SPAN_WORD[span]}</span>
+			{#if tierAtLeast(t, 'rich')}<span class="truncate">{logged}</span>{/if}
+		</div>
+	{/if}
+{/snippet}
+
 <!-- The headline datum: today's count, the tracker's emoji beside it, the unit
      under it. Two branches, because a value that shares the body with a chart and
-     one that IS the body are different layouts, not the same one at two sizes. -->
-{#snippet hero(box: ContentBox, grow: boolean, sideW: number)}
+     one that IS the body are different layouts, not the same one at two sizes.
+     `ownH` is the height the block really owns, which is the box only when it has
+     the box to itself — a grow branch sized off `box.h` while a summary line sits
+     under it is the overflow this arithmetic exists to prevent. -->
+{#snippet hero(box: ContentBox, grow: boolean, sideW: number, ownH: number)}
 	{@const t = box.tier}
 	{#if grow}
 		<!-- The value OWNS the height (`flex-1`) and centres inside it, with the unit
@@ -214,7 +285,7 @@
 		     type step is a share of the MEASURED height, capped by the height it is a
 		     share of, so the same branch fits the 64px body of a 320-phone tile and
 		     the 38px one it becomes the moment the board goes into edit mode. -->
-		{@const px = Math.max(20, Math.min(56, Math.round((box.h - CAPTION_H) * 0.82)))}
+		{@const px = Math.max(20, Math.min(56, Math.round((ownH - CAPTION_H) * 0.82)))}
 		<div class="flex h-full min-h-0 w-full min-w-0 flex-col">
 			<span class="flex min-h-0 min-w-0 flex-1 items-center justify-center gap-1.5">
 				{#if tracker?.emoji}
@@ -243,10 +314,16 @@
 					style="color: {baseColor(colorKey)}">{fmtVal(todayVal)}</span
 				>
 			</span>
-			{#if tierAtLeast(t, 'strip')}
+			{#if tierAtLeast(t, 'micro')}
 				<span class="mt-0.5 truncate text-[10px] leading-none text-muted-foreground"
 					>{caption(t)}</span
 				>
+			{/if}
+			<!-- In a side layout the window summary belongs HERE: the value column is
+			     the empty part of a landscape box, and putting it there costs the chart
+			     no height at all. -->
+			{#if sideW > 0 && tierAtLeast(t, 'card')}
+				<div class="mt-2 min-w-0">{@render summary(t, false)}</div>
 			{/if}
 		</div>
 	{/if}
@@ -342,7 +419,6 @@
 		{editing}
 		title={tracker.name}
 		header
-		onActivate={onOpen}
 		action={canLog || editable ? controls : undefined}
 		actionFrom={canLog ? 'nano' : 'card'}
 	>
@@ -352,15 +428,32 @@
 			     the box is landscape; `tierAtLeast(t,'strip')` would say yes inside a
 			     124px rail, which is the narrowest box on the board. -->
 			{@const wantSide = box.landscape && box.wide}
+			<!-- The summary is free in a side layout (it goes in the value column) and
+			     costs its own line plus a gap in a stacked one, so it comes off the
+			     chart's budget only in the second case. -->
+			{@const wantsSummary = tierAtLeast(t, 'card')}
+			{@const statH = wantsSummary && !wantSide ? STAT_H[t] : 0}
 			{@const cw = wantSide ? box.w - HERO_W[t] - GAP : box.w}
-			{@const ch = wantSide ? box.h : box.h - HERO_H[t] - GAP}
+			{@const ch = wantSide ? box.h : box.h - HERO_H[t] - GAP - statH}
 			{@const withChart = t !== 'nano' && chartFits(cw, ch, t)}
 			{@const side = wantSide && withChart}
+			<!-- It goes in the value column when there IS one, and on its own line
+			     otherwise — including the landscape box whose chart did not fit, where
+			     the column never materialised. -->
+			{@const inlineStat = wantsSummary && !side}
 			<div
 				class="flex h-full min-h-0 w-full min-w-0 {side ? 'flex-row items-stretch' : 'flex-col'}"
 				style="gap: {GAP}px"
 			>
-				{@render hero(box, !withChart, side ? HERO_W[t] : 0)}
+				{@render hero(
+					box,
+					!withChart,
+					side ? HERO_W[t] : 0,
+					withChart ? HERO_H[t] : box.h - (inlineStat ? STAT_H[t] : 0)
+				)}
+				{#if inlineStat}
+					{@render summary(t, true)}
+				{/if}
 				{#if withChart}
 					<div class="min-h-0 min-w-0 flex-1">{@render chart(t)}</div>
 				{/if}
