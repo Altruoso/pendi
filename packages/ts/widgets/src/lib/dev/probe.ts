@@ -91,6 +91,24 @@ export interface GalleryBridge {
  * too-long word inside a `overflow-hidden` flex child is lost silently three
  * levels down and the root reports nothing at all.
  */
+/**
+ * Is this element deliberately hidden from sight but left for screen readers?
+ *
+ * Matches the box, not the class name, so it holds for Tailwind's `sr-only`, the
+ * older `.visually-hidden` recipe, and a hand-rolled one — and cannot be fooled
+ * by a utility rename. Both axes must be ≤ 1px: a 1px-TALL element that is still
+ * hundreds wide is a rule or a divider, and if that clips it is a real defect.
+ */
+function isVisuallyHidden(el: HTMLElement): boolean {
+	if (el.clientWidth > 1 || el.clientHeight > 1) return false;
+	const cs = getComputedStyle(el);
+	if (cs.position !== 'absolute' && cs.position !== 'fixed') return false;
+	// Either clipping idiom counts — `clip` is what Tailwind still emits, and
+	// `clip-path: inset(50%)` is the modern replacement some resets ship.
+	const clip = cs.clip.replace(/\s+/g, '');
+	return clip === 'rect(0px,0px,0px,0px)' || cs.clipPath.startsWith('inset(50%');
+}
+
 function scanOverrun(root: HTMLElement): { clipped: boolean; scrolls: boolean } {
 	let clipped = false;
 	let scrolls = false;
@@ -99,6 +117,16 @@ function scanOverrun(root: HTMLElement): { clipped: boolean; scrolls: boolean } 
 	for (const el of all) {
 		// Inline and zero-box elements report 0 client size; they can't clip.
 		if (el.clientWidth === 0 && el.clientHeight === 0) continue;
+		// Visually-hidden text (`sr-only`) is a 1×1 box that overflows ON PURPOSE —
+		// that overflow IS the hiding technique, not lost content. Tailwind's
+		// `sr-only` is `w-px h-px overflow-hidden clip-rect(0,0,0,0)`, so it clears
+		// the 0×0 guard above and then trips every remaining test: ~80px of
+		// scrollWidth against 1px of client box, `overflow: hidden`, no ellipsis,
+		// no line clamp. Left unguarded this reports an accessibility affordance as
+		// a rule-1 failure, and the cheapest way to turn the cell green is to
+		// delete the screen-reader label — exactly the wrong incentive to hand a
+		// widget author.
+		if (isVisuallyHidden(el)) continue;
 		const overW = el.scrollWidth - el.clientWidth;
 		const overH = el.scrollHeight - el.clientHeight;
 		if (overW <= 1 && overH <= 1) continue;

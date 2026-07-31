@@ -32,6 +32,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
+import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,6 +120,27 @@ function usage(code = 1) {
 function die(msg) {
   process.stderr.write(`widget-audit: ${msg}\n`);
   process.exit(2);
+}
+
+/**
+ * The gallery's stylesheet does `@import '@pendi/ui/styles'`, which resolves to
+ * `packages/ts/ui/dist/app.css` — a BUILT artifact, and `dist/` is gitignored.
+ * In a fresh worktree it does not exist, vite 500s on `gallery.css`, and the
+ * only thing the browser reports is `Failed to fetch dynamically imported
+ * module: .../nodes/0.js` — which names neither the missing file nor the cause.
+ * Check it up front and say the actual sentence instead.
+ */
+function preflightWorkspaceBuild() {
+  const css = join(REPO, "packages/ts/ui/dist/app.css");
+  if (existsSync(css)) return;
+  die(
+    `@pendi/ui is not built, so the gallery has no stylesheet.\n` +
+      `  missing: ${css}\n` +
+      `  run:     pnpm turbo run build --filter=@pendi/widgets^...\n\n` +
+      `  (dist/ is gitignored, so every fresh worktree needs this once before\n` +
+      `   auditing. Without it vite 500s on gallery.css and the browser only\n` +
+      `   reports a failed dynamic import of nodes/0.js.)`,
+  );
 }
 
 // ── the dev server ───────────────────────────────────────────────────────────
@@ -270,6 +292,7 @@ async function waitForScan(page, errors) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  preflightWorkspaceBuild();
   const chromium = loadChromium();
 
   if (!args.keep) await rm(args.out, { recursive: true, force: true });
