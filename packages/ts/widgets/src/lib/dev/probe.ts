@@ -35,6 +35,16 @@ export interface CellProbe {
 	fill: number;
 	/** `fill < UNDERFILL_MIN` — the tile is floating in its box (rule 3). */
 	underfilled: boolean;
+	/**
+	 * Tallest ink-free horizontal band ÷ cell height, 0–1 — the void INSIDE a
+	 * layout, which {@link fill} cannot see (a bounding box is saturated by any
+	 * two edge-pinned groups, so `justify-between` scores 100% around a hole).
+	 *
+	 * Reported, not yet enforced: it landed mid-wave, and failing tracks on a
+	 * criterion they were not given would be its own kind of unfair. Treat a
+	 * value over ~0.4 as rule 3's "dead 40%" and worth a look.
+	 */
+	deadBand: number;
 }
 
 /**
@@ -165,13 +175,17 @@ function scanOverrun(root: HTMLElement): { clipped: boolean; scrolls: boolean } 
  * rule, an `<img>`). A `size-full` wrapper would otherwise buy 100% for
  * whatever it contains, which is exactly the layout this is looking for.
  */
-function scanReach(root: HTMLElement): number {
-	const cell = root.getBoundingClientRect();
-	if (!(cell.width > 0) || !(cell.height > 0)) return 0;
-	let left = Infinity;
-	let top = Infinity;
-	let right = -Infinity;
-	let bottom = -Infinity;
+/**
+ * Every painted leaf's rect, clipped to the cell — the one definition of "ink"
+ * on this page. Both {@link scanReach} and {@link scanDeadBand} read it, so the
+ * two metrics can never disagree about what counts as content (a spacer, an
+ * `<svg>`'s internals, a transparent wrapper).
+ */
+function leafRects(
+	root: HTMLElement,
+	cell: DOMRect
+): Array<{ left: number; top: number; right: number; bottom: number }> {
+	const out: Array<{ left: number; top: number; right: number; bottom: number }> = [];
 	for (const el of root.querySelectorAll('*')) {
 		if (!(el instanceof HTMLElement) && !(el instanceof SVGElement)) continue;
 		// An SVG's internals are its own leaves; stop at the <svg> and take its box.
@@ -195,18 +209,76 @@ function scanReach(root: HTMLElement): number {
 			continue;
 		// Clip to the cell — content that overflows is the OTHER probe's business,
 		// and letting it count here would hide a clip behind a perfect fill score.
-		left = Math.min(left, Math.max(r.left, cell.left));
-		top = Math.min(top, Math.max(r.top, cell.top));
-		right = Math.max(right, Math.min(r.right, cell.right));
-		bottom = Math.max(bottom, Math.min(r.bottom, cell.bottom));
+		out.push({
+			left: Math.max(r.left, cell.left),
+			top: Math.max(r.top, cell.top),
+			right: Math.min(r.right, cell.right),
+			bottom: Math.min(r.bottom, cell.bottom)
+		});
+	}
+	return out;
+}
+
+function scanReach(root: HTMLElement): number {
+	const cell = root.getBoundingClientRect();
+	if (!(cell.width > 0) || !(cell.height > 0)) return 0;
+	let left = Infinity;
+	let top = Infinity;
+	let right = -Infinity;
+	let bottom = -Infinity;
+	for (const r of leafRects(root, cell)) {
+		left = Math.min(left, r.left);
+		top = Math.min(top, r.top);
+		right = Math.max(right, r.right);
+		bottom = Math.max(bottom, r.bottom);
 	}
 	if (!(right > left) || !(bottom > top)) return 0;
 	return ((right - left) * (bottom - top)) / (cell.width * cell.height);
 }
 
-/** Measure one cell: does it overrun, and does it fill? */
+/**
+ * The tallest horizontal band of the cell with no ink in it, as a fraction of
+ * the cell's height.
+ *
+ * {@link scanReach} is structurally blind to this, and the blindness has a
+ * name: it takes the UNION bounding box of the leaves, so a layout that pins
+ * one group to the top and another to the bottom saturates it by construction —
+ * 100% reach with a hole down the middle you could park a second widget in.
+ * `justify-between` over two `shrink-0` groups produces exactly that shape, and
+ * it is the single most natural way to write a tile, so this is not an exotic
+ * case.
+ *
+ * Reach answers "do the edges of the content reach the edges of the box";
+ * this answers "is there a void inside it". Rule 3 needs both — one gap of 40%
+ * is the failure it names, whether or not something sits below the gap.
+ *
+ * Vertical only, deliberately: the cells are short and wide far more often than
+ * tall and narrow, and a horizontal void between two columns usually reads as
+ * deliberate spacing rather than as a dead band.
+ */
+function scanDeadBand(root: HTMLElement): number {
+	const cell = root.getBoundingClientRect();
+	if (!(cell.height > 0)) return 0;
+	const spans: Array<[number, number]> = [];
+	for (const r of leafRects(root, cell)) spans.push([r.top, r.bottom]);
+	if (!spans.length) return 1;
+	spans.sort((a, b) => a[0] - b[0]);
+	// Merge the inked intervals, then the biggest hole is the answer — including
+	// the two at the ends, which are the "floating in dead space" cases.
+	let worst = spans[0][0] - cell.top;
+	let end = spans[0][1];
+	for (const [top, bottom] of spans) {
+		if (top > end) worst = Math.max(worst, top - end);
+		end = Math.max(end, bottom);
+	}
+	worst = Math.max(worst, cell.bottom - end);
+	return Math.max(0, Math.min(1, worst / cell.height));
+}
+
+/** Measure one cell: does it overrun, does it fill, and is there a void in it? */
 export function probeCell(root: HTMLElement): CellProbe {
 	const { clipped, scrolls } = scanOverrun(root);
 	const fill = Math.round(scanReach(root) * 1000) / 1000;
-	return { clipped, scrolls, fill, underfilled: fill < UNDERFILL_MIN };
+	const deadBand = Math.round(scanDeadBand(root) * 1000) / 1000;
+	return { clipped, scrolls, fill, underfilled: fill < UNDERFILL_MIN, deadBand };
 }
