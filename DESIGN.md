@@ -318,6 +318,276 @@ as neutral/past, never as failure.
   spinners.
 - Spacing varies for rhythm (section gaps > intra-section gaps); avoid uniform padding.
 
+## Widgets (the home board)
+
+The board is the first thing someone sees after onboarding, and on a phone it is the
+densest surface Pendi has. A widget is not a small page — it is a **glance**, with the
+rest one tap away.
+
+### The boxes are small, and they are known
+
+The board (`@pendi/widgets`' `board.svelte`) is a gridstack of **square** cells
+(`cellHeight = boardWidth / columns`) with an 8px margin — and gridstack insets a cell's
+content on **all four sides**, so an n-cell span measures **`n × cell − 2 × margin`**
+(`spanContentPx` in `@pendi/widget-sdk`), not `− margin`. Mobile dashboards are
+**2 columns**. That gives the real content boxes a widget is handed — measured, not
+guessed:
+
+| board (device)                      | cols | cell | 1-span | 2-span | 3-span |
+| ----------------------------------- | ---- | ---- | ------ | ------ | ------ |
+| 280 (320 phone)                     | 2    | 140  | 124    | 264    | 404†   |
+| 320 (360 phone)                     | 2    | 160  | 144    | 304    | 464†   |
+| 350 (390 phone)                     | 2    | 175  | 159    | 334    | 509†   |
+| 390 (430 phone)                     | 2    | 195  | 179    | 374    | 569†   |
+| 632 (744 iPad mini portrait / Fold) | 2    | 316  | 300    | 616    | 932†   |
+| 786 (834 tablet)                    | 4    | 196½ | 180.5  | 377    | 573.5  |
+| 1152 (1440 desktop)                 | 7    | 164⅗ | 148.6  | 313.1  | 477.7  |
+
+† a 2-column board clamps a 3-wide span, so on a phone that column is a **height** only.
+Heights use the rounded cell (the board rounds `cellHeight`), so tablet/desktop rows are
+181/378/575 and 149/314/479.
+
+**The mobile band does not stop at 430.** `getDeviceType()` puts _every_ viewport under
+768px on the 2-column mobile board, and the home page's `max-w-2xl px-5` caps the board at
+**632**. So an iPad mini in portrait, an unfolded Fold, or any window dragged to 632–767px
+is a MOBILE board whose 2×1 is **616 × 300** — bigger than a desktop 3×2. Two things
+follow, and both are easy to get wrong: a `tile` there is 300 × 300 and rendering a
+micro layout in it leaves 70% of the box dead (rule 6); and a 2:1 box is not a panel,
+which is why `rich` carries an aspect ceiling (below).
+
+**In edit mode subtract 26px of height** (`EDIT_PILL_PX` — the drag pill is `h-6` plus
+`mb-0.5`). That is nearly a whole list row: the smallest box a widget is ever handed is
+**124 × 98**, not 124 × 124, and a layout that only fits at rest overflows the moment the
+user starts arranging the board.
+
+**A 1×1 tile is 124–181px square on a phone** — and 300 square at the top of the mobile
+band. Every layout decision starts from the measured pixels, never from the token.
+
+**An overrun scrolls, it does not clip.** gridstack's own rule sets the cell to
+`overflow-x: hidden; overflow-y: auto` and wins over anything the board's stylesheet
+says, so a widget that is too tall grows a scrollbar inside its tile — the wellbeing
+strip in the bug report, exactly. That is a rule-1 failure, not a fallback.
+
+### Content rules (project law)
+
+1. **Nothing clips, nothing scrolls-to-read, nothing wraps into a wall** — at any board
+   width in the table above, at every size in `allowedSizes`. A scroll container is
+   legitimate only for a genuinely unbounded list (to-dos, weather stretches) that
+   already shows its top rows in full; never as the way a fixed block of chrome "fits".
+2. **Information at a glance beats completeness.** At each size, rank the widget's
+   facts and show the top N that fit **whole**. Fewer facts rendered fully beats more
+   facts rendered clipped. "How many fit" has one answer, not eleven:
+
+   ```ts
+   const n = rowsIn(box, { reserve: myFixedChromeH });
+   const shown = facts.slice(0, n);
+   ```
+
+   `reserve` is **everything else this body renders** — the add-input, the hero number,
+   the donut, the footer, the section label. `box.h` is the WHOLE body, so a widget that
+   passes it to a bare `rowsThatFit` budgets its chrome's height twice and re-introduces
+   the overflow. Pass your own `rowPx` when a row is not a single line (a
+   `TAP_MIN_PX` tap target is 36, not 16), and `gap: 0` for clamped text lines, which
+   are one flow with nothing between them. Do not invent a fresh `bh > 200`.
+
+3. **No explanatory copy on a tile.** Sentences that teach what the widget is for, why
+   a number matters, or how the feature works do not belong on it. Keep the _datum_
+   ("6½h planned of 8h"); cut the _gloss_ ("runs short of the target"). Empty states get
+   one short line, not a pitch.
+4. **Detail is one tap away, not on the tile.** Anything cut here is reachable by
+   opening the widget (`onOpen` → its `detail` component) or its config. A fact with no
+   detail surface to fall back to is a missing detail surface, not a reason to cram.
+   **Today only `your-day` and `wellbeing` declare a `detail`** in `registry.ts`; the
+   other nine (todos, media, tree, weather, motivator, make-room, day-digest, project,
+   heatmap) have none, and their tile is the whole widget. So for those, in order:
+   escalate the fact to a larger size, or route it into the widget's config surface if
+   it is `configurable`, or drop it. Adding a detail component is a deliberate,
+   separately-reviewed piece of work — not something to improvise mid-track — so say so
+   in your report instead of inventing a tenth bespoke detail shape.
+5. **Truncate, don't wrap.** Titles and labels get `truncate` **and** `min-w-0` on the
+   flex parent (without the second one the first does nothing). Multi-line text uses
+   `line-clamp-*`. A header must never wrap to a second line at 124px.
+6. **Fill the box, don't float in it.** A layout that leaves a dead 40% and clips the
+   rest is worse than one that scales. Measure the box, pick a layout, let the body grow.
+7. **Tap targets stay ≥ 36px** (`TAP_MIN_PX`) on coarse pointers, even in compact
+   layouts. If a **secondary** control can't fit at a size, **drop it** — never shrink it
+   below that. **A dropped control is not a dropped capability:** it must still exist at
+   a larger size, in the detail surface, or in the config. Removing the last path to an
+   action at every size a phone can render is a regression, not a simplification — "AI is
+   a feature, never a gate" also means a manual path never disappears (a to-do you can no
+   longer add on a 2-column board is a bug, however tidy the tile looks).
+8. **The primary action survives at every size, and stays visible.** Rule 7 licenses
+   dropping _secondary_ controls only. The one thing a widget exists to let you **do**
+   is present and discoverable at the smallest tile — a tracker you can't log to at 1×1
+   is a broken tracker, not a compact one. Three specific things this forbids:
+   - **An invisible tap target.** A bare text row that happens to be clickable is not a
+     control. If the action is available, something visibly affords it.
+   - **One gesture meaning two things with no visual difference.** A row that logs on a
+     manual tracker and opens the detail on a derived one is a coin flip for the user.
+   - **A primary action under `TAP_MIN_PX`.** If a tile can't hold the headline datum
+     _and_ a real control, the control wins — the datum shrinks, moves, or goes.
+
+   Deciding what the primary action _is_ takes one sentence ("a tracker exists to be
+   logged to"). If a widget genuinely can't honour this at its smallest size, say so in
+   review with the pixel budget that defeated you — never ship an invisible affordance.
+
+9. **Warm and calm, still.** No guilt, no urgency, no streak pressure. Cutting copy must
+   not leave the remainder clinical.
+
+### The tier ladder
+
+Layout is driven by the **measured box**, never the size token alone: the same `tile`
+token is 124px on a 320 phone and 181px on a tablet. `contentTier(w, h)` /
+`contentBox(w, h)` (`@pendi/widget-sdk`, re-exported from `@pendi/widgets`) is the one
+calibration — don't re-invent per-widget magic numbers like `cw < 150`.
+
+- **`nano`** (< 100 × 80) — smaller than any real board cell. One glyph.
+- **`micro`** (< 224 square) — the real phone/desktop 1×1. **One headline fact**; the
+  header is suppressed automatically.
+- **`strip`** (≥ 224 wide, < 224 tall) — a single grid row. One horizontal row of facts.
+- **`rail`** (< 224 wide, ≥ 224 tall) — a lean vertical stack of single-line rows.
+- **`card`** (≥ 224 both) — the balanced 2×2. The standard view.
+- **`rich`** (≥ 432 long side, ≥ 280 short side, **and long < 1.8 × short**) —
+  panel/tower/canvas. Extras.
+
+224 is the line between one cell and two: every measured 1-span is ≤ 181 (a 1920px
+desktop reaches 217), the smallest 2-span is 264 — 238 once the edit pill takes its
+26px. `rich` splits the real gap: the largest box that must stay `card` is the
+320-phone tower at 264 × 404, the smallest that must reach `rich` is the 360-phone tower
+at 304 × 464.
+
+**`rich` also has an aspect ceiling** (`RICH_MAX_ASPECT`), because "the fullest view,
+with extras" needs vertical room a banner does not have. Without it the 744-board 2×1 —
+616 × 300, which clears both minimums — would paint the panel layout inside a 2:1 strip,
+and so would every `wide`/`banner` widget at the top of the mobile band. The ceiling is
+**1.8, not 2**: 2 would put the boundary inside the 26px the edit pill takes, so a
+744-board `tall` would read `card` at rest (2.05) and `rich` while the user arranged the
+board (1.97) — a shrinking box promoted to the biggest layout. The safe window is
+(1.67, 1.96), bounded by the longest real panel and the shortest real 1×2; 1.8 sits in it
+with ~8% clearance each side. `sizes.test.ts` pins the window, not just the number.
+
+The price is one deliberate non-monotone edge: at a fixed short side, a growing long side
+eventually demotes `rich` → `card` (464 × 304 is `rich`, 900 × 304 is `card`). That is
+the intended reading — a 3:1 box is a banner however long it gets — and the test proves
+no shipped board can reach it, at any span, in either mode, at any mobile board width
+from 240 to 632.
+
+**Ask the ladder about layout, never about an axis.** `rail` outranks `strip` (it can
+stack rows) but it is the _narrowest_ box on the board, so `tierAtLeast(tier, 'strip')`
+says "yes, there's width" inside 124px. Compare tiers with `tierAtLeast(tier, 'card')`
+rather than by hand, and put every shape question to the BOX:
+
+- **`box.wide` / `box.tall`** — "have I two grid cells across / down?" (`isWide(tier)` /
+  `isTall(tier)` for a bare tier).
+- **`box.aspect`, `box.landscape`, `box.portrait`** — "side by side, or stacked?"
+  `landscape` is ≥ `ASPECT_LANDSCAPE` (1.4, i.e. 7:5) wider than tall, `portrait` is its
+  reciprocal, and **both false means balanced** — a real answer, not a gap. One exported
+  threshold, so nobody adds a twelfth: weather and your-day branched on `cw / ch > 1.9`,
+  todos on `> 1.6`, wellbeing on `bw − donutPx > 150`, and the ladder answered none of
+  them because `card` and `rich` each cover both orientations.
+
+Pre-measure (`cw === 0`) falls back to `micro`, so a first paint can never be the frame
+that overflows. When the token is known pass **`fallbackTierOf(size)`** — the token's
+shape capped at `card`. Not `shapeOf(size)`: `shapeOf('tower')` is `rich`, and a tower is
+placeable on a 2-column phone where it is really a 264 × 404 `card`, so the raw shape
+paints the fullest layout inside the narrowest two-cell box on the board. `sizes.test.ts`
+proves the capped fallback is never above the measured tier, on every board and token, in
+view **and** edit mode.
+
+### The shared frame
+
+`@pendi/widgets`' `widget-shell.svelte` owns all of this: the measurement, tier-scaled
+padding, a single-line header that suppresses itself at micro/nano (and drops its icon and
+chevron on a narrow rail), and a body that fills. It paints no background of its own, so an
+adopting widget sits pixel-identical beside one that hasn't adopted it yet. Opt-in — use
+it wherever it removes code.
+
+**It measures TWO boxes, and the difference matters.** The `ContentBox` it hands the body
+carries the **body's** pixels (`w`/`h`/`aspect` — inside the border and padding, below the
+header, so `box.h` goes straight to `rowsIn`) but the **cell's** tier and axis flags. The
+ladder is calibrated against `n × cell − 2 × margin`; a tier derived from a body that has
+already lost a border, two paddings and a header reads a whole tier or two low — a
+320-phone `tall` came out `nano` and a desktop `panel` never reached `rich`, so a widget
+obeying the documented ladder rendered one number inside a 98 × 356 box. `sizes.test.ts`
+reconstructs the shell's chrome from its own exported constants (`shell-metrics.ts`) and
+asserts the tier it hands `children` is the cell's, on every board and token, in both
+modes.
+
+**Who is the button.** `role="button"` around an interactive descendant is invalid ARIA,
+and its keydown handler swallows the descendant's, because keydown bubbles — Enter on a
+header control used to open the tile instead of pressing the control. WCAG 2.2 AA is a
+floor (PRODUCT.md), so the shell decides structurally. Two decisions, kept apart:
+
+- **The pointer target is always the whole tile.** A press anywhere in the frame that did
+  not land on a control opens the widget, at every size. A header line is 16–20px and
+  rule 7's floor is 36 — a tile whose only opener is that line is a 334 × 159 tap target
+  reduced to 306 × 17 with the rest dead.
+- **The ROLE moves, and only when a control is really there.** No control inside (no
+  `action` rendered, or no header to render one in at micro/nano): the FRAME is the
+  button — `role="button" tabindex="0"`, Enter and Space. An action renders: the frame
+  keeps only its click and the **header** becomes a real `<button>` (icon + title +
+  chevron), stretched to the header's full height and held to `TAP_MIN_PX` on a coarse
+  pointer. The action is its SIBLING, so Tab reaches both and neither swallows the other.
+
+**"Renders" means `actionFrom`, not `{#if}`.** A Svelte snippet prop is truthy whatever
+its body emits, so the shell cannot see that your action dropped itself — it would take
+`role="button"` off the tile to make room for nothing. Declare the gate
+(`actionFrom="card"`) and let the shell apply it; `shellOpener`/`shellActionShows`
+(`shell-metrics.ts`) are that decision as one testable table, and `shell-metrics.test.ts`
+pins it.
+
+Either way the opener is a real button and `onActivate` is keyboard-reachable, and pointer
+and keyboard agree: **both** ignore an event that a control inside the tile owns (the
+click checks `closest()` for a control, the keydown checks the event started on the frame
+itself), so a checkbox in the BODY is pressed and the tile does not open, with a mouse
+exactly as with Enter. A body with its own controls should still put the opener in
+`action`, because the ARIA nesting is what is wrong, not just the key handling.
+
+### The gallery harness
+
+`pnpm --filter @pendi/widgets dev` serves a gallery at `/` that renders **every widget
+at every size** inside boxes sized to the table above, wearing the production cell's own
+chrome (`overflow-x: hidden; overflow-y: auto`, plus the edit-mode drag pill), so an
+overrun scrolls there exactly as it does in the app. It carries a device switcher
+(320 / 360 / 390 / 430 / **744** / tablet / desktop), theme and **font** switchers (the
+app font axis — Atkinson and OpenDyslexic are materially wider than Inter, and "it fits"
+is only a claim about the face it was measured in), and **board-state** toggles (empty
+day, loading, past day, 24-hour, edit mode, and Showcase/Tree configured — those two have
+two first-class layouts and the fixture resolves both) so the sparsest board — the one
+right after onboarding — is reviewable.
+
+It measures **both** ways a tile fails, because rule 1 and rule 6 are equally binding and
+an overflow probe is blind to the second. A cell is outlined **red when content is
+clipped**, **amber when it scrolls**, and **dashed blue when it underfills** — its content
+reaching under 55% of the cell, the "dead 40%" failure. The probe waits for
+`document.fonts.ready` and two frames, re-runs from a Mutation/Resize observer, and prints
+`scanned N cells · X clipped · Y scrolls · Z underfilled · <time>` in the header, so a
+screenshot always says whether it had actually scanned. Every control is a URL param too
+(`?widget=todos&device=744&editing=1`). Dev-only — `src/routes` is outside the package's
+published `files`.
+
+The reference `WidgetShell` block at the top is the worked example to copy: its list
+length comes from `rowsIn(box, { reserve })`, never from a tier flag, and both branches
+let their content own the height instead of pinning a lump to one edge. It is audited on
+the same bar as a real widget (`--widget __shell`).
+
+### The audit script
+
+```
+node scripts/widget-audit.mjs --widget <id> [--out <dir>] [--widths 320,360,390,430,744,tablet,desktop]
+```
+
+Boots the gallery itself on an ephemeral port (so several agents can run it at once),
+drives it in headless chromium, and for every (widget × width × size) writes a PNG and
+reports every violation as a table, exiting non-zero while any remain. `--widget` omitted
+audits everything. Also `--editing`, `--empty`, `--theme`, `--font`, `--unconfigured`.
+
+It calls the **gallery's own probe** through a bridge on `window` rather than
+re-implementing one — a script that disagreed with the page it screenshots would make both
+worthless. Playwright comes from `apps/pendi/web`'s existing devDependency; if the browser
+binary is missing it prints the exact `playwright install chromium` command rather than
+failing obscurely.
+
 ## Scrolling (themed scroller + edge fades)
 
 Scroll chrome is part of the theme, not the OS's. Both halves live in `@pendi/ui`'s

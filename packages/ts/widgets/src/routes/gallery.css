@@ -1,0 +1,28 @@
+/* Styles for the DEV GALLERY only. `src/routes` is not part of the published
+   package (`files: ["dist", …]`), so nothing here ships.
+
+   @pendi/ui's app.css is the design system — tokens, themes, the energy/kind
+   colour language — and it already `@source`s its own dist. We add this
+   package's sources so the widgets' own utility classes get generated too;
+   without it every tile renders unstyled and the harness would lie about which
+   layouts overflow. */
+@import '@pendi/ui/styles';
+
+/* THE REAL FACES. @pendi/ui declares the font STACKS ('Inter Variable', …,
+   'Fraunces Variable', …) but the app is what loads them, so without these the
+   harness measures Georgia and system-ui — different advance widths from the
+   shipped faces, on the page whose entire job is deciding whether a string fits
+   inside 124px. Same imports, same versions, same order as the web app's
+   `routes/layout.css`. The accessible faces are here too because the font
+   switcher offers them and they are materially wider than Inter: "it fits" is
+   only ever a claim about the face it was measured in. */
+@import '@fontsource-variable/inter/index.css';
+@import '@fontsource-variable/fraunces/index.css';
+@import '@fontsource/atkinson-hyperlegible/400.css';
+@import '@fontsource/atkinson-hyperlegible/700.css';
+@import '@fontsource/opendyslexic/400.css';
+@import '@fontsource/opendyslexic/700.css';
+@import '@fontsource-variable/space-grotesk/index.css';
+
+@source '../lib';
+@source '../routes';

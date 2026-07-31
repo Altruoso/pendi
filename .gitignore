@@ -44,3 +44,6 @@ secrets/
 
 # local scratch (video drops, frame extracts)
 .scratch/
+
+# widget density audit output (scripts/widget-audit.mjs) — hundreds of PNGs per run
+.widget-audit/

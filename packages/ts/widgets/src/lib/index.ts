@@ -9,6 +9,13 @@ export * from './sizes.js';
 export * from './dashboards.svelte.js';
 export * from './registry.js';
 export { default as WidgetBoard } from './board.svelte';
+// The shared widget frame — measured box + tier + scaled padding + a header that
+// truncates and suppresses itself on a phone tile. Opt-in; see widget-shell.svelte.
+export { default as WidgetShell } from './widget-shell.svelte';
+// Its chrome AS NUMBERS (padding, border, header) — for a widget that keeps a
+// bespoke frame but must reserve the same room, and for the tests that reconstruct
+// the box `children` really receives.
+export * from './shell-metrics.js';
 // The shared library-media picker (strip + grid + upload), reused by the
 // Showcase config AND the app's Settings › Appearance background picker.
 export { default as MediaLibraryPicker } from './media-library-picker.svelte';
