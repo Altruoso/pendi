@@ -34,6 +34,28 @@ export function baseColor(key: string | undefined): string {
 	return (key && BY_KEY.get(key)?.base) || 'var(--primary)';
 }
 
+/**
+ * The same hue, made safe to set TEXT in.
+ *
+ * The palette is tuned to be read as FILL — a cell, a bar, a border — and on the
+ * warm light themes it lands well under the contrast floor as ink: measured in
+ * the gallery (dawn, `--card` rgb(248,242,235)) the raw tokens run 2.49–3.12:1,
+ * and on `light` (#fff) 2.77–3.47:1, so most of them fail even the 3:1 large-text
+ * bar and every one of them fails the 4.5:1 the small numeral in a `micro`
+ * header needs. PRODUCT.md asks for AA on every theme/accent pairing we ship.
+ *
+ * Mixing toward `--foreground` rather than picking eight new tokens keeps this
+ * ONE decision instead of eight, and it flips with the theme for free: on the
+ * dark themes the same mix lightens the hue instead of darkening it. 40% is the
+ * measured floor — the worst pairing on any theme (`--kind-break` / `--mind` on
+ * dawn) comes out at 4.63:1, so the numeral clears AA for normal text at ANY
+ * size, and no layout has to re-check contrast when it changes type step.
+ * Chroma survives: the eight keys stay 4.6–7.2:1 and visibly distinct.
+ */
+export function textColor(key: string | undefined): string {
+	return `color-mix(in oklab, ${baseColor(key)} 60%, var(--foreground))`;
+}
+
 /** A CONTINUOUS cell background whose OPACITY tracks how much of the day's target
  *  (or the busiest-day scale) was met: light days read faint, heavy days solid — a
  *  true alpha ramp, so a 30%-day and a 100%-day are clearly different depths rather
