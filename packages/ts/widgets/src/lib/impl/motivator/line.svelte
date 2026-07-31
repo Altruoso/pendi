@@ -36,12 +36,13 @@
 	// placement is `wide`) and on a 180 px tablet tile, and it always leads where
 	// it fits.
 	import { Quote as QuoteIcon, RefreshCw } from '@lucide/svelte';
-	import { tierAtLeast, type ContentBox, type ContentTier } from '../../sizes.js';
+	import { rowsThatFit, tierAtLeast, type ContentBox, type ContentTier } from '../../sizes.js';
 	import type { WidgetContext } from '../../types.js';
 	import { WARM_LINES, fetchQuote, type Quote } from './lines.js';
 	import {
 		DEFAULT_FACE,
 		MAX_LINE_HEIGHT,
+		MAX_LINE_HEIGHT_PORTRAIT,
 		faceLineHeight,
 		fitFontPx,
 		resetFaceMetrics,
@@ -81,16 +82,39 @@
 		rich: 22
 	};
 
-	/** Most lines a tier still reads as a QUOTE rather than as a wall of text.
-	 *  Binding independently of the height, and that is the point: a 98 px-wide
-	 *  rail has room for NINE lines of nine characters and no legibility at all,
-	 *  so this is what pushes a long line out of a narrow box (rule 1).
-	 *
-	 *  It is generous exactly where a line is long enough to read: `card` and
-	 *  `rich` are 264 px across at their narrowest, so six lines there is a
-	 *  paragraph, while the same six inside a 124 px rail is a column of
-	 *  two-word fragments. */
-	const MAX_LINES: Record<ContentTier, number> = {
+	// The AI line, when a key is configured (today only). The last line stays on
+	// screen while the next loads, so a press never flashes empty. Null keeps the
+	// warm vocabulary in front: the widget is never blank and never gated on a key.
+	//
+	// It sits with its word budget rather than down in the content section
+	// because the LAYOUT reads it: whether the greeting row renders depends on
+	// whether the leading candidate already says hello (`helloSaid`), and that
+	// decision has to be made before `textH` can be budgeted.
+	let aiLine = $state<string | null>(null);
+	$effect(() => {
+		const gen = ctx.generateMotivation;
+		const words = AI_WORDS[tier];
+		const seed = turn;
+		if (!gen || !ctx.isToday) {
+			aiLine = null;
+			return;
+		}
+		let alive = true;
+		void gen({ maxWords: words, seed })
+			.then((t) => {
+				if (alive) aiLine = t;
+			})
+			.catch(() => {
+				if (alive) aiLine = null;
+			});
+		return () => {
+			alive = false;
+		};
+	});
+
+	/** The FLOOR under the line budget — what a tier will carry even when the box
+	 *  is too short to have earned more. It is not the cap: see `maxLines`. */
+	const BASE_MAX_LINES: Record<ContentTier, number> = {
 		nano: 2,
 		micro: 4,
 		strip: 4,
@@ -98,6 +122,12 @@
 		card: 6,
 		rich: 6
 	};
+
+	/** The ceiling however tall the box gets. Past ten lines the tile is a page,
+	 *  not a glance — and this is where the ORIGINAL per-tier constants belong:
+	 *  as one number about reading, rather than six numbers pretending to know
+	 *  how tall a box is. */
+	const HARD_MAX_LINES = 10;
 
 	/** The size below which the line stops being worth reading. A candidate that
 	 *  needs less than this is skipped, not shrunk. */
@@ -120,9 +150,33 @@
 	 *  `mayAttribute`); it is filled in by the fetch further down. */
 	let quote = $state<Quote | null>(null);
 
+	/** Does a line already say hello? Anchored on the greetings a writer really
+	 *  opens with, so "Good enough today leaves something for tomorrow." is not
+	 *  mistaken for one. */
+	const HELLO_RE =
+		/^\s*(good\s+(morning|afternoon|evening|day)|morning|afternoon|evening|hi|hey|hello)\b/i;
+
 	// The greeting is the day's own hello, not a label for the widget, so it only
-	// appears where there is a whole row to spare.
-	const showGreeting = $derived(ctx.isToday && tierAtLeast(tier, 'card'));
+	// appears where there is a whole row to spare — and only where nothing else is
+	// already saying it. The day's guidance usually IS a hello (the plan prompt
+	// asks the model for "the intro greeting"), and the two come from different
+	// clocks: the guidance was written this morning, this row reads the device
+	// now, so a tile opened after lunch said "Good afternoon." directly above
+	// "Good morning, Ash." — the first thing the eye lands on, contradicting
+	// itself, for 20 px of the line's height.
+	//
+	// Gated on the SOURCES and never on the line that WON, for the same reason
+	// `mayAttribute` asks the pool: `textH` is computed from this and the fit is
+	// computed from `textH`, so reading `shown` here would close a loop. `aiLine`
+	// and `plan.intro` are the two candidates that lead wherever this row renders
+	// (`card` and up), and both are inputs to the fit rather than outputs of it.
+	//
+	// EITHER of them greeting is enough. Asking only about the one that would win
+	// means guessing at the fit, and the failure modes are not symmetric: a hello
+	// this row leaves unsaid is a quieter tile, while two of them disagreeing is
+	// the tile telling you the wrong time of day.
+	const helloSaid = $derived(HELLO_RE.test(aiLine ?? '') || HELLO_RE.test(ctx.plan?.intro ?? ''));
+	const showGreeting = $derived(ctx.isToday && tierAtLeast(tier, 'card') && !helloSaid);
 	// The quote mark goes where the box has room to give it, which is an AXIS
 	// question and not a ladder one (`rail` outranks `strip` and is half its
 	// width). Beside the line when there are two cells across; ABOVE it on a
@@ -280,32 +334,39 @@
 		return (daySeed + turn) % Math.max(1, pool.length);
 	});
 
-	// The AI line, when a key is configured (today only). The last line stays on
-	// screen while the next loads, so a press never flashes empty. Null keeps the
-	// warm vocabulary in front: the widget is never blank and never gated on a key.
-	let aiLine = $state<string | null>(null);
-	$effect(() => {
-		const gen = ctx.generateMotivation;
-		const words = AI_WORDS[tier];
-		const seed = turn;
-		if (!gen || !ctx.isToday) {
-			aiLine = null;
-			return;
-		}
-		let alive = true;
-		void gen({ maxWords: words, seed })
-			.then((t) => {
-				if (alive) aiLine = t;
-			})
-			.catch(() => {
-				if (alive) aiLine = null;
-			});
-		return () => {
-			alive = false;
-		};
-	});
-
 	// ── fitting it ─────────────────────────────────────────────────────────────
+
+	/**
+	 * Most lines this BOX will carry — a function of the measured height, not of
+	 * the tier alone.
+	 *
+	 * A per-tier constant was the bug it looks least like. `rail` covers a 124 x
+	 * 264 box and a 179 x 569 one, and capping both at four lines meant the line
+	 * count could not grow, so the SIZE could not grow either (a bigger face
+	 * needs more lines in a 153 px column, and more lines were refused) — a 1x3
+	 * column rendered the same sentence at the same 17 px as the 1x1 tile beside
+	 * it, with ~200 px of dead air above and below. Tripling a cell's height
+	 * added no information and no legibility, which is rule 6 exactly, and the
+	 * audit's reach probe cannot see it: the quote mark at the top and the chip
+	 * at the bottom make the CONTENT BOX span a cell that is mostly empty.
+	 *
+	 * So the height decides, bounded on both sides: `BASE_MAX_LINES` where the
+	 * box is short (a 374 x 179 strip really does read as a wall at nine lines),
+	 * `HARD_MAX_LINES` where it is tall. `MIN_PX[tier] * lh` is the shortest a
+	 * line can be here, so this is "how many of the smallest legible lines the
+	 * height could hold" — the fit then takes the LARGEST size within it, which
+	 * is what turns the extra height into bigger type instead of more fragments.
+	 */
+	const maxLines = $derived.by(() => {
+		// Same reason `shown` reads it: a webfont finishing its load moves the
+		// metrics without moving the family string, and `faceLineHeight` is cached
+		// per face — so the epoch is what says "measure again".
+		void faceEpoch;
+		return Math.max(
+			BASE_MAX_LINES[tier],
+			Math.min(HARD_MAX_LINES, rowsThatFit(textH, MIN_PX[tier] * faceLineHeight(face), 0))
+		);
+	});
 
 	/** The best candidate that fits WHOLE, the size it fits at, and how many
 	 *  lines that took (the leading below spends what those lines left over). */
@@ -323,7 +384,7 @@
 		const lim = {
 			w: textW,
 			h: textH,
-			maxLines: MAX_LINES[tier],
+			maxLines,
 			min: MIN_PX[tier],
 			max: maxPx
 		};
@@ -388,9 +449,17 @@
 	 * Never below `shown.lh`, the face's own tightest line box — that is what the
 	 * fit budgeted with, and going under it shaves the ink off the first line
 	 * rather than the box off the paragraph.
+	 *
+	 * The ceiling is looser on a PORTRAIT box, where what bounds the size is the
+	 * width (a word wider than a 153 px column overruns at any line count), so
+	 * the height is left over however many lines are allowed: a five-word warm
+	 * line in a 179 x 569 rail runs out of width at ~43 px and leaves a third of
+	 * the column empty at 1.6. A poster wants that air between its lines, not
+	 * under them.
 	 */
+	const leadMax = $derived(box.portrait ? MAX_LINE_HEIGHT_PORTRAIT : MAX_LINE_HEIGHT);
 	const leading = $derived(
-		Math.max(shown.lh, Math.min(MAX_LINE_HEIGHT, (textH - 1) / Math.max(1, shown.lines * shown.px)))
+		Math.max(shown.lh, Math.min(leadMax, (textH - 1) / Math.max(1, shown.lines * shown.px)))
 	);
 </script>
 
@@ -400,29 +469,39 @@
 		>
 	{/if}
 
-	{#if glyphAbove}
-		<QuoteIcon class="mb-1 size-4 shrink-0 text-primary/60" />
-	{/if}
-
 	<!-- The line owns the height and centres inside it, rather than hugging its
 	     own content and pinning that lump to the top (DESIGN.md rule 6). -->
 	<div class="flex min-h-0 min-w-0 flex-1 items-center gap-2">
 		<!-- The quote mark rides with the TEXT BLOCK, not with the row: the block is
 		     what is centred in a tall box, and an opening quote mark pinned to the
-		     top of a 900 px tower is 300 px away from the sentence it opens. -->
-		<div class="flex min-w-0 flex-1 items-start gap-2">
-			{#if glyphBeside}
+		     top of a 900 px tower is 300 px away from the sentence it opens. That
+		     is why BOTH placements live in here — `glyphAbove` used to render as a
+		     sibling of this row, which pinned it to the very top of the body and
+		     stranded it ~250 px above the first word of the sentence it opens, on
+		     exactly the rails the comment was written about. Stacked or beside, it
+		     travels with the paragraph. -->
+		<div
+			class={glyphAbove
+				? 'flex min-w-0 flex-1 flex-col gap-1'
+				: 'flex min-w-0 flex-1 items-start gap-2'}
+		>
+			{#if glyphAbove || glyphBeside}
 				<QuoteIcon
 					class="{tier === 'rich' ? 'size-5' : 'size-4'} shrink-0 text-primary/60"
-					style="margin-top: {Math.round(shown.px * 0.16)}px"
+					style={glyphBeside ? `margin-top: ${Math.round(shown.px * 0.16)}px` : ''}
 				/>
 			{/if}
 			<!-- `text-balance` evens the ragged edge WITHOUT changing the line count
 			     the fitter simulated. `text-pretty` would not: it pushes a word down
 			     to avoid an orphan, which is a line the fitter never budgeted for. -->
+			<!-- `flex-1` beside the glyph (it takes the rest of the ROW), `w-full`
+			     under it: `flex-1` in a column is a HEIGHT instruction, and an
+			     auto-height column would size the paragraph off a zero basis. -->
 			<p
 				bind:this={lineEl}
-				class="min-w-0 flex-1 text-balance break-words font-display font-medium"
+				class="min-w-0 {glyphAbove
+					? 'w-full'
+					: 'flex-1'} text-balance break-words font-display font-medium"
 				style="font-size: {shown.px}px; line-height: {leading}"
 			>
 				{shown.text}

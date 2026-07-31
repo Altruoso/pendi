@@ -45,6 +45,20 @@ export const LINE_HEIGHT = 1.22;
 /** The loosest. Past this the lines stop reading as one sentence. */
 export const MAX_LINE_HEIGHT = 1.6;
 
+/**
+ * The loosest a PORTRAIT box may set. Same words, other problem: in a 153 px
+ * column the size is bounded by the WIDTH (a word wider than the column
+ * overruns at any line count), so the height is left over no matter how many
+ * lines are allowed — a five-word warm line tops out around 43 px and the
+ * tightest leading leaves a third of a 1x3 rail empty. Air BETWEEN the lines is
+ * what a poster wants; air under them is the floating rule 6 forbids.
+ *
+ * Only the caller's leading uses this. {@link faceLineHeight} stays clamped to
+ * {@link MAX_LINE_HEIGHT}, because that is the FLOOR the fit budgets with and
+ * raising it would make every fit conservative on a tall-metric face.
+ */
+export const MAX_LINE_HEIGHT_PORTRAIT = 2;
+
 /** The face a line is being set in — read off the rendered element, so the
  *  measurement follows the app's font axis (`--font-display`) rather than
  *  assuming Fraunces. */
