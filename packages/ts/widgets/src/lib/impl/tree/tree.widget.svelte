@@ -25,7 +25,7 @@
 	import TreeConfig from './config.svelte';
 	import { resolveTracker, pruneTally } from '../../tree-tracker.js';
 	import { contentBox, fallbackTierOf, tierAtLeast } from '../../sizes.js';
-	import { SHELL_PAD } from '../../shell-metrics.js';
+	import { SHELL_PAD, SHELL_BORDER_PX } from '../../shell-metrics.js';
 
 	let { ctx, editing, configuring, onConfigureDone, onConfigChange, size }: WidgetProps = $props();
 
@@ -38,18 +38,49 @@
 	// four at once. Pre-measure falls back to the token's shape capped at `card`.
 	let cw = $state(0);
 	let ch = $state(0);
-	const box = $derived(contentBox(cw, ch, fallbackTierOf(size)));
+	// GIVE THE LADDER THE CELL, NOT THE PADDING BOX. `clientWidth`/`clientHeight`
+	// exclude the border (Tailwind's preflight puts everything in `border-box`), so
+	// the numbers bound below are 2 px short on each axis of the box the cell handed
+	// us — and `TIER_BREAKPOINTS` is calibrated against the CELL, `n × cell − 2 ×
+	// margin`. Two pixels only matter at a threshold, which is exactly where they
+	// land: a 240 px board (a ~280 px Fold cover screen) makes a 1×1 224 square, the
+	// `card` line to the pixel, so the unadjusted read demotes it to `micro` and
+	// drops the gear, the age AND the trend from a box with room for all three.
+	// `cw`/`ch` stay the box the chrome really paints into; only the tier question
+	// gets the frame back. (Same subtraction, same constant, as any widget that
+	// renders a bespoke frame instead of the shell's — that is what it is exported
+	// for.) Pre-measure keeps the frame at 0 so `contentBox` still returns the
+	// capped token fallback rather than reading `2 × 2` as `nano`.
+	const frame = $derived({
+		w: cw > 0 ? cw + 2 * SHELL_BORDER_PX : 0,
+		h: ch > 0 ? ch + 2 * SHELL_BORDER_PX : 0
+	});
+	const box = $derived(contentBox(cw, ch, fallbackTierOf(size), frame));
 
-	// Chrome ladder, ranked by what it helps you decide:
+	// Chrome ladder, ranked by what it helps you decide — and each rung gated on
+	// the axis its own budget actually runs out on, not on one blanket "is this
+	// box big" test:
 	//  1. the count against the goal + a way to add one — the reason the widget
 	//     exists, so it is on every tile at every size (DESIGN.md rule 8);
 	//  2. the fullscreen eye — the tree's detail surface, and from there settings;
-	//  3. the settings gear and the age badge — a second cell of WIDTH to sit
-	//     beside the count/eye without crowding a 124 px corner into it;
-	//  4. the day-by-day trend — a real second axis of information, so it waits
-	//     for a box with two cells on BOTH axes.
+	//  3. the age badge — the second DATUM, and it owns the bottom row beside the
+	//     eye, so it needs a second cell on EITHER axis, not specifically across.
+	//     A rail is 124 px at its narrowest: `p-3` leaves 100, the eye takes 36 and
+	//     the gap 4, and "3.0 yr" is ~42 of the remaining 60 (a longer string
+	//     ellipsizes — the badge truncates). Only `micro` has neither axis, and
+	//     there the problem is a second row of chrome over a 124 px tree rather
+	//     than the pixels. Gating this on width alone made a 159 × 509 column —
+	//     2.6× the area of a 264 × 124 strip — carry strictly less than it.
+	//  4. the settings gear — the one control that must share the TOP row with the
+	//     count chip, and the count is the primary datum: inside that same 100 px
+	//     a two-digit goal ("12/100") already spends ~66, so a 36 px gear beside it
+	//     truncates the number it sits next to. Width, and only width, gates this
+	//     one; settings stay one tap away through the eye.
+	//  5. the day-by-day trend — its x-domain is 15 days wide, so it is as much a
+	//     width question as a height one: inside a rail the whole week compresses
+	//     into a ~60 px squiggle. Two cells on both axes.
 	const showGear = $derived(box.wide);
-	const showAge = $derived(box.wide);
+	const showAge = $derived(box.wide || box.tall);
 	const showTrend = $derived(tierAtLeast(box.tier, 'card'));
 	const pad = $derived(SHELL_PAD[box.tier].class);
 	const trendH = $derived(tierAtLeast(box.tier, 'rich') ? 'h-12' : 'h-9');
@@ -268,16 +299,30 @@
 
 <!-- An empty plot: the sapling and its ONE line over a band of ground, so the tile
      reads as a place a tree goes and reaches its box instead of floating a small
-     lump in the middle of a 300 px iPad-mini cell (DESIGN.md rule 6). -->
+     lump in the middle of a 300 px iPad-mini cell (DESIGN.md rule 6).
+
+     THE INK IS FIXED BECAUSE THE SCENE IS. This tile paints its own sky and grass
+     and ignores the theme, so a theme token over it is a foreground picked for a
+     background that is not there: `text-muted-foreground` is L≈0.70 in dusk and
+     dark, which is ~2:1 on an L≈0.93 sky — and this is the ONLY label a fresh
+     board's tree tile carries, and the thing that affords the tap. So the label
+     rides the same white pill as the count and the age (legible over sky and over
+     grass alike, and visibly a control rather than a caption) in the same
+     `emerald-900` those use, and the sapling is emerald over sky at ~5:1, past the
+     3:1 WCAG 2.2 asks of a graphic. The hover wash is a light one for the same
+     reason — `bg-muted/40` darkens a light scene in dark mode. -->
 {#snippet emptyPlot(Icon: Component<{ class?: string }>, label: string)}
 	<button
 		type="button"
-		class="flex size-full flex-col text-muted-foreground transition-colors hover:bg-muted/40"
+		class="flex size-full flex-col text-emerald-900 transition-colors hover:bg-white/25"
 		onclick={() => (pickerOpen = true)}
 	>
 		<span class="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-2 text-center">
-			<Icon class={emptyIcon} />
-			<span class="{emptyText} max-w-full truncate font-medium">{label}</span>
+			<Icon class="{emptyIcon} opacity-80" />
+			<span
+				class="{emptyText} max-w-full truncate rounded-full bg-white/85 px-2 py-0.5 font-medium shadow-sm backdrop-blur-sm"
+				>{label}</span
+			>
 		</span>
 		<span class="h-1/3 w-full shrink-0 bg-gradient-to-b from-emerald-200/40 to-emerald-300/55"
 		></span>
@@ -328,7 +373,7 @@
 					{#if showGear && !editing}
 						<button
 							type="button"
-							class="pointer-events-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
+							class="pointer-events-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
 							onclick={() => (settingsOpen = true)}
 							aria-label="Tree settings"
 						>
@@ -382,8 +427,12 @@
 
 				<div class="flex items-end gap-1 {pad}">
 					{#if showAge}
+						<!-- Solid ink, not `/70`: the badge is 11 px TEXT on a translucent pill
+						     over a scene the user chooses, and `emerald-900/70` composites to
+						     ~4.2:1 even over white — under the 4.5 WCAG 2.2 AA asks. Solid
+						     holds ≥ 5.6:1 over every ground preset, dark ones included. -->
 						<span
-							class="min-w-0 truncate rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900/70 backdrop-blur-sm"
+							class="min-w-0 truncate rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900 backdrop-blur-sm"
 						>
 							{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
 						</span>
@@ -391,7 +440,7 @@
 					{#if !editing}
 						<button
 							type="button"
-							class="pointer-events-auto ml-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
+							class="pointer-events-auto ml-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
 							onclick={() => (fullscreen = true)}
 							aria-label="Open the tree in fullscreen"
 						>
@@ -468,19 +517,25 @@
 			<Settings2 class="size-4" />
 		</button>
 
+		<!-- Solid ink here too. This chrome sits straight on the scene with no pill
+		     under it, and `emerald-950/80` over the default sky is ~2.9:1 — the same
+		     "theme-ish alpha over a painted sky" mistake as the tile's empty state.
+		     Solid clears 11:1 on every built-in sky. (A user who loads a NIGHT HDRI
+		     darkens the plate under it; the pills carry the controls for that reason,
+		     and these two are labels, not controls.) -->
 		<div
 			class="pointer-events-none absolute left-1/2 top-[calc(1rem+env(safe-area-inset-top))] max-w-[45%] -translate-x-1/2 text-center"
 		>
-			<div class="truncate text-base font-semibold text-emerald-950/80">
+			<div class="truncate text-base font-semibold text-emerald-950">
 				{preset?.name ?? 'Your tree'}
 			</div>
-			<div class="text-xs text-emerald-900/60">
+			<div class="text-xs text-emerald-900">
 				{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
 			</div>
 		</div>
 
 		<p
-			class="pointer-events-none absolute bottom-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] left-4 max-w-[40%] text-[11px] leading-snug text-emerald-900/50"
+			class="pointer-events-none absolute bottom-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] left-4 max-w-[40%] text-[11px] leading-snug text-emerald-900"
 		>
 			Drag to orbit, pinch to zoom.
 		</p>

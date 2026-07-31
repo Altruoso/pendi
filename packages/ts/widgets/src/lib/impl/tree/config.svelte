@@ -5,7 +5,13 @@
 	// live on the tree entity (shared by every placement). All asset I/O goes
 	// through the app-injected `library` capability; with no server it degrades to
 	// a teach panel + the "grow a new tree" door.
-	import * as Dialog from '@pendi/ui/dialog';
+	//
+	// ResponsiveModal, not a bare Dialog: this is a PICK surface, and the tile's
+	// empty state ("Plant a tree") is its main door — on the 320px phone that door
+	// is tapped from, a centred desktop dialog is the wrong shape (AI.md, "Modals
+	// are platform-aware"). The sibling settings panel already does this. It is
+	// height-capped and scrollable itself, so nothing here re-adds a `max-h`.
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
 	import { cn } from '@pendi/ui/utils';
@@ -59,8 +65,12 @@
 		}
 	}
 
-	async function remove(item: LibraryItem, e: Event) {
-		e.stopPropagation();
+	/** The thumbnail is decorative, so the option button needs a name of its own.
+	 *  The preset slug is the only human-readable thing a saved tree carries. */
+	const treeLabel = (item: LibraryItem): string =>
+		item.treeSpec?.presetId ? item.treeSpec.presetId.replace(/[_-]+/g, ' ') : 'Saved tree';
+
+	async function remove(item: LibraryItem) {
 		if (!library) return;
 		try {
 			await library.deleteItem(item.id);
@@ -79,15 +89,15 @@
 	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="max-w-lg">
-		<Dialog.Header>
-			<Dialog.Title>Choose a tree</Dialog.Title>
-			<Dialog.Description>
-				Pick a saved tree, or grow a new one to add to your library.
-			</Dialog.Description>
-		</Dialog.Header>
-
+<ResponsiveModal
+	bind:open
+	title="Choose a tree"
+	description="Pick a saved tree, or grow a new one to add to your library."
+>
+	<!-- One column for both variants: the dialog spaces its children with `gap-4`
+	     and the sheet with nothing, so the body owns its own rhythm and only needs
+	     to clear the sheet's header itself. -->
+	<div class="flex flex-col gap-3 px-2 pt-2 sm:px-0 sm:pt-0">
 		{#if unavailable}
 			<div class="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
 				Saved trees live with your account. Sign in to keep and place trees. You can still grow one
@@ -98,35 +108,46 @@
 				<Loader size="md" />
 			</div>
 		{:else if items.length}
-			<div class="grid max-h-72 grid-cols-3 gap-2 overflow-y-auto py-1">
+			<div class="grid grid-cols-3 gap-2 py-1">
 				{#each items as item (item.id)}
-					<button
-						type="button"
+					<!-- The delete control is a SIBLING of the pick button, not a
+					     `role="button"` span nested inside it: a button inside a button
+					     is invalid, and keydown bubbles, so Enter on the nested one used
+					     to pick the tree it was meant to delete. It also stops being
+					     hover-only on a coarse pointer — this modal is a bottom sheet on
+					     a phone, where "reveal on hover" means "never". -->
+					<div
 						class={cn(
 							'group relative aspect-square overflow-hidden rounded-lg border bg-gradient-to-b from-sky-50 to-emerald-50/50 transition-all',
 							selectedId === item.id
 								? 'ring-2 ring-primary ring-offset-1'
 								: 'hover:border-primary/50'
 						)}
-						onclick={() => (selectedId = item.id)}
 					>
-						{#if item.previewUrl}
-							<img src={item.previewUrl} alt="" class="size-full object-contain" />
-						{:else}
-							<div class="flex size-full items-center justify-center text-muted-foreground">
-								<TreePine class="size-7" />
-							</div>
-						{/if}
-						<span
-							role="button"
-							tabindex="-1"
-							class="absolute right-1 top-1 rounded-md bg-background/80 p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
-							onclick={(e) => remove(item, e)}
-							onkeydown={(e) => e.key === 'Enter' && remove(item, e)}
+						<button
+							type="button"
+							class="size-full"
+							aria-pressed={selectedId === item.id}
+							aria-label={treeLabel(item)}
+							onclick={() => (selectedId = item.id)}
+						>
+							{#if item.previewUrl}
+								<img src={item.previewUrl} alt="" class="size-full object-contain" />
+							{:else}
+								<div class="flex size-full items-center justify-center text-muted-foreground">
+									<TreePine class="size-7" />
+								</div>
+							{/if}
+						</button>
+						<button
+							type="button"
+							class="absolute top-1 right-1 grid size-7 place-items-center rounded-md bg-background/80 text-muted-foreground opacity-0 transition-opacity pointer-coarse:size-9 pointer-coarse:opacity-100 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+							aria-label="Delete {treeLabel(item)}"
+							onclick={() => remove(item)}
 						>
 							<Trash2 class="size-3.5" />
-						</span>
-					</button>
+						</button>
+					</div>
 				{/each}
 			</div>
 		{:else}
@@ -142,7 +163,9 @@
 			<p class="text-sm text-destructive">{error}</p>
 		{/if}
 
-		<Dialog.Footer class="flex-col gap-2 sm:flex-row sm:justify-between">
+		<!-- The footer is plain markup: `Dialog.Footer`'s desktop row alignment has
+		     nothing to say inside the bottom sheet this becomes on a phone. -->
+		<div class="flex shrink-0 flex-col gap-2 pt-1 sm:flex-row sm:justify-between">
 			<Button
 				variant="outline"
 				onclick={() =>
@@ -153,6 +176,6 @@
 				Grow a new tree
 			</Button>
 			<Button onclick={save} disabled={!selectedId}>Use this tree</Button>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
+		</div>
+	</div>
+</ResponsiveModal>
