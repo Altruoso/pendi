@@ -31,11 +31,24 @@ export interface DigestRow {
 	kind: DigestKind;
 	/** The thing itself. Truncated, never wrapped. */
 	text: string;
-	/** When (or where) it lands — the right-hand column at `card`/`rich`. */
+	/**
+	 * WHEN (or where) it lands — the right-hand column at `card`/`rich`, and
+	 * nothing else. The column has ONE meaning on purpose: it used to carry a
+	 * publisher name at the same weight and in the same `tabular-nums` as a
+	 * clock, so "Increment" landed where a time should be and the whole column
+	 * stopped reading as a time. A row's other context goes to {@link sub}.
+	 */
 	meta?: string;
-	/** The compact form for a `strip`, where the title needs the width back: a
-	 *  window's home ("midday") instead of the whole phrase, one clock instead of
-	 *  a range, and nothing at all for a reader item's source. */
+	/**
+	 * A second line of context UNDER the title, rendered only where a row's slot
+	 * has a spare line to give it (see the plan ladder in the widget). Today that
+	 * is a reader item's publication — real information that has no business in
+	 * the when-column, and the first thing a tall box should spend its slack on.
+	 */
+	sub?: string;
+	/** The compact form of {@link meta} for a `strip`, where the title needs the
+	 *  width back: a window's home ("midday") instead of the whole phrase, and one
+	 *  clock instead of a range. */
 	metaShort?: string;
 	/** The meta is a WINDOW, not a clock — a leisure-register session claims a
 	 *  part of the day rather than a slot (docs/WELLBEING_EVIDENCE.md §4.2), and
@@ -134,9 +147,11 @@ export function digestRows(src: DigestSources): DigestRow[] {
 			key: `read-${f.feedId}-${f.guid}`,
 			kind: 'read',
 			text: f.title,
-			// The publication is context, not a deadline: it earns a column where
-			// there is one to spare and drops first where there is not.
-			meta: f.feedTitle
+			// The publication is context, NOT a when — so it is a second line under
+			// the title where there is room for one, never a cell in the clock
+			// column. A reader item has no time to show, and the Rss icon already
+			// says what the row is.
+			sub: f.feedTitle
 		});
 
 	return rows;
