@@ -588,6 +588,16 @@ worthless. Playwright comes from `apps/pendi/web`'s existing devDependency; if t
 binary is missing it prints the exact `playwright install chromium` command rather than
 failing obscurely.
 
+**`fill` cannot see a void, so read `band` too.** `fill` is the union bounding box of the
+painted leaves over the cell's area, which any two edge-pinned groups saturate by
+construction: a `justify-between` stack scores 100% around a hole you could park a second
+widget in, and `justify-between` over two `shrink-0` groups is the most natural way there
+is to write a tile. So the probe also reports `band` — the tallest ink-free horizontal
+strip as a fraction of cell height. Rule 3's "dead 40%" is the bar, and it applies whether
+the void sits at an edge (which `fill` catches) or down the middle (which it cannot).
+`band` is **reported, not enforced**: it landed mid-wave, and failing work on a criterion
+it was never given would be its own kind of unfair. Treat anything over 40% as real.
+
 ## Scrolling (themed scroller + edge fades)
 
 Scroll chrome is part of the theme, not the OS's. Both halves live in `@pendi/ui`'s
