@@ -28,6 +28,7 @@
 		type ContentBox,
 		type ContentTier
 	} from '../../sizes.js';
+	import { buttonVariants, type ButtonSize } from '@pendi/ui/button';
 	import { CalendarClock, ChevronRight, Hourglass } from '@lucide/svelte';
 
 	let { ctx, editing, onOpen, size }: WidgetProps = $props();
@@ -139,8 +140,29 @@
 
 	const loading = $derived(ctx.planLoading && !ctx.plan);
 	const WRAPPED_TEXT = 'Your day is wrapped up.';
+	/** The head slot TRUNCATES, and a single-cell-wide rail leaves it ~62 px of
+	 *  line once its padding and the chevron have taken theirs — where the full
+	 *  phrase becomes "Your day…", which only repeats the header above it. The
+	 *  short form keeps the same verb and fits whole. */
+	const WRAPPED_SHORT = 'Wrapped.';
 	const emptyText = $derived(
 		ctx.isToday || isFuture ? 'Nothing planned yet.' : 'No events that day.'
+	);
+	/** Nothing on the day AND nothing that happened — the state a freshly
+	 *  onboarded person opens the board into, and the one DESIGN.md's
+	 *  remove-empty-chrome rule is written for ("a line + a single CTA to plan"). */
+	const isEmptyDay = $derived(!loading && !head && !wrapped);
+	/** The CTA's words. It opens the detail, where the day is planned by hand
+	 *  ("Add event") or with Pendi — the manual door is the first button there,
+	 *  so this is a shortcut into a form and never an AI gate. */
+	const ctaLabel = $derived(ctx.isToday || isFuture ? 'Plan your day' : 'Open the day');
+	/** One cell of width is ~98 px of line; the verb alone survives it. */
+	const ctaLabelShort = $derived(ctx.isToday || isFuture ? 'Plan' : 'Open');
+	/** The tile's accessible name. It tracks what the tile SAYS: on an empty day
+	 *  the visible pill offers to plan, so the opener announces that rather than
+	 *  "open the full timeline", and the two cannot say different things. */
+	const shellLabel = $derived(
+		isEmptyDay ? `Your day — ${emptyText} ${ctaLabel}` : 'Your day — open the full timeline'
 	);
 	// Short forms below `card`: "Happening now" is 13 characters and a 124 px rail
 	// header is ~98 px of line, so the warm phrasing survives only where it fits.
@@ -201,6 +223,61 @@
 	 *  from depending on a height that depends on the count. */
 	const MORE_PX = 14;
 
+	/**
+	 * The empty day's CTA step. `lg` is `h-9` — `TAP_MIN_PX` exactly — and the
+	 * smaller boxes take a smaller pill, which costs nothing: the TAP TARGET is
+	 * the whole tile (the shell makes the frame the button), so the pill is the
+	 * VISIBLE AFFORDANCE rule 8 asks for and not a second, smaller control.
+	 */
+	const CTA_SIZE: Record<ContentTier, ButtonSize> = {
+		nano: 'xs',
+		micro: 'xs',
+		strip: 'xs',
+		rail: 'xs',
+		card: 'sm',
+		rich: 'lg'
+	};
+	/** The empty day's icon step. Only boxes with two cells of height render it —
+	 *  a strip spends its one row on the line and the pill. */
+	const EMPTY_ICON: Record<ContentTier, string> = {
+		nano: 'size-4',
+		micro: 'size-4',
+		strip: 'size-4',
+		rail: 'size-5',
+		card: 'size-6',
+		rich: 'size-10'
+	};
+	/** The empty day's line step. It is the only sentence on the tile, so it takes
+	 *  a step ABOVE a list row from `card` up — `text-sm` is a whisper in a 616 px
+	 *  box, and the line is the whole message there. */
+	const EMPTY_TEXT: Record<ContentTier, string> = {
+		nano: 'text-xs',
+		micro: 'text-xs',
+		strip: 'text-xs',
+		rail: 'text-xs',
+		card: 'text-sm',
+		rich: 'text-base'
+	};
+	/**
+	 * The loading skeleton's head block: two bars (8 + 12) with `gap-1` inside
+	 * `py-1.5`, i.e. 36 px of content. It is the SKELETON's height, not the real
+	 * head card's ({@link HEAD_PX}) — budgeting the list against a card that is
+	 * not on screen would leave the pulse short of the box it is standing in for.
+	 */
+	const SKEL_HEAD_PX = 36;
+	/** Bar widths, cycled, so the pulse reads as the lines of a day rather than as
+	 *  one grey slab. */
+	const SKEL_W = ['w-4/5', 'w-3/5', 'w-3/4', 'w-1/2'];
+	/**
+	 * How many row bars the pulse will ever draw. `rowsIn` answers "how many COULD
+	 * fit" — seventeen in a 334 × 509 tower — and a skeleton is a promise about
+	 * what is ARRIVING, not about the box: a planned day is a handful of blocks,
+	 * so seventeen bars collapsing to seven is a worse first frame than eight bars
+	 * that land where the rows do. The bars spread (`flex-1`) exactly like the
+	 * loaded rows, so the shape holds at every box either way.
+	 */
+	const SKEL_MAX_ROWS = 8;
+
 	/** Measured head-slot height — the fixed chrome `rowsIn` cannot see. */
 	let headH = $state(0);
 </script>
@@ -255,6 +332,91 @@
 	</li>
 {/snippet}
 
+{#snippet skeleton(box: ContentBox)}
+	{@const tier = box.tier}
+	<!-- "Loading uses skeletons shaped like blocks, not spinners" (DESIGN.md) — so
+	     the pulse is the SHAPE of the day that is arriving (a head card, then rows),
+	     never one featureless slab filling the body.
+	     At micro the shell renders no header of its own, so the skeleton still has
+	     to carry the widget's identity and the affordance that the tile opens: a
+	     blank grey square says neither which widget it is nor that it goes
+	     anywhere, and that is the whole of a 159 px tile's first frame. -->
+	<div class="flex min-h-0 flex-1 flex-col gap-1" role="status" aria-label="Shaping your day">
+		{#if tierAtMost(tier, 'micro')}
+			<div class="flex min-w-0 shrink-0 items-center gap-1">
+				<CalendarClock class="size-3 shrink-0 text-primary" />
+				<ChevronRight class="ml-auto size-3 shrink-0 text-muted-foreground/70" />
+			</div>
+			<!-- Where the title lands, at the title's own two-line height. -->
+			<div class="flex min-h-0 flex-1 flex-col justify-center gap-1.5">
+				<span class="h-3 w-4/5 animate-pulse rounded bg-muted/60"></span>
+				<span class="h-3 w-3/5 animate-pulse rounded bg-muted/60"></span>
+			</div>
+			<!-- …and where "when" lands. -->
+			<span class="h-2 w-1/2 shrink-0 animate-pulse rounded bg-muted/60"></span>
+		{:else}
+			{@const rowPx = box.wide ? ROW_PX[tier] : ROW_PX[tier] + STACK_PX}
+			{@const n = Math.min(
+				rowsIn(box, { reserve: SKEL_HEAD_PX + ROW_GAP_PX, rowPx }),
+				SKEL_MAX_ROWS
+			)}
+			<!-- Every part is flexible with `min-h-0`, so the pulse fills the body it
+			     is handed and can never be the thing that overflows it. -->
+			<div
+				class="flex min-h-0 flex-[2] flex-col justify-center gap-1 rounded-lg bg-muted/40 px-2.5 py-1.5"
+			>
+				<span class="h-2 w-1/3 animate-pulse rounded bg-muted/60"></span>
+				<span class="h-3 w-3/4 animate-pulse rounded bg-muted/60"></span>
+			</div>
+			{#each Array(n), i (i)}
+				<div class="flex min-h-0 flex-1 items-center gap-2">
+					<span class="size-1.5 shrink-0 animate-pulse rounded-full bg-muted/60"></span>
+					<span class="h-2 {SKEL_W[i % SKEL_W.length]} animate-pulse rounded bg-muted/60"></span>
+				</div>
+			{/each}
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet emptyDay(text: string, box: ContentBox)}
+	{@const tier = box.tier}
+	<!-- DESIGN.md's empty state is "a line + a single CTA to plan", and the CTA is
+	     what a 616 × 932 tower was missing: one muted sentence in that box is the
+	     "float in the box" failure, in the state a freshly-onboarded person sees.
+	     The pill opens the detail, whose FIRST control is the manual "Add event" —
+	     a shortcut into a form, not an AI door.
+
+	     WHY THE PILL IS A SPAN AND NOT A `Button`. The shell makes the FRAME
+	     itself `role="button"` whenever no header `action` renders, and a
+	     `role="button"` must never wrap an interactive descendant — invalid ARIA,
+	     and the frame's bubbling keydown would swallow the inner button's Enter
+	     (the shell says so itself, WHO IS THE BUTTON). So the tile stays the single
+	     control — one gesture, one meaning, `TAP_MIN_PX` many times over — and the
+	     pill is what VISIBLY affords it (rule 8), the same job the chevron does on
+	     the micro branch. It wears `buttonVariants` so it is the house's button and
+	     not a bespoke chip, and `shellLabel` says the same sentence to a screen
+	     reader that the pill says on screen.
+
+	     The line keeps `flex-1` and centres in it: the body is filled by the text,
+	     not by a cluster huddled in the middle of a dead field (rule 6). -->
+	<div class="flex min-h-0 flex-1 flex-col items-center gap-2">
+		{#if box.tall}
+			<CalendarClock class="{EMPTY_ICON[tier]} shrink-0 text-primary/70" />
+		{/if}
+		<p
+			class="flex min-h-0 w-full flex-1 items-center justify-center px-1 text-center text-muted-foreground {EMPTY_TEXT[
+				tier
+			]}"
+		>
+			{text}
+		</p>
+		<span class="{buttonVariants({ variant: 'secondary', size: CTA_SIZE[tier] })} shrink-0">
+			<span class="truncate">{box.wide ? ctaLabel : ctaLabelShort}</span>
+			<ChevronRight />
+		</span>
+	</div>
+{/snippet}
+
 {#snippet oneLine(text: string, tier: ContentTier)}
 	<!-- The line OWNS the body (`flex-1` + centred) rather than hugging its own
 	     height and pinning the lump to the top edge — the difference between
@@ -275,20 +437,14 @@
 	{size}
 	{editing}
 	onActivate={onOpen}
-	label="Your day — open the full timeline"
+	label={shellLabel}
 	class="[view-transition-name:day-canvas]"
 	bodyClass="flex flex-col gap-1"
 >
 	{#snippet children(box: ContentBox)}
 		{@const tier = box.tier}
 		{#if loading}
-			<!-- A filled pulse, not a sentence: it is the same shape at every size and
-			     it owns the whole body, so nothing floats while the day lands. -->
-			<div
-				class="min-h-0 flex-1 animate-pulse rounded-lg bg-muted/60"
-				role="status"
-				aria-label="Shaping your day"
-			></div>
+			{@render skeleton(box)}
 		{:else if tierAtMost(tier, 'micro')}
 			<!-- ONE headline fact — the title of what is next — plus a two-word
 			     caption for when. The shell suppresses its header at this tier, so
@@ -323,8 +479,8 @@
 			{:else}
 				{@render oneLine(wrapped ? WRAPPED_TEXT : emptyText, tier)}
 			{/if}
-		{:else if !head && !wrapped}
-			{@render oneLine(emptyText, tier)}
+		{:else if isEmptyDay}
+			{@render emptyDay(emptyText, box)}
 		{:else}
 			<!-- strip / rail / card / rich: ONE chronological list, with the block you
 			     are at rendered as a card inside it. -->
@@ -412,8 +568,17 @@
 							)}
 						{/if}
 					{:else}
-						<span class="block truncate {ROW_TEXT[tier]} text-muted-foreground">{WRAPPED_TEXT}</span
-						>
+						<!-- Wrapped: the head slot is the only chrome this tile has left, so
+						     the compensating chevron rides with it too. Leaving it inside the
+						     `head` branch above meant a rail whose day had wrapped had no
+						     visible affordance anywhere — the shell drops its own icon and
+						     chevron on a single-cell-wide header (rule 8). -->
+						<span class="flex min-w-0 items-center gap-1 {ROW_TEXT[tier]} text-muted-foreground">
+							<span class="min-w-0 truncate">{box.wide ? WRAPPED_TEXT : WRAPPED_SHORT}</span>
+							{#if !box.wide}
+								<ChevronRight class="ml-auto size-3 shrink-0 text-muted-foreground/70" />
+							{/if}
+						</span>
 					{/if}
 				</li>
 				{#each ahead as b (b.uid)}
