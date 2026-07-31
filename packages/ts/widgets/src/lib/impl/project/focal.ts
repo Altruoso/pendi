@@ -146,8 +146,17 @@ function placedSession(
 	return { project, step, block: chosen.block };
 }
 
-/** The project's next few unstarted steps, excluding the focal one. */
-function upcomingSteps(steps: ProjectStep[], focalId?: string, limit = 3): ProjectStep[] {
+/**
+ * The project's next unstarted steps, excluding the focal one.
+ *
+ * The default bound is a SANITY cap on the array, not a design decision: how
+ * many of these a surface shows is a question about the box it has (the widget
+ * asks `rowsIn`), and a hard 3 here silently capped a 616 × 932 tile at three
+ * rows of road-ahead while two thirds of it stayed empty. Callers that want a
+ * specific number still pass one.
+ */
+const QUEUE_CAP = 12;
+function upcomingSteps(steps: ProjectStep[], focalId?: string, limit = QUEUE_CAP): ProjectStep[] {
 	try {
 		return sortSteps(steps)
 			.filter((s) => s.status !== 'done' && s.id !== focalId)
