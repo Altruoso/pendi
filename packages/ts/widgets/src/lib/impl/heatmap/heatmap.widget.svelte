@@ -41,6 +41,7 @@
 	import { trackerSignalDef } from '@pendi/types';
 	import { tierAtLeast, type ContentBox, type ContentTier } from '../../sizes.js';
 	import WidgetShell from '../../widget-shell.svelte';
+	import { shellShowsMark } from '../../shell-metrics.js';
 	import { Plus, Pencil, BarChart3 } from '@lucide/svelte';
 	import { todayISO, addDays, dayWindow, series, gridFit, type ISODate } from './cells.js';
 	import { baseColor, textColor } from './palette.js';
@@ -108,6 +109,13 @@
 	const counts = $derived<Record<ISODate, number>>(
 		tracker ? (isDerived ? (derivedCounts ?? {}) : tracker.data.counts) : {}
 	);
+	/** Is the tracker's emoji already in the header at this tier? The body draws it
+	 *  beside the count, and two copies of the same mark on one tile is noise — but
+	 *  a rail drops the header's mark to save its title, and there the body's copy
+	 *  is the only thing identifying WHICH tracker this is. `header` is forced on
+	 *  below, so the header exists at every tier above `nano`. */
+	const headerCarriesMark = (t: ContentTier) => !!tracker?.emoji && shellShowsMark(t, true);
+
 	const editable = $derived(tracker?.source === 'manual' || tracker?.source === 'external');
 	const canLog = $derived(tracker?.source === 'manual');
 	const signalDef = $derived(
@@ -337,7 +345,7 @@
 		{@const px = Math.max(20, Math.min(56, Math.round((ownH - CAPTION_H) * 0.82)))}
 		<div class="flex h-full min-h-0 w-full min-w-0 flex-col">
 			<span class="flex min-h-0 min-w-0 flex-1 items-center justify-center gap-1.5">
-				{#if tracker?.emoji}
+				{#if tracker?.emoji && !headerCarriesMark(t)}
 					<span class="shrink-0 {EMOJI_TEXT[t]} leading-none">{tracker.emoji}</span>
 				{/if}
 				<span
@@ -355,7 +363,7 @@
 			style={sideW > 0 ? `width: ${sideW}px` : `height: ${HERO_H[t]}px`}
 		>
 			<span class="flex min-w-0 items-baseline gap-1.5">
-				{#if tracker?.emoji}
+				{#if tracker?.emoji && !headerCarriesMark(t)}
 					<span class="shrink-0 {EMOJI_TEXT[t]} leading-none">{tracker.emoji}</span>
 				{/if}
 				<span
@@ -537,7 +545,16 @@
 	     has the same choice between a numeral and a grid. The cost of claiming it
 	     when nothing renders is the header's 6px gap; the cost of not claiming it is
 	     that read-only trackers keep the layout finding 1 is about. -->
-	<WidgetShell {size} {editing} title={tracker.name} header action={controls} actionFrom="nano">
+	<WidgetShell
+		{size}
+		{editing}
+		title={tracker.name}
+		icon={BarChart3}
+		iconText={tracker.emoji}
+		header
+		action={controls}
+		actionFrom="nano"
+	>
 		{#snippet children(box)}
 			{@const t = box.tier}
 			<!-- `micro` spends its header line on the count and gives the WHOLE body to

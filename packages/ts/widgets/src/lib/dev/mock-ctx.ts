@@ -95,7 +95,14 @@ const plan = GeneratedDayPlan.parse({
 		sunrise: '06:12',
 		sunset: '19:44',
 		events: [
+			// THREE non-wind stretches spread across the day, on purpose: with only
+			// one, the tile shows it whatever the clock says, and the relevance
+			// ranking (lead with what is happening now, else what is next) is
+			// unreachable in the gallery — a fixture that cannot reach the branch
+			// silently sets the bar at whatever the degenerate case looks like.
+			{ startLocal: '06:30', endLocal: '08:00', kind: 'fog', label: 'Fog first thing' },
 			{ startLocal: '14:00', endLocal: '16:00', kind: 'rain', label: 'Rain through the afternoon' },
+			{ startLocal: '19:00', endLocal: '20:30', kind: 'showers', label: 'A shower after dinner' },
 			{ startLocal: '18:00', endLocal: '20:00', kind: 'breezy', label: 'Breezy toward evening' }
 		]
 	},

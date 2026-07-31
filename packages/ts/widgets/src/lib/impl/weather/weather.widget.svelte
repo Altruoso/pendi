@@ -237,10 +237,69 @@
 		phrase: string;
 		time: string;
 		tone: string;
+		/** Start of a stretch, in wall-clock minutes — the sort key that puts the
+		 *  survivors of the relevance cut back into reading order. Absent on the
+		 *  sun facts, which `ordered` pairs by name instead. */
+		at?: number;
 	}
 
 	const events = $derived<WeatherEvent[]>(weather?.events ?? []);
 	const isWind = (e: WeatherEvent) => e.kind === 'breezy' || e.kind === 'gusty';
+
+	/** Wall-clock minutes, for comparing a stretch against the clock. */
+	const clockMin = (hhmm: string): number => {
+		const [h, m] = hhmm.split(':').map(Number);
+		return h * 60 + m;
+	};
+
+	// Minute-resolution "now", ONLY on the viewed day when it is today. On any
+	// other day there is no now to be relevant to, and chronological is right.
+	let tick = $state(0);
+	$effect(() => {
+		if (!ctx.isToday) return;
+		const id = setInterval(() => (tick += 1), 60_000);
+		return () => clearInterval(id);
+	});
+	const nowMin = $derived.by(() => {
+		void tick;
+		if (!ctx.isToday) return null;
+		const d = new Date();
+		return d.getHours() * 60 + d.getMinutes();
+	});
+
+	/**
+	 * Stretches ranked by what the clock makes relevant: happening NOW, then still
+	 * ahead of you, then already over.
+	 *
+	 * The smallest tile has room for exactly one fact, so array order was handing
+	 * it the day's FIRST stretch — "Rain 2–4pm" at six in the evening, an hour of
+	 * weather that is finished, while the shower starting at seven went unsaid.
+	 * The sun pair already got this treatment (`ordered`, below, ranks sunset over
+	 * sunrise for exactly this reason); the stretches were left on array order.
+	 *
+	 * A past stretch still ranks above nothing — on a quiet evening "Rain 2–4pm"
+	 * is a true thing about the day — it just ranks last, and most-recent first so
+	 * the one you may have just walked through comes before the morning's.
+	 */
+	function byRelevance(list: WeatherEvent[]): WeatherEvent[] {
+		const now = nowMin;
+		if (now == null) return list;
+		const rank = (e: WeatherEvent) =>
+			clockMin(e.startLocal) <= now && now < clockMin(e.endLocal)
+				? 0
+				: clockMin(e.startLocal) > now
+					? 1
+					: 2;
+		return list.slice().sort((a, b) => {
+			const ra = rank(a);
+			const rb = rank(b);
+			if (ra !== rb) return ra - rb;
+			// Ahead: soonest first. Over: most recent first. Now: earliest start.
+			return ra === 2
+				? clockMin(b.endLocal) - clockMin(a.endLocal)
+				: clockMin(a.startLocal) - clockMin(b.startLocal);
+		});
+	}
 
 	/**
 	 * The day's facts under the headline, ranked by what changes a plan: a stretch
@@ -261,7 +320,8 @@
 			word: EVENT_WORD[e.kind],
 			phrase: e.label,
 			time: shortRange(e.startLocal, e.endLocal),
-			tone: EVENT_TONE[e.kind]
+			tone: EVENT_TONE[e.kind],
+			at: clockMin(e.startLocal)
 		});
 		// `Sets`/`Rises` rather than `Sunset`/`Sunrise`: with the glyph in front of
 		// it the verb is unambiguous, and the long form ellipsed to "Su…" on both
@@ -286,9 +346,9 @@
 				tone: 'text-amber-500'
 			});
 		return [
-			...events.filter((e) => !isWind(e)).map(stretch),
+			...byRelevance(events.filter((e) => !isWind(e))).map(stretch),
 			...sun,
-			...events.filter(isWind).map(stretch)
+			...byRelevance(events.filter(isWind)).map(stretch)
 		];
 	}
 
@@ -301,10 +361,20 @@
 	 * pair is put back in chronological order once it is known both are staying.
 	 */
 	function ordered(facts: Fact[]): Fact[] {
-		const set = facts.findIndex((f) => f.key === 'sunset');
-		const rise = facts.findIndex((f) => f.key === 'sunrise');
-		if (set < 0 || rise < 0) return facts;
 		const out = facts.slice();
+		// Same argument for the stretches: they were RANKED by what the clock makes
+		// relevant, so a shower still ahead of you can outrank one from this
+		// morning and survive a cut that drops it. Once both are staying, reading
+		// the evening above the morning is the day backwards — so the survivors go
+		// back into clock order, in the slots the ranking won them.
+		const slots = out.map((f, i) => (f.at == null ? -1 : i)).filter((i) => i >= 0);
+		if (slots.length > 1) {
+			const byClock = slots.map((i) => out[i]).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+			slots.forEach((slot, k) => (out[slot] = byClock[k]));
+		}
+		const set = out.findIndex((f) => f.key === 'sunset');
+		const rise = out.findIndex((f) => f.key === 'sunrise');
+		if (set < 0 || rise < 0) return out;
 		[out[set], out[rise]] = [out[rise], out[set]];
 		return out;
 	}

@@ -61,6 +61,23 @@ export const SHELL_HEAD_ICON: Record<ContentTier, string> = {
 };
 
 /** The header's bottom margin, per tier (`mb-1` at `strip`, `mb-1.5` elsewhere). */
+/**
+ * Does the header render its leading mark (`icon` / `iconText`) at this tier?
+ *
+ * The header keeps its TITLE on a narrow rail but drops the icon and chevron —
+ * 14px + 6px each is a quarter of a 124px line, and the title is the only part
+ * that says what the tile is. So "is there a header" and "is the mark in it"
+ * are different questions.
+ *
+ * Exported because a widget that ALSO draws the mark in its body needs to know:
+ * the Tracker shows the tracker's emoji beside its count, which is redundant the
+ * moment the header carries the same emoji, and missing if the body drops it
+ * where the header never showed one. One predicate, read by the shell that
+ * renders it and the widget that defers to it, so they cannot disagree.
+ */
+export const shellShowsMark = (tier: ContentTier, hasHeader: boolean): boolean =>
+	hasHeader && (tier === 'strip' || tier === 'card' || tier === 'rich');
+
 export const SHELL_HEAD_GAP: Record<ContentTier, number> = {
 	nano: 6,
 	micro: 6,

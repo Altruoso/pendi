@@ -93,7 +93,8 @@
 		SHELL_HEAD_TEXT,
 		SHELL_PAD,
 		shellActionShows,
-		shellOpener
+		shellOpener,
+		shellShowsMark
 	} from './shell-metrics.js';
 
 	interface Props {
@@ -101,6 +102,16 @@
 		title?: string;
 		/** Leading lucide icon. Dropped with the header below `headerFrom`. */
 		icon?: Component<{ class?: string }>;
+		/**
+		 * A leading MARK that is text rather than a glyph — an emoji the user chose.
+		 * Takes the icon's slot and box when present, so `icon` stays the fallback.
+		 *
+		 * For the widgets whose header names a user's own thing rather than the
+		 * widget: the Tracker header reads "📺 Episodes", where the registry's chart
+		 * glyph would only have said "a tracker" — which the shape of the tile
+		 * already says. A glyph cannot carry that, because the mark is data.
+		 */
+		iconText?: string;
 		/** Smallest tier that still renders the header. Default `strip`, i.e. the
 		 *  header is suppressed at `micro`/`nano`. Pass `'card'` when the widget's
 		 *  strip layout is itself one horizontal row with no room above it.
@@ -171,6 +182,7 @@
 	let {
 		title,
 		icon: Icon,
+		iconText,
 		headerFrom = 'strip',
 		header,
 		chevron = false,
@@ -220,7 +232,9 @@
 	// icon and the chevron cost ~20 px each there — a third of the line — and the
 	// title is the only part that carries meaning, so they drop and it keeps the
 	// full width. Nothing is lost: the opener is still the whole header.
-	const wideHead = $derived(tier === 'strip' || tier === 'card' || tier === 'rich');
+	// One predicate, shared with any widget that also draws the mark in its body
+	// (the Tracker's emoji) — see `shellShowsMark`.
+	const wideHead = $derived(shellShowsMark(tier, true));
 
 	// Where the opener lives — see WHO IS THE BUTTON above. Decided by whether the
 	// action is really ON SCREEN (`shellActionShows`, which the markup below obeys
@@ -309,7 +323,12 @@
 					aria-label={label ?? title}
 					onclick={open}
 				>
-					{#if Icon && wideHead}
+					{#if iconText && wideHead}
+						<span
+							class="grid shrink-0 place-items-center {SHELL_HEAD_ICON[tier]}"
+							aria-hidden="true"><span class="text-[0.9em] leading-none">{iconText}</span></span
+						>
+					{:else if Icon && wideHead}
 						<Icon class="{SHELL_HEAD_ICON[tier]} shrink-0 text-primary" />
 					{/if}
 					<span
@@ -322,7 +341,11 @@
 					{/if}
 				</button>
 			{:else}
-				{#if Icon && wideHead}
+				{#if iconText && wideHead}
+					<span class="grid shrink-0 place-items-center {SHELL_HEAD_ICON[tier]}" aria-hidden="true"
+						><span class="text-[0.9em] leading-none">{iconText}</span></span
+					>
+				{:else if Icon && wideHead}
 					<Icon class="{SHELL_HEAD_ICON[tier]} shrink-0 text-primary" />
 				{/if}
 				<span
