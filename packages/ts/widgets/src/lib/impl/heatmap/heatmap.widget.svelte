@@ -20,11 +20,16 @@
 	// shows no button at all rather than a control that lies.
 	//
 	// The 124px budget, for the record: 124 − 2 border − 16 padding = 106 square,
-	// of which the header (a 36px control plus its 6px gap) takes 42 and the value
-	// block 38. The 26px left over cannot hold seven legible weekday rows
-	// (`GRID_MIN_CELL_PX` × 7 + gaps = 61), so at that ONE box the grid drops and
-	// the value owns the space. It comes back the moment the box can hold it — a
-	// 430-phone tile fits the whole quarter at 9px cells.
+	// of which the header (a 36px control plus its 6px gap) takes 42, leaving 64.
+	// A dedicated value block costs 38 of that + a 4px gap and leaves 22 — under
+	// the 61 that seven legible weekday rows need (`GRID_MIN_CELL_PX` × 7 + gaps),
+	// which is how the smallest tile ended up as one 56px digit and the word
+	// "today", with the heatmap itself dropped. So AT `micro` THE COUNT MOVES INTO
+	// THE HEADER (`hoistsValue`), where the row is already 36px tall for the log
+	// button and a number costs nothing, and the grid takes the whole 64: twelve
+	// weeks at 124, the full quarter from 144 up. The value block below is the
+	// fallback for the boxes where even that is not enough — a 124 × 98 tile in
+	// edit mode, where the tile really is one number.
 	//
 	// THE TILE IS THE WHOLE WIDGET: `heatmap` declares no `detail` in `registry.ts`
 	// (DESIGN.md rule 4 names it), so no `onActivate` is passed. The shell would
@@ -38,7 +43,7 @@
 	import WidgetShell from '../../widget-shell.svelte';
 	import { Plus, Pencil, BarChart3 } from '@lucide/svelte';
 	import { todayISO, addDays, dayWindow, series, gridFit, type ISODate } from './cells.js';
-	import { baseColor } from './palette.js';
+	import { baseColor, textColor } from './palette.js';
 	import HeatmapGrid from './heatmap-grid.svelte';
 	import MiniBars from './mini-bars.svelte';
 	import MiniLine from './mini-line.svelte';
@@ -121,11 +126,17 @@
 	// showed exactly the same two facts as a 124px tile. Both are datums, not a
 	// gloss on them, and neither is a streak: nothing here rewards a run or mourns
 	// a break (rule 9).
-	const SPAN_WORD: Record<HeatSpan, string> = {
-		month: 'this month',
-		quarter: 'this quarter',
-		year: 'this year'
-	};
+	//
+	// NAME THE WINDOW, NOT A CALENDAR PERIOD. Every span is a TRAILING run of days
+	// ending today, so "this quarter" was simply false: the `quarter` window is 98
+	// days, which on any date spans four calendar months — the tile said "this
+	// quarter" directly above a month axis reading Apr · May · Jun · Jul. On 5
+	// January a "year" window is mostly last year. A wrong line is worse than no
+	// line, so it says what the window IS. Derived from `windowDays` rather than
+	// written out per span, so re-tuning `SPAN_DAYS` cannot make the copy lie again.
+	const spanWord = $derived(
+		windowDays >= 350 ? 'in the past year' : `in the past ${Math.round(windowDays / 7)} weeks`
+	);
 	const windowStats = $derived.by(() => {
 		let total = 0;
 		let days = 0;
@@ -154,11 +165,12 @@
 	 *  box (`leading-none`, so exactly the type step) + 2px + the caption's own
 	 *  `leading-none` line box.
 	 *
-	 *  `micro` pays the twelve px for the caption like every other tier: an
-	 *  unlabelled numeral above a heatmap dense with logged days reads as a total
-	 *  and contradicts the grid, and "today" is the one word that fixes it. It
-	 *  costs the grid nothing at 159 (the cell is pinned by the width there, so the
-	 *  same fourteen weeks fit either way) and `nano` is one glyph by definition. */
+	 *  `micro` no longer PAYS this in the normal case — the count sits in the
+	 *  header there (`hoistsValue`) and the grid gets the whole body. The number
+	 *  below is what the fallback costs: the boxes with no room for a grid at all
+	 *  (a 124 × 98 tile in edit mode), where the value is the tile and the caption
+	 *  is what stops an unlabelled numeral reading as a window total. `nano` is one
+	 *  glyph by definition. */
 	const HERO_H: Record<ContentTier, number> = {
 		nano: 26,
 		micro: 38,
@@ -239,6 +251,43 @@
 		if (!unit) return 'today';
 		return tierAtLeast(t, 'strip') ? `${unit} today` : 'today';
 	}
+
+	/**
+	 * At `micro`, does today's count move INTO the header line?
+	 *
+	 * The 124px and 144px tiles are the two boxes where a dedicated value row and
+	 * a grid cannot both be paid for. Reserving one spent 38px + 4px of a 64px
+	 * body on a numeral and left 22px for the chart — under the 61px seven legible
+	 * weekday rows need — so the whole tile became one 56px digit and the word
+	 * "today" (rule 2 backwards: the widget's own subject dropped so its caption
+	 * could stay). Moved into the header the number costs NOTHING: the row is
+	 * already 36px tall because the log button lives there, and the grid gets the
+	 * entire body — twelve weeks at 124, the whole quarter at 144.
+	 *
+	 * Conditional, because a box that cannot hold a grid even with the whole body
+	 * (a 124 × 98 tile in edit mode) still wants the big centred numeral rather
+	 * than an empty panel — so this asks the real question, "does the chart fit
+	 * when it has everything?", and the layout below reads the same answer.
+	 *
+	 * IT MUST NOT CHANGE THE HEADER'S HEIGHT, or `box.h` (which this reads) would
+	 * depend on its own output and oscillate. That is what {@link HEAD_VALUE_H}
+	 * pins: the hoisted block is exactly as tall as the title's own line box, and
+	 * the numeral overhangs it optically instead of pushing the row taller.
+	 */
+	function hoistsValue(box: ContentBox): boolean {
+		return box.tier === 'micro' && chartFits(box.w, box.h, box.tier);
+	}
+	/** The hoisted value's LAYOUT height — the 11px title's line box, so a header
+	 *  with the value in it measures exactly like one without. */
+	const HEAD_VALUE_H = 13;
+
+	/** What the unconfigured tile's invitation costs, as a reserve for the
+	 *  placeholder grid under it. OVER-stated on purpose (see the note at the
+	 *  branch): the label is clamped to two lines and the app ships faces whose
+	 *  line box is half again Inter's, so these are the tall cases — 40px circle
+	 *  beside one line, or 36px circle above two 20px ones. */
+	const EMPTY_CHROME_ROW = 44;
+	const EMPTY_CHROME_STACK = 36 + 8 + 2 * 20;
 </script>
 
 {#snippet chart(t: ContentTier)}
@@ -260,12 +309,12 @@
 	{@const logged = `${s.days} days logged`}
 	{#if oneLine}
 		<span class="min-w-0 shrink-0 truncate text-[11px] leading-tight text-muted-foreground"
-			>{amount} {SPAN_WORD[span]}{tierAtLeast(t, 'rich') ? ` · ${logged}` : ''}</span
+			>{amount} {spanWord}{tierAtLeast(t, 'rich') ? ` · ${logged}` : ''}</span
 		>
 	{:else}
 		<div class="flex min-w-0 shrink-0 flex-col text-[11px] leading-tight text-muted-foreground">
 			<span class="truncate">{amount}</span>
-			<span class="truncate">{SPAN_WORD[span]}</span>
+			<span class="truncate">{spanWord}</span>
 			{#if tierAtLeast(t, 'rich')}<span class="truncate">{logged}</span>{/if}
 		</div>
 	{/if}
@@ -293,7 +342,7 @@
 				{/if}
 				<span
 					class="truncate font-display leading-none font-semibold tabular-nums"
-					style="color: {baseColor(colorKey)}; font-size: {px}px">{fmtVal(todayVal)}</span
+					style="color: {textColor(colorKey)}; font-size: {px}px">{fmtVal(todayVal)}</span
 				>
 			</span>
 			<span class="block shrink-0 truncate text-center text-[10px] text-muted-foreground"
@@ -311,7 +360,7 @@
 				{/if}
 				<span
 					class="truncate font-display {VALUE_TEXT[t]} leading-none font-semibold tabular-nums"
-					style="color: {baseColor(colorKey)}">{fmtVal(todayVal)}</span
+					style="color: {textColor(colorKey)}">{fmtVal(todayVal)}</span
 				>
 			</span>
 			{#if tierAtLeast(t, 'micro')}
@@ -332,8 +381,23 @@
 <!-- Header controls, primary last (right-most). The log `+` is a real 36px target
      at every tier; the pencil is SECONDARY and drops below `card`, where a second
      36px button would eat the title — retro-editing stays reachable from any
-     2×2-or-larger placement, and every day in there is a full-size target. -->
+     2×2-or-larger placement, and every day in there is a full-size target.
+     `micro` also parks today's COUNT in here (see `hoistsValue`), left of the
+     controls: it is not a control, but the header line is the only row on a 124px
+     tile that the grid is not already paying for. -->
 {#snippet controls(box: ContentBox)}
+	{#if hoistsValue(box)}
+		<!-- Fixed `HEAD_VALUE_H`, so the header measures the same with the value in
+		     it as without: the numeral is set larger than its own box and overhangs
+		     it optically (digits have no descender, so the ink still lands inside the
+		     line). Anything that made this row taller would shrink `box.h`, which is
+		     what decided to hoist in the first place. -->
+		<span
+			class="flex shrink-0 items-center font-display text-[17px] leading-none font-semibold tabular-nums"
+			style="height: {HEAD_VALUE_H}px; color: {textColor(colorKey)}"
+			>{fmtVal(todayVal)}<span class="sr-only"> {unit || 'logged'} today</span></span
+		>
+	{/if}
 	{#if editable && tierAtLeast(box.tier, 'card')}
 		<button
 			type="button"
@@ -346,15 +410,22 @@
 		</button>
 	{/if}
 	{#if canLog}
+		<!-- THE GLYPH CARRIES THE AFFORDANCE, so it stays at foreground contrast. The
+		     tinted border is decoration (it measures ~1.5:1 against the tile and can
+		     never be the thing that says "button"); tinting the `+` as well took the
+		     one control rule 8 exists to protect down to 2.7:1 on the light themes —
+		     under both WCAG 2.2 SC 1.4.11's 3:1 for the visual information
+		     identifying a component and PRODUCT.md's "AA on every theme/accent
+		     pairing we ship". The hue is still on this button, in its outline. -->
 		<button
 			type="button"
-			class="grid size-9 place-items-center rounded-lg border transition-colors hover:bg-muted/60 disabled:opacity-50"
+			class="grid size-9 place-items-center rounded-lg border text-foreground transition-colors hover:bg-muted/60 disabled:opacity-50"
 			style="border-color: color-mix(in srgb, {baseColor(colorKey)} 40%, transparent)"
 			disabled={editing}
 			onclick={log}
 			aria-label="Log one for {tracker?.name} today"
 		>
-			<Plus class="size-4" style="color: {baseColor(colorKey)}" />
+			<Plus class="size-4" />
 		</button>
 	{/if}
 {/snippet}
@@ -382,13 +453,35 @@
 	</WidgetShell>
 {:else if !tracker}
 	<!-- Unconfigured or deleted. ONE short line, no pitch: the tile IS the picker,
-	     so the whole body is the target that opens it — an empty slot that fills its
-	     box, not a caption hanging in the middle of one. -->
+	     so the whole body is the target that opens it.
+	     RULE 6 BINDS HERE TOO, and this is the branch that gets away with breaking
+	     it: the dashed `absolute inset-0` span stretches the audit's bounding box
+	     over the whole cell, so a 36px circle adrift in 616 × 932 — about 6% ink —
+	     scores a clean 0 violations and a 100% fill. So the layout grows with the
+	     box instead: from `card` up the chrome becomes a real header row and an
+	     EMPTY grid of the span this widget would draw fills the rest. That is an
+	     honest placeholder rather than decoration — it is literally the shape the
+	     tile takes once a tracker is picked, at the size it will be. -->
 	<WidgetShell {size} {editing}>
 		{#snippet children(box)}
+			{@const t = box.tier}
+			<!-- The invitation on one line where a label really fits beside the circle —
+			     `box.wide` is the SDK's own answer to that, and it is width alone, so no
+			     part of this layout can feed back into the decision below. -->
+			{@const row = box.wide}
+			{@const chromeH = row ? EMPTY_CHROME_ROW : EMPTY_CHROME_STACK}
+			<!-- Is there room UNDER the chrome for the grid this tile is going to be?
+			     Deliberately pessimistic (`EMPTY_CHROME_*` reserve the two-line, tall-
+			     face case), because being wrong in the other direction is what leaves a
+			     top-pinned lump over a void. `HeatmapGrid` measures its own region and
+			     paints nothing when it cannot fit, so a near miss costs a little empty
+			     space and never a clipped cell. -->
+			{@const grid = !!gridFit(box.w, box.h - chromeH - GAP, weeks, axisAt(t))}
 			<button
 				type="button"
-				class="group relative flex h-full w-full min-w-0 flex-col items-center justify-center rounded-lg transition-colors disabled:opacity-50"
+				class="group relative flex h-full w-full min-w-0 flex-col rounded-lg transition-colors disabled:opacity-50 {grid
+					? 'items-stretch'
+					: 'items-center justify-center'}"
 				disabled={editing}
 				onclick={() => (configOpen = true)}
 			>
@@ -396,34 +489,61 @@
 					class="pointer-events-none absolute inset-0 rounded-lg border border-dashed bg-muted/20 transition-colors group-hover:bg-muted/40"
 				></span>
 				<span
-					class="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-muted"
+					class="relative flex min-w-0 shrink-0 {row
+						? 'flex-row items-center gap-2'
+						: 'flex-col items-center'}"
 				>
-					<Plus class="size-4 text-primary" />
+					<span
+						class="flex shrink-0 items-center justify-center rounded-full bg-muted {row
+							? 'size-10'
+							: 'size-9'}"
+					>
+						<Plus class="{row ? 'size-5' : 'size-4'} text-primary" />
+					</span>
+					<!-- Clamped, not truncated: "Set up a tracker" is the call to action, and
+					     a 124px column in OpenDyslexic turns one line of it into "Set up a…".
+					     Two lines are affordable everywhere it stacks (rule 5 allows the
+					     clamp; it is the ellipsis on the CTA itself that is not affordable). -->
+					<span
+						class="line-clamp-2 min-w-0 font-medium {row
+							? 'text-left text-sm'
+							: 'mt-2 w-full text-center text-xs'}"
+					>
+						Set up a tracker
+					</span>
 				</span>
-				<span
-					class="relative mt-2 w-full min-w-0 truncate text-center font-medium {tierAtLeast(
-						box.tier,
-						'card'
-					)
-						? 'text-sm'
-						: 'text-xs'}"
-				>
-					Set up a tracker
-				</span>
+				{#if grid}
+					<!-- The window this placement is already configured for, drawn with no
+					     data in it: every day is the faint "nothing logged" cell the real
+					     grid uses, so nothing here can be mistaken for a reading. Hidden
+					     from assistive tech and from the pointer — the button's own label
+					     is the whole accessible control. -->
+					<span
+						aria-hidden="true"
+						class="pointer-events-none relative min-h-0 w-full min-w-0 flex-1 opacity-70"
+						style="margin-top: {GAP}px"
+					>
+						<HeatmapGrid counts={{}} {colorKey} {end} {weeks} labels={axisAt(t)} />
+					</span>
+				{/if}
 			</button>
 		{/snippet}
 	</WidgetShell>
 {:else}
-	<WidgetShell
-		{size}
-		{editing}
-		title={tracker.name}
-		header
-		action={canLog || editable ? controls : undefined}
-		actionFrom={canLog ? 'nano' : 'card'}
-	>
+	<!-- The header slot is claimed at EVERY tier, for every source. It is the log
+	     button on a `manual` tracker and the pencil from `card` up on an `external`
+	     one — but it is also where `micro` parks today's count, and a `derived`
+	     tracker (which has neither button) needs that just as much: its 124px tile
+	     has the same choice between a numeral and a grid. The cost of claiming it
+	     when nothing renders is the header's 6px gap; the cost of not claiming it is
+	     that read-only trackers keep the layout finding 1 is about. -->
+	<WidgetShell {size} {editing} title={tracker.name} header action={controls} actionFrom="nano">
 		{#snippet children(box)}
 			{@const t = box.tier}
+			<!-- `micro` spends its header line on the count and gives the WHOLE body to
+			     the grid (`hoistsValue`). It implies `!wantSide` — a `micro` box is under
+			     one cell on both axes, so `box.wide` is false there by construction. -->
+			{@const hoisted = hoistsValue(box)}
 			<!-- Side by side only where there are genuinely two grid cells of width AND
 			     the box is landscape; `tierAtLeast(t,'strip')` would say yes inside a
 			     124px rail, which is the narrowest box on the board. -->
@@ -434,7 +554,7 @@
 			{@const wantsSummary = tierAtLeast(t, 'card')}
 			{@const statH = wantsSummary && !wantSide ? STAT_H[t] : 0}
 			{@const cw = wantSide ? box.w - HERO_W[t] - GAP : box.w}
-			{@const ch = wantSide ? box.h : box.h - HERO_H[t] - GAP - statH}
+			{@const ch = hoisted ? box.h : wantSide ? box.h : box.h - HERO_H[t] - GAP - statH}
 			{@const withChart = t !== 'nano' && chartFits(cw, ch, t)}
 			{@const side = wantSide && withChart}
 			<!-- It goes in the value column when there IS one, and on its own line
@@ -445,12 +565,14 @@
 				class="flex h-full min-h-0 w-full min-w-0 {side ? 'flex-row items-stretch' : 'flex-col'}"
 				style="gap: {GAP}px"
 			>
-				{@render hero(
-					box,
-					!withChart,
-					side ? HERO_W[t] : 0,
-					withChart ? HERO_H[t] : box.h - (inlineStat ? STAT_H[t] : 0)
-				)}
+				{#if !hoisted}
+					{@render hero(
+						box,
+						!withChart,
+						side ? HERO_W[t] : 0,
+						withChart ? HERO_H[t] : box.h - (inlineStat ? STAT_H[t] : 0)
+					)}
+				{/if}
 				{#if inlineStat}
 					{@render summary(t, true)}
 				{/if}
