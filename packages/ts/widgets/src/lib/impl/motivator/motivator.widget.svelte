@@ -8,34 +8,35 @@
 	// it ALSO mixes in quotes from a free public API as a tap-through extra — off by
 	// default so the tile stays Pendi's voice, not "lines you can find anywhere".
 	//
-	// Space-filling: the line's font scales continuously with the MEASURED box (a big
-	// desktop cell gets a big line, not a small one floating in blank space), and the
-	// larger layout anchors greeting → line → attribution top-to-bottom rather than
-	// centering a small block in the middle. When a key is configured the line itself
-	// is AI-generated and the widget asks for FEWER words on a small tile so it fits
-	// without shrinking to nothing (`ctx.generateMotivation`, sized from the box); with
-	// no key it falls back to `plan.intro` + the warm vocabulary, never blank.
+	// This file is the FRAME and the one gesture; `line.svelte` is the content, and
+	// `fit.ts` is the typesetting. The split is not cosmetic: every content decision
+	// needs the measured tier the shell hands its `children` snippet, and a snippet
+	// cannot own the `$effect` that asks the AI layer for a line sized to that tier.
+	//
+	// The whole tile is the press target, and pressing it shows another line. That
+	// IS this widget's primary action (DESIGN.md rule 8), so the body always paints
+	// a visible affordance for it — a tile you can press with nothing saying so is
+	// the invisible target the rule forbids. The affordance is a glyph and not a
+	// button on purpose: an interactive descendant inside the shell's
+	// `role="button"` frame is invalid ARIA, and the press target is already the
+	// whole 124 px tile rather than a 20 px chip.
+	//
+	// No `label`, deliberately. The shell turns one into the frame's `aria-label`,
+	// and an `aria-label` REPLACES the element's contents for a screen reader — a
+	// tile announced as "Show another line" with the line itself unreadable. The
+	// name comes from the content instead, and the gesture is said by the
+	// affordance's own `sr-only` text (`line.svelte`).
 	import type { WidgetProps } from '../../types.js';
-	import { WARM_LINES, fetchQuote, type Quote } from './lines.js';
-	import { Quote as QuoteIcon, RefreshCw } from '@lucide/svelte';
+	import WidgetShell from '../../widget-shell.svelte';
 	import MotivatorConfig from './config.svelte';
+	import MotivatorLine from './line.svelte';
 
-	let { ctx, editing, configuring, onConfigureDone, onConfigChange }: WidgetProps = $props();
+	let { ctx, size, editing, configuring, onConfigureDone, onConfigChange }: WidgetProps = $props();
 
-	let cw = $state(0);
-	let ch = $state(0);
-	// The quote region (the flex-1 middle of the larger layout) — measured so the line
-	// is sized to actually FIT inside it, never spill out.
-	let qw = $state(0);
-	let qh = $state(0);
-	// Measured layout: a tiny square is minimal; a wide-short cell is one row; every
-	// larger cell anchors top-to-bottom and fills.
-	const tiny = $derived(cw > 0 && cw < 150 && ch < 150);
-	const wideShort = $derived(cw > 0 && ch > 0 && cw / ch > 1.9 && ch < 170);
-	const fontPx = $derived(Math.max(14, Math.min(28, Math.round(Math.min(cw, ch) / 11 + 8))));
-
-	// Opt-in (per placement) to ALSO drawing from the public quote API.
-	const webQuotes = $derived(ctx.config.webQuotes === true);
+	// One counter for both ways a line changes: it walks Pendi's own pool AND
+	// re-seeds the AI request. Whichever source is in front of the user moves, and
+	// the tile does not have to know which that is before it can respond.
+	let turn = $state(0);
 
 	// The widget OWNS its config UI: the board's edit-mode gear flips `configuring`;
 	// we open the modal, and tell the board when it closes (mirrors the Showcase).
@@ -48,194 +49,13 @@
 		if (prevConfigOpen && !configOpen) onConfigureDone?.();
 		prevConfigOpen = configOpen;
 	});
-
-	// Greeting from the device clock (the widget can't reach the app's tz prefs; the
-	// device runs in the user's zone). Shown only for today.
-	const hour = new Date().getHours();
-	const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-
-	// A fetched quote, when one arrives — only when the user opted in.
-	let quote = $state<Quote | null>(null);
-	$effect(() => {
-		if (!webQuotes) {
-			quote = null;
-			return;
-		}
-		let alive = true;
-		void fetchQuote().then((q) => {
-			if (alive) quote = q;
-		});
-		return () => {
-			alive = false;
-		};
-	});
-
-	// Today's personal guidance is the home line; Pendi's warm lines sit behind it.
-	const hasIntro = $derived(!!(ctx.isToday && ctx.plan?.intro));
-	const base = $derived.by<Quote[]>(() => {
-		const out: Quote[] = [];
-		if (hasIntro) out.push({ text: ctx.plan!.intro });
-		for (const l of WARM_LINES) out.push({ text: l });
-		return out;
-	});
-	const pool = $derived(quote ? [...base, quote] : base);
-
-	// Stable per-day starting point (no flicker on re-render). Step 0 shows the
-	// personal intro for today (or a stable warm line otherwise); a tap walks the REST.
-	const daySeed = $derived([...ctx.date].reduce((a, c) => a + c.charCodeAt(0), 0));
-	let step = $state(0);
-	const idx = $derived.by(() => {
-		if (step === 0) return hasIntro ? 0 : daySeed % Math.max(1, base.length);
-		if (hasIntro) {
-			const rest = Math.max(1, pool.length - 1);
-			return 1 + ((daySeed + step - 1) % rest);
-		}
-		return (daySeed + step) % Math.max(1, pool.length);
-	});
-	const current = $derived(pool[idx] ?? null);
-
-	// Size → word budget for the AI line: a small tile asks the model for a SHORTER
-	// line so it actually fits its box; a big cell can breathe. Bucketed (steps of 4)
-	// so resizing within a tier doesn't re-ask the model.
-	const wordBudget = $derived(
-		Math.max(
-			4,
-			Math.round(
-				(tiny ? 6 : wideShort ? 10 : Math.max(10, Math.min(30, Math.round((cw * ch) / 9000)))) / 4
-			) * 4
-		)
-	);
-
-	// The AI line, when a key is configured and one arrives (today only — a past day
-	// keeps its warm fallback). `aiSeed` bumps on tap to shuffle a fresh line; the last
-	// line stays on screen while the next loads (no flash). Null → the warm vocabulary
-	// below leads instead, so the widget is never blank and never gated on a key.
-	let aiLine = $state<string | null>(null);
-	let aiSeed = $state(0);
-	$effect(() => {
-		const gen = ctx.generateMotivation;
-		const words = wordBudget;
-		const seed = aiSeed;
-		if (!gen || !ctx.isToday) {
-			aiLine = null;
-			return;
-		}
-		let alive = true;
-		void gen({ maxWords: words, seed })
-			.then((t) => {
-				if (alive) aiLine = t;
-			})
-			.catch(() => {
-				if (alive) aiLine = null;
-			});
-		return () => {
-			alive = false;
-		};
-	});
-
-	// The AI line leads when present; otherwise the personal intro / warm lines do.
-	const text = $derived(aiLine ?? current?.text ?? 'A day worth living starts gently.');
-	// No attribution on an AI line (it's Pendi's own voice); only web quotes carry one.
-	const attribution = $derived(aiLine ? null : (current?.author ?? null));
-	// Fit-to-box: size the line from the measured quote region's area divided by the
-	// character count, so a long line shrinks to fit and a short one grows to fill.
-	// The 1.4 factor (char cell ≈ 0.5w x 1.3h plus breathing room) keeps it inside.
-	const mainFontPx = $derived(
-		Math.max(
-			14,
-			Math.min(
-				36,
-				Math.round(
-					Math.sqrt((Math.max(0, qw - 34) * Math.max(0, qh)) / (Math.max(14, text.length) * 1.4))
-				)
-			)
-		)
-	);
-
-	function shuffle() {
-		if (editing) return;
-		// AI live → ask for a fresh line; otherwise walk the built-in pool.
-		if (ctx.generateMotivation && aiLine !== null) aiSeed += 1;
-		else if (pool.length > 1) step += 1;
-	}
 </script>
 
-<button
-	type="button"
-	bind:clientWidth={cw}
-	bind:clientHeight={ch}
-	class="group flex h-full w-full flex-col overflow-hidden rounded-xl border p-4 text-left"
-	class:pointer-events-none={editing}
-	title="Show another line"
-	aria-label="Show another line"
-	onclick={shuffle}
->
-	{#if tiny}
-		<!-- tiny square: the line only, centered. -->
-		<div class="flex h-full flex-col items-center justify-center text-center">
-			<p
-				class="line-clamp-4 min-w-0 text-pretty font-display font-medium tracking-tight"
-				style="font-size: {fontPx}px; line-height: 1.25"
-			>
-				{text}
-			</p>
-		</div>
-	{:else if wideShort}
-		<!-- wide + short: one tidy row. -->
-		<div class="flex h-full items-center gap-2.5">
-			<QuoteIcon class="size-4 shrink-0 text-primary/60" />
-			<div class="flex min-w-0 flex-1 flex-col justify-center">
-				<p
-					class="line-clamp-2 min-w-0 text-pretty font-display font-medium tracking-tight"
-					style="font-size: {fontPx}px; line-height: 1.25"
-				>
-					{text}
-				</p>
-				{#if attribution}
-					<cite class="self-end text-xs text-muted-foreground not-italic">{attribution}</cite>
-				{/if}
-			</div>
-		</div>
-	{:else}
-		<!-- larger: greeting at the top, the line filling the middle, attribution +
-		     tap hint anchored at the bottom — so the whole cell is used. -->
-		<div class="flex h-full flex-col">
-			{#if ctx.isToday}
-				<span class="shrink-0 text-xs font-medium text-muted-foreground">{greeting}.</span>
-			{/if}
-
-			<div
-				bind:clientWidth={qw}
-				bind:clientHeight={qh}
-				class="flex min-h-0 flex-1 items-center gap-2.5 overflow-hidden py-2"
-			>
-				<QuoteIcon class="size-5 shrink-0 self-start text-primary/60" />
-				<p
-					class="min-w-0 text-pretty font-display font-medium tracking-tight"
-					style="font-size: {mainFontPx}px; line-height: 1.25"
-				>
-					{text}
-				</p>
-			</div>
-
-			<div class="flex shrink-0 items-end justify-between gap-2">
-				{#if attribution}
-					<cite class="text-xs text-muted-foreground not-italic">{attribution}</cite>
-				{:else}
-					<span></span>
-				{/if}
-				<!-- Hover reveals the full hint on fine pointers; a coarse pointer keeps a
-				     small persistent refresh glyph so the tap affordance is discoverable. -->
-				<span
-					class="flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100"
-				>
-					<RefreshCw class="size-3" />
-					<span class="pointer-coarse:hidden">tap for another</span>
-				</span>
-			</div>
-		</div>
-	{/if}
-</button>
+<WidgetShell {size} {editing} onActivate={() => (turn += 1)}>
+	{#snippet children(box)}
+		<MotivatorLine {ctx} {box} {turn} {editing} />
+	{/snippet}
+</WidgetShell>
 
 <MotivatorConfig
 	bind:open={configOpen}

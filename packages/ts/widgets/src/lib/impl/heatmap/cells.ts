@@ -212,6 +212,252 @@ export function momentum(
 	return { currentStreak, daysSinceLast, longestStreak, windowTotal };
 }
 
+// ── Grid geometry: fitting 7 weekdays × N weeks into a MEASURED box ─────────
+// The heatmap used to size cells off the height alone and cap them at 16px, so a
+// 616 × 300 iPad-mini strip painted a 252 × 124 grid in the middle of it (39%
+// fill — the underfill probe caught exactly that), while a 124px-wide rail did
+// the opposite and trimmed a quarter down to five weeks. Both are the same
+// missing decision: WHICH WAY ROUND the grid should run in this box.
+//
+// So the fit is computed once, as data, for every arrangement, and the one that
+// covers the most of the box wins. Pure arithmetic on purpose — the widget needs
+// the answer BEFORE it lays out (to decide whether a chart region is worth
+// reserving at all) and the grid needs it to render, and neither can afford to
+// measure the other first.
+//
+// THREE degrees of freedom, and the first version had only one. A square cell in
+// a box whose aspect is not the grid's can never fill it: 98 days of SQUARE cells
+// in a 616 × 616 block left a 268px band of nothing, which is rule 6's "float in
+// it" — and the audit's bounding-box probe cannot see an interior gap, so every
+// one of those boxes scanned clean. The three are:
+//
+//   1. ORIENTATION — weeks across (the classic GitHub row) or weeks down.
+//   2. CELL ASPECT — the weekday axis and the week axis size INDEPENDENTLY,
+//      inside `GRID_MAX_CELL_ASPECT`. A 68 × 39 cell fills that 616 block.
+//   3. BANDS — a long window folds into k stacked runs. 53 weeks in one row of a
+//      334px tile is a 7px smear of a fifth of a year; in two bands it is the
+//      whole year at a legible size. This is also what fills a 900 × 200 banner,
+//      where one band of five weeks covers 30% of the width.
+//
+// The winner shows the MOST of the window; ties go to the arrangement covering
+// more of the box (rule 6 as the tie-break, not cell size), then to fewer bands.
+
+/** Gap between day cells, px. Small enough that cells read as one field. */
+export const GRID_GAP_PX = 2;
+
+/**
+ * The smallest day cell that still reads as a day rather than as noise — and the
+ * size at which {@link cellVisual}'s "met the target" dot stops being drawable
+ * (`heatmap-grid` has always used 7 for that). Below this we show FEWER weeks
+ * rather than smaller cells: "a full year at sub-pixel size" is not history, it
+ * is texture.
+ */
+export const GRID_MIN_CELL_PX = 7;
+
+/**
+ * The largest a day cell may be ACROSS the seven weekdays (the minor axis). Past
+ * roughly this a row stops reading as a heatmap and starts reading as a calendar,
+ * and seven of them already cover 500px — the minor axis of the biggest box the
+ * board can hand out.
+ *
+ * The WEEK axis has no cap of its own; it is bounded by
+ * {@link GRID_MAX_CELL_ASPECT} relative to this one, because the alternative to a
+ * slightly oblong cell is a dead band (rule 6), and a band of nothing is the
+ * worse of the two.
+ */
+export const GRID_MAX_CELL_PX = 72;
+
+/**
+ * How far from square a day cell may go. Two: at 2:1 a cell still reads as a day
+ * in a grid of days, and past that it reads as a bar in a bar chart.
+ *
+ * This is the knob that makes the grid FILL. A box's aspect is whatever the board
+ * hands out; the grid's aspect is `7 : weeks`; the two agree almost never, and
+ * with a square cell the difference has nowhere to go but into empty space.
+ */
+export const GRID_MAX_CELL_ASPECT = 2;
+
+/**
+ * The most runs a window is ever folded into. Four already turns 53 weeks into a
+ * 28-row block, at which point the bands are thinner than the air between them.
+ */
+export const GRID_MAX_BANDS = 4;
+
+/**
+ * Space between two bands. Wider than {@link GRID_GAP_PX} on purpose: the bands
+ * are consecutive runs of the same window, and if they were one gap apart they
+ * would read as one continuous 14-row grid whose rows are not weekdays.
+ */
+export const GRID_BAND_GAP_PX = 6;
+
+/**
+ * How much MORE of the box a folded arrangement has to cover before it beats an
+ * unfolded one that shows the same history.
+ *
+ * Folding costs something a coverage number cannot see: one run of weeks reads
+ * left-to-right (or top-to-bottom) in a single sweep, and three runs ask the eye
+ * to find the seam. So a 124 × 404 rail keeps its familiar single strip of
+ * fourteen weeks rather than trading it for three stubby bands and 2% more ink —
+ * but a year, which cannot be shown at all in one run, folds without argument,
+ * because that comparison is decided on weeks before coverage is consulted.
+ */
+export const GRID_BAND_COVER_MARGIN = 0.08;
+
+/** Height of the month-label ROW when weeks run across (a 9px line box + air). */
+export const GRID_LABEL_H_PX = 14;
+/** Width of the month-label GUTTER when weeks run down. Wider than the row is
+ *  tall because "Sep" is three glyphs across rather than one line down. */
+export const GRID_LABEL_W_PX = 24;
+
+/**
+ * Fewest weeks worth drawing (or the whole window, when it is shorter than this
+ * — a `month` span really is five weeks).
+ *
+ * Eight, i.e. two months, and it is deliberately not "as many as fit": below
+ * that the grid is a stamp in the corner of its region telling you less than the
+ * headline number already did, so the room goes to the value instead (rule 2).
+ * It is what keeps a 360-phone 1×1 from carrying a six-week thumbnail while the
+ * 390 one carries the whole quarter.
+ */
+export const GRID_MIN_WEEKS = 8;
+
+/** The px `n` cells of side `cell` occupy, gaps included. */
+export const gridSpanPx = (n: number, cell: number): number =>
+	n <= 0 ? 0 : n * cell + (n - 1) * GRID_GAP_PX;
+
+/** How the grid is laid out in a particular box. `null` = it does not fit
+ *  legibly and the caller should not reserve room for one. */
+export interface GridFit {
+	/** Weeks run DOWN the box (7 weekday COLUMNS) instead of across it. */
+	vertical: boolean;
+	/** Cell length ACROSS the seven weekdays — the cell's minor-axis side. */
+	weekday: number;
+	/** Cell length ALONG the run of weeks — the cell's major-axis side. */
+	week: number;
+	/** How many runs the window is folded into, stacked along the minor axis. */
+	bands: number;
+	/** Weeks per band. The last band carries the remainder and may be shorter. */
+	perBand: number;
+	/** How many weeks are drawn in total — the most recent ones. */
+	weeks: number;
+	/** The grid's own painted size, labels and band gaps included. */
+	w: number;
+	h: number;
+}
+
+/** The largest cell at which `n` of them (plus gaps) fit inside `px`. */
+const cellFor = (px: number, n: number): number => Math.floor((px - GRID_GAP_PX * (n - 1)) / n);
+
+/** One arrangement, before it is turned back into box coordinates. */
+interface AxisFit {
+	weekday: number;
+	week: number;
+	perBand: number;
+	weeks: number;
+	/** Painted extent on each axis, and what fraction of the box that is. */
+	minorPx: number;
+	majorPx: number;
+	cover: number;
+}
+
+/**
+ * Fit one orientation at one band count. `minor` is the axis carrying the seven
+ * weekdays, `major` the one carrying the weeks.
+ *
+ * The weekday side is the largest the minor axis can hold (capped, never below
+ * {@link GRID_MIN_CELL_PX} — below that a cell is texture, not a day). The week
+ * side is then whatever is left over on the major axis, inside the aspect window:
+ * that is what turns leftover room into a bigger cell instead of a dead band.
+ * When the window still will not fit we trim to the most RECENT weeks rather than
+ * shrinking cells — legibility first, then history.
+ */
+function fitAxis(
+	minorPx: number,
+	majorPx: number,
+	weeks: number,
+	labelPx: number,
+	bands: number
+): AxisFit | null {
+	// Every band carries its own seven weekdays and its own label track, and the
+	// bands are separated on the minor axis.
+	const minor = minorPx - bands * labelPx - (bands - 1) * GRID_BAND_GAP_PX;
+	if (!(minor > 0) || !(majorPx > 0)) return null;
+	// Seven weekdays are indivisible: a grid missing rows is not a heatmap.
+	const weekday = Math.min(GRID_MAX_CELL_PX, cellFor(minor, 7 * bands));
+	if (weekday < GRID_MIN_CELL_PX) return null;
+	const wantPerBand = Math.ceil(weeks / bands);
+	const lo = Math.max(GRID_MIN_CELL_PX, Math.round(weekday / GRID_MAX_CELL_ASPECT));
+	const hi = Math.round(weekday * GRID_MAX_CELL_ASPECT);
+	// `cellFor` here is the length at which the whole band fits; clamping it into
+	// the aspect window is the whole difference between filling the box and
+	// centring a square grid inside it.
+	const week = Math.min(hi, Math.max(lo, cellFor(majorPx, wantPerBand)));
+	const perBand = Math.min(wantPerBand, Math.floor((majorPx + GRID_GAP_PX) / (week + GRID_GAP_PX)));
+	if (perBand < 1) return null;
+	const shown = Math.min(weeks, perBand * bands);
+	if (shown < Math.min(weeks, GRID_MIN_WEEKS)) return null;
+	const paintedMinor = bands * (gridSpanPx(7, weekday) + labelPx) + (bands - 1) * GRID_BAND_GAP_PX;
+	const paintedMajor = gridSpanPx(perBand, week);
+	return {
+		weekday,
+		week,
+		perBand,
+		weeks: shown,
+		minorPx: paintedMinor,
+		majorPx: paintedMajor,
+		cover: (paintedMinor / minorPx) * (paintedMajor / majorPx)
+	};
+}
+
+/**
+ * How to draw `weeks` weeks of days inside a `w` × `h` box, or `null` when no
+ * arrangement fits legibly (the caller then spends the room on something else).
+ *
+ * Every (orientation × band count) is costed and the best one wins: most of the
+ * window shown, then most of the box covered, then fewest bands. Covering the box
+ * is the tie-break rather than cell size because rule 6 is the thing being
+ * optimised — an arrangement with the same history in bigger cells but a 30% dead
+ * band is the worse tile, and "bigger cell" cannot tell the two apart.
+ */
+export function gridFit(w: number, h: number, weeks: number, labels = false): GridFit | null {
+	if (!(w > 0) || !(h > 0) || !(weeks > 0)) return null;
+	// The label track always sits on the MINOR axis (a row above the weekdays, or
+	// a gutter beside them), so each orientation reserves its own measurement.
+	const labelH = labels ? GRID_LABEL_H_PX : 0;
+	const labelW = labels ? GRID_LABEL_W_PX : 0;
+	let best: { fit: AxisFit; vertical: boolean; bands: number } | null = null;
+	const beats = (a: AxisFit, aBands: number, b: { fit: AxisFit; bands: number }): boolean =>
+		a.weeks !== b.fit.weeks
+			? a.weeks > b.fit.weeks
+			: aBands !== b.bands
+				? aBands < b.bands
+					? a.cover + GRID_BAND_COVER_MARGIN >= b.fit.cover
+					: a.cover > b.fit.cover + GRID_BAND_COVER_MARGIN
+				: a.cover > b.fit.cover;
+	for (let bands = 1; bands <= Math.min(GRID_MAX_BANDS, weeks); bands++) {
+		// Horizontal: weekdays down the height, weeks across the width (the classic).
+		const across = fitAxis(h, w, weeks, labelH, bands);
+		// Vertical: weekdays across the width, weeks down the height.
+		const down = fitAxis(w, h, weeks, labelW, bands);
+		// `across` first, so an exact tie keeps the familiar GitHub orientation.
+		if (across && (!best || beats(across, bands, best)))
+			best = { fit: across, vertical: false, bands };
+		if (down && (!best || beats(down, bands, best))) best = { fit: down, vertical: true, bands };
+	}
+	if (!best) return null;
+	const { weekday, week, perBand, weeks: shown, minorPx, majorPx } = best.fit;
+	return {
+		vertical: best.vertical,
+		weekday,
+		week,
+		bands: best.bands,
+		perBand,
+		weeks: shown,
+		w: best.vertical ? minorPx : majorPx,
+		h: best.vertical ? majorPx : minorPx
+	};
+}
+
 // ── Aggregation for histogram / line on wide layouts ────────────────────────
 export type Bucket = 'day' | 'week' | 'month';
 

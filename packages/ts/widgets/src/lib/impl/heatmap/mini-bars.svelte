@@ -1,11 +1,16 @@
 <script lang="ts">
-	// A tiny histogram: one bar per bucket, height ∝ value. The MOST RECENT bucket is
-	// FIRST (left); older buckets extend to the right. Both edges fade so the row reads
-	// as a window you scroll through — the content is inset by the fade width so the
-	// newest bar sits just clear of the left fade (crisp, the value you glance at) while
-	// bars scrolling past either edge dissolve. Bars have a MIN width so they never
-	// squeeze into slivers — when the box can't hold them all the row scrolls to reveal
-	// the past; on a wide box the bars flex to fill it, so it reads full at every size.
+	// A tiny histogram: one bar per bucket, height ∝ value. Buckets read
+	// chronologically left → right, so the MOST RECENT one is the right-hand bar,
+	// beside the value it belongs to.
+	//
+	// IT TRIMS, IT NO LONGER SCROLLS. The row used to be a horizontal scroller with
+	// edge fades: bars kept a 9px minimum and whatever did not fit went past the
+	// edge. On a 124px phone tile that is fourteen weeks in a 92px window — a
+	// scroll-to-read on fixed chrome, which rule 1 does not allow — so it now keeps
+	// the bars legible and drops the OLDEST buckets, the same trade the heatmap
+	// grid makes (`gridFit`). Nothing is lost: the older buckets are what a bigger
+	// placement, or the Trackers list in Life, is for.
+	//
 	// Hover (pointer) / tap (touch) a bar to see that bucket's date + count.
 	import { fmtShort, type SeriesPoint } from './cells.js';
 	import { fillColor } from './palette.js';
@@ -24,20 +29,23 @@
 		axis?: boolean;
 	} = $props();
 
-	// Newest first (left), oldest last (right).
-	const ordered = $derived([...series].reverse());
-	const max = $derived(Math.max(1, ...series.map((p) => p.value)));
-	// Label only a few ticks so the axis never crowds.
-	const tickEvery = $derived(Math.max(1, Math.ceil(ordered.length / 6)));
+	/** Narrower than this a bar is a hairline, not a value. The same legibility
+	 *  floor the heatmap applies to a day cell, in one dimension. */
+	const MIN_BAR_PX = 6;
+	/** The 1px flex gap between bars (`gap-px`). */
+	const BAR_GAP_PX = 1;
 
-	const FADE = 16; // px of edge fade on BOTH sides (+ matching inset as scroll runway)
-	let scroller = $state<HTMLElement | null>(null);
-	// Keep the newest (left-most) bucket in view whenever the data changes.
-	$effect(() => {
-		void series;
-		const el = scroller;
-		if (el) el.scrollLeft = 0;
-	});
+	let w = $state(0);
+	// How many bars fit WHOLE at the legible minimum. Pre-measure shows the newest
+	// handful rather than the whole window, so a first paint can only ever grow.
+	const fits = $derived(
+		w > 0 ? Math.max(1, Math.floor((w + BAR_GAP_PX) / (MIN_BAR_PX + BAR_GAP_PX))) : 6
+	);
+	// Chronological, and trimmed from the OLD end so the newest bucket always shows.
+	const shown = $derived(series.slice(Math.max(0, series.length - fits)));
+	const max = $derived(Math.max(1, ...shown.map((p) => p.value)));
+	// Label only a few ticks so the axis never crowds.
+	const tickEvery = $derived(Math.max(1, Math.ceil(shown.length / 6)));
 
 	const tip = createTip();
 	let wrap = $state<HTMLElement | null>(null);
@@ -47,38 +55,35 @@
 
 <div bind:this={wrap} bind:clientWidth={wrapW} class="relative h-full w-full">
 	<div
-		bind:this={scroller}
+		bind:clientWidth={w}
 		role="presentation"
-		class="no-sb scroll-fade-x h-full w-full overflow-x-auto overflow-y-hidden [--scroll-fade:16px]"
+		class="flex h-full w-full flex-col overflow-hidden"
 		onpointerleave={tip.leave}
 	>
-		<div class="flex h-full min-w-full flex-col" style="padding-inline: {FADE}px">
-			<div class="flex min-h-0 w-full flex-1 items-end gap-px">
-				{#each ordered as p (p.key)}
-					<div
-						class="min-h-0 min-w-[9px] flex-1 rounded-t-[2px] transition-[height]"
-						role="img"
-						aria-label="{fmtShort(p.key)}: {label(p)}"
-						style="height: {Math.max(2, Math.round((p.value / max) * 100))}%; background: {p.value >
-						0
-							? fillColor(colorKey)
-							: 'color-mix(in srgb, var(--muted) 50%, transparent)'}"
-						onpointerenter={(e) => tip.enter(e, wrap, label(p), fmtShort(p.key))}
-						onpointermove={(e) => tip.move(e, wrap, label(p), fmtShort(p.key))}
-						onpointerdown={(e) => tip.tap(e, wrap, label(p), fmtShort(p.key))}
-					></div>
+		<div class="flex min-h-0 w-full flex-1 items-end gap-px">
+			{#each shown as p (p.key)}
+				<div
+					class="min-h-0 min-w-0 flex-1 rounded-t-[2px] transition-[height]"
+					role="img"
+					aria-label="{fmtShort(p.key)}: {label(p)}"
+					style="height: {Math.max(2, Math.round((p.value / max) * 100))}%; background: {p.value > 0
+						? fillColor(colorKey)
+						: 'color-mix(in srgb, var(--muted) 50%, transparent)'}"
+					onpointerenter={(e) => tip.enter(e, wrap, label(p), fmtShort(p.key))}
+					onpointermove={(e) => tip.move(e, wrap, label(p), fmtShort(p.key))}
+					onpointerdown={(e) => tip.tap(e, wrap, label(p), fmtShort(p.key))}
+				></div>
+			{/each}
+		</div>
+		{#if axis}
+			<div class="mt-1 flex w-full shrink-0 gap-px">
+				{#each shown as p, i (p.key)}
+					<span class="min-w-0 flex-1 truncate text-center text-[8px] text-muted-foreground">
+						{i % tickEvery === 0 ? p.label : ''}
+					</span>
 				{/each}
 			</div>
-			{#if axis}
-				<div class="mt-1 flex w-full shrink-0 gap-px">
-					{#each ordered as p, i (p.key)}
-						<span class="min-w-[9px] flex-1 truncate text-center text-[8px] text-muted-foreground">
-							{i % tickEvery === 0 ? p.label : ''}
-						</span>
-					{/each}
-				</div>
-			{/if}
-		</div>
+		{/if}
 	</div>
 	{#if tip.data}
 		<ChartTip
@@ -91,13 +96,3 @@
 		/>
 	{/if}
 </div>
-
-<style>
-	/* Hide the scrollbar chrome; the right-edge fade already signals scrollability. */
-	.no-sb {
-		scrollbar-width: none;
-	}
-	.no-sb::-webkit-scrollbar {
-		display: none;
-	}
-</style>
