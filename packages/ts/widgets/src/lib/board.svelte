@@ -10,7 +10,7 @@
 	// This board is transport-agnostic: server sync is wired by the app (it owns
 	// the API client + session), via dashboards.configureSync(). Here we only
 	// init the store and drive the grid.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { GridStack, type GridStackNode } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
 	import { dashboards, type DashboardType } from './dashboards.svelte.js';
@@ -198,6 +198,40 @@
 		renamingId = null;
 	}
 
+	/**
+	 * Add from the palette. Two things the raw `dashboards.add(t.id, t.defaultSize)`
+	 * got wrong on a phone:
+	 *
+	 *  1. THE SIZE HAS TO FIT THE BOARD. `day-digest` defaults to `panel` (3 wide)
+	 *     and a mobile board is 2 columns, so the default was unreachable — the same
+	 *     rule `fittingSizes` already encodes for resize, which the palette bypassed.
+	 *     Fall back to the largest size that does fit, so a widget that wants to be
+	 *     big still arrives as big as the board allows.
+	 *  2. AN ADD NOBODY CAN SEE READS AS A FAILED ADD. The board runs `float: true`,
+	 *     so a new widget lands in the first gap or below the last row — several
+	 *     screens down on a 2-column phone. The palette closed and nothing appeared
+	 *     to happen. Scroll the new tile into view.
+	 */
+	async function addWidget(type: string) {
+		const t = widgetType(type);
+		if (!t) return;
+		const fits = fittingSizes(type);
+		const area = (s: PlacedWidget['size']) => SIZE_SPANS[s].w * SIZE_SPANS[s].h;
+		const size = fits.includes(t.defaultSize)
+			? t.defaultSize
+			: fits.slice().sort((a, b) => area(b) - area(a))[0];
+		if (!size) return;
+		const uid = dashboards.add(type, size);
+		// The grid remounts on an add (`remountKey` tracks the uid list), so the tile
+		// does not exist until after the re-render — and gridstack positions it on
+		// the frame after that.
+		await tick();
+		requestAnimationFrame(() => {
+			const el = grid?.el?.querySelector<HTMLElement>(`[gs-id="${uid}"]`);
+			el?.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'center' });
+		});
+	}
+
 	/** Cycle a widget through its grid-fitting allowed sizes (explicit resize). */
 	function cycleSize(w: PlacedWidget) {
 		const sizes = fittingSizes(w.type);
@@ -330,7 +364,7 @@
 					type="button"
 					class="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm transition-colors hover:border-primary/40 hover:bg-muted/40"
 					onclick={() => {
-						dashboards.add(t.id, t.defaultSize);
+						addWidget(t.id);
 						paletteOpen = false;
 					}}
 				>

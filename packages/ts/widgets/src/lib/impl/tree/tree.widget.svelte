@@ -312,9 +312,19 @@
      3:1 WCAG 2.2 asks of a graphic. The hover wash is a light one for the same
      reason — `bg-muted/40` darkens a light scene in dark mode. -->
 {#snippet emptyPlot(Icon: Component<{ class?: string }>, label: string)}
+	<!-- `items-stretch` IS NOT REDUNDANT — do not delete it as a no-op. WebKit up to
+	     and including iOS 18 gives `button` `align-items: flex-start` in its UA
+	     sheet, and this button sets no `items-*` of its own, so the body span below
+	     shrink-wrapped to 98 px and sat against the left edge while `items-center`
+	     dutifully centred the sapling INSIDE those 98 px. iOS 26 dropped the UA rule
+	     and Chromium never had it, so the dev gallery, the audit (Playwright/Chromium)
+	     and a 26.x simulator all render this correctly — the bug is only visible on
+	     iOS 18, which is still the deployment floor. Restoring the flex default
+	     explicitly is what makes the three agree. Same fix, same reason, on the
+	     to-dos empty invite. -->
 	<button
 		type="button"
-		class="flex size-full flex-col text-emerald-900 transition-colors hover:bg-white/25"
+		class="flex size-full flex-col items-stretch text-emerald-900 transition-colors hover:bg-white/25"
 		onclick={() => (pickerOpen = true)}
 	>
 		<span class="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-2 text-center">
