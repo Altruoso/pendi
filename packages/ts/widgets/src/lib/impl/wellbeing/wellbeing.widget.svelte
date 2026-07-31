@@ -16,15 +16,21 @@
 	// rule 2):
 	//
 	//   1. the needs — value against its band, as meters when they all fit and
-	//      the column has a second cell of width, as one-line facts otherwise
+	//      the column has a second cell of width, as one-line facts otherwise,
+	//      ranked so a box that holds only some of them holds the ones that are
+	//      actually off
 	//   2. the REST of the ring — the slices the needs block did not already
 	//      name, in hours. The slices carry only an SVG <title>, which touch
-	//      never sees, so without this "Projects" and "Breaks & easing" are two
-	//      unnamed colours. It is the complement and not the whole ring on
-	//      purpose: the ring's Obligations slice excludes project time and the
-	//      quota's does not, so both on one tile is the same word against two
-	//      different numbers.
+	//      never sees, so without this "Breaks & easing" is an unnamed colour.
+	//      It is the complement and not the whole ring on purpose: naming a
+	//      slice the needs block has already stated is a row spent saying
+	//      nothing.
 	//   3. the lens legend — the three hairline arcs inside the ring.
+	//
+	// At `micro` — the phone 1×1, 106–161 px of body — the ladder stops at (1)
+	// and takes ONE row of it, which is DESIGN.md's micro to the letter: one
+	// headline fact. A second row is 20 px off the only picture the widget has,
+	// and an unlabelled donut over the word "Today" is a shrug, not a glance.
 	//
 	// Every block's height is EXACT (explicit `leading-4`, a fixed-column grid
 	// rather than a wrap, meters whose line box Tailwind pins), so the budget
@@ -46,7 +52,7 @@
 	// the package cannot reach the app's health snapshot directly).
 	import type { WidgetProps } from '../../types.js';
 	import type { CycleNeedRow } from '@pendi/types';
-	import { cycleDonutModel } from '@pendi/engine';
+	import { cycleDonutModel, type CycleDonutSlice } from '@pendi/engine';
 	import CycleDonut from '@pendi/ui/cycle-donut';
 	import NeedsBars from '@pendi/ui/needs-bars';
 	import { HeartPulse } from '@lucide/svelte';
@@ -95,14 +101,77 @@
 		color: s.color
 	});
 
+	/**
+	 * The ring the TILE draws, and the slices its legend names.
+	 *
+	 * The engine carves `Projects` OUT of `Obligations` — the same ceiling, its
+	 * own face on the ring — and a tile cannot pay for that distinction twice.
+	 * It costs exactly what a glance must not lose: the needs block reads
+	 * `Obligations 5h` (the quota's figure, project time INCLUDED) while the arc
+	 * carrying that colour is 3½h, and the 1½h difference then takes a whole
+	 * legend row to name. Folding it back makes the picture and the number the
+	 * same fact, and the detail page keeps the split.
+	 *
+	 * It also closes a hole in the ring, because that slice is currently
+	 * INVISIBLE. `PROJECT_COLOR` (`engine/src/cycle-donut.ts`) is the engine's
+	 * one computed colour — a `color-mix` of `--kind-work` with the accent's
+	 * Tailwind theme variable — and Tailwind v4 emits only the theme variables
+	 * it can SEE being used. That one is referenced nowhere a `@source` glob
+	 * reaches: `@theme inline` makes the utilities inline `--primary` instead,
+	 * and the engine is TypeScript, not a scanned template. So it is absent at
+	 * runtime, the mix is invalid at computed-value time, and the browser paints
+	 * `transparent` — the arc renders as bare track (a gap in a ring that has to
+	 * add up to 24h) and the legend dot renders as nothing at all. Measured in
+	 * the gallery (computed `rgba(0, 0, 0, 0)`), not deduced, and reported as
+	 * the engine/theme bug it is. Note the trap it comes with, and why the name
+	 * is spelled out nowhere above: writing that variable into any scanned
+	 * template is enough to make Tailwind emit it again, so a comment can change
+	 * what the ring looks like. The fold is right on density grounds either way,
+	 * so this file does not wait on the fix.
+	 */
+	const fold = (slices: CycleDonutSlice[]): CycleDonutSlice[] => {
+		const projects = slices.find((s) => s.label === 'Projects')?.minutes ?? 0;
+		return slices.flatMap((s) =>
+			s.label === 'Projects'
+				? []
+				: [s.label === 'Obligations' ? { ...s, minutes: s.minutes + projects } : s]
+		);
+	};
+	const segments = $derived(fold(model?.segments ?? []));
+	const ideal = $derived(fold(model?.ideal ?? []));
+
 	const needs = $derived<CycleNeedRow[]>(model?.needRows ?? []);
 	/** The meters, with the engine's gloss line dropped. `note` is the sentence
 	 *  that tells you what the bar means ("runs short of the target"); the bar,
-	 *  its band and its reading already say it, and the detail keeps the words. */
+	 *  its band and its reading already say it, and the detail keeps the words.
+	 *  Engine order, not {@link ranked}: the meters only render when ALL of them
+	 *  do, and a list nobody is choosing from should not reshuffle daily. */
 	const meterRows = $derived(needs.map((r) => ({ ...r, note: null })));
+	/**
+	 * How far a need sits from where it should be, as a share of its own target —
+	 * so an hour of missing sleep and an hour of missing you-time are compared on
+	 * one scale. 0 means "inside the band", which is most needs on most days, and
+	 * is why the sort below has to be a stable one.
+	 */
+	const offBy = (r: CycleNeedRow): number => {
+		const scale = r.target ?? r.ceil ?? r.floor ?? 0;
+		if (!(scale > 0)) return 0;
+		const over = r.ceil != null ? r.value - r.ceil : 0;
+		// A ceiling is not a floor: an obligations row is never "under".
+		const under = r.ceilingMode || r.floor == null ? 0 : r.floor - r.value;
+		return Math.max(0, over, under) / scale;
+	};
+	/**
+	 * Rule 2's ranking, and it only decides WHICH facts a box too small to hold
+	 * them all shows: the need furthest outside its band leads, so the one row a
+	 * `micro` tile has carries the day's real news rather than whichever need the
+	 * engine happens to push first. `sort` is stable, so a day with nothing out
+	 * of band keeps the engine's own order (sleep first) instead of shuffling.
+	 */
+	const ranked = $derived([...needs].sort((a, b) => offBy(b) - offBy(a)));
 	/** The ring's own slices. Where the 24 hours actually go: the one reading the
 	 *  donut cannot give without a hover, which a phone does not have. */
-	const sliceChips = $derived((model?.segments ?? []).filter((s) => s.minutes > 0).map(chipOf));
+	const sliceChips = $derived(segments.filter((s) => s.minutes > 0).map(chipOf));
 	/** The three cross-cutting arcs drawn inside the ring. */
 	const lensChips = $derived((model?.lenses ?? []).filter((l) => l.minutes > 0).map(chipOf));
 
@@ -182,9 +251,9 @@
 	/**
 	 * Rule 2, applied: rank the facts, keep the ones that fit WHOLE.
 	 *
-	 * Pre-measure (`box.w`/`box.h` still 0) and at micro/nano this returns the
-	 * ring alone, which is the SMALLEST layout — a first paint can never be the
-	 * frame that overflows.
+	 * Pre-measure (`box.w`/`box.h` still 0) and at nano this returns the ring
+	 * alone, which is the SMALLEST layout — a first paint can never be the frame
+	 * that overflows.
 	 */
 	function planFor(box: ContentBox): BodyPlan {
 		const solo: BodyPlan = {
@@ -199,8 +268,14 @@
 			legendCols: 1,
 			legendHours: false
 		};
-		if (!tierAtLeast(box.tier, 'strip') || !(box.w > 0) || !(box.h > 0) || !needs.length)
+		if (!tierAtLeast(box.tier, 'micro') || !(box.w > 0) || !(box.h > 0) || !needs.length)
 			return solo;
+
+		// Two grid cells of ANYTHING buys the blocks past the first fact. One cell
+		// square is `micro`, where the tile is the ring and a single fact: the
+		// legend would be naming colours nobody has room to compare, and a second
+		// 20 px fact row comes straight off the widget's only picture.
+		const detailed = tierAtLeast(box.tier, 'strip');
 
 		// Side by side once the box is properly landscape, stacked otherwise. The
 		// ladder cannot answer this (`card` and `rich` cover both orientations), so
@@ -247,7 +322,8 @@
 			add(metersH);
 		} else {
 			const room = budget - used - (siblings > 0 ? BLOCK_GAP : 0);
-			lines = Math.min(needs.length, rowsThatFit(room, LINE_PX, LINE_GAP));
+			const most = detailed ? needs.length : 1;
+			lines = Math.min(most, rowsThatFit(room, LINE_PX, LINE_GAP));
 			if (lines > 0) add(lines * LINE_PX + (lines - 1) * LINE_GAP);
 		}
 
@@ -264,10 +340,10 @@
 		// The complement of what the needs block just said, computed from the rows
 		// that really RENDERED — a truncated needs list hands its dropped needs
 		// back to the legend rather than losing them off the tile entirely.
-		const named = new Set((meters ? needs : needs.slice(0, lines)).map((r) => r.label));
-		const rest = sliceChips.filter((c) => !named.has(c.key));
+		const named = new Set((meters ? needs : ranked.slice(0, lines)).map((r) => r.label));
+		const rest = detailed ? sliceChips.filter((c) => !named.has(c.key)) : [];
 		const restLines = addLegend(rest.length);
-		const lensLines = addLegend(lensChips.length);
+		const lensLines = detailed ? addLegend(lensChips.length) : 0;
 
 		return {
 			row,
@@ -303,8 +379,8 @@
 	     layout rather than by a number this file computes, and the pixels no
 	     block claimed are automatically the ring's. -->
 	<CycleDonut
-		segments={model!.segments}
-		ideal={model!.ideal}
+		{segments}
+		{ideal}
 		lenses={model!.lenses}
 		{centerTitle}
 		centerSub=""
@@ -366,7 +442,7 @@
 	{#if p.meters}
 		<NeedsBars rows={meterRows} />
 	{:else if p.lines}
-		{@render facts(needs.slice(0, p.lines), p.factsW)}
+		{@render facts(ranked.slice(0, p.lines), p.factsW)}
 	{/if}
 	{#if p.restLines}
 		{@render legend(p.rest, p.restLines, p)}
@@ -410,7 +486,7 @@
 				<div class="h-full shrink-0" style="width: {Math.min(box.h, box.w / 2)}px">
 					{@render quietRing(ctx.planLoading)}
 				</div>
-				{#if !ctx.planLoading && tierAtLeast(box.tier, 'strip')}
+				{#if !ctx.planLoading && tierAtLeast(box.tier, 'micro')}
 					<p class="line-clamp-3 min-w-0 flex-1 self-center text-[11px] text-muted-foreground">
 						Nothing planned yet.
 					</p>
@@ -421,10 +497,16 @@
 			     which stops at square so the surplus can be spread between blocks):
 			     an empty tile has one caption and nothing to spread it between, so
 			     the ring owning the whole column is what keeps a 124 × 404 from
-			     being a circle with 250 px of nothing under it. -->
+			     being a circle with 250 px of nothing under it.
+
+			     The caption stays down to `micro`, where the header is suppressed
+			     and the ring is quiet: without it a 124 px tile is an anonymous
+			     grey donut on an empty card, which is a shrug rather than a state.
+			     Two clamped lines cost ~32 px and the ring is the flexible one, so
+			     it simply gives them back. -->
 			<div class="flex h-full min-h-0 w-full flex-col items-center justify-center gap-2">
 				<div class="min-h-0 w-full flex-1">{@render quietRing(ctx.planLoading)}</div>
-				{#if !ctx.planLoading && tierAtLeast(box.tier, 'strip')}
+				{#if !ctx.planLoading && tierAtLeast(box.tier, 'micro')}
 					<p class="line-clamp-2 w-full shrink-0 text-center text-[11px] text-muted-foreground">
 						Nothing planned yet.
 					</p>
