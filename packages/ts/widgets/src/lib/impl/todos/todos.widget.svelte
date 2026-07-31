@@ -27,7 +27,11 @@
 	//          leaves a title worth reading, plus a full-width add button under them.
 	//          The header cannot hold the add control here: a 98 px body minus a
 	//          36 px button leaves 56 px of title (rule 7 — a control that doesn't
-	//          fit moves, it doesn't disappear).
+	//          fit moves, it doesn't disappear). A single-cell-wide row has no width
+	//          for a subline, so it spends its height on a two- (or three-) line
+	//          TITLE and its trailing 6 px on the urgency dot: 83 px of title is
+	//          nine characters on one line and twenty on two, and "overdue" has to
+	//          reach the size the board seeds by default.
 	//   card   done to-dos join the list, each row gains its own menu (edit / focus /
 	//          delete) and a chip, "+N more" says what didn't fit, and the add +
 	//          focus controls move into the shell header (16 px there against 40 px
@@ -38,7 +42,9 @@
 	// Rows GROW to fill the leftover instead of leaving a dead 40% (rule 6): the
 	// height is `list ÷ rows shown`, clamped between the tier's floor and a ceiling
 	// past which a row is just padding — and what a row RENDERS follows its height,
-	// so a taller row carries more rather than more air. Past that ceiling the
+	// TITLE FIRST (`rowText`): the second line of the title is bought before the
+	// first subline is, because the title is what names the task and a subline is
+	// context about a task you have already identified. Past that ceiling the
 	// remainder is NOT left between the last row and the foot (which is how a 932 px
 	// column opened a 120 px dead band above "1 done"): the list ends where its rows
 	// end, and what neither the rows nor the foot can spend goes to the add control,
@@ -83,9 +89,9 @@
 	 *  it is spent on the add control (see `slack` in {@link ladderFor}), never left
 	 *  as a hole above the foot line.
 	 *
-	 *  A tappable row may go further than an info row because past `ROW_TWO_LINE` it
-	 *  gains a surface of its own: with a background it reads as a card and 100 px is
-	 *  generous, without one it is five paragraphs floating at even intervals. */
+	 *  A tappable row may go further than an info row because past `ROW_SURFACE_PX`
+	 *  it gains a surface of its own: with a background it reads as a card and 100 px
+	 *  is generous, without one it is five paragraphs floating at even intervals. */
 	const ROW_MAX_TAP = 120;
 	const ROW_MAX_INFO = 88;
 	/** The narrowest title still worth putting beside a checkbox. Rule 8 gives a
@@ -96,13 +102,39 @@
 	 *  a 320-phone rail (98 px of body → 58 px of title) on the priority dot and
 	 *  every other rail (≥ 78 px) on a real checkbox. */
 	const TITLE_MIN_PX = 2 * TAP_MIN_PX;
+	/** The narrowest a row's SECOND line may be and still be worth its height. A
+	 *  subline is the user's own sentence ("Write one sentence about what the brief
+	 *  actually asked for."), so a slot that prints "Write one sente…" has spent a
+	 *  line box on nothing — and that line box is the title's second line, which is
+	 *  the fact the row exists to carry. Twice a tap target was the old bar and it
+	 *  admitted 77 px at a 390 rail and 97 px at a 430 column, both of which printed
+	 *  exactly the fragment the bar was written to forbid. Three tap targets is
+	 *  ~108 px, which puts every single-cell-wide box on the title alone and lets
+	 *  the sublines in from the balanced card up. */
+	const SUB_MIN_PX = 3 * TAP_MIN_PX;
 	/** The inset a row wears once it is tall enough to carry a surface (`px-2`), and
 	 *  the only other thing between the box's edge and the words. */
 	const ROW_PAD_PX = 16;
-	/** A row starts carrying a second line here, and a third here — content follows
-	 *  the height it was given rather than leaving it blank. */
-	const ROW_TWO_LINE = 52;
-	const ROW_THREE_LINE = 84;
+	/** A row grows a surface of its own here (`bg-muted/30` + `px-2`), which is what
+	 *  turns a list of lines into a list of cards. It costs `ROW_PAD_PX` of title, so
+	 *  it is deliberately NOT the same threshold as the title's second line: at a
+	 *  390-phone rail the rows come out 46 px and the words matter more than the
+	 *  surface. */
+	const ROW_SURFACE_PX = 52;
+	/** The line boxes a row's text really occupies. `text-sm` is a 20 px line box and
+	 *  `text-[11px] leading-4` a 16 px one; `gap-0.5` is the 2 px between the title
+	 *  block and the first subline. `SLACK` is what a row keeps clear of its own
+	 *  edges — the app ships five faces (`--font`) and OpenDyslexic's inline box is
+	 *  materially taller than Inter's inside the same line box. */
+	const TITLE_LINE_PX = 20;
+	const TITLE_LINE_SM_PX = 16;
+	const SUB_LINE_PX = 16;
+	const LINE_GAP_PX = 2;
+	const ROW_TEXT_SLACK_PX = 4;
+	/** The urgency dot and the gap it sits in — `size-1.5` plus the row's gap. The
+	 *  info row's gap (`gap-2`) is the wider of the two, so budgeting with it can
+	 *  only understate the room left for the words, never overstate it. */
+	const MARK_PX = 6 + 8;
 
 	const todos = $derived(ctx.todos.items);
 	const open = $derived(todos.filter((t) => t.status === 'open'));
@@ -185,15 +217,32 @@
 		1: { label: 'P1', cls: 'bg-amber-500/15 text-amber-600' },
 		3: { label: 'P3', cls: 'bg-muted text-muted-foreground' }
 	};
-	/** The same three priorities as a 6 px dot — what a badge becomes on a `rail`,
-	 *  where 98 px of body cannot spend 26 px on a pill. */
-	const PRIO_DOT: Record<number, string> = {
-		0: 'bg-destructive',
-		1: 'bg-amber-500',
-		3: 'bg-muted-foreground/40'
-	};
-	const dotOf = (t: Todo) =>
-		t.status === 'done' ? 'bg-primary/60' : (PRIO_DOT[t.priority ?? 2] ?? 'bg-primary/50');
+	/**
+	 * What a chip becomes when there is no width for a pill: a 6 px dot, plus the
+	 * sentence it stands for.
+	 *
+	 * It is ranked the way {@link chipsFor} ranks the chips (rule 2 — when is it
+	 * due, then how urgent), because on a single-cell-wide box this mark is the
+	 * ONLY urgency signal a row can carry. Keying it off priority alone is what
+	 * left every phone `rail` unable to say "overdue" while the 1×1 tile at the
+	 * same width said it fine.
+	 *
+	 * The label is not decoration. Colour is the only channel a 6 px dot has, so
+	 * WCAG 1.4.1 needs a text alternative somewhere — and where the box has no
+	 * room to print one, assistive tech is where it goes.
+	 */
+	function markOf(t: Todo): { cls: string; label: string } {
+		if (t.status === 'done') return { cls: 'bg-primary/60', label: 'Done' };
+		if (t.deadline && t.deadline < today) return { cls: 'bg-destructive', label: 'Overdue' };
+		if (t.priority === 0) return { cls: 'bg-destructive', label: 'Top priority' };
+		if (t.deadline === today) return { cls: 'bg-primary', label: 'Due today' };
+		if (t.priority === 1) return { cls: 'bg-amber-500', label: 'High priority' };
+		if (t.priority === 3) return { cls: 'bg-muted-foreground/40', label: 'Low priority' };
+		return {
+			cls: 'bg-primary/50',
+			label: t.deadline ? `Due ${t.deadline.slice(5)}` : 'No deadline'
+		};
+	}
 
 	const deadlineChip = (d?: string) => {
 		if (!d) return null;
@@ -237,6 +286,70 @@
 		if (!out.length && t.ifThen) out.push(t.ifThen);
 		return out;
 	}
+
+	/**
+	 * How a row spends the height it was handed — TITLE FIRST, always.
+	 *
+	 * This is rule 2 applied INSIDE a row rather than to the list. The title is
+	 * the fact a to-do row exists to carry; a subline is context about a task the
+	 * user has already identified. The old build inverted that: the title only
+	 * clamped to two lines when there were NO sublines, so the moment a to-do had
+	 * a first step the row printed "Draft the cas…" over "Write one sente…" over
+	 * "Next: Outline thr…" — three cut lines, and the one that names the task cut
+	 * hardest. And its threshold for a second line was the row's SURFACE
+	 * threshold (52 px), which a 360/390-phone rail misses by six pixels, so the
+	 * board's default phone tile printed five ellipses with ~26 px of air in each
+	 * row.
+	 *
+	 * So: the title takes its second line as soon as two line boxes fit, and the
+	 * sublines only ever spend what is left over.
+	 *
+	 * And where the box is too narrow for a subline to say anything at all
+	 * ({@link SUB_MIN_PX}) but wide enough for a real LINE (`titleMax`, decided in
+	 * {@link ladderFor}), the title takes a THIRD line rather than leaving the
+	 * height blank — a 180 × 575 tablet column gives its rows 94 px, which is 40 px
+	 * of title over 54 px of nothing at two lines and the whole of
+	 * "Order watercolour paper" at three. Three is the ceiling: past it a row
+	 * stops being a row (rule 1's "wraps into a wall").
+	 *
+	 * `titleLine` is the title's own line box — `text-sm` (20 px) everywhere the
+	 * type step allows it, `text-xs` (16 px) on the shortest info rows.
+	 */
+	function rowText(h: number, subLines: boolean, titleMax: number, titleLine = TITLE_LINE_PX) {
+		// The slack is what keeps text off the row's own painted edge, so a row
+		// with no surface has no edge to keep off — the 4 px gap to its neighbour
+		// absorbs a tall face's overhang. Charging it anyway is what cost the
+		// 360-phone rail its second line: its rows come out at exactly 40 px, which
+		// is exactly two `text-sm` line boxes and 4 px short of 44.
+		//
+		// Two line boxes really do hold two lines on all five faces (`--font`).
+		// Measured, because OpenDyslexic's DECLARED box is 25 px inside a 20 px
+		// `text-sm` line and that number is what makes this look unsafe: its ink
+		// ("Rgjpqy", `actualBoundingBox`) is 15.51 px and sits 4.31–19.82 px down
+		// the line box, so the second line's descenders land 0.18 px inside the
+		// 40 px clamp. Inter, Atkinson, Grotesk and the system face have 2–3 px of
+		// room each.
+		const slack = h >= ROW_SURFACE_PX ? ROW_TEXT_SLACK_PX : 0;
+		const titleLines = Math.max(1, Math.min(titleMax, Math.floor((h - slack) / titleLine)));
+		const left = h - titleLines * titleLine - slack - LINE_GAP_PX;
+		// Two sublines is the whole supply (`sublines`), so nothing is gained by
+		// counting higher — and a row is a row, not a paragraph.
+		const subMax = subLines ? Math.min(2, Math.max(0, Math.floor(left / SUB_LINE_PX))) : 0;
+		return { titleLines, subMax };
+	}
+
+	/** `line-clamp-N` for a count `rowText` produced. A lookup, not interpolation:
+	 *  Tailwind scans source text, so `line-clamp-{n}` generates nothing.
+	 *
+	 *  `break-words` rides along on the multi-line steps: a title is the user's own
+	 *  words and "watercolour" is 77 px, so inside a 68 px line it overhangs the
+	 *  clamp's `overflow-hidden` and is sliced mid-word with no ellipsis at all —
+	 *  the one truncation that does not look like truncation. */
+	const CLAMP: Record<number, string> = {
+		1: 'truncate',
+		2: 'line-clamp-2 break-words',
+		3: 'line-clamp-3 break-words'
+	};
 
 	/**
 	 * The count's type step at `nano`, chosen from the room it actually has — a fit
@@ -289,10 +402,25 @@
 		 *  and in the editor the add control opens. */
 		const menu = full;
 		/** Does a row's SECOND line have room to say anything? "Write one sente…" in
-		 *  62 px is not a sentence, and the height it costs buys a second line of
-		 *  TITLE instead — which is the same width test as the checkbox, run against
-		 *  the surface a tall row wears. */
-		const subLines = box.w - TAP_MIN_PX - ROW_GAP_PX - ROW_PAD_PX >= TITLE_MIN_PX;
+		 *  97 px is not a sentence, and the height it costs buys a second line of
+		 *  TITLE instead — the same width test as the checkbox, run against the
+		 *  surface a tall row wears and against {@link SUB_MIN_PX}, which is the bar
+		 *  a sentence has to clear rather than the bar a word does. */
+		const subLines = box.w - TAP_MIN_PX - ROW_GAP_PX - ROW_PAD_PX >= SUB_MIN_PX;
+		/** How many lines the TITLE may take, from the width it will really have —
+		 *  the row's surface, the tick control and the urgency dot all come off it
+		 *  first. A third line is only worth its height where a line is a LINE and
+		 *  not a word: at 52 px "Order watercolour paper" sets as three stacked
+		 *  fragments, which is a poem, not a to-do. Two is the floor because the
+		 *  second line is what the row's height was bought for. */
+		const titleW =
+			box.w - ROW_PAD_PX - (tap ? TAP_MIN_PX + ROW_GAP_PX + (box.wide ? 0 : MARK_PX) : MARK_PX);
+		const titleMax = titleW >= TITLE_MIN_PX ? 3 : 2;
+		/** …and by the same measurement, whether the surface can afford its full
+		 *  inset. `px-2` is 16 px of a 68 px title on a 360-phone column — three
+		 *  characters of every line spent on decoration — so the narrow boxes keep
+		 *  the surface and halve the padding (rule 2: information outranks it). */
+		const roomy = titleW >= TITLE_MIN_PX;
 		/** A done to-do is a nice thing to see and a poor use of the two rows a
 		 *  264 × 124 strip has, so it waits for the balanced card. */
 		const list = full ? ordered : openOrdered;
@@ -358,15 +486,24 @@
 			tap,
 			menu,
 			subLines,
+			titleMax,
+			roomy,
 			rows: list.slice(0, n),
 			rowH,
 			foot: footRes ? foot : '',
 			addHere,
 			beside,
-			/** The empty plate at `card` and up: the body IS the invitation, rather
-			 *  than one line at the vertical centre and a bar welded to the bottom
-			 *  edge of a 616 px tile. */
-			invite: addHere && full && list.length === 0,
+			/** The empty plate wherever the box has HEIGHT: the body IS the
+			 *  invitation, rather than one line at the vertical centre and a bar
+			 *  welded to the bottom edge.
+			 *
+			 *  `box.tall` and not just `full`, because the hole is worst on the
+			 *  narrow towers: a 181 × 575 tablet column left "All clear" floating in
+			 *  487 px with a 36 px bar at the foot, which is a 233 px void — 41% of
+			 *  the cell, rule 3's dead 40% exactly. (The gallery's band probe cannot
+			 *  see it: the line is a `flex-1` leaf, so its RECT covers the void it is
+			 *  centred in. Measured by hand, not by re-running the table.) */
+			invite: addHere && (full || box.tall) && list.length === 0,
 			/** Nothing to list — as opposed to "nothing FITS", which is the
 			 *  pre-measure frame and paints no consoling line it would contradict. */
 			empty: list.length === 0,
@@ -452,24 +589,32 @@
 
 <!-- An INFO row: no checkbox, because a 36 px tap target is four of these and the
      compact tiers exist to show what is on the plate, not to work it. -->
-{#snippet infoRow(t: Todo, h: number, chipMax: number, subLines: boolean)}
+{#snippet infoRow(
+	t: Todo,
+	h: number,
+	chipMax: number,
+	subLines: boolean,
+	titleMax: number,
+	roomy: boolean
+)}
 	{@const chips = chipsFor(t, chipMax, false)}
-	{@const subs = h >= ROW_TWO_LINE && subLines ? sublines(t).slice(0, 1) : []}
+	{@const mark = markOf(t)}
+	{@const lines = rowText(h, subLines, titleMax, h >= 30 ? TITLE_LINE_PX : TITLE_LINE_SM_PX)}
+	{@const subs = sublines(t).slice(0, lines.subMax)}
 	<li
-		class="flex min-w-0 shrink-0 items-center gap-2 rounded-lg {h >= ROW_TWO_LINE
-			? 'bg-muted/30 px-1.5'
+		class="flex min-w-0 shrink-0 items-center gap-2 rounded-lg {h >= ROW_SURFACE_PX
+			? roomy
+				? 'bg-muted/30 px-1.5'
+				: 'bg-muted/30 px-0.5'
 			: ''}"
 		style="height:{h}px"
 	>
-		<span class="size-1.5 shrink-0 rounded-full {dotOf(t)}"></span>
-		<span class="flex min-w-0 flex-1 flex-col justify-center">
-			<!-- A tall row with no second line to carry gives the height back to the
-			     title, rather than centring three clipped words in a band. -->
-			<span
-				class="{subs.length === 0 && h >= ROW_TWO_LINE ? 'line-clamp-2' : 'truncate'} {h >= 30
-					? 'text-sm'
-					: 'text-xs'}">{t.title}</span
-			>
+		<span class="size-1.5 shrink-0 rounded-full {mark.cls}" role="img" aria-label={mark.label}
+		></span>
+		<span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+			<!-- The title takes its second line before a subline gets its first
+			     ({@link rowText}), rather than centring three clipped words in a band. -->
+			<span class="{CLAMP[lines.titleLines]} {h >= 30 ? 'text-sm' : 'text-xs'}">{t.title}</span>
 			{#each subs as s, i (i)}
 				<span class="truncate text-[11px] leading-4 text-muted-foreground">{s}</span>
 			{/each}
@@ -489,32 +634,52 @@
      the control outside the list's padding box, which is a real `scrollWidth`
      overrun inside an `overflow-hidden` parent — the probe called every card and
      rich cell CLIPPED for exactly 6 px of it. -->
-{#snippet tapRow(t: Todo, h: number, chipMax: number, menu: boolean, subLines: boolean)}
+{#snippet tapRow(
+	t: Todo,
+	h: number,
+	chipMax: number,
+	menu: boolean,
+	subLines: boolean,
+	titleMax: number,
+	roomy: boolean
+)}
 	{@const chips = chipsFor(t, chipMax, true)}
-	{@const subs =
-		h >= ROW_TWO_LINE && subLines ? sublines(t).slice(0, h >= ROW_THREE_LINE ? 2 : 1) : []}
+	{@const mark = markOf(t)}
+	{@const lines = rowText(h, subLines, titleMax)}
+	{@const subs = sublines(t).slice(0, lines.subMax)}
 	<li
 		class="group flex min-w-0 shrink-0 items-center gap-1 rounded-lg transition-colors hover:bg-muted/50 {h >=
-		ROW_TWO_LINE
-			? 'bg-muted/30 px-2'
+		ROW_SURFACE_PX
+			? roomy
+				? 'bg-muted/30 px-2'
+				: 'bg-muted/30 px-1'
 			: ''}"
 		style="height:{h}px"
 	>
+		<!-- The 36 px span is the TARGET, not a frame around a smaller one. The
+		     shadcn checkbox is a `size-4` button that extends its own hit box with an
+		     `after:` pseudo-element, and the shipped insets (`-inset-x-3
+		     -inset-y-2`) make that box 40 × 32 — four pixels under rule 7 on the
+		     vertical, inside a 36 px span with no handler of its own to make up the
+		     difference. `-inset-2.5` is 16 + 2×10 = 36 on BOTH axes, so the pressable
+		     area is exactly the span and nothing overhangs the list's padding box
+		     (see the note above about `scrollWidth`). -->
 		<span class="grid size-9 shrink-0 place-items-center">
 			<Checkbox
+				class="after:-inset-2.5"
 				checked={t.status === 'done'}
 				onCheckedChange={(v) => ctx.todos.toggle(t, v === true)}
 				aria-label="Mark {t.title} {t.status === 'open' ? 'done' : 'open'}"
 			/>
 		</span>
 		<span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-			<!-- A tall row with nothing else to say gives the height back to the title:
-			     a 120 px band holding one clipped line is the same dead space rule 6
-			     objects to, one row further in. -->
+			<!-- The title takes its second line before a subline gets its first
+			     ({@link rowText}): a row that names the task in full and says nothing
+			     else beats one that says the next step of a task you cannot identify. -->
 			<span
-				class="{subs.length === 0 && h >= ROW_TWO_LINE
-					? 'line-clamp-2'
-					: 'truncate'} text-sm {t.status === 'done' ? 'text-muted-foreground line-through' : ''}"
+				class="{CLAMP[lines.titleLines]} text-sm {t.status === 'done'
+					? 'text-muted-foreground line-through'
+					: ''}"
 			>
 				{t.title}
 			</span>
@@ -527,6 +692,14 @@
 				>{c.label}</span
 			>
 		{/each}
+		{#if chipMax === 0}
+			<!-- No width for a pill, so the chip becomes its dot — the same mark the
+			     info rows wear. Without it a 1×2 phone tile (the board's default
+			     placement for this widget) carried no overdue / due-today / P0 signal
+			     at all, while the 1×1 at the same width carried one. -->
+			<span class="size-1.5 shrink-0 rounded-full {mark.cls}" role="img" aria-label={mark.label}
+			></span>
+		{/if}
 		{#if menu}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
@@ -588,9 +761,9 @@
 						<ul class="flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden">
 							{#each l.rows as t (t.id)}
 								{#if l.tap}
-									{@render tapRow(t, l.rowH, l.chipMax, l.menu, l.subLines)}
+									{@render tapRow(t, l.rowH, l.chipMax, l.menu, l.subLines, l.titleMax, l.roomy)}
 								{:else}
-									{@render infoRow(t, l.rowH, l.chipMax, l.subLines)}
+									{@render infoRow(t, l.rowH, l.chipMax, l.subLines, l.titleMax, l.roomy)}
 								{/if}
 							{/each}
 						</ul>
