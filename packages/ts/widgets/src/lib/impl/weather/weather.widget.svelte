@@ -81,19 +81,26 @@
 	// the last poll is too old — the app rebuilds the plan and ctx.plan.weather
 	// updates.
 	//
-	// It is a SECONDARY control (rule 7, not rule 8): weather is a readout, the
-	// plan re-polls on its own, and this is the recovery affordance for a reading
-	// that has gone stale — the tile's reason to exist is the reading, not the
-	// button. From `strip` up it lives in the shell's header, where it costs the
-	// body nothing. At `micro` there is no header, so it rides the fact row's right
-	// edge instead — but only out of the headline's own surplus, and at full
-	// `TAP_MIN_PX` or not at all. On the narrowest phones (a 124/144 px tile) that
-	// surplus isn't there and it drops to the next size up, which is what rule 7
-	// licenses and the reason `allowedSizes` keeps every one of them.
+	// It is a SECONDARY control WHILE THERE IS A READING (rule 7, not rule 8):
+	// weather is a readout, the plan re-polls on its own, and this is the recovery
+	// affordance for a reading that has gone stale — the tile's reason to exist is
+	// the reading, not the button. From `strip` up it lives in the shell's header,
+	// where it costs the body nothing. At `micro` there is no header, so it rides
+	// the fact row's right edge instead — but only out of the headline's own
+	// surplus, and at full `TAP_MIN_PX` or not at all. On the narrowest phones (a
+	// 124/144 px tile) that surplus isn't there and it drops to the next size up,
+	// which is what rule 7 licenses and the reason `allowedSizes` keeps every one
+	// of them.
+	//
+	// WITH NO READING IT IS THE WHOLE TILE. An unavailable day has no datum to be
+	// secondary to, so the control is the only thing on it that does anything —
+	// see {@link canRefresh}, which is why it is no longer gated on the reading,
+	// and {@link emptyLayout}, which finds it a row at `micro` where the shell
+	// renders no header.
 	let refreshing = $state(false);
 	async function reload(e: MouseEvent) {
 		e.stopPropagation();
-		if (refreshing || editing || !ctx.refreshPlan) return;
+		if (refreshing || editing || ctx.planLoading || !ctx.refreshPlan) return;
 		refreshing = true;
 		try {
 			await ctx.refreshPlan({ force: true });
@@ -108,9 +115,20 @@
 	 *  changes how the number should be READ (it may still move). A past day's
 	 *  reading is simply what it was, and today's needs no marker at all. */
 	const ahead = $derived(!ctx.isToday && ctx.date > todayStr);
-	/** Is there anything to refresh? Same condition the shell's `action` is passed
-	 *  under, so the header control and the `micro` one can't disagree. */
-	const canRefresh = $derived(!!(ctx.refreshPlan && weather));
+	/**
+	 * Is there anything to refresh? The plan hook, and NOTHING ELSE.
+	 *
+	 * It used to also require a reading (`ctx.refreshPlan && weather`), which took
+	 * the control away in the one state where forcing a re-poll is the only useful
+	 * thing left to do — a tile reading "No weather for this day" and offering no
+	 * way to ask again. Rule 7 lets a size drop a control only because it survives
+	 * at a larger size, in the detail or in config; weather declares neither a
+	 * `detail` nor `configurable` (`registry.ts`), so a STATE-gated drop has no
+	 * escape at all and simply deletes the capability. Same condition the shell's
+	 * `action` is passed under, so the header control, the `micro` one and the
+	 * unavailable tile's can't disagree.
+	 */
+	const canRefresh = $derived(!!ctx.refreshPlan);
 
 	function iconFor(w: WeatherSummary): Glyph {
 		const c = w.code;
@@ -361,21 +379,63 @@
 	/**
 	 * How wide one character runs, as a share of the font size — the widest string
 	 * this widget renders, measured in each face the app ships at `text-[11px]`
-	 * (the names and the clock forms, ellipsis excluded):
+	 * (the names and the clock forms, ellipsis excluded).
 	 *
-	 *   Atkinson 0.62 · Inter (the default) 0.66 · Space Grotesk 0.67 · SF ~0.62
-	 *   OpenDyslexic 0.92
+	 * KEYED BY THE FACE, because one number cannot be right for two of them. Four
+	 * of the five sit inside 8% of each other; OpenDyslexic runs 39% wider than
+	 * Inter, and calibrating on either alone breaks the other:
 	 *
-	 * Four of the five sit inside 8% of each other, so 0.67 is "it fits" for the
-	 * face all but one reader is on. OPENDYSLEXIC IS DELIBERATELY NOT THE
-	 * CALIBRATION: sizing every row for the outlier costs 40% of the name width on
-	 * every board, and the app already answers a face that wide the same way
-	 * everywhere else — the shell's own header truncates to "Weath…" and the
-	 * caption to "Partly clo…" rather than dropping either. A name ellipsed to
-	 * "Ri…" beside a sunrise glyph still says more than the 45% of blank row it
-	 * replaced (rule 5: truncate, don't wrap — and don't go silent).
+	 *   - at 0.67 a 124 px OpenDyslexic rail believed four names fitted and
+	 *     ellipsed every one to a letter — `R… / Ri… / S… / W…`, four facts made
+	 *     to look the same, which is the exact failure {@link MIN_NAME_CHARS}
+	 *     exists to prevent and which {@link labelIn}'s `'none'` branch (the
+	 *     glyph, with the word still spoken) was written to catch;
+	 *   - at 0.92 every Inter board would spend 39% of each row on width it does
+	 *     not need, and rows that can comfortably say "Showers" would go silent.
+	 *
+	 * So each face gets the answer it was measured at. The axis is `data-app-font`
+	 * on `<html>` (`@pendi/ui`'s app.css) — the same one that swaps the face.
 	 */
-	const TEXT_EM_PER_CHAR = 0.67;
+	const TEXT_EM_PER_CHAR: Record<string, number> = {
+		default: 0.66, // Inter
+		atkinson: 0.62, // Atkinson Hyperlegible
+		opendyslexic: 0.92,
+		grotesk: 0.67, // Space Grotesk
+		apple: 0.62 // SF Pro
+	};
+	/** A face this widget has not measured (one added after it). The widest of the
+	 *  four narrow ones, so an unknown face errs toward naming the row rather than
+	 *  toward silence — and a genuinely wide one still only loses the name. */
+	const TEXT_EM_FALLBACK = 0.67;
+
+	/**
+	 * The app's font axis, LIVE.
+	 *
+	 * `prefs.svelte.ts` writes the choice to `<html>` as `data-app-font` and
+	 * DELETES the attribute for the default face, so absent means `default`.
+	 *
+	 * Read EAGERLY so the very first client paint is already right — deferring it
+	 * to the effect would render one frame of `R…` on an OpenDyslexic board — and
+	 * OBSERVED after that, because someone switching face in Settings would
+	 * otherwise keep Inter's character width until the board happened to be
+	 * re-measured, and that resize may never come. `document` is guarded for SSR;
+	 * the observer needs no guard, since `$effect` does not run on the server.
+	 */
+	let appFont = $state(
+		typeof document === 'undefined'
+			? 'default'
+			: (document.documentElement.dataset.appFont ?? 'default')
+	);
+	$effect(() => {
+		const el = document.documentElement;
+		const read = () => (appFont = el.dataset.appFont ?? 'default');
+		read();
+		const mo = new MutationObserver(read);
+		mo.observe(el, { attributes: true, attributeFilter: ['data-app-font'] });
+		return () => mo.disconnect();
+	});
+	/** {@link TEXT_EM_PER_CHAR} for the face actually on screen. */
+	const emPerChar = $derived(TEXT_EM_PER_CHAR[appFont] ?? TEXT_EM_FALLBACK);
 	/**
 	 * How much of a name has to survive before naming a row beats not naming it.
 	 *
@@ -571,7 +631,7 @@
 		if (tierAtLeast(tier, 'card')) return 'phrase';
 		if (!facts.length) return 'none';
 		const fs = FACT_TEXT_PX[tier];
-		const em = fs * TEXT_EM_PER_CHAR;
+		const em = fs * emPerChar;
 		// The time is never truncated (it is the row's other half), so it is spent
 		// first; the name gets what the widest one in the set leaves.
 		const timeW = Math.max(...facts.map((f) => f.time.length)) * em;
@@ -713,23 +773,57 @@
 		};
 	}
 
-	/** The unavailable state's glyph, scaled so an empty 616 px tile still reads
-	 *  as a considered surface rather than a lost thumbnail. */
-	const emptyGlyphPx = (box: ContentBox) =>
-		Math.round(clamp(20, 160, Math.min(box.w * 0.6, box.h * 0.45)));
+	/** The smallest glyph the unavailable state is worth rendering at: under this
+	 *  a tile reads as damaged rather than as empty. */
+	const EMPTY_GLYPH_MIN_PX = 20;
+
+	/**
+	 * The unavailable tile's own budget: a glyph scaled so an empty 616 px cell
+	 * still reads as a considered surface rather than a lost thumbnail, and —
+	 * only where the shell renders no header to hold it — the refresh.
+	 *
+	 * `micro` is the sole tier that needs the second half. From `strip` up the
+	 * control is already in the header and a copy in the body would be two of
+	 * them; below that there is no header at all, and "No weather" with nothing to
+	 * press is a dead end in the one state whose only move is to ask again. The
+	 * glyph pays for it out of its own height, and only while a FULL
+	 * {@link TAP_MIN_PX} target and a legible glyph both survive — under that the
+	 * control drops to the next size up (rule 7: never shrink one past that), the
+	 * same licence `micro` already takes when the headline leaves it no surplus.
+	 */
+	function emptyLayout(box: ContentBox): { action: boolean; glyphPx: number } {
+		const capH = box.tier === 'nano' ? 0 : CAPTION_PX[box.tier];
+		// The control's row, plus the gap above it (`mt-1`).
+		const rowH = TAP_MIN_PX + ROW_GAP_PX;
+		const action = canRefresh && box.tier === 'micro' && box.h - capH - rowH >= EMPTY_GLYPH_MIN_PX;
+		const glyphH = box.h - capH - (action ? rowH : 0);
+		return {
+			action,
+			// Half the region it sits in, never its full height: the caption's real
+			// line box depends on which of the five faces is loaded, and a glyph
+			// sized to the last pixel would be the thing that overflows when one of
+			// the taller ones pushes back.
+			glyphPx: Math.round(clamp(EMPTY_GLYPH_MIN_PX, 160, Math.min(box.w * 0.6, glyphH * 0.5)))
+		};
+	}
 </script>
 
-<!-- Passed only when there is something to refresh; the SHELL decides which sizes
-     render it (its `actionFrom`), so no `{#if}` about size belongs in here. The
-     BODY renders the same snippet at `micro`, where there is no header to put it
-     in — one control, one appearance, whichever half of the tile it lands in. -->
+<!-- Passed whenever the plan can be re-polled at all; the SHELL decides which
+     sizes render it (its `actionFrom`), so no `{#if}` about size belongs in here.
+     The BODY renders the same snippet at `micro` — with a reading and without
+     one — because there is no header there to put it in: one control, one
+     appearance, whichever half of the tile it lands in.
+
+     Held disabled while a poll is already in flight, so pressing it twice is one
+     fetch rather than two — the reason it can be offered without a reading at
+     all is that the state it recovers from is often mid-load. -->
 {#snippet refresh()}
 	<button
 		type="button"
 		class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors pointer-coarse:size-9 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
 		title="Refresh the weather"
 		aria-label="Refresh the weather"
-		disabled={refreshing || editing}
+		disabled={refreshing || editing || ctx.planLoading}
 		onclick={reload}
 	>
 		<RotateCw class="size-3.5 {refreshing ? 'animate-spin' : ''}" />
@@ -905,14 +999,21 @@
 			     that. The glyph owns the height and the line sits on the bottom edge,
 			     for the same reason the headline does above: a centred pair floats in
 			     the box instead of filling it. -->
+			{@const E = emptyLayout(box)}
 			<div class="flex h-full min-h-0 w-full flex-col text-muted-foreground">
 				<div class="flex min-h-0 flex-1 items-center justify-center">
-					<CloudFog size={emptyGlyphPx(box)} class="shrink-0" />
+					<CloudFog size={E.glyphPx} class="shrink-0" />
 				</div>
 				{#if box.tier !== 'nano'}
 					<span class="w-full shrink-0 truncate text-center {CAPTION_TEXT[box.tier]}"
 						>{box.wide ? 'No weather for this day' : 'No weather'}</span
 					>
+				{/if}
+				<!-- There is no header at `micro` to hold the refresh and nothing else
+				     on an unavailable tile to press, so the one thing the state CAN do
+				     takes a row of its own. Above `micro` the header already has it. -->
+				{#if E.action}
+					<div class="mt-1 flex shrink-0 justify-center">{@render refresh()}</div>
 				{/if}
 			</div>
 		{/if}
