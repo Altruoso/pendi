@@ -13,9 +13,11 @@
 	// never about which facts to cram in:
 	//
 	//   micro  — the top suggestion, and a real button to act on it. One fact.
-	//   strip  — the two or three that fit as full-width rows.
+	//   strip  — the two or three that fit as full-width rows, labelled; no
+	//            dismiss, and so no refresh either (see `undoable`).
 	//   rail   — the same rows, narrow: label + the affordance, no dismiss.
-	//   card   — rows with a labelled action and a dismiss control.
+	//   card   — rows with a labelled action and a dismiss control, plus the
+	//            refresh that takes a dismissal back.
 	//   rich   — the same, with the row's remaining datum (when it is due).
 	//
 	// Every row is a tap target ≥ TAP_MIN_PX whose trailing icon NAMES what the tap
@@ -287,19 +289,55 @@
 	}
 
 	/** The row's secondary action: take a placed block off today, or put a proposal
-	 *  aside until tomorrow. Dropped below two grid cells of width (rule 7) — it is
-	 *  reachable at every wider size. */
+	 *  aside until tomorrow. Rendered exactly where its remedy is — see
+	 *  {@link undoable}. */
 	function dismiss(r: FulfillmentRow) {
 		if (r.kind === 'keep' && r.blockUid) ctx.dismissBlock?.(r.blockUid);
 		snooze(r.id);
 	}
+
+	/**
+	 * Where the tile offers to TAKE SOMETHING AWAY — and, identically, where it
+	 * offers the control that brings it back. ONE predicate, because the two are
+	 * one decision: `dismiss` removes a real placed block on a keep row and hides
+	 * an idea for the rest of the day on a reach row, and `reload` is the only
+	 * thing on this tile that un-hides one. Gated apart they drifted, and the band
+	 * between the two gates was a phone 2×1 (334 × 159, `strip`): an X on every
+	 * row, and nothing in the header but the count. Destruction without its
+	 * remedy is what PRODUCT.md's "suggestions are soft, reversible" forbids.
+	 *
+	 * `card` is the line this file's own ladder already drew — "card — rows with a
+	 * labelled action and a dismiss control" — so the code, not the intent, was
+	 * the thing out of step. Closing the gap the other way (rendering the REFRESH
+	 * from `strip`) costs a decision at every phone strip: a `TAP_MIN_PX` header
+	 * button turns the shell's 18 px strip header (`SHELL_HEADER_PX.strip`) into
+	 * 40, so the body goes 119 → 97 px and `rowsIn` drops 3 rows to 2 (and 2 to 1
+	 * on a 320 phone's 264 × 124). Rule 7 spends that the other way round: a
+	 * SECONDARY control that cannot fit is dropped and stays reachable at a larger
+	 * size. The row itself is the primary action; the dismiss is the secondary
+	 * one, so it moves up to `card` and the three rows stay. Nothing is lost —
+	 * make-room has no `detail`, so this is a drop to a LARGER SIZE (a 2×2 is one
+	 * resize away on every board we ship), and taking a block off the day is the
+	 * timeline's own gesture besides.
+	 *
+	 * No `ctx.refreshPlan` test: `reload()` optional-chains it and clears the
+	 * snooze map either way, so the button is a real undo even where the app
+	 * cannot recompute a plan — and gating it on a CAPABILITY would re-open this
+	 * same hole through data instead of through pixels.
+	 *
+	 * (`tierAtLeast(box.tier, 'card')` already implies `box.wide`: the tier is the
+	 * BODY's and `wide` is the FRAME's width ≥ 224, and the body is the narrower
+	 * of the two. So this is strictly a subset of the gate it replaces.)
+	 */
+	const undoable = (box: ContentBox) => tierAtLeast(box.tier, 'card');
 </script>
 
-<!-- The header's trailing slot. It carries TWO things, and they are gated
-     differently on purpose, so the gate lives here rather than in `actionFrom`:
-     the COUNT is a datum and renders wherever the header does, the refresh
-     BUTTON is a secondary control that needs `TAP_MIN_PX` and is dropped on a
-     124 px-wide rail (rule 7 — it is back at every wider size).
+<!-- The header's trailing slot. It carries TWO things, gated differently on
+     purpose, so the gate lives here rather than in `actionFrom`: the COUNT is a
+     datum and renders wherever the header does, the refresh BUTTON is a
+     `TAP_MIN_PX` control that appears exactly where a row's dismiss does
+     (`undoable` — the two are one decision, and its comment is where the
+     reasoning lives).
      The shell's rule against an `{#if}` in here is about a slot that can emit
      NOTHING, which would have it believe a control is on screen when none is;
      the count keeps the slot occupied wherever there are ideas to count. -->
@@ -314,7 +352,7 @@
 			>{rows.length}</span
 		>
 	{/if}
-	{#if ctx.refreshPlan && tierAtLeast(box.tier, 'card')}
+	{#if undoable(box)}
 		<button
 			type="button"
 			class="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors pointer-coarse:size-9 hover:bg-muted hover:text-foreground disabled:opacity-60"
@@ -514,9 +552,11 @@
 									{#if box.wide}<span>{r.kind === 'keep' ? 'Keep' : 'Plan it'}</span>{/if}
 								</span>
 							</button>
-							{#if box.wide}
+							{#if undoable(box)}
 								<!-- Stretched to the row's full height: the row is a line at every
-								     height it is given, so the dismiss is the strip beside it. -->
+								     height it is given, so the dismiss is the strip beside it. It
+								     rides `undoable` rather than `box.wide` so it can never outlive
+								     the refresh that takes it back. -->
 								<button
 									type="button"
 									class="flex w-9 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground disabled:opacity-60"
