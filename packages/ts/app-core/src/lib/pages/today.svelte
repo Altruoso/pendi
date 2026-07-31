@@ -515,6 +515,25 @@
 		return dayFmt.formatToParts(selectedDate.toDate(tz)).find((p) => p.type === 'weekday')!.value;
 	});
 	const fullDate = $derived(dayFmt.format(selectedDate.toDate(tz)));
+	// The date BESIDE the label, with nothing the label already said.
+	//
+	// `relLabel` is "Today"/"Tomorrow"/"Yesterday" — which don't name a weekday —
+	// or the weekday itself. Pairing it with `fullDate` ("Thursday, Jul 30")
+	// therefore printed "Thursday" twice on a day more than one away, on two
+	// stacked lines, in a header whose whole job is three controls. So the detail
+	// carries the weekday only when the label isn't already carrying it.
+	const dayShortFmt = new DateFormatter('en', {
+		weekday: 'short',
+		month: 'short',
+		day: 'numeric'
+	});
+	const dateOnlyFmt = new DateFormatter('en', { month: 'short', day: 'numeric' });
+	const relIsWeekday = $derived(
+		relLabel !== 'Today' && relLabel !== 'Tomorrow' && relLabel !== 'Yesterday'
+	);
+	const dateDetail = $derived(
+		(relIsWeekday ? dateOnlyFmt : dayShortFmt).format(selectedDate.toDate(tz))
+	);
 	// The day's greeting, motivational headline, and weather now live in their own
 	// dashboard widgets (Motivator, Weather) instead of crowding the page header —
 	// the board itself carries the day's content, so the top stays a slim date nav.
@@ -1323,13 +1342,22 @@
 	});
 </script>
 
-<main class={boardWide ? 'max-w-none px-6 py-10 pb-28' : 'mx-auto max-w-2xl px-5 py-10 pb-28'}>
+<!-- Top padding is a phone-first number. 40px above a date row is a tenth of an
+     844px viewport spent before the day's first widget, and nothing above the
+     stepper needs separating from — the app chrome already ends there, and the
+     header carries its own bottom margin. 8px is the gap, not the frame; it
+     opens back up from `sm` where the room exists. -->
+<main
+	class={boardWide
+		? 'max-w-none px-6 pt-2 pb-28 sm:pt-10'
+		: 'mx-auto max-w-2xl px-5 pt-2 pb-28 sm:pt-10'}
+>
 	{#if view === 'auth'}
 		<div class="flex min-h-[60vh] items-center justify-center">
 			<Loader />
 		</div>
 	{:else}
-		<header class="mb-6 space-y-3" style="view-transition-name: day-header">
+		<header class="mb-3 space-y-2 sm:mb-6 sm:space-y-3" style="view-transition-name: day-header">
 			<!-- Day navigation: step through past and upcoming schedules. -->
 			<div class="flex items-center justify-between gap-2">
 				<Button
@@ -1342,18 +1370,26 @@
 					<ChevronLeft class="size-5" />
 				</Button>
 
-				<!-- Date + a compact "Back to today" tucked right beneath it, so
-				     off-today days get the reset without an empty reserved row. -->
-				<div class="flex min-w-0 flex-col items-center gap-1.5">
+				<!-- ONLY the date lives between the chevrons. "Back to today" used to sit
+				     in this column, which made the ROW grow by ~34px the moment you left
+				     today — and with `items-center` on the row, both chevrons slid down to
+				     re-centre against it. A control that moves when you press it is the one
+				     thing a stepper must not do, so the pill moved out to its own line
+				     below (it is conditional there too, so today still costs nothing). -->
+				<div class="flex min-w-0 items-center">
 					<!-- Tap the day to jump to any date; the chevrons still step day by day. -->
 					<Popover.Root bind:open={calOpen}>
+						<!-- ONE line, not two stacked. The label and the date sit on a shared
+						     baseline, so the row is the height of the chevrons beside it (which
+						     stay 36px — they are the tap targets, rule 7) instead of ~12px
+						     taller than them for a second line that repeated the weekday. -->
 						<Popover.Trigger
-							class="flex min-w-0 flex-col items-center rounded-lg px-3 py-1 text-center transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-							aria-label="Jump to a date"
+							class="flex min-w-0 items-baseline gap-1.5 rounded-lg px-2.5 py-1 text-center transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+							aria-label="Jump to a date, currently {relLabel}, {fullDate}"
 							title="Jump to a date"
 						>
 							<span class="font-display text-base font-semibold tracking-tight">{relLabel}</span>
-							<span class="text-xs text-muted-foreground">{fullDate}</span>
+							<span class="truncate text-xs text-muted-foreground">{dateDetail}</span>
 						</Popover.Trigger>
 						<Popover.Content class="w-auto p-0" align="center">
 							<Calendar
@@ -1385,19 +1421,6 @@
 							</div>
 						</Popover.Content>
 					</Popover.Root>
-
-					<!-- Only shows off-today, so the today view stays compact; a quiet
-					     pill under the date rather than its own reserved row. -->
-					{#if !isToday}
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={goToday}
-							class="h-7 rounded-full px-3 text-xs font-normal text-muted-foreground"
-						>
-							Back to today
-						</Button>
-					{/if}
 				</div>
 
 				<Button
@@ -1410,6 +1433,21 @@
 					<ChevronRight class="size-5" />
 				</Button>
 			</div>
+
+			<!-- Its own line, below the stepper: conditional here too, so today costs
+			     nothing, but appearing can no longer move the chevrons. -->
+			{#if !isToday}
+				<div class="flex justify-center">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={goToday}
+						class="h-7 rounded-full px-3 text-xs font-normal text-muted-foreground"
+					>
+						Back to today
+					</Button>
+				</div>
+			{/if}
 
 			{#if view === 'ready' && (openConflicts.length || plan?.conflictNotes?.length)}
 				<div class="space-y-2">

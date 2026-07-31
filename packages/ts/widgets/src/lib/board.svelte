@@ -14,7 +14,7 @@
 	import { GridStack, type GridStackNode } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
 	import { dashboards, type DashboardType } from './dashboards.svelte.js';
-	import { SIZE_SPANS } from './sizes.js';
+	import { BOARD_MARGIN_PX, SIZE_SPANS } from './sizes.js';
 	import type { WidgetContext, PlacedWidget } from './types.js';
 	import { widgetType, allWidgetTypes, KNOWN_TYPES } from './registry.js';
 	import { Button } from '@pendi/ui/button';
@@ -136,7 +136,11 @@
 			{
 				column: dims.columns,
 				cellHeight: squareCell() || 130,
-				margin: 8,
+				// gridstack applies this on all four sides of a cell's content, so it
+				// costs a span 2× per axis. The constant is shared with the tier
+				// ladder and the dev gallery precisely so nobody re-derives that
+				// wrong (`n × cell − 2 × margin`, never `− margin`).
+				margin: BOARD_MARGIN_PX,
 				animate: !reduceMotion(),
 				float: true,
 				staticGrid: !editing,
@@ -342,13 +346,25 @@
 			{#each active.widgets as w (w.uid)}
 				{@const T = widgetType(w.type)}
 				<div class="grid-stack-item" use:geom={w}>
+					<!-- THE CELL. gridstack owns this element's chrome and wins: its own
+					     `.grid-stack > .grid-stack-item > .grid-stack-item-content` (0,3,0)
+					     insets it by `margin` on all four sides and sets
+					     `overflow-x: hidden; overflow-y: auto`, and a `:global(...)` rule in
+					     this component is (0,1,0) and loses however late it comes. So the
+					     content box really is `n × cell − 2 × margin`, and a widget that
+					     overruns it makes the CELL scroll rather than clipping. The dev
+					     gallery reproduces exactly this chrome (routes/+page.svelte) — if
+					     you change it here, change it there, or the harness stops telling
+					     the truth about which layouts overflow. -->
 					<div class="grid-stack-item-content">
 						{#if T}
 							{@const C = T.component}
 							<div class="flex h-full flex-col">
 								{#if editing}
 									<!-- A rounded title pill that floats above the widget with a small
-									     gap (0.125rem) — the drag handle, size-cycle, and remove. -->
+									     gap (0.125rem) — the drag handle, size-cycle, and remove. It
+									     takes EDIT_PILL_PX (h-6 + mb-0.5 = 26px) off the widget's box
+									     while editing; keep the two in lockstep. -->
 									<div
 										class="widget-drag mb-0.5 flex h-6 shrink-0 cursor-grab items-center justify-between gap-2 rounded-md border bg-muted/80 px-2 backdrop-blur active:cursor-grabbing"
 									>
@@ -412,10 +428,8 @@
 	{/key}
 </div>
 
-<style>
-	/* gridstack's content wrapper should hug the cell so our widgets fill it. */
-	:global(.grid-stack-item-content) {
-		inset: 0;
-		overflow: hidden;
-	}
-</style>
+<!-- No cell styling here on purpose. A `:global(.grid-stack-item-content)` rule
+     used to set `inset: 0; overflow: hidden` — both of which gridstack's own
+     three-class selector silently overrode, so the board's real geometry was
+     never what that rule said. Removing dead CSS that contradicts the shipped
+     behaviour is the point; see the comment on the cell above. -->

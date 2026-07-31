@@ -16,20 +16,86 @@
 	} from '../../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
 	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
+	import type { Component } from 'svelte';
 	import { Button } from '@pendi/ui/button';
 	import TallyChart from '@pendi/ui/tally-chart';
-	import { onMount } from 'svelte';
+	import { overlay } from '@pendi/ui/overlay';
+	import { onMount, untrack } from 'svelte';
 	import TreeSettings from './settings.svelte';
 	import TreeConfig from './config.svelte';
 	import { resolveTracker, pruneTally } from '../../tree-tracker.js';
-	import { shapeOf } from '../../sizes.js';
+	import { contentBox, fallbackTierOf, tierAtLeast } from '../../sizes.js';
+	import { SHELL_PAD, SHELL_BORDER_PX } from '../../shell-metrics.js';
 
 	let { ctx, editing, configuring, onConfigureDone, onConfigChange, size }: WidgetProps = $props();
 
-	// At tile size the 3D tree fills the cell with no room for overlay chrome, so we
-	// show just the living tree + tap-to-water; the tally chart, age badge, and the
-	// settings/fullscreen/log controls return at every larger shape.
-	const micro = $derived(shapeOf(size) === 'micro');
+	// The tile IS the canvas (the shell exempts this widget's frame for exactly
+	// that reason), so every layout decision here is "how much chrome can float
+	// over the tree before it hems the tree in" — and that is a question about the
+	// MEASURED box, never about the size token. The old `shapeOf(size) === 'micro'`
+	// answered it from the token, so an iPad-mini `tile` (a 300 x 300 box) hid the
+	// count, the trend and every control, while a 264 x 124 phone `wide` showed all
+	// four at once. Pre-measure falls back to the token's shape capped at `card`.
+	let cw = $state(0);
+	let ch = $state(0);
+	// GIVE THE LADDER THE CELL, NOT THE PADDING BOX. `clientWidth`/`clientHeight`
+	// exclude the border (Tailwind's preflight puts everything in `border-box`), so
+	// the numbers bound below are 2 px short on each axis of the box the cell handed
+	// us — and `TIER_BREAKPOINTS` is calibrated against the CELL, `n × cell − 2 ×
+	// margin`. Two pixels only matter at a threshold, which is exactly where they
+	// land: a 240 px board (a ~280 px Fold cover screen) makes a 1×1 224 square, the
+	// `card` line to the pixel, so the unadjusted read demotes it to `micro` and
+	// drops the gear, the age AND the trend from a box with room for all three.
+	// `cw`/`ch` stay the box the chrome really paints into; only the tier question
+	// gets the frame back. (Same subtraction, same constant, as any widget that
+	// renders a bespoke frame instead of the shell's — that is what it is exported
+	// for.) Pre-measure keeps the frame at 0 so `contentBox` still returns the
+	// capped token fallback rather than reading `2 × 2` as `nano`.
+	const frame = $derived({
+		w: cw > 0 ? cw + 2 * SHELL_BORDER_PX : 0,
+		h: ch > 0 ? ch + 2 * SHELL_BORDER_PX : 0
+	});
+	const box = $derived(contentBox(cw, ch, fallbackTierOf(size), frame));
+
+	// Chrome ladder, ranked by what it helps you decide — and each rung gated on
+	// the axis its own budget actually runs out on, not on one blanket "is this
+	// box big" test:
+	//  1. the count against the goal + a way to add one — the reason the widget
+	//     exists, so it is on every tile at every size (DESIGN.md rule 8);
+	//  2. the fullscreen eye — the tree's detail surface, and from there settings;
+	//  3. the age badge — the second DATUM, and it owns the bottom row beside the
+	//     eye, so it needs a second cell on EITHER axis, not specifically across.
+	//     A rail is 124 px at its narrowest: `p-3` leaves 100, the eye takes 36 and
+	//     the gap 4, and "3.0 yr" is ~42 of the remaining 60 (a longer string
+	//     ellipsizes — the badge truncates). Only `micro` has neither axis, and
+	//     there the problem is a second row of chrome over a 124 px tree rather
+	//     than the pixels. Gating this on width alone made a 159 × 509 column —
+	//     2.6× the area of a 264 × 124 strip — carry strictly less than it.
+	//  4. the settings gear — the one control that must share the TOP row with the
+	//     count chip, and the count is the primary datum: inside that same 100 px
+	//     a two-digit goal ("12/100") already spends ~66, so a 36 px gear beside it
+	//     truncates the number it sits next to. Width, and only width, gates this
+	//     one; settings stay one tap away through the eye.
+	//  5. the day-by-day trend — its x-domain is 15 days wide, so it is as much a
+	//     width question as a height one: inside a rail the whole week compresses
+	//     into a ~60 px squiggle. Two cells on both axes.
+	const showGear = $derived(box.wide);
+	const showAge = $derived(box.wide || box.tall);
+	const showTrend = $derived(tierAtLeast(box.tier, 'card'));
+	const pad = $derived(SHELL_PAD[box.tier].class);
+	const trendH = $derived(tierAtLeast(box.tier, 'rich') ? 'h-12' : 'h-9');
+	// The empty plot is a drawing, so it scales with the box rather than sitting at
+	// one size inside a 616 x 932 tower.
+	const emptyIcon = $derived(
+		tierAtLeast(box.tier, 'rich') ? 'size-12' : tierAtLeast(box.tier, 'card') ? 'size-8' : 'size-6'
+	);
+	const emptyText = $derived(
+		tierAtLeast(box.tier, 'rich')
+			? 'text-base'
+			: tierAtLeast(box.tier, 'card')
+				? 'text-sm'
+				: 'text-xs'
+	);
 
 	// The widget OWNS its config UI (choose-a-tree). The board's edit-mode gear
 	// flips `configuring` (open on its rising edge); any close releases the board's
@@ -144,16 +210,22 @@
 	function tallyPatch(by = 1): { tally: Record<string, number> } {
 		return { tally: pruneTally({ ...tally, [ctx.date]: Math.max(0, todayCount + by) }) };
 	}
-	function logOne() {
-		update(tallyPatch(1));
-	}
 
+	/**
+	 * One of whatever this tree counts. THE single "add one" action, wired to every
+	 * surface that offers it — tapping the tree, the count chip on the tile, the
+	 * fullscreen button, the settings row.
+	 *
+	 * It used to be two: `water()` (tap the tree: +1 and grow) and `logOne()` (the
+	 * chip and the fullscreen "+1": tally only, tree unmoved). Same phrasing, same
+	 * pixel language, silently different results — the coin flip DESIGN.md rule 8
+	 * forbids. Growth is the reward for logging, so logging always waters.
+	 */
 	function water() {
-		if (!baked) return;
 		rainKey++; // rain on every watering gesture, grown or not
-		// Watering is one of whatever you're tracking — bump the day's tally, and grow
-		// the tree (unless it's at its cap), in one write to the shared tree treeState.
-		const grow = !fullGrown ? { waters: waters + 1 } : {};
+		// One write to the shared tree state: the day's tally, and the growth step
+		// unless the tree is already at its cap (or has no geometry to grow into).
+		const grow = baked && !fullGrown ? { waters: waters + 1 } : {};
 		update({ ...tallyPatch(1), ...grow });
 		pulse(fullGrown);
 	}
@@ -195,6 +267,16 @@
 		pulseTimer = setTimeout(() => (watered = false), cap ? 500 : 800);
 	}
 
+	// The fullscreen view is a full-bleed z-50 overlay, so it is exactly the case
+	// the overlay store exists for: declare it open and the app shell drops the
+	// floating nav pill, which would otherwise sit on top of the Water button.
+	$effect(() => {
+		if (!fullscreen) return;
+		// untrack: push() reads the overlay's own counter, so without this the effect
+		// would depend on its own write and re-run forever (the ResponsiveModal note).
+		return untrack(() => overlay.push());
+	});
+
 	// Close the fullscreen view on Escape.
 	$effect(() => {
 		if (!fullscreen) return;
@@ -215,27 +297,47 @@
 	onMount(() => () => clearTimeout(pulseTimer));
 </script>
 
+<!-- An empty plot: the sapling and its ONE line over a band of ground, so the tile
+     reads as a place a tree goes and reaches its box instead of floating a small
+     lump in the middle of a 300 px iPad-mini cell (DESIGN.md rule 6).
+
+     THE INK IS FIXED BECAUSE THE SCENE IS. This tile paints its own sky and grass
+     and ignores the theme, so a theme token over it is a foreground picked for a
+     background that is not there: `text-muted-foreground` is L≈0.70 in dusk and
+     dark, which is ~2:1 on an L≈0.93 sky — and this is the ONLY label a fresh
+     board's tree tile carries, and the thing that affords the tap. So the label
+     rides the same white pill as the count and the age (legible over sky and over
+     grass alike, and visibly a control rather than a caption) in the same
+     `emerald-900` those use, and the sapling is emerald over sky at ~5:1, past the
+     3:1 WCAG 2.2 asks of a graphic. The hover wash is a light one for the same
+     reason — `bg-muted/40` darkens a light scene in dark mode. -->
+{#snippet emptyPlot(Icon: Component<{ class?: string }>, label: string)}
+	<button
+		type="button"
+		class="flex size-full flex-col text-emerald-900 transition-colors hover:bg-white/25"
+		onclick={() => (pickerOpen = true)}
+	>
+		<span class="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-2 text-center">
+			<Icon class="{emptyIcon} opacity-80" />
+			<span
+				class="{emptyText} max-w-full truncate rounded-full bg-white/85 px-2 py-0.5 font-medium shadow-sm backdrop-blur-sm"
+				>{label}</span
+			>
+		</span>
+		<span class="h-1/3 w-full shrink-0 bg-gradient-to-b from-emerald-200/40 to-emerald-300/55"
+		></span>
+	</button>
+{/snippet}
+
 <div
+	bind:clientWidth={cw}
+	bind:clientHeight={ch}
 	class="relative size-full overflow-hidden rounded-xl border bg-gradient-to-b from-sky-300 via-sky-100 to-emerald-100"
 >
 	{#if !treeId}
-		<button
-			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40"
-			onclick={() => (pickerOpen = true)}
-		>
-			<Sprout class="size-6" />
-			<span class="text-xs font-medium">Plant a tree</span>
-		</button>
+		{@render emptyPlot(Sprout, 'Plant a tree')}
 	{:else if resolved === null}
-		<button
-			type="button"
-			class="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground transition-colors hover:bg-muted/40"
-			onclick={() => (pickerOpen = true)}
-		>
-			<TreePine class="size-6" />
-			<span class="text-xs">That tree is gone. Pick another.</span>
-		</button>
+		{@render emptyPlot(TreePine, 'Pick another tree')}
 	{:else}
 		<!-- The tree: drag/pinch to orbit, tap to water. Edit mode hands taps to the
 		     board (no controls), and the open fullscreen owns the camera instead. -->
@@ -261,68 +363,123 @@
 		{/if}
 
 		{#if baked}
-			{#if !micro}
-				<!-- The day's count trend, centred on today, as a soft bottom strip. -->
-				<div class="pointer-events-none absolute inset-x-0 bottom-0 h-9">
-					<TallyChart
-						data={tallyHistory}
-						today={ctx.date}
-						goal={tracker.goal}
-						color={tracker.graphColor}
-						compact
-						class="opacity-80"
-					/>
-				</div>
+			<!-- Chrome floats OVER the canvas as one column, so the corners can never
+			     land on top of each other the way four absolutely-placed badges did
+			     (the age pill used to sit in the trend line). `pointer-events-none`
+			     here, `pointer-events-auto` per control: every pixel the user is not
+			     aiming at a button still drags the camera. -->
+			<div class="pointer-events-none absolute inset-0 flex flex-col">
+				<div class="flex items-start gap-1 {pad}">
+					{#if showGear && !editing}
+						<button
+							type="button"
+							class="pointer-events-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
+							onclick={() => (settingsOpen = true)}
+							aria-label="Tree settings"
+						>
+							<Settings2 class="size-4" />
+						</button>
+					{/if}
 
-				<!-- Age. -->
-				<div
-					class="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900/70 backdrop-blur-sm"
-				>
-					<span>{age.toFixed(1)} yr</span>
-					{#if fullGrown}
-						<span class="text-emerald-700/60">· full grown</span>
+					<!-- The count IS the primary control: this widget exists to be logged
+					     to, so the chip survives every size, is a real tap target, and does
+					     exactly what tapping the tree does. Editing hands taps to the board,
+					     so it keeps the datum and drops the press. `max-w-full` + a
+					     truncating count because the symbol and the goal are user input:
+					     inside 124 px the honest failure is an ellipsis (rule 5), never a
+					     chip that overruns the frame.
+
+					     THE INK IS SOLID, AND THE ACCENT MOVED TO THE BORDER. The whole chip
+					     used to render in `tracker.color`, which settings expose as a free
+					     `<input type="color">` — so the headline number's legibility was a
+					     hue the user picks blind. Even the DEFAULT #2f76c4 is 4.26:1 on this
+					     plate and five of the eight offered swatches are worse (#3aa06b is
+					     3.03:1), under the 4.5:1 WCAG 2.2 AA floor PRODUCT.md sets, at 11 px.
+					     Solid `emerald-900` matches the age badge and never drops below
+					     6.89:1 — that is `bg-white/85` over a PURE BLACK scene, the plate's
+					     worst case, so no sky or HDRI can take this number down. The
+					     colour keeps a place on the tile as the pill's border, where it is
+					     decoration: an unlucky pick there is invisible, never illegible. The
+					     unit lost its `opacity-70` for the same reason — 70 % composites to
+					     4.1:1, i.e. the alpha mistake one comment down, at a smaller size. -->
+					{#snippet count()}
+						<span class="shrink-0 text-sm leading-none">{tracker.symbol}</span>
+						<span class="truncate tabular-nums">{todayCount}/{tracker.goal}</span>
+						{#if tierAtLeast(box.tier, 'rich')}
+							<span class="truncate font-normal">{tracker.unit}</span>
+						{/if}
+					{/snippet}
+					{#if editing}
+						<span
+							class="ml-auto flex max-w-full min-h-7 min-w-0 items-center gap-1 rounded-full border bg-white/85 px-2 text-[11px] font-medium text-emerald-900 shadow-sm backdrop-blur-sm"
+							style="border-color: {tracker.color}">{@render count()}</span
+						>
+					{:else}
+						<button
+							type="button"
+							class="pointer-events-auto ml-auto flex max-w-full min-h-7 min-w-0 items-center gap-1 rounded-full border bg-white/85 px-2 text-[11px] font-medium text-emerald-900 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:min-h-9 hover:bg-white"
+							style="border-color: {tracker.color}"
+							onclick={water}
+							aria-label="Water the tree. {todayCount} of {tracker.goal} {tracker.unit} today."
+						>
+							{@render count()}
+						</button>
 					{/if}
 				</div>
-			{/if}
 
-			<!-- Edit the tree + open the fullscreen view + log one of what it counts. -->
-			{#if !editing && !micro}
-				<button
-					type="button"
-					class="absolute left-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-					onclick={() => (settingsOpen = true)}
-					aria-label="Configure this tree"
-				>
-					<Settings2 class="size-4" />
-				</button>
-				<button
-					type="button"
-					class="absolute bottom-1.5 right-1.5 grid size-7 place-items-center rounded-full bg-white/80 text-emerald-900/70 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-					onclick={() => (fullscreen = true)}
-					aria-label="Open the tree in fullscreen"
-				>
-					<Eye class="size-4" />
-				</button>
-				<button
-					type="button"
-					class="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-white/80 px-2 py-1 text-[11px] font-medium shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-					style="color: {tracker.color}"
-					onclick={logOne}
-					aria-label="Log one: {tracker.label}"
-				>
-					<span class="text-sm leading-none">{tracker.symbol}</span>
-					<span class="tabular-nums">{todayCount}/{tracker.goal}</span>
-				</button>
-			{/if}
-
-			{#if watered && !editing}
-				<div
-					class="pointer-events-none absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1 text-xs font-medium text-sky-600"
-				>
-					<Droplets class="size-4" />
-					<span>{atCap ? 'Thriving' : 'Watered'}</span>
+				<!-- Watering lands in the middle, where no corner chrome can reach it. -->
+				<div class="flex min-h-0 flex-1 items-center justify-center px-2">
+					{#if watered && !editing}
+						<span
+							class="flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-sky-700 shadow-sm backdrop-blur-sm"
+						>
+							<Droplets class="size-3.5 shrink-0" />
+							{atCap ? 'Thriving' : 'Watered'}
+						</span>
+					{/if}
 				</div>
-			{/if}
+
+				<div class="flex items-end gap-1 {pad}">
+					{#if showAge}
+						<!-- Solid ink, not `/70`: the badge is 11 px TEXT on a translucent pill
+						     over a scene the user chooses, and `emerald-900/70` composites to
+						     ~4.2:1 even over white — under the 4.5 WCAG 2.2 AA asks. Solid
+						     holds ≥ 5.6:1 over every ground preset, dark ones included. -->
+						<span
+							class="min-w-0 truncate rounded-full bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-emerald-900 backdrop-blur-sm"
+						>
+							{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
+						</span>
+					{/if}
+					{#if !editing}
+						<button
+							type="button"
+							class="pointer-events-auto ml-auto grid size-7 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:size-9 hover:bg-white"
+							onclick={() => (fullscreen = true)}
+							aria-label="Open the tree in fullscreen"
+						>
+							<Eye class="size-4" />
+						</button>
+					{/if}
+				</div>
+
+				<!-- The day-by-day trend, centred on today, as a soft bottom strip. Last
+				     in the column, so the badges above sit clear of the line, and over a
+				     breath of mist so the line reads against grass instead of vanishing
+				     into it. -->
+				{#if showTrend}
+					<div class="{trendH} shrink-0 bg-gradient-to-t from-white/55 to-transparent">
+						<TallyChart
+							data={tallyHistory}
+							today={ctx.date}
+							goal={tracker.goal}
+							color={tracker.graphColor}
+							compact
+							class="opacity-80"
+						/>
+					</div>
+				{/if}
+			</div>
 		{/if}
 	{/if}
 </div>
@@ -354,64 +511,100 @@
 			/>
 		{/if}
 
-		<button
-			type="button"
-			class="absolute left-4 top-4 flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 text-sm font-medium text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-			onclick={() => (fullscreen = false)}
-		>
-			<ArrowLeft class="size-4" /> Back
-		</button>
+		<!-- Top and bottom chrome clears the OS bars: this is a full-bleed fixed
+		     overlay, so on a phone `top-4`/`bottom-4` alone puts the back button under
+		     the status bar and the Water button under the system nav (AI.md).
 
-		<button
-			type="button"
-			class="absolute right-4 top-4 grid size-9 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
-			onclick={() => (settingsOpen = true)}
-			aria-label="Edit the tree environment"
-		>
-			<Settings2 class="size-4" />
-		</button>
+		     TWO ROWS, NOT SIX ABSOLUTES. Every piece of this chrome used to be its own
+		     `absolute` with a percentage width guess (`max-w-[45%]`, `max-w-[40%]`,
+		     `bottom-[4rem]`), which is a bet that a label's rendered width never grows
+		     — and OpenDyslexic is ~35 % wider than Inter, so at 320 the centred title
+		     ran under the Back button. A flex row with `min-w-0` + `truncate` cannot
+		     overlap at any width in any face, and the bottom column's gap replaces the
+		     `4rem` that assumed the hint stayed one line.
 
-		<div class="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 text-center">
-			<div class="text-base font-semibold text-emerald-950/80">{preset?.name ?? 'Your tree'}</div>
-			<div class="text-xs text-emerald-900/60">
-				{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
-			</div>
-		</div>
-
-		<p
-			class="pointer-events-none absolute bottom-4 left-4 max-w-[40%] text-[11px] leading-snug text-emerald-900/50"
-		>
-			Drag to orbit, scroll or pinch to zoom, arrow keys to look around.
-		</p>
-
+		     EVERY LABEL RIDES A PILL. The old comment claimed solid ink "clears 11:1 on
+		     every built-in sky" — true of the day/meadow/dawn skies it was measured on,
+		     false of the `night` preset (#0c1430), where emerald-950 on the raw scene
+		     is 1.0:1, i.e. invisible, and false of the orbit hint at ANY sky because
+		     that one sits over the GROUND disc (2.0:1 on grass), not the sky. A label
+		     over a scene the user paints is a foreground with no known background, so
+		     it gets the same white plate the controls get — and a white-alpha plate has
+		     a WORST case, which is what makes it safe rather than lucky: over a pure
+		     black backdrop, `bg-white/70` puts emerald-900 at 4.64:1 and `bg-white/80`
+		     at 6.05:1, both past the 4.5:1 AA floor, so no sky, ground, or HDRI the
+		     user can load takes any of this under it. -->
 		<div
-			class="absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/85 px-3 py-1.5 text-sm shadow-sm backdrop-blur-sm"
+			class="pointer-events-none absolute inset-x-0 top-[calc(1rem+env(safe-area-inset-top))] flex items-start gap-2 px-4"
 		>
-			<span class="text-base leading-none">{tracker.symbol}</span>
-			<span class="font-medium tabular-nums" style="color: {tracker.color}"
-				>{todayCount}/{tracker.goal} {tracker.unit} today</span
-			>
+			<!-- `min-h-9` on a coarse pointer: Back is how a phone leaves this overlay
+			     (there is no Escape key there), and `py-1.5` around `text-sm` measures
+			     32 — under the 36 rule 7 sets. The gear beside it is already `size-9`. -->
 			<button
 				type="button"
-				class="rounded-full px-2.5 py-0.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
-				style="background: {tracker.color}"
-				onclick={logOne}
+				class="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 text-sm font-medium text-emerald-900 shadow-sm backdrop-blur-sm transition-colors pointer-coarse:min-h-9 hover:bg-white"
+				onclick={() => (fullscreen = false)}
 			>
-				+1
+				<ArrowLeft class="size-4 shrink-0" /> Back
+			</button>
+
+			<div class="flex min-w-0 flex-1 justify-center">
+				<div
+					class="min-w-0 rounded-2xl bg-white/80 px-3 py-1 text-center shadow-sm backdrop-blur-sm"
+				>
+					<div class="truncate text-base font-semibold text-emerald-950">
+						{preset?.name ?? 'Your tree'}
+					</div>
+					<div class="truncate text-xs text-emerald-900">
+						{age.toFixed(1)} yr{fullGrown ? ' · full grown' : ''}
+					</div>
+				</div>
+			</div>
+
+			<button
+				type="button"
+				class="pointer-events-auto grid size-9 shrink-0 place-items-center rounded-full bg-white/80 text-emerald-900 shadow-sm backdrop-blur-sm transition-colors hover:bg-white"
+				onclick={() => (settingsOpen = true)}
+				aria-label="Tree settings"
+			>
+				<Settings2 class="size-4" />
 			</button>
 		</div>
 
-		{#if !fullGrown}
-			<Button size="sm" class="absolute bottom-4 right-4 gap-1.5" onclick={water}>
-				<Droplets class="size-4" /> Water
-			</Button>
-		{:else}
+		<div
+			class="pointer-events-none absolute inset-x-0 bottom-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] flex flex-col items-center gap-2 px-4"
+		>
+			<!-- The full reading of the tally lives here, in the detail: the tile carries
+			     "3/8", this carries what the 8 is counted in and the week behind it.
+			     Solid ink for the same reason as the tile's chip — `tracker.color` is a
+			     free colour picker, and this is the one number the surface is for. -->
 			<div
-				class="absolute bottom-4 right-4 rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-700"
+				class="flex max-w-full items-center gap-2 rounded-full border bg-white/85 px-3 py-1.5 text-sm text-emerald-900 shadow-sm backdrop-blur-sm"
+				style="border-color: {tracker.color}"
 			>
-				Thriving
+				<span class="shrink-0 text-base leading-none">{tracker.symbol}</span>
+				<span class="min-w-0 truncate font-medium tabular-nums"
+					>{todayCount}/{tracker.goal} {tracker.unit} today</span
+				>
 			</div>
-		{/if}
+
+			<div class="flex w-full items-end justify-between gap-2">
+				<p
+					class="min-w-0 rounded-lg bg-white/70 px-2 py-1 text-[11px] leading-snug text-emerald-900 backdrop-blur-sm"
+				>
+					Drag to orbit, pinch to zoom.
+				</p>
+
+				<!-- One Water button, always: watering a full-grown tree still counts the
+				     day (it just stops growing), so replacing it with a "Thriving" badge
+				     took the detail surface's only log control away at exactly the wrong
+				     moment. `lg` (h-9), not `sm` (h-7): this is the surface's ONLY log
+				     control, and rule 8 puts a primary action's floor at TAP_MIN_PX = 36. -->
+				<Button size="lg" class="pointer-events-auto shrink-0 gap-1.5" onclick={water}>
+					<Droplets class="size-4" /> Water
+				</Button>
+			</div>
+		</div>
 	</div>
 {/if}
 
@@ -437,6 +630,6 @@
 	{tallyHistory}
 	{todayCount}
 	today={ctx.date}
-	onLog={logOne}
+	onLog={water}
 	onChange={(patch) => update(patch)}
 />
