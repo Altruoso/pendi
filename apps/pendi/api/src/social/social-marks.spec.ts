@@ -72,8 +72,16 @@ type Mark = {
  * method was called with what. It reproduces the three behaviours the service
  * depends on and nothing else: `saveWindow` re-merges the date through the one
  * shared `mergeClockWindows` (a second copy of that rule is the one thing this
- * file must never grow), every write is filtered by `user`, and a delete
- * naming nothing is a no-op.
+ * file must never grow), every write is filtered by the `userId` it is handed,
+ * and a delete naming nothing is a no-op.
+ *
+ * That middle one is an ASSUMPTION this fake makes, not a fact it can prove:
+ * ownership scoping is SQL, it lives in the real repository, and a fake that
+ * applies it unconditionally would keep agreeing with itself even if the SQL
+ * lost the clause. So it is attacked where it actually lives — @pendi/data's
+ * spec deletes `user = $uid` from each statement and expects tests to fail. All
+ * this file can hold the service to is the argument it passes, which the
+ * cross-user test below asserts directly.
  */
 function marksTable(initial: Mark[]) {
   const rows: Mark[] = initial.map((r) => ({ ...r }));
@@ -380,7 +388,9 @@ describe('manual availability marks', () => {
         end: '12:00',
       },
     ];
-    const { svc, rows } = harness({ marks: theirs });
+    const { svc, rows, saveWindow, removeById, removeForDate } = harness({
+      marks: theirs,
+    });
     // Every write path, addressed with a token lifted from their lane on the
     // shared graph.
     await svc.deleteAvailabilityMarkById('me', 'w-theirs');
@@ -391,6 +401,20 @@ describe('manual availability marks', () => {
       start: '20:00',
       end: '21:00',
     });
+    // What the SERVICE is answerable for, and the only half of this a fake of
+    // the repository can show: every write reached the repository as the
+    // AUTHENTICATED caller, never as an owner inferred from the token it was
+    // handed. Enforcing that scoping from there is the repository's `user =
+    // $uid`, and it is attacked — clause deleted, tests expected to fail —
+    // against a model of the table in @pendi/data's own spec, because a fake
+    // that filters by user of its own accord can only ever agree with itself.
+    for (const call of [
+      ...saveWindow.mock.calls,
+      ...removeById.mock.calls,
+      ...removeForDate.mock.calls,
+    ]) {
+      expect(call[0]).toBe('me');
+    }
     // Their window is untouched, and the save landed on MY day — a foreign id
     // is a create, the same as any other id that names nothing of mine.
     expect(rows.filter((r) => r.user === 'them')).toEqual(theirs);

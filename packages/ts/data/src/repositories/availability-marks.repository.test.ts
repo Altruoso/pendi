@@ -14,7 +14,7 @@ import { AvailabilityMarksRepository } from "./availability-marks.repository";
  * write through that token → check the right row (and only the right row)
  * moved.
  *
- * WHAT THE FAKE MODELS, precisely — the two SurrealDB primitives this
+ * WHAT THE FAKE MODELS, precisely — the four SurrealDB behaviours this
  * repository leans on, and nothing else:
  *
  *   1. `meta::id(id)` yields a record's id part verbatim: a string for an
@@ -28,12 +28,20 @@ import { AvailabilityMarksRepository } from "./availability-marks.repository";
  *      to a copy that only replaces the table at COMMIT — so `failAfterWrites`
  *      below can kill a batch halfway and the test can check what survived,
  *      instead of a comment claiming nothing would be lost.
+ *   4. A statement filters by exactly the predicates it carries and no others.
+ *      `matches` reads every one of them — `user` as much as `date` and the id
+ *      — out of the emitted SQL, so a statement that drops a clause loses that
+ *      filtering here as well. This is what lets the cross-user tests below be
+ *      an attack rather than a restatement of the fake's own manners.
  *
- * WHAT IT CANNOT PROVE: that a given SurrealDB build implements those three the
- * way we say. It is a model, not the engine. So the SQL the repository emits is
- * ALSO pinned by text below — if someone changes the projection to `meta::id`
- * and leaves the predicate on something else, the pin fails even though the
- * model would happily keep agreeing with itself.
+ * WHAT IT CANNOT PROVE: that a given SurrealDB build implements those the way we
+ * say. It is a model, not the engine. So the SQL the repository emits is ALSO
+ * pinned by text below — if someone changes the projection to `meta::id` and
+ * leaves the predicate on something else, the pin fails even though the model
+ * would happily keep agreeing with itself. The text pins carry one guard the
+ * model provably cannot: the per-row drop inside `saveWindow` addresses ids that
+ * came from the CALLER's own read, so no reachable input makes its `user = $uid`
+ * observable. It is pinned by text precisely because it cannot be attacked.
  */
 
 // ── A tiny model of the availability_mark table ──────────────────────────────
@@ -57,6 +65,41 @@ interface Call {
   params: Record<string, unknown>;
 }
 
+/**
+ * Does a row satisfy this statement's WHERE clause? EVERY predicate — owner
+ * included — is read out of the emitted SQL and applied only if the statement
+ * carries it, so a statement that loses a clause loses it here too.
+ *
+ * The owner clause is the one that matters most and the one easiest to model
+ * wrongly. A fake that filtered by `user` unconditionally would report every
+ * cross-user attack below as repelled even against a repository that had
+ * dropped `user = $uid` entirely — the guard would be the fake's, not the
+ * code's, and the tests claiming to attack it would be decorative. So it is
+ * gated exactly like `date` and the id predicate: no clause in the SQL, no
+ * filtering here.
+ */
+const matches = (sql: string, p: Record<string, unknown>, r: Stored) => {
+  if (sql.includes("user IN $uids") && !(p.uids as string[]).includes(r.user)) {
+    return false;
+  }
+  if (sql.includes("user = $uid") && r.user !== p.uid) return false;
+  if (
+    sql.includes("date >= $from") &&
+    !(r.date >= (p.from as string) && r.date <= (p.to as string))
+  ) {
+    return false;
+  }
+  if (sql.includes("date = $date") && r.date !== p.date) return false;
+  // The id predicate this statement carries, if any — read straight out of the
+  // SQL, so the test evaluates the bindings the repository actually emitted
+  // rather than bindings it assumed.
+  const idm = /meta::id\(id\) = \$(\w+) OR meta::id\(id\) = \$(\w+)/.exec(sql);
+  if (idm && !deepEq(r.rid, p[idm[1]]) && !deepEq(r.rid, p[idm[2]])) {
+    return false;
+  }
+  return true;
+};
+
 function store(
   initial: Stored[],
   opts: {
@@ -71,41 +114,22 @@ function store(
   let seq = 0;
   let budget = opts.failAfterWrites ?? Number.POSITIVE_INFINITY;
 
-  const select = (sql: string, p: Record<string, unknown>) => {
-    const hit = sql.includes("$uids")
-      ? rows.filter(
-          (r) =>
-            (p.uids as string[]).includes(r.user) &&
-            r.date >= (p.from as string) &&
-            r.date <= (p.to as string),
-        )
-      : rows.filter((r) => r.user === p.uid && r.date === p.date);
+  const select = (sql: string, p: Record<string, unknown>) =>
     // Exactly the projection `SELECT meta::id(id) AS id, user, date, start, end`
     // produces: the record id's id part under the name `id`.
-    return hit.map((r) => ({
-      id: r.rid,
-      user: r.user,
-      date: r.date,
-      start: r.start,
-      end: r.end,
-    }));
-  };
+    rows
+      .filter((r) => matches(sql, p, r))
+      .map((r) => ({
+        id: r.rid,
+        user: r.user,
+        date: r.date,
+        start: r.start,
+        end: r.end,
+      }));
 
   const remove = (into: Stored[], sql: string, p: Record<string, unknown>) => {
-    // The id predicate this statement carries, if any — read straight out of
-    // the SQL, so the test evaluates the bindings the repository actually
-    // emitted rather than bindings it assumed.
-    const idm = /meta::id\(id\) = \$(\w+) OR meta::id\(id\) = \$(\w+)/.exec(
-      sql,
-    );
     for (let i = into.length - 1; i >= 0; i--) {
-      const r = into[i];
-      if (r.user !== p.uid) continue;
-      if (sql.includes("date = $date") && r.date !== p.date) continue;
-      if (idm && !deepEq(r.rid, p[idm[1]]) && !deepEq(r.rid, p[idm[2]])) {
-        continue;
-      }
-      into.splice(i, 1);
+      if (matches(sql, p, into[i])) into.splice(i, 1);
     }
   };
 
@@ -463,6 +487,34 @@ describe("saveWindow keeps a date canonical", () => {
     expect(rows).toEqual([LEGACY]);
   });
 
+  it("scopes both deletes it can emit by user, not by id alone", async () => {
+    // `removeById` and `removeForDate` have their scoping pinned where they are
+    // tested; these are the other two statements that delete an availability
+    // row, and they are the ones a refactor of the statement builder would
+    // touch. One of them — the per-row drop — is unattackable from outside:
+    // it addresses ids that came from the caller's own read of the date, so
+    // removing its `user = $uid` changes nothing any input can observe. Text is
+    // the only guard available for it, so it gets text. (The move branch, which
+    // CAN be handed a token from elsewhere, is attacked for real below.)
+    const { calls, repo } = store([LEGACY]); // u1, 2026-08-01, 09:00–12:00
+    await repo.saveWindow("u1", {
+      id: "01jelsewhere", // names nothing here → the move branch fires
+      date: "2026-08-01",
+      start: "11:00",
+      end: "14:00", // overlaps 09:00–12:00 → that row is dropped and replaced
+    });
+    const deletes = calls
+      .flatMap((c) => c.sql.split(";"))
+      .map((s) => s.replace(/\s+/g, " ").trim())
+      .filter((s) => s.startsWith("DELETE"));
+    expect(deletes).toEqual([
+      "DELETE availability_mark WHERE user = $uid AND " +
+        "(meta::id(id) = $mt OR meta::id(id) = $ml)",
+      "DELETE availability_mark WHERE user = $uid AND date = $date AND " +
+        "(meta::id(id) = $t0 OR meta::id(id) = $l0)",
+    ]);
+  });
+
   it("applies the whole re-merge in one transaction", async () => {
     const { calls, repo } = store([LEGACY]);
     await repo.saveWindow("u1", {
@@ -571,7 +623,14 @@ describe("a write addressed with another user's token", () => {
   it("cannot delete their window through the move branch either", async () => {
     // A re-draw onto a DIFFERENT date deletes the row the id names, which is
     // the one path in `saveWindow` that deletes something outside the date it
-    // was handed. Scoped by `user` like every other statement.
+    // was handed — and the only delete in this repository that a token from
+    // ANOTHER lane can reach the id predicate of. The modern token is what does
+    // the reaching: it is the row's record id verbatim, so `meta::id(id) = $mt`
+    // matches u2's row and `user = $uid` is the sole thing left refusing it.
+    // (The legacy token is stopped a step earlier — `legacyRecordId` rebuilds
+    // the array id from the CALLER's own user id, so `u2:2026-08-01` handed to
+    // u1 reconstructs to nothing.) Both are tried; take the clause out and this
+    // fails on the modern one.
     const { rows, repo } = store(theirs());
     const seen = await repo.listByUsers(["u2"], "2026-08-01", "2026-08-03");
     for (const m of seen) {
