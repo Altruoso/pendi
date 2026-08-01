@@ -463,8 +463,13 @@ export const adminApi = {
 	// App settings — the static-asset cache epoch ("make browsers re-fetch")
 	getAssets: () => request<AssetCacheRow | null>('/settings/assets'),
 	/** Bump the epoch. No body: the server picks the next number, so an admin
-	 *  cannot accidentally reuse one that clients already hold. */
-	bustAssets: () => request<AssetCacheRow>('/settings/assets/bust', { method: 'POST' }),
+	 *  cannot accidentally reuse one that clients already hold.
+	 *
+	 *  `version` is required on the way back, unlike on a read: a bump that
+	 *  answers 200 is a bump that wrote one, so the console can show the number
+	 *  instead of a "v?" fallback for a case that cannot happen. */
+	bustAssets: () =>
+		request<AssetCacheRow & { version: number }>('/settings/assets/bust', { method: 'POST' }),
 
 	// App settings — the welcome-screen illustration kit
 	getBrand: () => request<BrandConfig | null>('/settings/brand'),
