@@ -49,14 +49,19 @@ export function stampAsset(url: string, version?: number): string {
  *
  * Use this — not `stampAsset` — wherever the call site knows a DIRECTORY and the
  * file name is chosen further down. Stamping the directory and letting someone
- * else concatenate the file onto it is not a smaller version of this function,
- * it is a broken one: `stampAsset('/florasynth/textures/', 3) + 'bark_color2.jpg'`
- * is `/florasynth/textures/?v=3/bark_color2.jpg`, whose `?` ends the path, so the
- * request is for the bare directory, which production answers with a 403. That is
- * what the tree widget shipped: one bump turned every texture into an error page,
- * permanently, since the epoch only ever climbs. The query has to go on the end of
- * the whole url, so the join must happen before the stamp, in one place, with no
- * component boundary in the middle.
+ * else concatenate the file onto it is not a smaller version of this function, it
+ * is a broken one. That is what the tree widget shipped: the widget stamped the
+ * directory and the scene appended the file to it, normalising the seam on the way
+ * (`stampAsset(dir, 3).replace(/\/?$/, '/') + file`), which requests
+ * `/florasynth/textures/?v=3/bark_color2.jpg` — a `?` ends the path, so this asks
+ * for the bare directory, and production answers 403. One bump turned every texture
+ * into an error page, permanently, since the epoch only ever climbs.
+ *
+ * Note it takes BOTH halves to produce that string: the stamp supplies the `?` and
+ * the scene's normalisation supplies the `/`. Neither component was wrong on its
+ * own, which is exactly why no unit test of either one caught it. The query has to
+ * go on the end of the whole url, so the join must happen before the stamp, in one
+ * place, with no component boundary in the middle.
  *
  * @param dir     the directory the assets are served from; trailing slash optional
  * @param file    the file name inside `dir`

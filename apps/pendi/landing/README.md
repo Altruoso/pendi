@@ -21,9 +21,18 @@ when the app domain changes.
 
 ### Cloudflare
 
-The zone must be set to **Caching → Configuration → Browser Cache TTL →
-"Respect Existing Headers"**, otherwise Cloudflare overwrites every
-`Cache-Control` above with its own 4-hour default.
+The zone is set to **Caching → Configuration → Browser Cache TTL → "Respect
+Existing Headers"**, and the headers above arrive at the browser intact —
+`curl -sD- https://app.pendi.io/florasynth/textures/bark_color3.jpg` returns
+`cache-control: public, max-age=604800` on a `cf-cache-status: HIT`.
+
+Read the setting as a floor rather than an overwrite: the 4-hour default fills in
+a value for a cacheable response that reaches the edge without a `Cache-Control`,
+and raises a shorter origin `max-age` toward it. It does not replace a longer one,
+and it does not apply to responses Cloudflare classifies `DYNAMIC`. Changing it
+back would not silently drop these headers — it would lengthen the short ones,
+which is the direction that hurts (`robots.txt` was pinned stale for 4 hours that
+way once already).
 
 ## Performance notes
 
