@@ -777,11 +777,18 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		// returns a calm empty (the UI hides the group section) and roster /
 		// assignment mutations are server-bound, like the circles stubs above.
 		getProjectHandoffs: async () => [],
-		acceptProjectHandoff: serverOnly('Project hand-offs'),
-		declineProjectHandoff: serverOnly('Project hand-offs'),
+		// The arrows are load-bearing. `serverOnly` RETURNS `never` — it throws —
+		// so writing `acceptProjectHandoff: serverOnly('…')` calls it while this
+		// object literal is still being built, and `makeLocalApi` rejects before it
+		// can return. These four were missing theirs, which took on-device mode down
+		// at boot: runtime.ts never assigns `localApi`, so the placeholder
+		// `createApi` throws "local api must be set before use" on every later call.
+		// A stub has to be a FUNCTION that throws when called, not a throw.
+		acceptProjectHandoff: () => serverOnly('Project hand-offs'),
+		declineProjectHandoff: () => serverOnly('Project hand-offs'),
 		getProjectInvites: async () => [],
-		acceptProjectInvite: serverOnly('Project invites'),
-		declineProjectInvite: serverOnly('Project invites'),
+		acceptProjectInvite: () => serverOnly('Project invites'),
+		declineProjectInvite: () => serverOnly('Project invites'),
 		getProjectMembers: async () => ({ members: [], allocation: undefined }),
 		addProjectMembers: () => serverOnly('Group projects'),
 		updateProjectMember: () => serverOnly('Group projects'),
@@ -1368,9 +1375,28 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		| 'suggestExam';
 	type UnlistedGap = Exclude<Exclude<keyof PendiApi, keyof typeof impl>, KnownUnimplemented>;
 	type StaleEntry = Exclude<KnownUnimplemented, Exclude<keyof PendiApi, keyof typeof impl>>;
+	/**
+	 * The third failure this file has actually shipped, and the one the two checks
+	 * above cannot see: a stub written `foo: serverOnly('…')` instead of
+	 * `foo: () => serverOnly('…')`. `serverOnly` returns `never` because it throws,
+	 * so the missing arrow calls it while this literal is being CONSTRUCTED and
+	 * `makeLocalApi` rejects — on-device mode never boots at all. To `keyof` the
+	 * property is present, so `UnlistedGap` stays empty and both checks pass while
+	 * nothing works. Four members were in that state.
+	 *
+	 * A `never`-typed member is the signature of it, and there is no legitimate
+	 * reason for one here — every entry is a value or a function. `[T] extends [T]`
+	 * rather than the bare form on purpose: a naked conditional DISTRIBUTES over
+	 * `never`, which yields `never` and quietly answers "no" for the exact case
+	 * being looked for. The brackets stop the distribution.
+	 */
+	type EvaluatedStub = {
+		[K in keyof typeof impl]: [(typeof impl)[K]] extends [never] ? K : never;
+	}[keyof typeof impl];
 	type _AssertNever<T extends never> = T;
 	type _noUnlistedGap = _AssertNever<UnlistedGap>;
 	type _noStaleEntry = _AssertNever<StaleEntry>;
+	type _noEvaluatedStub = _AssertNever<EvaluatedStub>;
 
 	return impl as unknown as PendiApi;
 }
