@@ -17,6 +17,30 @@ import {
 
 const auth = (s: MintedSession) => ({ Authorization: `Bearer ${s.token}` });
 
+/** A mark as the wire carries it. `id` is opaque and server-assigned — the type
+ *  says so — so nothing here may predict its VALUE. */
+type WireMark = {
+	id?: unknown;
+	user: string;
+	date: string;
+	start: string;
+	end: string;
+};
+
+/** What was drawn, with the id stripped. Comparing whole rows against a literal
+ *  would pin the id by value, which is exactly what "opaque" forbids: a row
+ *  written before multi-window support derives its id from the old composite
+ *  `[user, date]` record id, a row written since gets a random one, and a test
+ *  that knows the difference is a test that will be wrong about production. */
+const drawn = (rows: WireMark[]) =>
+	rows.map(({ user, date, start, end }) => ({ user, date, start, end }));
+
+/** …and separately, that every drawn mark can be addressed. A bar the user can
+ *  see but cannot delete is the failure this asserts against; the per-window ×
+ *  has nothing to send without it. */
+const addressable = (rows: WireMark[]) =>
+	rows.every((r) => typeof r.id === 'string' && r.id.length > 0);
+
 function localToday(): string {
 	const d = new Date();
 	const pad = (n: number) => String(n).padStart(2, '0');
@@ -83,16 +107,40 @@ test('drawing on the graph saves my mark, both sides read it, × clears it', asy
 		`${API_URL}/social/availability-marks?friend=${b.user.id}&from=${date}&days=1`,
 		{ headers: auth(a) }
 	);
-	expect(await mine.json()).toEqual([{ user: a.user.id, date, start: '12:00', end: '18:00' }]);
+	const mineRows = (await mine.json()) as WireMark[];
+	expect(drawn(mineRows)).toEqual([{ user: a.user.id, date, start: '12:00', end: '18:00' }]);
+	expect(addressable(mineRows), 'a drawn mark comes back with an id').toBe(true);
 	// …and the friend reads the same rows from their side of the pair.
 	const theirs = await request.get(
 		`${API_URL}/social/availability-marks?friend=${a.user.id}&from=${date}&days=1`,
 		{ headers: auth(b) }
 	);
-	expect(await theirs.json()).toEqual([{ user: a.user.id, date, start: '12:00', end: '18:00' }]);
+	const theirRows = (await theirs.json()) as WireMark[];
+	expect(drawn(theirRows)).toEqual([{ user: a.user.id, date, start: '12:00', end: '18:00' }]);
 
 	// Drag the whole interval around: grab my bar and shift it down two hours.
 	// 15-min rows at 8px each → one hour is 32px, so 64px = +02:00 exactly.
+	//
+	// READ THIS BEFORE "FIXING" THE 14:00–20:00 BELOW. A move must MOVE the
+	// window — one bar, at its new place — and that is the decided contract, not
+	// a detail of the current build. But it holds for two different reasons
+	// depending on which half of the multi-window work has landed:
+	//
+	//   today          the save path replaces the whole date, so a move sent
+	//                  without an id lands as 14:00–20:00 by erasing the old row;
+	//   end state      the save path merges, so a move must send the window's
+	//                  OWN id for the server to re-draw that window; an id-less
+	//                  move becomes a create and merges with where the bar used
+	//                  to be — 12:00–18:00 ∪ 14:00–20:00 = 12:00–20:00.
+	//
+	// The graph currently sends `{date,start,end}` with no id (`endMove`), so
+	// the API's switch to the merging write and the graph's switch to sending
+	// the id HAVE TO LAND TOGETHER; either alone turns this red. The two repairs
+	// that look available from inside one track are both wrong: asserting
+	// 12:00–20:00 pins "a move stacks onto its old position", which is the
+	// inverse of the contract, and editing the graph from the API track is the
+	// cross-territory edit the split exists to prevent. If this is red, the fix
+	// is the missing half of the pair, not this line.
 	const bar = page.getByRole('button', { name: `Move your availability on ${date}` });
 	await expect(bar).toBeVisible();
 	const barBox = await bar.boundingBox();
@@ -113,7 +161,7 @@ test('drawing on the graph saves my mark, both sides read it, × clears it', asy
 				`${API_URL}/social/availability-marks?friend=${b.user.id}&from=${date}&days=1`,
 				{ headers: auth(a) }
 			);
-			return (await res.json()) as unknown[];
+			return drawn((await res.json()) as WireMark[]);
 		})
 		.toEqual([{ user: a.user.id, date, start: '14:00', end: '20:00' }]);
 
@@ -131,7 +179,7 @@ test('drawing on the graph saves my mark, both sides read it, × clears it', asy
 		.toBe(0);
 });
 
-test('a stranger cannot read the pair, and a redraw replaces (never stacks)', async ({
+test('a stranger cannot read the pair, and an overlapping redraw is ONE window', async ({
 	request
 }) => {
 	const a = await mintSession(request, { name: 'Avail A' });
@@ -140,10 +188,17 @@ test('a stranger cannot read the pair, and a redraw replaces (never stacks)', as
 	await makeFriends(request, a, b);
 
 	const date = localToday();
-	// Draw once, then redraw — one row per day, the newest wins.
+	// Draw 09:00–11:00, then draw 09:00–12:00 over the top of it. The graph must
+	// never show two of one person's bars covering the same minute, so the answer
+	// is the single merged 09:00–12:00 — and because the second draw swallows the
+	// first, that is the answer under BOTH the write path shipping here and the
+	// merging one that replaces it. Two DISJOINT draws standing as two rows is
+	// the other half of the decided contract; it only becomes true once the API
+	// service moves off the one-window-per-day write, so it is asserted by that
+	// change rather than pinned here as something this build does not yet do.
 	for (const [start, end] of [
 		['09:00', '11:00'],
-		['19:00', '21:30']
+		['09:00', '12:00']
 	]) {
 		const res = await request.put(`${API_URL}/social/availability-marks`, {
 			headers: { 'Content-Type': 'application/json', ...auth(a) },
@@ -155,7 +210,9 @@ test('a stranger cannot read the pair, and a redraw replaces (never stacks)', as
 		`${API_URL}/social/availability-marks?friend=${a.user.id}&from=${date}&days=1`,
 		{ headers: auth(b) }
 	);
-	expect(await rows.json()).toEqual([{ user: a.user.id, date, start: '19:00', end: '21:30' }]);
+	const body = (await rows.json()) as WireMark[];
+	expect(drawn(body)).toEqual([{ user: a.user.id, date, start: '09:00', end: '12:00' }]);
+	expect(addressable(body), "the friend's view can address the window too").toBe(true);
 
 	// No friendship → no marks; the surface defines who may look.
 	const denied = await request.get(

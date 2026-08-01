@@ -625,6 +625,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		getAvailabilityFree: async () => [],
 		saveAvailabilityMark: () => serverOnly('Circle'),
 		deleteAvailabilityMark: () => serverOnly('Circle'),
+		deleteAvailabilityMarkById: () => serverOnly('Circle'),
 		proposeMeetup: () => serverOnly('Circle'),
 		respondMeetup: () => serverOnly('Circle'),
 		// Circles are a hosted, multi-user feature — empty lists on standalone

@@ -88,6 +88,7 @@ import {
   Meetup,
   MutualFreeWindow,
   AvailabilityMark,
+  SavedAvailabilityMark,
   SaveAvailabilityMarkRequest,
   Circle,
   IncomingInvite,
@@ -2105,17 +2106,32 @@ export class PendiClient {
   }
 
   /** The hand-drawn availability graph's marks for a friend pair or a circle.
-   *  Manual only — every row exists because someone drew it. */
+   *  Manual only — every row exists because someone drew it. Several per person
+   *  per date is normal, and every server write re-merges the date, so a
+   *  person's windows normally arrive disjoint and non-touching. Render them,
+   *  don't assume it: nothing serializes two writers on one date, so a read can
+   *  land on an overlap that the next write to that date resolves.
+   *
+   *  Parsed as `SavedAvailabilityMark`, so the `id` every one of these rows
+   *  carries is a REQUIRED, NON-EMPTY field here rather than a hopeful one: a
+   *  bar the user can see but not delete is worse than a loud failure at the
+   *  boundary.
+   *
+   *  TRANSITIONAL (one-window-per-day write) — "several per person per date" is
+   *  the contract, not yet the server's behaviour: the save path still replaces
+   *  the date, so today at most one row per person per date comes back. Reading
+   *  is already correct for both worlds, which is why this method needs no
+   *  change when the service moves; `saveAvailabilityMark` below does. */
   async getAvailabilityMarks(
     scope: { friend?: string; circle?: string },
     from: string,
     days = 3,
-  ): Promise<AvailabilityMark[]> {
+  ): Promise<SavedAvailabilityMark[]> {
     const who = scope.friend
       ? `friend=${encodeURIComponent(scope.friend)}`
       : `circle=${encodeURIComponent(scope.circle ?? "")}`;
     return z
-      .array(AvailabilityMark)
+      .array(SavedAvailabilityMark)
       .parse(
         await this.json(
           `/social/availability-marks?${who}&from=${from}&days=${days}`,
@@ -2125,7 +2141,9 @@ export class PendiClient {
 
   /** Computed free time (schedule gaps within open hours) for the people the
    *  viewer may see — the matrix's base tint, sharing-gated. Same shape as the
-   *  manual marks, so the client can merge them per person. */
+   *  manual marks, so the client can merge them per person, MINUS the id:
+   *  nobody drew these, so there is nothing to move or delete. That is the one
+   *  reason `AvailabilityMark.id` is optional rather than required. */
   async getAvailabilityFree(
     scope: { friend?: string; circle?: string },
     from: string,
@@ -2143,7 +2161,38 @@ export class PendiClient {
       );
   }
 
-  /** Mark (or re-draw) when I'm free on one date. */
+  /** Draw one window of "I'm free here" on a date.
+   *
+   *  `req.id` absent draws a NEW window — a date can hold several. `req.id`
+   *  present re-draws that one (a move, a resize). Either way the server merges
+   *  the date's windows afterwards, so a draw that overlaps or touches its
+   *  neighbours comes back as one wider window.
+   *
+   *  TRANSITIONAL (one-window-per-day write) — DO NOT SEND `req.id` YET, and
+   *  do not read the paragraph above as a description of the live endpoint. The
+   *  availability service still saves through the marks repository's deprecated
+   *  `upsert`: it ignores `id` and REPLACES the date with the one window it was
+   *  given, so an id-carrying move today wipes that day's other windows, and an
+   *  id-less second draw replaces the first instead of merging beside it. The
+   *  repository already does the merging write (`saveWindow`); the service is
+   *  the part that has not moved, and the change that moves it deletes this
+   *  note here and its twins in `@pendi/types`.
+   *
+   *  RESOLVES TO NOTHING, and that is a KNOWN COST, not an oversight. The
+   *  server computes the merged day and could return it; the endpoint answers
+   *  `{ ok: true }` instead, so a window the user just drew has NO ID until the
+   *  marks layer is read again, and the per-window delete cannot be offered on
+   *  that bar until then.
+   *
+   *  Widening this to `Promise<SavedAvailabilityMark[] | null>` is the right
+   *  end state and costs one round trip less than the reload it replaces. It
+   *  was not done here for one reason: the two components that pass this in
+   *  declare the prop as `() => Promise<void>`, and `Promise<T[] | null>` is
+   *  not assignable to it, so the change cannot land without editing the graph
+   *  components — which belong to the branch rewriting them, and which would
+   *  otherwise fork from a tree that does not compile. Whoever widens it
+   *  changes this method, the two `save=` props, and the controller's return
+   *  together; none of those three are shared with any other branch. */
   async saveAvailabilityMark(req: SaveAvailabilityMarkRequest): Promise<void> {
     await this.json(`/social/availability-marks`, {
       method: "PUT",
@@ -2152,7 +2201,16 @@ export class PendiClient {
     });
   }
 
-  /** Clear my mark for one date (the × on my bar). */
+  /** Remove ONE drawn window, by the opaque id it came back with. Idempotent —
+   *  an id that names nothing of yours is not an error. */
+  async deleteAvailabilityMarkById(id: string): Promise<void> {
+    await this.json(`/social/availability-marks/id/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  /** Clear EVERY window I drew on one date (the × on my lane). Unchanged: a
+   *  date is still something you can wipe in one gesture. */
   async deleteAvailabilityMark(date: string): Promise<void> {
     await this.json(`/social/availability-marks/${encodeURIComponent(date)}`, {
       method: "DELETE",
