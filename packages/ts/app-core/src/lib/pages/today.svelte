@@ -299,20 +299,22 @@
 	 * `max-age=604800` expires, and no redeploy or CDN purge reaches it.
 	 *
 	 * Best-effort and non-blocking: undefined leaves urls exactly as they are, so
-	 * a slow or failed read costs nothing but the bust. On-device has no server
-	 * and `getAssetConfig()` throws ServerRequiredError SYNCHRONOUSLY, so the call
-	 * is skipped rather than caught — a `.catch` would never run.
+	 * an unreachable host or a server too old to serve `/config/assets` costs
+	 * nothing but the bust.
+	 *
+	 * Every mode answers this one, on-device included — its adapter returns an
+	 * empty config, because a device loads those textures out of its own app
+	 * bundle rather than from an origin that stamps a week of `max-age` on them,
+	 * so there is nothing there to bust. Hence no mode check: asking is always
+	 * valid, and the one try/catch covers both a rejected promise and a throw on
+	 * the call itself.
 	 */
 	let assetVersion = $state<number | undefined>(undefined);
-	onMount(() => {
-		if (runtime.mode() === 'on-device') return;
+	onMount(async () => {
 		try {
-			void api
-				.getAssetConfig()
-				.then((c) => (assetVersion = c.version))
-				.catch(() => {});
+			assetVersion = (await api.getAssetConfig()).version;
 		} catch {
-			/* no server in this mode — leave urls unstamped */
+			/* leave the urls unstamped — the bust is all that is lost */
 		}
 	});
 
