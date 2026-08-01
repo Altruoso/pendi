@@ -165,22 +165,69 @@ and is accountable for it. Write commit messages as the author, full stop.
 ## Multi-System Prompts (parallel agents + adversarial review)
 
 When the developer asks for changes to **different systems in the same prompt**, the
-master agent may parallelize instead of working through them serially:
+master agent parallelizes instead of working through them serially. This is the
+DEFAULT for a compound prompt, not an optimization to reach for when a task looks big.
 
 - **One agent per system, each in its own git worktree**, branched from the branch
   under work (not from `main` unless that is the branch under work), with
-  non-overlapping file territories so the merge stays conflict-free.
-- **Adversarial review in a loop, two adversaries per change**: after implementation,
-  two independent adversary agents review each change with distinct lenses (e.g.
-  correctness/regressions vs design-system and product-rule compliance). Real findings
-  go back to the implementing agent to refine; re-review until the adversaries come
-  back clean. Cap the loop (two rounds is usually enough) and surface anything still
-  contested to the developer instead of looping forever.
-- **Merge the worktree branches into the working branch** and run the repo checks on
-  the merged result, not just per-worktree.
+  non-overlapping file territories so the merge stays conflict-free. State each
+  track's territory AND its **hard contracts** — the shared fields and exported
+  signatures it may not change because a sibling track is reading them right now — in
+  the prompt itself. A track that disagrees with a contract must stop and say so, not
+  change it and hope.
+- **Every track gets a one-paragraph statement of its intended effect on the
+  product**, written before implementation starts. This is not decoration: the
+  reviewers judge the work against it rather than against what they would have built,
+  and the merge agent resolves conflicts with it. A track whose intended effect cannot
+  be stated in a paragraph is not yet scoped.
+- **Adversarial review in a loop, two adversaries per round, distinct lenses.** One
+  reviews **technical** correctness — does it fix the verified failure, what regresses,
+  are the new tests real, does the COMPOSITION work and not just the unit. The other
+  reviews **vision** correctness — DESIGN.md, PRODUCT.md and the rules in this file,
+  comment and copy truth, scope discipline. **The exit condition is zero findings from
+  BOTH**; anything else is another round with every finding fed back to the
+  implementing agent. That agent may reject a finding it believes is wrong, but must
+  say so explicitly, so the rejection goes back to the reviewers instead of quietly
+  disappearing.
+- **Tell the reviewers that an empty findings array is the correct answer for work
+  that is actually right.** Without that line they invent findings to look thorough,
+  and every track burns its round cap on nits.
+- **Cap the loop at three rounds** and surface anything still contested to the
+  developer rather than looping forever. A contested track is held OUT of the merge
+  tournament — nothing gets merged on a timer.
 - **Rebuild/restart the dev containers** (packages-watch, then api/web, per the
   container workflow above) so the developer can review the result running live, and
   report what changed per system.
+
+### The merge tournament
+
+Do not fan every branch into the working branch at the end. Merge them **against each
+other, pairwise, as they finish**: the first two tracks to come back clean merge into
+one branch, the winner re-enters the queue, and it repeats until a single branch
+remains. That last branch is the one that merges into the working branch.
+
+Two reasons this beats a fan-in:
+
+- **Integration failures surface early, and in pairs.** A fan-in discovers every
+  cross-track problem at once, at the end, with three authors' changes tangled
+  together. A tournament finds each one inside a merge of exactly two known things.
+- **It never waits on the slowest track.** Merging starts the moment any two are
+  ready, so the tournament runs concurrently with the tracks still looping.
+
+The merge agent is given **both branches' intended-effect paragraphs alongside the
+code**, and that is the part that matters. A conflict between two tracks means someone
+crossed a territory line; resolving it mechanically — taking one side, or keeping both
+hunks — is how a merge silently reverts half of a fix. Resolve it by understanding what
+each side was FOR.
+
+And the standing instruction to every merge agent: **the two changes were verified in
+isolation, so verify them together.** Ask specifically what the combination does that
+neither did alone. A supply-side change and a consumer-side change can each be correct
+and still compose into something broken — precisely the class of bug that the territory
+split makes invisible to the per-track reviewers, because neither of them can see the
+other half. Run the checks for every package either branch touched, against the merged
+tree, and fix what breaks on the winning branch rather than reporting a green result
+nobody observed.
 
 ### The foundation wave: shared files land BEFORE anyone forks
 
