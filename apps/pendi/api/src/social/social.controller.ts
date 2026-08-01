@@ -13,12 +13,15 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import {
+  ClearAvailabilityMarksRequest,
+  DeleteAvailabilityMarkRequest,
   ProposeMeetupRequest,
   SaveAvailabilityMarkRequest,
   type AvailabilityMark,
   type FriendEdge,
   type Meetup,
   type MutualFreeWindow,
+  type SavedAvailabilityMark,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { SocialService } from './social.service';
@@ -140,28 +143,50 @@ export class SocialController {
     );
   }
 
-  /** Upsert my mark for one date (a drag on the graph). */
+  /** Draw one free-time window on a date (a drag on the graph). A body with no
+   *  `id` adds a window; one carrying an `id` re-draws that window, including
+   *  onto another date.
+   *
+   *  Answers with the date's windows AFTER the write, not `{ ok: true }`: the
+   *  server merges the day (overlapping or touching windows become one) and
+   *  assigns the ids, so this is the only place the client can learn either
+   *  without a second round trip — and a bar with no id is a bar the per-window
+   *  delete cannot be offered on. */
   @Put('availability-marks')
   async saveAvailabilityMark(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
-  ): Promise<{ ok: true }> {
+  ): Promise<SavedAvailabilityMark[]> {
     const parsed = SaveAvailabilityMarkRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    await this.social.saveAvailabilityMark(userId, parsed.data);
+    return this.social.saveAvailabilityMark(userId, parsed.data);
+  }
+
+  /** Remove ONE window by the opaque id it came back with (the × on a bar).
+   *  Idempotent, and scoped to the caller — an id lifted from someone else's
+   *  lane on the shared graph deletes nothing. A distinct path segment rather
+   *  than an overload of the date route below: both are one string, and a
+   *  delete that silently took the wrong one would wipe a day. */
+  @Delete('availability-marks/id/:id')
+  async deleteAvailabilityMarkById(
+    @Param('id') id: string,
+    @CurrentUserId() userId: string,
+  ): Promise<{ ok: true }> {
+    const parsed = DeleteAvailabilityMarkRequest.safeParse({ id });
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.social.deleteAvailabilityMarkById(userId, parsed.data.id);
     return { ok: true };
   }
 
-  /** Clear my mark for one date (the × on my bar). */
+  /** Clear EVERY window I drew on one date (the × on my lane). */
   @Delete('availability-marks/:date')
-  async deleteAvailabilityMark(
+  async clearAvailabilityMarks(
     @Param('date') date: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      throw new BadRequestException('bad date');
-    }
-    await this.social.deleteAvailabilityMark(userId, date);
+    const parsed = ClearAvailabilityMarksRequest.safeParse({ date });
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.social.clearAvailabilityMarks(userId, parsed.data.date);
     return { ok: true };
   }
 

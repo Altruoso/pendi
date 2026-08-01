@@ -288,53 +288,6 @@ export class AvailabilityMarksRepository extends BaseRepository {
     );
   }
 
-  /** @deprecated Same operation under its old name. Kept only so the API keeps
-   *  compiling while the availability service moves over; call
-   *  `removeForDate`. */
-  async remove(userId: string, date: string): Promise<void> {
-    return this.removeForDate(userId, date);
-  }
-
-  /** @deprecated The one-window-per-day write: replaces the date's windows with
-   *  this single one. It exists to keep the API compiling and the app behaving
-   *  for exactly as long as it takes the service to move onto `saveWindow`, and
-   *  it is deleted with its last call site. Call `saveWindow`, which adds a
-   *  window instead of replacing the day.
-   *
-   *  Clear and re-draw in ONE transaction, deliberately: a deprecated shim is
-   *  the last place that should open a window in which the user has no mark at
-   *  all, and every live save still comes through here.
-   *
-   *  One guarantee IS weaker than the statement it replaced, and it is worth
-   *  naming rather than papering over. The old write was
-   *  `UPSERT type::record('availability_mark', [$uid, $date])`: both writers
-   *  addressed the same key, so the table could not physically hold two rows for
-   *  a day however the requests interleaved. This addresses no shared key — on a
-   *  date with no row yet, two concurrent saves each delete nothing and each
-   *  CREATE a distinct id, and the date ends up with two rows. Transient (the
-   *  next save on that date collapses it) and self-correcting, and the surface
-   *  it can flicker through is `markFor()`'s `.find()` showing whichever row
-   *  sorts first. The fix is not to harden this method — it is to delete it,
-   *  which is what the multi-window service does, and after which two rows on a
-   *  date is the intended state rather than a race. */
-  async upsert(
-    userId: string,
-    date: string,
-    start: string,
-    end: string,
-  ): Promise<void> {
-    if (!isOrderedClockWindow({ start, end })) {
-      throw new Error(`availability window covers nothing: ${start}-${end}`);
-    }
-    await this.db.query(
-      atomically([
-        `DELETE availability_mark WHERE user = $uid AND date = $date;`,
-        `CREATE availability_mark CONTENT $c0;`,
-      ]),
-      { uid: userId, date, c0: { user: userId, date, start, end } },
-    );
-  }
-
   async purgeForUser(userId: string): Promise<void> {
     await this.db.query(`DELETE availability_mark WHERE user = $uid;`, {
       uid: userId,

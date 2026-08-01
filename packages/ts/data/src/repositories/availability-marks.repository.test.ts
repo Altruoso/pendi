@@ -293,12 +293,6 @@ describe("clearing a whole date", () => {
     await repo.removeForDate("u1", "2026-08-01");
     expect(rows).toEqual([other]);
   });
-
-  it("still answers to its old name", async () => {
-    const { rows, repo } = store([LEGACY]);
-    await repo.remove("u1", "2026-08-01");
-    expect(rows).toEqual([]);
-  });
 });
 
 // ── Writing: many windows a day, always merged ───────────────────────────────
@@ -541,35 +535,54 @@ describe("saveWindow keeps a date canonical", () => {
   });
 });
 
-// ── The transitional shim ────────────────────────────────────────────────────
+// ── Someone else's token buys nothing ────────────────────────────────────────
 
-describe("the deprecated one-per-day upsert", () => {
-  it("still replaces the date, so behaviour is unchanged until the service moves", async () => {
-    const { repo } = store([
-      LEGACY,
-      { ...LEGACY, rid: "01jsecond", start: "14:00", end: "15:00" },
-    ]);
-    await repo.upsert("u1", "2026-08-01", "20:00", "21:00");
-    const day = await repo.listForUserDate("u1", "2026-08-01");
-    expect(day.map((w) => [w.start, w.end])).toEqual([["20:00", "21:00"]]);
+describe("a write addressed with another user's token", () => {
+  // The id used to CONTAIN the owner, so "whose window is this?" was answered
+  // by the key itself. It is an opaque token now, and the graph hands every
+  // viewer everyone else's tokens — so the only thing standing between a
+  // viewer and someone else's day is the `user = $uid` clause on every
+  // statement. That is worth attacking rather than asserting.
+  const theirs = (): Stored[] => [
+    { ...LEGACY, rid: ["u2", "2026-08-01"], user: "u2" },
+    { ...MODERN, rid: "01jtheirs", user: "u2" },
+  ];
+
+  it("cannot re-draw their window: it lands on the caller's own day instead", async () => {
+    const { rows, repo } = store(theirs());
+    const seen = await repo.listByUsers(["u2"], "2026-08-01", "2026-08-03");
+    for (const m of seen) {
+      const day = await repo.saveWindow("u1", {
+        id: m.id,
+        date: m.date,
+        start: "20:00",
+        end: "21:00",
+      });
+      // The save is honoured — a stale or foreign id is a create, never a 404
+      // that throws away the drag — but it creates a window for u1.
+      expect(day.map((w) => [w.user, w.start, w.end])).toEqual([
+        ["u1", "20:00", "21:00"],
+      ]);
+    }
+    // …and u2's two rows are exactly as they were: not moved, not deleted.
+    expect(rows.filter((r) => r.user === "u2")).toEqual(theirs());
   });
 
-  it("clears and re-draws in ONE atomic round trip", async () => {
-    // What this shim replaced was a single atomic `UPSERT type::record(...)`,
-    // and it is still the path every live save takes. Splitting it into an
-    // awaited delete and an awaited save would open a window in which the user
-    // has no mark at all — visible to the friends the availability poke wakes
-    // up, and permanent if the second half never lands.
-    const { calls, repo } = store([LEGACY]);
-    await repo.upsert("u1", "2026-08-01", "20:00", "21:00");
-    expect(calls).toHaveLength(1);
-    expect(calls[0].sql.startsWith("BEGIN TRANSACTION;")).toBe(true);
-
-    const torn = store([LEGACY], { failAfterWrites: 1 });
-    await expect(
-      torn.repo.upsert("u1", "2026-08-01", "20:00", "21:00"),
-    ).rejects.toThrow(/connection lost/);
-    expect(torn.rows).toEqual([LEGACY]);
+  it("cannot delete their window through the move branch either", async () => {
+    // A re-draw onto a DIFFERENT date deletes the row the id names, which is
+    // the one path in `saveWindow` that deletes something outside the date it
+    // was handed. Scoped by `user` like every other statement.
+    const { rows, repo } = store(theirs());
+    const seen = await repo.listByUsers(["u2"], "2026-08-01", "2026-08-03");
+    for (const m of seen) {
+      await repo.saveWindow("u1", {
+        id: m.id,
+        date: "2026-08-09",
+        start: "09:00",
+        end: "10:00",
+      });
+    }
+    expect(rows.filter((r) => r.user === "u2")).toEqual(theirs());
   });
 });
 
