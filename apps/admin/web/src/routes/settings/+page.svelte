@@ -34,6 +34,7 @@
 	let brandBusy = $state(false);
 	let assets = $state<AssetCacheRow | null>(null);
 	let assetBusy = $state(false);
+	let bumpOpen = $state(false);
 	const welcomeKitLabel = $derived(
 		WELCOME_KITS.find((k) => k.value === welcomeKit)?.label ?? 'Pick a kit'
 	);
@@ -69,18 +70,18 @@
 	 * changes, but every client re-downloads the stamped assets on their next
 	 * load. Cheap and safe — the worst case is some extra bandwidth — but not the
 	 * sort of thing to fire from a stray click.
+	 *
+	 * The dialog closes on success only, so a failure leaves the admin looking at
+	 * the confirm they can retry rather than back on a page that says nothing
+	 * happened. Same shape as the Discord delete below.
 	 */
 	async function bustAssets() {
-		if (
-			!confirm(
-				'Bump the asset cache epoch?\n\nEvery browser will re-download the stamped static assets (tree textures) on its next load. Use this after replacing an asset that kept its filename.'
-			)
-		)
-			return;
 		assetBusy = true;
 		try {
-			assets = await adminApi.bustAssets();
-			toast.success(`Asset cache epoch is now v${assets?.version ?? '?'}`);
+			const bumped = await adminApi.bustAssets();
+			assets = bumped;
+			bumpOpen = false;
+			toast.success(`Asset cache epoch is now v${bumped.version}`);
 		} catch (e) {
 			toast.error(errMsg(e));
 		} finally {
@@ -237,11 +238,12 @@
 			<div>
 				<h2 class="font-medium">Static asset cache</h2>
 				<p class="text-sm text-muted-foreground">
-					Images and textures are served with a seven-day cache and no revalidation, which is right
-					for a file whose name identifies its contents. When you replace one that KEEPS its
-					filename, browsers that already hold it will not ask again until the week is up — a
+					Images and textures copied out of an app's static folder are served with a seven-day cache
+					and no revalidation. Their names are not content-hashed, so replacing one in place leaves
+					every browser that already holds it showing the old bytes until the week is up — a
 					redeploy and a CDN purge both miss them, because no request is made. Bumping the epoch
-					changes the address the app asks for, so the next load is a real fetch.
+					changes the address the app asks for, so the first load after the new epoch reaches a
+					client is a real fetch.
 				</p>
 			</div>
 
@@ -265,19 +267,31 @@
 			{/if}
 
 			<p class="text-xs text-muted-foreground">
-				Only reaches assets the app builds an address for at runtime (today: the tree's bark and
-				foliage textures). A file referenced from a static page's own markup — the Tree Studio's —
-				needs its filename changed instead.
+				Reaches only the addresses the app builds at runtime. The landing site is prerendered and
+				never asks the API, so the images its markup names outright — the social preview, the video
+				thumbnail — keep those addresses whatever the epoch is, and need a new filename instead. The
+				Tree Studio builds its own texture addresses and never reads the epoch either, but it is the
+				one path served on a four-hour cache rather than the seven-day one, so a swap there clears
+				itself within about four hours; renaming the file is the only way to make it immediate.
 			</p>
 
 			<div class="flex gap-2 pt-1">
-				<Button variant="outline" onclick={bustAssets} disabled={assetBusy}>
+				<Button variant="outline" onclick={() => (bumpOpen = true)} disabled={assetBusy}>
 					{assetBusy ? 'Bumping…' : 'Bump the epoch'}
 				</Button>
 			</div>
 		</div>
 	{/if}
 </div>
+
+<ConfirmDialog
+	bind:open={bumpOpen}
+	title="Bump the asset cache epoch?"
+	description="Every browser re-downloads the stamped assets on the first load after the new epoch reaches it. Do this after replacing a file that kept its name. It cannot be undone by going back — a wrong epoch is fixed by bumping again."
+	confirmLabel="Bump the epoch"
+	loading={assetBusy}
+	onConfirm={bustAssets}
+/>
 
 <ConfirmDialog
 	bind:open={deleteOpen}

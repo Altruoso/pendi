@@ -15,7 +15,7 @@
 		TreeWidgetState
 	} from '../../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
-	import { stampAsset } from '../../asset-url.js';
+	import { TREE_TEXTURE_BASE } from './textures.js';
 	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
 	import type { Component } from 'svelte';
 	import { Button } from '@pendi/ui/button';
@@ -111,15 +111,24 @@
 		prevPickerOpen = pickerOpen;
 	});
 
-	// Where the app serves bark/foliage textures (same-origin, non-isolated).
-	const TEX_BASE = '/florasynth/textures/';
-	// Stamped with the admin-managed cache epoch: these are served
-	// `max-age=604800` with no revalidation, so when their bytes change under the
-	// same name (as they did when the repo's LFS pointers were replaced with the
-	// real images) every browser holding the old copy keeps it for a week and
-	// never asks. The epoch changes the cache KEY so the next load is a real
-	// fetch. Undefined until an admin bumps it, and then the url is unchanged.
-	const texBase = $derived(stampAsset(TEX_BASE, ctx.assetVersion));
+	// The bark/foliage textures are served `max-age=604800` with no revalidation,
+	// so when their bytes change under the same name (as they did when the repo's
+	// LFS pointers were replaced with the real images) every browser holding the
+	// old copy keeps it for a week and never asks. The admin-managed epoch changes
+	// the cache KEY so the next load is a real fetch.
+	//
+	// It goes down to the scene as the NUMBER it is, beside the texture DIRECTORY,
+	// and the scene stamps each finished file url (`assetFileUrl` splices the file
+	// in ahead of any query, so the epoch always lands last). Don't ALSO pre-apply it
+	// to the base: the base is a directory, and stamping it as well now comes back
+	// double-stamped — `/florasynth/textures/bark_color2.jpg?v=3&v=3`, which fetches,
+	// but is a second cache key for the same bytes. It used to be far worse. The scene
+	// appended the file name onto whatever base it was handed, so a bump requested
+	// `/florasynth/textures/?v=3/bark_color2.jpg` — the `?` ends the path, making it
+	// a request for the bare directory, 403 in production, and permanent, since the
+	// epoch only climbs. That is what shipped, and moving the join ahead of the
+	// stamp is what ended it.
+	const assetVersion = $derived(ctx.assetVersion);
 
 	const cfg = $derived(ctx.config as TreeWidgetConfig);
 	const treeId = $derived(typeof cfg.treeItemId === 'string' ? cfg.treeItemId : null);
@@ -365,7 +374,8 @@
 				stage={currentStage}
 				spec={resolved.treeSpec}
 				{preset}
-				textureBaseUrl={texBase}
+				textureBaseUrl={TREE_TEXTURE_BASE}
+				{assetVersion}
 				interactive={!editing && !fullscreen}
 				onTap={!editing && !fullscreen ? water : undefined}
 				{rainKey}
@@ -517,7 +527,8 @@
 				stage={currentStage}
 				spec={resolved.treeSpec}
 				{preset}
-				textureBaseUrl={texBase}
+				textureBaseUrl={TREE_TEXTURE_BASE}
+				{assetVersion}
 				interactive
 				keyboard
 				maxLeaves={8000}

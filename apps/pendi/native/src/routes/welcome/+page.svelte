@@ -208,9 +208,10 @@
 	}
 
 	// Which artwork the splash draws is a server setting. Native has more ways for
-	// that call to fail than web does — on-device throws synchronously, a custom
-	// server may not implement the route, and the host may simply be unreachable —
-	// so every one of them folds to the default kit rather than blocking the door.
+	// that call to go nowhere than web does — a custom server may not implement the
+	// route, the host may simply be unreachable, and an on-device profile answers
+	// with an empty config because it has no admin console to have set one — so
+	// every one of them folds to the default kit rather than blocking the door.
 	let kit = $state<KitName>('retro-warm');
 	let kitLoading = $state(true);
 	onMount(async () => {

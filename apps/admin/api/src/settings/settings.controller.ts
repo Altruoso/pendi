@@ -81,9 +81,12 @@ export class SettingsController {
    * Bump the epoch. POST, not PUT: it is not idempotent — each call is a
    * deliberate new epoch, and replaying it must bust again rather than settle on
    * a value. Takes no body for the same reason the service picks the number.
+   *
+   * Never null, unlike the getters: a bump that answers 200 has written a row,
+   * so the console can show the number it produced without a fallback.
    */
   @Post('assets/bust')
-  bustAssets(@CurrentAdmin() admin: AdminContext): Promise<ConfigRow | null> {
+  bustAssets(@CurrentAdmin() admin: AdminContext): Promise<ConfigRow> {
     return this.settings.bustAssets(admin);
   }
 

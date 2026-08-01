@@ -93,11 +93,16 @@ test.describe('signed-in web users still reach every single-user page', () => {
 
 // Every settings subpage was reworked to be local-mode-aware (server-only bits
 // gated behind runtime.mode()==='on-device', which is always false on web). That
-// must NOT break the hosted experience: each subpage still has to render its own
-// heading for a signed-in web user, never crash, never fall back to the login
-// wall. The About page especially — its support-config call used to throw
-// synchronously on-device; the guard must leave the hosted path untouched. Health
-// is native-only (the hub hides it on web), so it's excluded here.
+// must NOT break the hosted experience, and this suite pins the one invariant
+// that outlives any particular rework: each subpage renders its own heading for a
+// signed-in web user, never crashes, never falls back to the login wall.
+//
+// Deliberately blind to HOW a page gets there. About, for instance, once branched
+// on the mode before reading its support config and now just asks the api in
+// every mode, because the on-device adapter answers with an empty config; the
+// assertions below did not move. A test that named the guard would have to be
+// rewritten by the very change it exists to catch. Health is native-only (the hub
+// hides it on web), so it's excluded here.
 test.describe('signed-in web users reach every settings subpage', () => {
 	const SUBPAGES: { path: string; heading: string }[] = [
 		{ path: '/settings/profile', heading: 'Personal details' },

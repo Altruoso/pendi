@@ -241,7 +241,18 @@ export interface WidgetContext {
 	 * no redeploy or CDN purge reaches them.
 	 *
 	 * Undefined means never bumped; a widget then emits the bare URL rather than
-	 * `?v=undefined`. Use {@link stampAsset} rather than concatenating by hand.
+	 * `?v=undefined`.
+	 *
+	 * Never concatenate by hand, and pick the helper by what the call site actually
+	 * HOLDS: `stampAsset(url, version)` when it already has a FINISHED file url —
+	 * one nothing more will be appended to — and `assetFileUrl(dir, file, version)`
+	 * when it has a directory and a file name. The rule behind both is that the
+	 * stamp goes on LAST, so anything glued on after it lands in the query instead
+	 * of the path. Stamping a directory and appending the file name later is that
+	 * mistake at its most expensive: `?` ends the path, the name is swallowed by the
+	 * query, and the request goes out for the bare directory, which production
+	 * answers 403. Not hypothetical — it is what the tree widget shipped, and since
+	 * the epoch only ever climbs there is no un-bump.
 	 */
 	assetVersion?: number;
 	/** Per-placement opaque config (the board threads each placement's `config`

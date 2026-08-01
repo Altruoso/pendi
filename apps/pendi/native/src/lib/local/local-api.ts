@@ -92,10 +92,20 @@ function rowToItem(row: LibraryItemRow): LibraryItem {
  * over a native embedded SurrealDB (an on-disk SurrealKV store reached via Tauri
  * IPC — see ./tauri-surreal) + the same @pendi/engine the server runs.
  * Day planning is fully on-device; the agentic chat runs in-process against the
- * user's BYOK Anthropic key (see ./local-chat). The genuinely server-bound
+ * user's BYOK Anthropic key (see ./local-chat). MOST genuinely server-bound
  * features throw ServerRequiredError, which the shared pages absorb (toasts /
- * empty states). `fetchImpl` is the host fetch (Tauri plugin-http) the BYOK
- * Anthropic client uses to reach the provider without CORS.
+ * empty states) by testing for that exact class.
+ *
+ * Not all of them, and the difference is load-bearing: a client member with no
+ * on-device twin at all surfaces as `TypeError: … is not a function`, which no
+ * `instanceof ServerRequiredError` branch catches, so it lands in whatever
+ * generic catch the caller has instead of that caller's availability copy. Those
+ * members are named — and held to the naming by the compiler — as
+ * `KnownUnimplemented` at the bottom of `makeLocalApi`; that list, not this
+ * paragraph and not the `base` block below, is the completeness statement.
+ *
+ * `fetchImpl` is the host fetch (Tauri plugin-http) the BYOK Anthropic client
+ * uses to reach the provider without CORS.
  */
 /**
  * Erase the on-device database — the whole embedded SurrealKV store (ns/db
@@ -118,6 +128,47 @@ export async function wipeLocalData(): Promise<void> {
  *  and recent reflection have their real anchors, a year ahead for planning. */
 const LOCAL_IMPORT_PAST_DAYS = 45;
 const LOCAL_IMPORT_FUTURE_DAYS = 400;
+
+/**
+ * The public `/config/*` readers, on device.
+ *
+ * These are the unauthenticated, admin-managed settings any client may read,
+ * and three of them model "nobody has set this" as an EMPTY object — the hosted
+ * server returns literally `{}` until an admin fills something in. That gives an
+ * on-device profile a real answer rather than an error: there is no admin
+ * console behind this app, so nothing is set, so empty is the truth. Every
+ * consumer already reads empty as "use your own default", which is why none of
+ * their pages needs to know which mode it is running in.
+ *
+ * The asset cache epoch is worth spelling out, because it is the one whose
+ * absence bit us. It exists to defeat exactly one thing: an origin that serves a
+ * MUTABLE file under a stable name with `Cache-Control: max-age=604800` and no
+ * revalidation, where a browser holding last week's bytes never asks again and
+ * no redeploy or CDN purge can make it. A device has no such origin — the bark
+ * and foliage textures the tree widget loads from `/florasynth/textures/` are
+ * files inside the app bundle, put there at build time by
+ * `scripts/copy-studio.mjs`, and new bytes arrive by installing a build that
+ * replaces them outright. So "nothing to stamp" is the complete answer here, not
+ * a degraded one, which is precisely what an empty config says.
+ *
+ * `getMediaConfig` is the one that stays server-bound, and the line is
+ * principled rather than arbitrary: `maxUploadBytes` does not report a setting,
+ * it reports what a SERVER will accept. Answering it locally would invent a
+ * limit nothing enforces, for an upload surface that is itself serverOnly.
+ *
+ * `satisfies`-checked against the client for the same reason `cohesionApi` is:
+ * this object reaches the app through `as unknown as PendiApi`, so a signature
+ * that drifts from the hosted one is invisible everywhere else.
+ */
+const publicConfigApi = {
+	getSupportConfig: async () => ({}),
+	getBrandConfig: async () => ({}),
+	getAssetConfig: async () => ({}),
+	getMediaConfig: () => serverOnly('Attachment uploads')
+} satisfies Pick<
+	PendiApi,
+	'getSupportConfig' | 'getBrandConfig' | 'getAssetConfig' | 'getMediaConfig'
+>;
 
 export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<PendiApi> {
 	const [{ createRepositories, ensureNsDb, defineCoreSchema, bytesToBase64 }, engine] =
@@ -403,9 +454,15 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}
 	};
 
-	// Server-bound surface: every method exists (PendiApi is the full client
-	// shape) but throws ServerRequiredError — the pages' existing error paths
-	// handle it. Implemented methods override below.
+	// The genuinely server-bound surface: methods that throw ServerRequiredError
+	// because the feature needs a server, alongside the few that have a calm local
+	// answer instead (an empty list, a no-op). The pages' existing error paths
+	// handle the throw. Implemented methods override below.
+	//
+	// This block is NOT the completeness guarantee — it used to claim to be, and
+	// it never was, because nothing checked it. What every PendiApi member is
+	// answered by, and which ones deliberately have no answer here, is settled by
+	// the compiler at the bottom of this function.
 	const base = {
 		ping: async () => true,
 		placesAutocomplete,
@@ -696,6 +753,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	const impl = {
 		...base,
 
+		// ── Public /config/* readers (empty is the answer, not a failure) ─────
+		// Structurally checked against the client where it is defined, above.
+		...publicConfigApi,
+
 		// ── Chat with Pendi (on-device, BYOK Anthropic key — see local-chat) ──
 		...chat,
 
@@ -716,11 +777,18 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		// returns a calm empty (the UI hides the group section) and roster /
 		// assignment mutations are server-bound, like the circles stubs above.
 		getProjectHandoffs: async () => [],
-		acceptProjectHandoff: serverOnly('Project hand-offs'),
-		declineProjectHandoff: serverOnly('Project hand-offs'),
+		// The arrows are load-bearing. `serverOnly` RETURNS `never` — it throws —
+		// so writing `acceptProjectHandoff: serverOnly('…')` calls it while this
+		// object literal is still being built, and `makeLocalApi` rejects before it
+		// can return. These four were missing theirs, which took on-device mode down
+		// at boot: runtime.ts never assigns `localApi`, so the placeholder
+		// `createApi` throws "local api must be set before use" on every later call.
+		// A stub has to be a FUNCTION that throws when called, not a throw.
+		acceptProjectHandoff: () => serverOnly('Project hand-offs'),
+		declineProjectHandoff: () => serverOnly('Project hand-offs'),
 		getProjectInvites: async () => [],
-		acceptProjectInvite: serverOnly('Project invites'),
-		declineProjectInvite: serverOnly('Project invites'),
+		acceptProjectInvite: () => serverOnly('Project invites'),
+		declineProjectInvite: () => serverOnly('Project invites'),
 		getProjectMembers: async () => ({ members: [], allocation: undefined }),
 		addProjectMembers: () => serverOnly('Group projects'),
 		updateProjectMember: () => serverOnly('Group projects'),
@@ -1243,6 +1311,92 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return out;
 		}
 	};
+
+	/**
+	 * Completeness, checked by the compiler instead of asserted in a comment.
+	 *
+	 * `impl` leaves through `as unknown as PendiApi` below, and that cast checks
+	 * nothing: a client method with no on-device twin compiles perfectly and
+	 * fails on a phone as `TypeError: … is not a function`. That is not
+	 * hypothetical — `getAssetConfig` was absent for the whole life of the asset
+	 * cache epoch while three call sites carried a comment explaining why it
+	 * threw ServerRequiredError, a mechanism that never existed.
+	 *
+	 * So the holes are named, and the naming is exact in both directions: add a
+	 * method to PendiClient without a twin here and `_noUnlistedGap` stops
+	 * compiling; implement (or delete) one that is listed and `_noStaleEntry`
+	 * does.
+	 *
+	 * The list is a tripwire, not a licence. An entry earns its place by one of
+	 * exactly two sentences, and it has to be written down beside it: either the
+	 * surface that would call it does not exist on a single-device profile, or it
+	 * is an accelerator whose absence is caught and leaves the person the same
+	 * capability by hand. Most entries below are the first kind; `suggestExam` is
+	 * the second, and says so. Anything that would cost a capability is neither —
+	 * that is a missing implementation, and it belongs in the adapter, not here.
+	 */
+	type KnownUnimplemented =
+		// Client-only accessors, not methods. The api Proxy hands non-function
+		// properties straight through, so these read as `undefined` on device —
+		// harmless, because every caller asks `runtime` which server and which
+		// mode it is on, never the api object.
+		| 'baseURL'
+		| 'connectivityMode'
+		// Board sync is per-ACCOUNT and wired only inside `if (auth.user)`. An
+		// on-device profile has no session, so its dashboards stay in local
+		// storage by design and this pair is never reached.
+		| 'getDashboards'
+		| 'saveDashboards'
+		// Moderation acts on other people's accounts, and the whole social
+		// surface it hangs off (friends, circles, messages) is server-bound
+		// above — there is nobody to block or report on a single-device profile.
+		| 'getBlocks'
+		| 'blockUser'
+		| 'unblockUser'
+		| 'reportContent'
+		// Reconciles the outcome of a hosted web checkout, and only the web shell
+		// has the /onboarding/return route that reports one — a native build
+		// never opens that checkout, so there is no outcome to reconcile. The
+		// rest of billing is not missing but EXEMPT (see the block above):
+		// `getEntitlement` comps the profile, `getPublicBillingConfig` reports
+		// the paywall off, `sendManagementLink` no-ops, and only `redeemCode` /
+		// `validateIap` are serverOnly.
+		| 'reportCheckoutOutcome'
+		// The one entry of the SECOND kind — reachable, and deliberately so. The
+		// paywall is exempt on device (nothing hosted to bill), so
+		// `subscription.aiEntitled` reads true, the exam dialog renders its
+		// Autofill button, and a press arrives here and throws. It costs no
+		// capability: this is the accelerator beside the exam form, while
+		// create/update/confirm/remove all run on device through `exams`, so the
+		// dialog's catch hands back the form that was always the real door.
+		// Worth wiring to the BYOK key (it is the same @pendi/agent prompt the
+		// other suggesters use); until then it degrades warmly rather than
+		// taking anything away.
+		| 'suggestExam';
+	type UnlistedGap = Exclude<Exclude<keyof PendiApi, keyof typeof impl>, KnownUnimplemented>;
+	type StaleEntry = Exclude<KnownUnimplemented, Exclude<keyof PendiApi, keyof typeof impl>>;
+	/**
+	 * The third failure this file has actually shipped, and the one the two checks
+	 * above cannot see: a stub written `foo: serverOnly('…')` instead of
+	 * `foo: () => serverOnly('…')`. `serverOnly` returns `never` because it throws,
+	 * so the missing arrow calls it while this literal is being CONSTRUCTED and
+	 * `makeLocalApi` rejects — on-device mode never boots at all. To `keyof` the
+	 * property is present, so `UnlistedGap` stays empty and both checks pass while
+	 * nothing works. Four members were in that state.
+	 *
+	 * A `never`-typed member is the signature of it, and there is no legitimate
+	 * reason for one here — every entry is a value or a function. `[T] extends [T]`
+	 * rather than the bare form on purpose: a naked conditional DISTRIBUTES over
+	 * `never`, which yields `never` and quietly answers "no" for the exact case
+	 * being looked for. The brackets stop the distribution.
+	 */
+	type EvaluatedStub = {
+		[K in keyof typeof impl]: [(typeof impl)[K]] extends [never] ? K : never;
+	}[keyof typeof impl];
+	type _AssertNever<T extends never> = T;
+	type _noUnlistedGap = _AssertNever<UnlistedGap>;
+	type _noStaleEntry = _AssertNever<StaleEntry>;
+	type _noEvaluatedStub = _AssertNever<EvaluatedStub>;
 
 	return impl as unknown as PendiApi;
 }
