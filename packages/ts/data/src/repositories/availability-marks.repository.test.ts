@@ -225,6 +225,31 @@ describe("both live id shapes read back as an opaque token", () => {
     });
   });
 
+  it("returns only the users it was asked for, and only inside the window", async () => {
+    // `listByUsers` is the shared-graph read: one query for me plus a friend, or
+    // for a circle's members, and the ONLY thing deciding whose days come back
+    // is `user IN $uids`. Every other test of this method happens to ask for
+    // every user it stored, which would let that clause disappear unnoticed — so
+    // this one stores a row it must NOT see. Drop the owner clause and u2's day
+    // arrives in u1's graph; drop the date range and the far-off row does.
+    const { calls, repo } = store([
+      LEGACY, // u1, 2026-08-01 — the only row this read may return
+      { ...LEGACY, rid: ["u2", "2026-08-01"], user: "u2" },
+      { ...MODERN, rid: "01jfaroff", date: "2026-09-01" },
+    ]);
+    const marks = await repo.listByUsers(["u1"], "2026-08-01", "2026-08-03");
+    expect(marks).toEqual([
+      {
+        id: "u1:2026-08-01",
+        user: "u1",
+        date: "2026-08-01",
+        start: "09:00",
+        end: "12:00",
+      },
+    ]);
+    expect(calls[0].sql).toContain("user IN $uids");
+  });
+
   it("returns distinct tokens for distinct rows, across both shapes", async () => {
     // Injectivity is what makes the token safe to address a row with: a legacy
     // token is unique per (user, date) — one row each, by the old record id —
@@ -488,14 +513,15 @@ describe("saveWindow keeps a date canonical", () => {
   });
 
   it("scopes both deletes it can emit by user, not by id alone", async () => {
-    // `removeById` and `removeForDate` have their scoping pinned where they are
-    // tested; these are the other two statements that delete an availability
-    // row, and they are the ones a refactor of the statement builder would
-    // touch. One of them — the per-row drop — is unattackable from outside:
-    // it addresses ids that came from the caller's own read of the date, so
-    // removing its `user = $uid` changes nothing any input can observe. Text is
-    // the only guard available for it, so it gets text. (The move branch, which
-    // CAN be handed a token from elsewhere, is attacked for real below.)
+    // `removeById`, `removeForDate` and `purgeForUser` each have their scoping
+    // pinned where they are tested; these two are the rest of the statements
+    // that delete an availability row, and the only ones a refactor of
+    // `saveWindow`'s statement builder would touch. One of them — the per-row
+    // drop — is unattackable from outside: it addresses ids that came from the
+    // caller's own read of the date, so removing its `user = $uid` changes
+    // nothing any input can observe. Text is the only guard available for it,
+    // so it gets text. (The move branch, which CAN be handed a token from
+    // elsewhere, is attacked for real below.)
     const { calls, repo } = store([LEGACY]); // u1, 2026-08-01, 09:00–12:00
     await repo.saveWindow("u1", {
       id: "01jelsewhere", // names nothing here → the move branch fires
@@ -623,10 +649,13 @@ describe("a write addressed with another user's token", () => {
   it("cannot delete their window through the move branch either", async () => {
     // A re-draw onto a DIFFERENT date deletes the row the id names, which is
     // the one path in `saveWindow` that deletes something outside the date it
-    // was handed — and the only delete in this repository that a token from
-    // ANOTHER lane can reach the id predicate of. The modern token is what does
-    // the reaching: it is the row's record id verbatim, so `meta::id(id) = $mt`
-    // matches u2's row and `user = $uid` is the sole thing left refusing it.
+    // was handed — and the one delete INSIDE `saveWindow` whose id predicate a
+    // token from another lane can reach, since the per-row drop beside it only
+    // ever names ids that came from the caller's own read. (`removeById` is the
+    // other delete a foreign token reaches; it is attacked in its own describe
+    // above.) The modern token is what does the reaching: it is the row's
+    // record id verbatim, so `meta::id(id) = $mt` matches u2's row and
+    // `user = $uid` is the sole thing left refusing it.
     // (The legacy token is stopped a step earlier — `legacyRecordId` rebuilds
     // the array id from the CALLER's own user id, so `u2:2026-08-01` handed to
     // u1 reconstructs to nothing.) Both are tried; take the clause out and this
@@ -652,5 +681,16 @@ describe("purging a user", () => {
     expect(calls[0].sql).toContain(
       "DELETE availability_mark WHERE user = $uid;",
     );
+  });
+
+  it("takes only that user's rows with it", async () => {
+    // The account-deletion sweep runs unattended over the whole table, so its
+    // `user = $uid` is the only thing between one person leaving and everyone
+    // else's marks going with them. Attacked rather than pinned by text alone:
+    // drop the clause and this test is left holding an empty table.
+    const other: Stored = { ...MODERN, rid: "01jtheirs", user: "u2" };
+    const { rows, repo } = store([LEGACY, MODERN, other]);
+    await repo.purgeForUser("u1");
+    expect(rows).toEqual([other]);
   });
 });
