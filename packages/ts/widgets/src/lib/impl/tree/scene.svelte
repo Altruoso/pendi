@@ -20,13 +20,22 @@
 		type TreeSpec
 	} from '@pendi/florasynth';
 	import { skyPreset, groundPreset } from '../../tree-env.js';
+	import { createTextureCache } from './textures.js';
 
 	interface Props {
 		stage: BakedStage;
 		spec: TreeSpec;
 		preset: PresetMeta;
-		/** Where bark/foliage textures are served, e.g. "/florasynth/textures/". */
+		/** Where bark/foliage textures are served, e.g. "/florasynth/textures/". A
+		 *  DIRECTORY, and never a stamped one — the epoch goes on `assetVersion`. */
 		textureBaseUrl: string;
+		/** The static-asset cache epoch (`ctx.assetVersion`), passed as the NUMBER it
+		 *  is rather than pre-applied to `textureBaseUrl`: the epoch is a query
+		 *  parameter, and a query parameter can only be appended to a finished file
+		 *  url — on a directory it ends the path and the file name lands inside the
+		 *  query (`/florasynth/textures/?v=3/bark_color2.jpg`, a 403 in production).
+		 *  Undefined until an admin has bumped it, and then urls are unchanged. */
+		assetVersion?: number;
 		/** Hand the camera to OrbitControls (drag/pinch/keys to look around). */
 		interactive?: boolean;
 		/** Slowly spin. Off by default — both surfaces are user-driven now. */
@@ -54,6 +63,7 @@
 		spec,
 		preset,
 		textureBaseUrl,
+		assetVersion,
 		interactive = false,
 		autoRotate = false,
 		keyboard = false,
@@ -67,22 +77,23 @@
 	}: Props = $props();
 
 	const { invalidate, dom, scene } = useThrelte();
-	const base = $derived(textureBaseUrl.replace(/\/?$/, '/'));
 
-	// Per-scene texture cache; re-render once each texture lands. Deliberately a
-	// plain Map, not SvelteMap — it's an internal load cache, not reactive state.
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	const texCache = new Map<string, THREE.Texture>();
-	function tex(file: string, srgb: boolean): THREE.Texture {
-		const key = file + (srgb ? '#s' : '');
-		let t = texCache.get(key);
-		if (!t) {
-			t = new THREE.TextureLoader().load(base + file, () => invalidate());
-			if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-			t.anisotropy = 4;
-			texCache.set(key, t);
-		}
+	// Per-scene texture cache; re-render once each texture lands. It lives in
+	// textures.ts (keyed by the resolved url, so a late epoch is a miss and the
+	// miss is the re-fetch) and takes the loader as a callback, which is what lets
+	// a test assert the urls this scene really requests.
+	const textures = createTextureCache<THREE.Texture>((url, srgb) => {
+		const t = new THREE.TextureLoader().load(url, () => invalidate());
+		if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+		t.anisotropy = 4;
 		return t;
+	});
+	// Reading both props HERE, on every call, is deliberate: `tex` runs inside
+	// `$derived.by`, so this is what makes barkMat/foliage depend on the base and
+	// the epoch. The old shape read them only on a cache miss, so a material built
+	// from a cached texture tracked neither and could never rebuild.
+	function tex(file: string, srgb: boolean): THREE.Texture {
+		return textures.get({ base: textureBaseUrl, file, version: assetVersion, srgb });
 	}
 
 	// Branch geometry — rebuilt only when the baked stage changes (tap-to-water).
@@ -326,8 +337,8 @@
 		};
 	});
 	$effect(() => () => {
-		for (const t of texCache.values()) t.dispose();
-		texCache.clear();
+		for (const t of textures.values()) t.dispose();
+		textures.clear();
 	});
 
 	// Auto-rotate the tile preview (no controls there). Runs every frame but only

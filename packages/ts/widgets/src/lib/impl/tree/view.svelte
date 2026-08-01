@@ -11,7 +11,9 @@
 		stage: BakedStage;
 		spec: TreeSpec;
 		preset: PresetMeta;
+		/** The texture DIRECTORY; the cache epoch rides `assetVersion`, not this. */
 		textureBaseUrl: string;
+		assetVersion?: number;
 		interactive?: boolean;
 		autoRotate?: boolean;
 		keyboard?: boolean;
