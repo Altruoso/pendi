@@ -11,10 +11,11 @@ import {
 
 // The hand-drawn availability graph on the friend info page: a vertical drag on
 // a day column adds ONE free-time window, a day holds as many windows as the
-// person drew, dragging a bar moves that window, the × on a bar removes that
-// window alone, the eraser beside the date clears the whole day, and the other
-// side of the friendship reads the same rows. Manual only by contract — nothing
-// here is computed, so the API's answers must be exactly what was drawn.
+// person drew, dragging a bar moves that window, the × offered by the bar you
+// point at removes that window alone, the eraser beside the date clears the
+// whole day, and the other side of the friendship reads the same rows. Manual
+// only by contract — nothing here is computed, so the API's answers must be
+// exactly what was drawn.
 
 const auth = (s: MintedSession) => ({ Authorization: `Bearer ${s.token}` });
 
@@ -268,10 +269,27 @@ test('a day holds several windows: a second drag adds one, and its × removes on
 	// Both are on screen, each as its own bar named for its own hours.
 	await expect(page.getByRole('button', { name: myBars(date) })).toHaveCount(2);
 	await expect(page.getByRole('button', { name: myBarAt(date, '12:00') })).toBeVisible();
+	// …and a day of windows is not a day of buttons. The pointer is sitting at
+	// the end of the second drag (09:00), so the afternoon window is one nobody
+	// is pointing at: its × is mounted — a tab stop, and an action a screen
+	// reader can still reach — but transparent and inert, which is also what
+	// keeps it from eating a drag aimed at the day underneath.
+	const idleX = page.getByRole('button', { name: removeBarAt(date, '12:00') });
+	await expect(idleX).toHaveCSS('opacity', '0');
+	await expect(idleX).toHaveCSS('pointer-events', 'none');
 
-	// The × on a bar removes THAT window and leaves the other alone — the
-	// gesture the per-window id exists for, since the only delete that used to
-	// exist addressed a whole DATE.
+	// The × removes THAT window and leaves the other alone — the gesture the
+	// per-window id exists for, since the only delete that used to exist
+	// addressed a whole DATE.
+	//
+	// It is offered by the window being pointed at, one at a time, so pointing
+	// comes first: every bar wearing its own × permanently cannot be laid out,
+	// two windows being able to sit 15 minutes — 8px — apart. Hovering the bar
+	// is what a hand does before reaching for its button, and it is what makes
+	// the button hittable; a click without it fails the "receives pointer
+	// events" check rather than removing anything. Both ×s stay in the DOM
+	// either way, which is why `getByRole` finds this one at all.
+	await page.getByRole('button', { name: myBarAt(date, '06:00') }).hover();
 	await page.getByRole('button', { name: removeBarAt(date, '06:00') }).click();
 	await expect.poll(mine).toEqual([{ user: a.user.id, date, start: '12:00', end: '18:00' }]);
 	await expect(page.getByRole('button', { name: myBars(date) })).toHaveCount(1);

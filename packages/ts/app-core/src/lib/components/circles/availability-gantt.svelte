@@ -11,11 +11,13 @@
 	//   · a BAR with someone's face is time they set aside on purpose. A day
 	//     holds AS MANY of those as the person drew — free before work and free
 	//     again after dinner is one ordinary Tuesday — so each window is its own
-	//     bar. Mine are draggable (face at each one's end, × at its start);
-	//     everyone else's sit read-only in that person's own lane beside mine.
-	//     Someone deciding to make room for you is the one thing on this graph
-	//     that took intent, so it never gets averaged into the wash — it stays a
-	//     bar, with a face, at full strength.
+	//     bar. Mine are draggable, with the face at each one's end; pointing at
+	//     one — or tapping it — offers the × that removes that window, standing
+	//     in its own column beside the bars so it never covers the bar it
+	//     belongs to. Everyone else's sit read-only in that person's own lane
+	//     beside mine. Someone deciding to make room for you is the one thing on
+	//     this graph that took intent, so it never gets averaged into the wash —
+	//     it stays a bar, with a face, at full strength.
 	//
 	// Planned hangouts wash their cells in the accent color underneath. Drag
 	// empty space to draw ANOTHER window, drag a bar to move it, and — on a bar
@@ -108,26 +110,37 @@
 	const LANE_X = 34; // the first lane for someone ELSE's drawn marks…
 	const LANE_PX = 13; // …and the step between those lanes
 	const MAX_LANES = 5; // how many of them fit in a day column before "+N"
-	// Three targets share one of my bars: the × over its first 18px, the face at
-	// its end (22px tall and centred there, so 11px of it lies back over the
-	// bar), and whatever body is left between them to grab for a move. 48px is
-	// where that body still exists — about 19px of it — so below this height
-	// the face stops being a resize grip and becomes a second place to grab the
-	// MOVE, with Alt+arrows doing the shortening. A grip that swallowed a short
-	// bar would take the move away instead, which is the worse trade.
+	// TWO targets share one of my bars: the face at its end — 22px tall and
+	// centred there, so 11px of it lies back over the bar — and whatever body is
+	// left above it to grab for a move. That body is `h − 11`, so it runs out on
+	// a short bar (5px at half an hour, none at 15 minutes). 48px, an hour and a
+	// half, keeps 37px of it: a target rather than a sliver. Below that the face
+	// stops being a resize grip and becomes a second place to grab the MOVE, with
+	// Alt+arrows doing the shortening. A grip that swallowed a short bar would
+	// take the move away instead, which is the worse trade.
 	const RESIZE_MIN_PX = 48;
 	const GRIP_PX = 22; // the face-as-handle's box, centred on the window's end
-	// The ×'s hit box is 24px (a 20px button inside a 2px ring of bleed), and it
-	// is dropped 6px BELOW the window's start rather than centred on it. That
-	// drop is what keeps it off the window above: the smallest gap the 15-minute
-	// grid allows is one cell (8px), so the ×'s top edge lands at least 2px below
-	// that window's face, leaving the face's centre — where a resize is aimed —
-	// and its whole upper half clear. Clamped away from the column's top edge so
-	// a window starting at midnight still shows a whole ×; the clamp only ever
-	// moves it DOWN, so the clearance above it can only grow.
-	const X_DROP = 6;
+	// The × does NOT share that column. Its hit box is 24px (a 20px button inside
+	// a 2px ring of bleed) and it stands 20px to the right of the bar, so its
+	// left edge lands exactly where the bar's 16px-wide hit strip ends: every
+	// window keeps its whole stem, 18 of its face's 20px and 20 of the grip's
+	// 24px to be grabbed by, AT ANY HEIGHT — including the 8px a 15-minute window
+	// draws, where a × on the bar's own column swallowed the bar, the face and
+	// every way of picking the window up. Moving it up or down instead cannot
+	// work: two of my windows may sit 15 minutes apart, so the room a 24px button
+	// would need is room a neighbouring bar is already standing in.
+	// It sits level with the window's START, clamped away from the column's top
+	// edge so a window beginning at midnight still shows a whole ×.
+	// 24px is under the 36px floor DESIGN.md sets for a tile's tap targets, and
+	// it is the largest box this surface can hold: the whole vocabulary here is a
+	// 16px bar on an 8px grid, so a target big enough to satisfy that floor would
+	// have to cover the bars it belongs to. Growing it vertically instead only
+	// looks free — the reveal band has to grow with it, and a wider band hands
+	// rows to the window ABOVE, which shrinks what is hittable on the tightest
+	// days rather than growing it.
+	const X_LANE = BAR_X + 20;
 	const X_HALF = 12;
-	const xAt = (top: number) => Math.max(top + X_DROP, X_HALF);
+	const xAt = (top: number) => Math.max(top, X_HALF);
 
 	// ── The visible window ────────────────────────────────────────────────────
 	const pad = (n: number) => String(n).padStart(2, '0');
@@ -288,6 +301,15 @@
 	 *  minute short and must not read back as one minute short. */
 	const endMinOf = (m: { end: string }) => (toMin(m.end) >= 1439 ? 1440 : toMin(m.end));
 	const yOf = (min: number) => (min / SNAP) * ROW_PX;
+	/** Where a window's bar sits, from its STORED bounds, floored at one row so
+	 *  the shortest window the grid can hold is still a bar. One definition, used
+	 *  both to lay the bar out and to decide which window the pointer is over —
+	 *  two of those drifting apart is a × that answers for a different bar than
+	 *  the one under the cursor. */
+	const barBox = (m: { start: string; end: string }) => {
+		const top = yOf(toMin(m.start));
+		return { top, h: Math.max(yOf(endMinOf(m)) - top, ROW_PX) };
+	};
 	const snapMin = (min: number) => Math.max(0, Math.min(1440, Math.round(min / SNAP) * SNAP));
 	const cellOf = (min: number) => Math.max(0, Math.min(CELLS - 1, Math.floor(min / SNAP)));
 
@@ -523,7 +545,7 @@
 		});
 	}
 
-	/** Remove ONE window — the × on that bar, or Delete while it has focus. The
+	/** Remove ONE window — the × beside that bar, or Delete while it has focus. The
 	 *  id is read inside the job, after everything queued ahead of it has landed
 	 *  and said what the date now holds: a window moved a moment ago carries a
 	 *  NEW id (the server re-creates a row whose bounds changed), and a delete
@@ -745,9 +767,15 @@
 					Math.max(grab.start + SNAP, Math.min(1440, grab.start + grab.dur + delta));
 		grab = { ...grab, cur };
 	}
-	function barPointerUp() {
+	function barPointerUp(date: string, w: AvailabilityMark) {
 		if (press) {
-			cancelPress(); // a touch tap on the bar is a no-op, as a mouse tap is
+			// A touch tap on the bar moves nothing — it asks for the window, the
+			// way a mouse asks by hovering it: pin this window's first row, which
+			// is what puts its × on screen (and names the window in the chip).
+			// Touch has no hover, so without this the one gesture a finger would
+			// try on a bar is the one that does nothing.
+			cancelPress();
+			togglePin(date, cellOf(toMin(w.start)));
 			return;
 		}
 		void endGrab();
@@ -886,6 +914,50 @@
 		if (hover?.date !== date || hover.cell !== cell) hover = { date, cell };
 	}
 	const activeCell = $derived(draft || grab ? null : (pinned ?? hover));
+	// Which window of mine is offering its ×: the one the pointer is over, or the
+	// one a tap pinned. AT MOST ONE, and that is what makes the × placeable at
+	// all — two of my windows can be 15 minutes apart, which is 8px, so a 24px
+	// button drawn on every bar would cover its neighbour whichever way it was
+	// nudged. (A × the keyboard has focused shows as well, from CSS, so that a
+	// tab stop is never invisible; that is the one way two can be on screen.)
+	// It answers for the same rows `activeCell` already tracks, so hovering
+	// anywhere across the day at the window's height offers it, not just the
+	// 16px of bar; and it goes quiet mid-gesture, because `activeCell` does.
+	const revealed = $derived.by(() => {
+		const c = activeCell;
+		if (!c) return null;
+		const y = c.cell * ROW_PX;
+		const rows = myWindows(c.date);
+		// A window the pointer's row is actually IN answers first, and only then
+		// one it is merely near. The near test grows a bar by the ×'s half height
+		// at each end, because the × hangs past a short bar in both directions —
+		// 24px of button on 8px of window — and a reveal that stopped at the
+		// window's own rows would switch off under the pointer as it travelled to
+		// the button it had just offered. But grown bands overlap when two windows
+		// sit 15 minutes apart, and taking the first of those would offer a bar
+		// the × of its neighbour: pointing at the later window would put a remove
+		// button 16px above it, belonging to the earlier one. Strict first, so a
+		// bar always answers for itself; near second, so the button stays live all
+		// the way to the pointer.
+		const inside = (m: AvailabilityMark) => {
+			const { top, h } = barBox(m);
+			return y + ROW_PX > top && y < top + h;
+		};
+		const near = (m: AvailabilityMark) => {
+			const { top, h } = barBox(m);
+			return y + ROW_PX > top - X_HALF && y < top + h + X_HALF;
+		};
+		// Two windows of mine can be read overlapping (nothing serializes two tabs
+		// writing one date); the first one wins, which is one × either way, so
+		// nothing here divides by them being disjoint.
+		const w = rows.find(inside) ?? rows.find(near);
+		return w ? { date: c.date, start: w.start, end: w.end } : null;
+	});
+	const revealsX = (date: string, w: AvailabilityMark) =>
+		revealed !== null &&
+		revealed.date === date &&
+		revealed.start === w.start &&
+		revealed.end === w.end;
 	const chip = $derived.by(() => {
 		if (!activeCell) return null;
 		const di = dates.indexOf(activeCell.date);
@@ -977,11 +1049,14 @@
 					<p class="text-xs font-medium {date === today ? 'text-primary' : ''}">{l.weekday}</p>
 					<p class="text-[11px] text-muted-foreground">{l.day}</p>
 					<!-- Clearing the whole day belongs to the DAY, so it lives beside
-					     the date rather than on one of the bars — a per-window × on a
-					     bar removes that window and nothing else, and the two would be
-					     indistinguishable sitting on top of each other. Out of the
-					     matrix entirely, so it can never eat a drag; absolutely
-					     positioned, so appearing doesn't shift the header. -->
+					     the date rather than in the matrix — a per-window × beside a bar
+					     removes that window and nothing else, and the two would be
+					     indistinguishable sitting among each other. Out of the matrix
+					     entirely, so it can never eat a drag; absolutely positioned, so
+					     appearing doesn't shift the header. It is always visible while
+					     the day holds anything, unlike the per-window ×: a gesture that
+					     empties a day has to be findable without hunting for the window
+					     that reveals it. -->
 					{#if myWindows(date).length}
 						<button
 							type="button"
@@ -1016,7 +1091,10 @@
 					Drag one of your bars to move it — on a taller one, the face at its end changes when it
 					ends (Alt+arrows do that on any bar).
 				</li>
-				<li>× on a bar removes that window; the eraser by a date clears the whole day.</li>
+				<li>
+					Point at one of your bars — or tap it — for the × that removes just that window; the
+					eraser by a date clears the whole day.
+				</li>
 				<li>
 					With a keyboard: Enter adds an hour, arrows nudge it, Alt+arrows change where it ends,
 					Delete removes it.
@@ -1171,10 +1249,10 @@
 					     being drawn beside them — a drag adds a window, it doesn't
 					     replace the day. Dragging a bar's body moves that window;
 					     dragging the face at its end changes when it ends, or moves the
-					     window when the bar is too short to give the face that job; its ×
-					     removes that window alone. The × and the face sit at its ends but
-					     render as SIBLINGS, so no interactive element nests inside the
-					     bar's button. -->
+					     window when the bar is too short to give the face that job; the ×
+					     beside its start removes that window alone. The face at its end
+					     and that × render as SIBLINGS of the bar, so no interactive
+					     element nests inside the bar's button. -->
 					{#each mine as w, wi (wi)}
 						{@const g =
 							grab && grab.date === date && grab.at.start === w.start && grab.at.end === w.end
@@ -1193,7 +1271,7 @@
 						     reaches `endGrab` — the edit is silently thrown away and `grab`
 						     is left set. Shortening a two-hour window is the ordinary case of
 						     this gesture, so it has to be the stored height that decides. -->
-						{@const stableH = Math.max(yOf(endMinOf(w)) - yOf(toMin(w.start)), 8)}
+						{@const stableH = barBox(w).h}
 						{@const span = `${formatClock(toHHMM(sMin))}–${formatClock(
 							toHHMM(Math.min(eMin, 1439))
 						)}`}
@@ -1205,7 +1283,7 @@
 							style="left:{BAR_X}px; top:{top}px; height:{h}px"
 							onpointerdown={(e) => barPointerDown(e, 'move', date, w)}
 							onpointermove={barPointerMove}
-							onpointerup={barPointerUp}
+							onpointerup={() => barPointerUp(date, w)}
 							onpointercancel={() => {
 								cancelPress();
 								grab = null;
@@ -1229,7 +1307,7 @@
 								style="left:{BAR_X}px; top:{top + h}px; height:{GRIP_PX}px"
 								onpointerdown={(e) => barPointerDown(e, 'resize', date, w)}
 								onpointermove={barPointerMove}
-								onpointerup={barPointerUp}
+								onpointerup={() => barPointerUp(date, w)}
 								onpointercancel={() => {
 									cancelPress();
 									grab = null;
@@ -1240,17 +1318,20 @@
 							</div>
 						{:else}
 							<!-- Too short to hold a resize grip AND a body to grab, so the
-							     face takes the other job: it is where a short bar can be
-							     picked up, which matters because the × covers most of one.
-							     Shortening such a window is Alt+arrows, which is the same
-							     edit from the keyboard and is offered on every bar. -->
+							     face takes the other job: it is where a short bar is picked
+							     up, and on the shortest one it is most of what there is to
+							     aim at — 20px of face over 8px of bar. It only holds that
+							     job because the × stands in its own column: 18 of those
+							     20px are clear of it at every height. Shortening such a
+							     window is Alt+arrows, which is the same edit from the
+							     keyboard and is offered on every bar. -->
 							<span
 								role="presentation"
 								class="absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing"
 								style="left:{BAR_X}px; top:{top + h}px"
 								onpointerdown={(e) => barPointerDown(e, 'move', date, w)}
 								onpointermove={barPointerMove}
-								onpointerup={barPointerUp}
+								onpointerup={() => barPointerUp(date, w)}
 								onpointercancel={() => {
 									cancelPress();
 									grab = null;
@@ -1260,21 +1341,31 @@
 								<AvatarChip user={me} class="size-5 ring-2 ring-background" />
 							</span>
 						{/if}
-						<!-- Removing ONE window. Kept quiet on purpose: a day can hold
-						     several of these, and a column of hard-edged buttons would
-						     read as a list of things to undo rather than as time someone
-						     set aside. Renders last so it stays on top of the bar and the
-						     handle it sits between — and sits low enough (`xAt`) that the
-						     window ABOVE keeps the face it is resized by. Centred on the
-						     start, as it was when a day could only hold one window, it
-						     covered that face's centre on any pair of windows half an hour
-						     apart or closer: aiming at the earlier bar's face deleted the
-						     later window instead of resizing the earlier one. -->
+						<!-- Removing ONE window, offered by the window being pointed at (or
+						     tapped) and level with where it starts. Two reasons it is not
+						     simply drawn on every bar. The quiet one: a day holds several,
+						     and a column of hard-edged buttons reads as a list of things to
+						     undo rather than as time someone set aside. The load-bearing
+						     one: a 24px button cannot live in the bar's own 16px column
+						     without swallowing the 8px bar and the face a 15-minute window
+						     is picked up by, and it cannot be nudged clear vertically
+						     either, because the next window may start 8px away. Its own
+						     column, one at a time, is what leaves every bar whole.
+						     It stays MOUNTED when it isn't showing — transparent and inert,
+						     never absent — so it keeps its place in the tab order and in
+						     the accessibility tree, and focus brings it back into view for
+						     anyone arriving without a pointer. Delete on the bar is the
+						     same edit for anyone who would rather not go looking. -->
 						<button
 							type="button"
 							aria-label="Remove your free time {span} on {date}"
-							class="absolute z-20 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-background/80 text-muted-foreground/70 ring-1 ring-border/60 transition-colors before:absolute before:-inset-0.5 hover:bg-background hover:text-destructive hover:ring-border focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
-							style="left:{BAR_X}px; top:{xAt(top)}px"
+							class="absolute z-20 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-background/80 text-muted-foreground/70 ring-1 ring-border/60 transition before:absolute before:-inset-0.5 hover:bg-background hover:text-destructive hover:ring-border focus:pointer-events-auto focus:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none {revealsX(
+								date,
+								w
+							)
+								? 'pointer-events-auto opacity-100'
+								: 'pointer-events-none opacity-0'}"
+							style="left:{X_LANE}px; top:{xAt(top)}px"
 							onpointerdown={(e) => e.stopPropagation()}
 							onclick={() => void removeWindow(date, { start: w.start, end: w.end })}
 						>
