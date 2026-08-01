@@ -18,12 +18,15 @@
 	//     bar, with a face, at full strength.
 	//
 	// Planned hangouts wash their cells in the accent color underneath. Drag
-	// empty space to draw ANOTHER window, drag a bar to move it, drag its face to
-	// change when it ends, tap a cell to pin who's free there. Overlapping or
-	// touching windows join into one, here and on the server, through the same
-	// `mergeClockWindows`. Keyboard works too: Enter/Space on a day adds an hour,
-	// arrows nudge the focused bar, Alt+arrows change where it ends, Delete
-	// removes it; the eraser beside a date clears everything drawn there.
+	// empty space to draw ANOTHER window, drag a bar to move it, and — on a bar
+	// tall enough to still leave a body to grab — drag the face at its end to
+	// change when it ends; on a shorter one the face is a second place to grab
+	// the move, and Alt+arrows are how it gets shortened. Tap a cell to pin who's
+	// free there. Overlapping or touching windows join into one, here and on the
+	// server, through the same `mergeClockWindows`. Keyboard works too:
+	// Enter/Space on a day adds an hour, arrows nudge the focused bar, Alt+arrows
+	// change where it ends, Delete removes it; the eraser beside a date clears
+	// everything drawn there.
 	import { mergeClockWindows } from '@pendi/types';
 	import type {
 		AvailabilityMark,
@@ -105,11 +108,26 @@
 	const LANE_X = 34; // the first lane for someone ELSE's drawn marks…
 	const LANE_PX = 13; // …and the step between those lanes
 	const MAX_LANES = 5; // how many of them fit in a day column before "+N"
-	// A bar shorter than this has no room to hold three separate targets — its ×
-	// at the start, its body to move, its face to resize — so below it the face
-	// goes back to being just a face and Alt+arrows are the way to resize. A
-	// resize grip that swallowed the whole bar would take the move away instead.
+	// Three targets share one of my bars: the × over its first 18px, the face at
+	// its end (22px tall and centred there, so 11px of it lies back over the
+	// bar), and whatever body is left between them to grab for a move. 48px is
+	// where that body still exists — about 19px of it — so below this height
+	// the face stops being a resize grip and becomes a second place to grab the
+	// MOVE, with Alt+arrows doing the shortening. A grip that swallowed a short
+	// bar would take the move away instead, which is the worse trade.
 	const RESIZE_MIN_PX = 48;
+	const GRIP_PX = 22; // the face-as-handle's box, centred on the window's end
+	// The ×'s hit box is 24px (a 20px button inside a 2px ring of bleed), and it
+	// is dropped 6px BELOW the window's start rather than centred on it. That
+	// drop is what keeps it off the window above: the smallest gap the 15-minute
+	// grid allows is one cell (8px), so the ×'s top edge lands at least 2px below
+	// that window's face, leaving the face's centre — where a resize is aimed —
+	// and its whole upper half clear. Clamped away from the column's top edge so
+	// a window starting at midnight still shows a whole ×; the clamp only ever
+	// moves it DOWN, so the clearance above it can only grow.
+	const X_DROP = 6;
+	const X_HALF = 12;
+	const xAt = (top: number) => Math.max(top + X_DROP, X_HALF);
 
 	// ── The visible window ────────────────────────────────────────────────────
 	const pad = (n: number) => String(n).padStart(2, '0');
@@ -407,11 +425,25 @@
 	// handed back for the state that job is looking at.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const canonical = new Map<string, AvailabilityMark[]>();
-	/** The server's answer for a date: what to render, and the ids to address. */
+	/** The server's answer for a date: what to render, and the ids to address.
+	 *
+	 *  With ONE exception on the rendering half. A keyboard burst paints on every
+	 *  keypress and saves ~600ms after the last one, so a burst can begin while an
+	 *  earlier save is still out — and that save's answer, when it lands, is older
+	 *  than what the burst has already put on screen. Landing it bare would snap
+	 *  the focused bar back for the rest of the burst. The ids still come from the
+	 *  server (`canonical` is its answer, untouched); only the pixels stay with the
+	 *  burst, until its own flush settles the date for real — and only while the
+	 *  burst's window can still be found in what the server described, because a
+	 *  burst we cannot place is one whose paint we would be guessing at. */
 	function landDay(date: string, rows: readonly AvailabilityMark[]) {
 		const day = rows.filter((m) => m.user === me.id && m.date === date);
 		canonical.set(date, day);
 		setMine(date, day);
+		if (pending && pending.date === date) {
+			const held = pickAt(day, pending.at);
+			if (held) setMine(date, mergedDay(date, day, pending.next, held));
+		}
 	}
 
 	/** The window a gesture grabbed, found by where it was when it started:
@@ -582,6 +614,13 @@
 			return;
 		}
 		void endDraw();
+		// A bar gesture normally ends on the bar (whose pointerup bubbles here with
+		// nothing left to do). This is the other case: a gesture whose element went
+		// away under it, so the release landed on the day instead. Committing it
+		// here is what keeps that edit from being silently dropped — and keeps
+		// `grab` from staying set, which would freeze the hover chip and leave
+		// `gestureScrollLock` eating touch-scrolls over the whole matrix.
+		void endGrab();
 	}
 	async function endDraw() {
 		if (!draft) return;
@@ -600,19 +639,27 @@
 		await writeWindow(date, { start: toHHMM(start), end: toHHMM(Math.min(end, 1439)) });
 	}
 	// The non-drag way in: Enter/Space on a day adds an hour of free time — the
-	// first hour still free from 18:00 on, wrapping past midnight — so pressing
-	// it twice gives two windows rather than re-drawing the one it just made,
-	// which the merge would fold straight back into one. A day already covered
-	// end to end has nothing to add and does nothing.
+	// first hour still free from 18:00 on, wrapping past midnight.
+	//
+	// It looks for an hour that STANDS APART first, and only then for one that
+	// merely doesn't overlap. Touching counts as occupied on that first pass
+	// because the merge folds touching windows together: an hour picked flush
+	// against 18:00–19:00 would come back as 18:00–20:00, so the keyboard could
+	// only ever grow one block and never make the second window a drag can make.
+	// Skipping the abutting hour puts press two at 20:00–21:00, which stands as
+	// its own bar. Only when nothing free is left standing apart does the second
+	// pass take an hour that will merge — extending a block still beats a key
+	// that does nothing — and a day covered end to end does nothing.
 	function plantSlot(date: string): ClockWindow | null {
 		const mine = myWindows(date);
-		for (let i = 0; i < 24; i++) {
+		const hours = Array.from({ length: 24 }, (_, i) => {
 			const s = ((18 + i) % 24) * 60;
-			const e = Math.min(s + 60, 1439);
-			if (!mine.some((m) => toMin(m.start) < e && endMinOf(m) > s))
-				return { start: toHHMM(s), end: toHHMM(e) };
-		}
-		return null;
+			return { s, e: Math.min(s + 60, 1439) };
+		});
+		const slot =
+			hours.find(({ s, e }) => !mine.some((m) => toMin(m.start) <= e && endMinOf(m) >= s)) ??
+			hours.find(({ s, e }) => !mine.some((m) => toMin(m.start) < e && endMinOf(m) > s));
+		return slot ? { start: toHHMM(slot.s), end: toHHMM(slot.e) } : null;
 	}
 	function colKeydown(e: KeyboardEvent, date: string) {
 		// Only the day itself. My bars and their ×s live INSIDE this column, so
@@ -965,7 +1012,10 @@
 				<li>A bar with someone's face is time they set aside on purpose.</li>
 				<li>Drag on a day to set aside time of your own; on touch, press and hold first.</li>
 				<li>Draw as many windows on a day as you have — overlapping ones join up.</li>
-				<li>Drag one of your bars to move it, or drag its face to change when it ends.</li>
+				<li>
+					Drag one of your bars to move it — on a taller one, the face at its end changes when it
+					ends (Alt+arrows do that on any bar).
+				</li>
 				<li>× on a bar removes that window; the eraser by a date clears the whole day.</li>
 				<li>
 					With a keyboard: Enter adds an hour, arrows nudge it, Alt+arrows change where it ends,
@@ -1032,6 +1082,7 @@
 					onpointercancel={() => {
 						cancelPress();
 						draft = null;
+						grab = null; // …including a bar gesture whose cancel arrived here
 					}}
 					onpointerleave={() => (hover = null)}
 					onkeydown={(e) => colKeydown(e, date)}
@@ -1119,10 +1170,11 @@
 					<!-- My windows: one bar each, and they stay put while a new one is
 					     being drawn beside them — a drag adds a window, it doesn't
 					     replace the day. Dragging a bar's body moves that window;
-					     dragging the face at its end changes when it ends; its × removes
-					     that window alone. The × and the face sit at its ends but render
-					     as SIBLINGS, so no interactive element nests inside the bar's
-					     button. -->
+					     dragging the face at its end changes when it ends, or moves the
+					     window when the bar is too short to give the face that job; its ×
+					     removes that window alone. The × and the face sit at its ends but
+					     render as SIBLINGS, so no interactive element nests inside the
+					     bar's button. -->
 					{#each mine as w, wi (wi)}
 						{@const g =
 							grab && grab.date === date && grab.at.start === w.start && grab.at.end === w.end
@@ -1132,6 +1184,16 @@
 						{@const eMin = g ? (g.kind === 'move' ? g.cur + g.dur : g.cur) : endMinOf(w)}
 						{@const top = yOf(sMin)}
 						{@const h = Math.max(yOf(eMin) - top, 8)}
+						<!-- What the face IS gets decided by the window as STORED, never by
+						     the height a drag is currently painting. The face is the element
+						     holding the pointer capture during a resize, and a live height
+						     that crossed RESIZE_MIN_PX would swap it for the other branch
+						     mid-gesture: removing the capture target releases the capture
+						     implicitly, so the drag stops tracking and the release never
+						     reaches `endGrab` — the edit is silently thrown away and `grab`
+						     is left set. Shortening a two-hour window is the ordinary case of
+						     this gesture, so it has to be the stored height that decides. -->
+						{@const stableH = Math.max(yOf(endMinOf(w)) - yOf(toMin(w.start)), 8)}
 						{@const span = `${formatClock(toHHMM(sMin))}–${formatClock(
 							toHHMM(Math.min(eMin, 1439))
 						)}`}
@@ -1148,6 +1210,7 @@
 								cancelPress();
 								grab = null;
 							}}
+							onlostpointercapture={() => void endGrab()}
 							onkeydown={(e) => barKeydown(e, date, w)}
 							onblur={() => void flushPending()}
 						>
@@ -1155,7 +1218,7 @@
 								class="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-primary"
 							></div>
 						</div>
-						{#if h >= RESIZE_MIN_PX}
+						{#if stableH >= RESIZE_MIN_PX}
 							<!-- The window's end, as a handle: dragging the face moves only
 							     where this window ends. Deliberately not a tab stop — a day
 							     of windows would otherwise be three stops each — because
@@ -1163,7 +1226,7 @@
 							<div
 								role="presentation"
 								class="absolute z-10 flex w-6 -translate-x-1/2 -translate-y-1/2 cursor-ns-resize items-center justify-center"
-								style="left:{BAR_X}px; top:{top + h}px; height:22px"
+								style="left:{BAR_X}px; top:{top + h}px; height:{GRIP_PX}px"
 								onpointerdown={(e) => barPointerDown(e, 'resize', date, w)}
 								onpointermove={barPointerMove}
 								onpointerup={barPointerUp}
@@ -1171,15 +1234,28 @@
 									cancelPress();
 									grab = null;
 								}}
+								onlostpointercapture={() => void endGrab()}
 							>
 								<AvatarChip user={me} class="size-5 ring-2 ring-background" />
 							</div>
 						{:else}
+							<!-- Too short to hold a resize grip AND a body to grab, so the
+							     face takes the other job: it is where a short bar can be
+							     picked up, which matters because the × covers most of one.
+							     Shortening such a window is Alt+arrows, which is the same
+							     edit from the keyboard and is offered on every bar. -->
 							<span
 								role="presentation"
-								class="absolute z-10 -translate-x-1/2 -translate-y-1/2"
+								class="absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing"
 								style="left:{BAR_X}px; top:{top + h}px"
-								onpointerdown={(e) => e.stopPropagation()}
+								onpointerdown={(e) => barPointerDown(e, 'move', date, w)}
+								onpointermove={barPointerMove}
+								onpointerup={barPointerUp}
+								onpointercancel={() => {
+									cancelPress();
+									grab = null;
+								}}
+								onlostpointercapture={() => void endGrab()}
 							>
 								<AvatarChip user={me} class="size-5 ring-2 ring-background" />
 							</span>
@@ -1188,12 +1264,17 @@
 						     several of these, and a column of hard-edged buttons would
 						     read as a list of things to undo rather than as time someone
 						     set aside. Renders last so it stays on top of the bar and the
-						     handle it sits between. -->
+						     handle it sits between — and sits low enough (`xAt`) that the
+						     window ABOVE keeps the face it is resized by. Centred on the
+						     start, as it was when a day could only hold one window, it
+						     covered that face's centre on any pair of windows half an hour
+						     apart or closer: aiming at the earlier bar's face deleted the
+						     later window instead of resizing the earlier one. -->
 						<button
 							type="button"
 							aria-label="Remove your free time {span} on {date}"
-							class="absolute z-20 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-background/80 text-muted-foreground/70 ring-1 ring-border/60 transition-colors before:absolute before:-inset-1.5 hover:bg-background hover:text-destructive hover:ring-border focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
-							style="left:{BAR_X}px; top:{top}px"
+							class="absolute z-20 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-background/80 text-muted-foreground/70 ring-1 ring-border/60 transition-colors before:absolute before:-inset-0.5 hover:bg-background hover:text-destructive hover:ring-border focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+							style="left:{BAR_X}px; top:{xAt(top)}px"
 							onpointerdown={(e) => e.stopPropagation()}
 							onclick={() => void removeWindow(date, { start: w.start, end: w.end })}
 						>

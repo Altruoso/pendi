@@ -419,9 +419,11 @@ test("a friend's drawn mark shows on MY screen as a bar with their face", async 
 		name: new RegExp(`Bar Drawer marked free .*(14:00|2:00 PM).* on ${date}`)
 	});
 	await expect(theirBar).toBeVisible();
-	await expect(page.getByRole('button', { name: `Move your availability on ${date}` })).toHaveCount(
-		0
-	);
+	// Matched against the CURRENT name of my own bars, so this can still fail: a
+	// regression that rendered the viewer's lane from someone else's rows would
+	// put a draggable bar here, and a matcher left pointing at a name the graph
+	// stopped using would have gone quietly vacuous instead of catching it.
+	await expect(page.getByRole('button', { name: myBars(date) })).toHaveCount(0);
 	// Their face rides at the end of it.
 	await expect(theirBar.getByText('BD')).toBeVisible();
 
