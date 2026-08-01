@@ -54,6 +54,18 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 		const PROFILE_ID = 'pendi-nav-profile';
 		let profileTapId: string | undefined;
 
+		// Layout numbers the composition is built from — kept here (not inline) so
+		// the occlusion we report back to the web layer is derived from the SAME
+		// values the bar is laid out with, and the two can't drift.
+		const NAV_INSET = 10; // container `inset`: gap from the safe-area guide
+		const NAV_DY = -20; // container `dy`: nudges the bar toward the screen edge
+		// The composed bar's fitted height (UITabBar, icon + title, iOS 26 glass) in
+		// points. A UITabBar floated over the webview can't be measured from JS and
+		// the plugin exposes no frame query, so this tracks what it renders at, a
+		// couple of points generous: slack leaves a hair of extra padding, a short
+		// value tucks content under the glass.
+		const NAV_BAR_HEIGHT = 64;
+
 		const compose = (config: Parameters<NativeNavBridge['configure']>[0]) => {
 			profileTapId = config.accessory?.id;
 			// The page tabs, then the quick-capture action, then the account avatar
@@ -103,10 +115,24 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 				anchor: 'bottom',
 				// One child now (the bar holds the avatar too), so it centers itself —
 				// no dx nudge or bar↔avatar spacing needed. `dy` sets the bottom offset.
-				dy: -20,
-				props: { axis: 'horizontal', align: 'center', inset: 10 },
+				dy: NAV_DY,
+				props: { axis: 'horizontal', align: 'center', inset: NAV_INSET },
 				children
 			});
+		};
+
+		/** The live bottom safe area in CSS px, straight from `env()` — the one
+		 *  source that survives a keyboard (the safe-area plugin zeroes its own
+		 *  `--safe-area-inset-bottom` var while the keyboard is up, and the bar's
+		 *  occlusion doesn't change when it opens). */
+		const safeAreaBottom = () => {
+			const probe = document.createElement('div');
+			probe.style.cssText =
+				'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom);visibility:hidden;pointer-events:none';
+			document.body.appendChild(probe);
+			const h = probe.getBoundingClientRect().height;
+			probe.remove();
+			return h;
 		};
 
 		return {
@@ -133,7 +159,18 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 			updateProfileButton: async () => {},
 			onProfileTap: async () => () => {},
 			removeProfileButton: async () => {},
-			insets: () => lg.getTabBarInsets(),
+			// NOT lg.getTabBarInsets(): that command measures the plugin's OWN
+			// legacy UITabBar overlay — the one this composed path never mounts —
+			// so on iOS 26 it answers 0, and the web layer reads "nothing occludes
+			// the bottom" and un-pads every surface that clears the nav (the chat
+			// composer ended up under the glass bar). Report the composition's real
+			// occlusion instead, off the numbers it is laid out with: the container's
+			// bottom sits `NAV_INSET + NAV_DY` from the safe-area guide (negative =
+			// hanging past it, into the home-indicator strip), so the bar covers that
+			// much of its height over the safe area.
+			insets: async () => ({
+				bottom: Math.max(0, safeAreaBottom() + NAV_BAR_HEIGHT + NAV_INSET + NAV_DY)
+			}),
 			presentSheet: (config) => lg.presentSheet(config),
 			dismissSheet: (id) => lg.dismissSheet(id),
 			onSheetRow: async (handler: (rowId: string, sheetId: string) => void) => {

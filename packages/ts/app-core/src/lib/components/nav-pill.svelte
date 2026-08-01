@@ -107,17 +107,20 @@
 	// Show the HTML pill unless the native bar is genuinely up.
 	const showPill = $derived(!hasNativeNav || nativeFailed);
 
+	// What the bottom nav occludes when nothing can measure it: the HTML pill's own
+	// height (~3.25rem) + its bottom offset, over the safe-area inset. It's also
+	// applyInsets()'s answer for an unmeasurable native bar — better a hair of slack
+	// than a 0, which silently un-pads every surface that clears the nav.
+	const NAV_INSET_FALLBACK =
+		'calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 5rem)';
+
 	// When the HTML pill is the nav (all web, plus the native fallback), it floats
 	// over the bottom of the page — so reserve its occluded height the same way
 	// applyInsets() does for the native bar. Without this, bottom sheets/dialogs
 	// (which pad by --sysnav-inset-bottom) tuck their footer under the pill.
-	// Height: pill (~3.25rem) + its bottom offset, over the safe-area inset.
 	$effect(() => {
 		if (!showPill) return;
-		document.documentElement.style.setProperty(
-			'--sysnav-inset-bottom',
-			'calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 5rem)'
-		);
+		document.documentElement.style.setProperty('--sysnav-inset-bottom', NAV_INSET_FALLBACK);
 	});
 
 	let avatarData = $state<string | null>(null);
@@ -147,10 +150,16 @@
 	// Tell the web layer how much the native bar occludes at the bottom (bar
 	// height + safe area, iOS only) via a CSS var, so bottom sheets / scrollable
 	// content can clear the floating bar. No-op on web/macOS (insets undefined).
+	// A bar is up whenever this runs, so it DOES occlude something: a missing
+	// bridge method or a 0 is "couldn't measure", not "nothing there" — fall back
+	// to the pill's height rather than publishing a 0 the whole app pads by.
 	async function applyInsets() {
 		try {
-			const i = await nativeNav?.insets?.();
-			document.documentElement.style.setProperty('--sysnav-inset-bottom', `${i?.bottom ?? 0}px`);
+			const bottom = (await nativeNav?.insets?.())?.bottom ?? 0;
+			document.documentElement.style.setProperty(
+				'--sysnav-inset-bottom',
+				bottom > 0 ? `${bottom}px` : NAV_INSET_FALLBACK
+			);
 		} catch {
 			/* keep the prior value */
 		}
