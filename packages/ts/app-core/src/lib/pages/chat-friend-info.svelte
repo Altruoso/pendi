@@ -276,6 +276,7 @@
 					load={(from, days) => api.getAvailabilityMarks({ friend: id }, from, days)}
 					loadFree={(from, days) => api.getAvailabilityFree({ friend: id }, from, days)}
 					save={(m) => api.saveAvailabilityMark(m)}
+					remove={(markId) => api.deleteAvailabilityMarkById(markId)}
 					clear={(date) => api.deleteAvailabilityMark(date)}
 				/>
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={openPlan}>

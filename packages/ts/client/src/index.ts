@@ -2178,27 +2178,31 @@ export class PendiClient {
    *  the part that has not moved, and the change that moves it deletes this
    *  note here and its twins in `@pendi/types`.
    *
-   *  RESOLVES TO NOTHING, and that is a KNOWN COST, not an oversight. The
-   *  server computes the merged day and could return it; the endpoint answers
-   *  `{ ok: true }` instead, so a window the user just drew has NO ID until the
-   *  marks layer is read again, and the per-window delete cannot be offered on
-   *  that bar until then.
+   *  RESOLVES TO THE MERGED DAY — the date's windows as they stand after the
+   *  write, read back from storage rather than predicted — so a window the
+   *  user just drew learns its own id in the same round trip, and the
+   *  per-window delete can be offered on that bar immediately. The graph paints
+   *  its own `mergeClockWindows` guess while this is in flight and then renders
+   *  THIS, which is the only one of the two that is true.
    *
-   *  Widening this to `Promise<SavedAvailabilityMark[] | null>` is the right
-   *  end state and costs one round trip less than the reload it replaces. It
-   *  was not done here for one reason: the two components that pass this in
-   *  declare the prop as `() => Promise<void>`, and `Promise<T[] | null>` is
-   *  not assignable to it, so the change cannot land without editing the graph
-   *  components — which belong to the branch rewriting them, and which would
-   *  otherwise fork from a tree that does not compile. Whoever widens it
-   *  changes this method, the two `save=` props, and the controller's return
-   *  together; none of those three are shared with any other branch. */
-  async saveAvailabilityMark(req: SaveAvailabilityMarkRequest): Promise<void> {
-    await this.json(`/social/availability-marks`, {
+   *  `null` means the server did not tell us, and is not an error: the endpoint
+   *  answers `{ ok: true }` until the availability service moves to the merging
+   *  write, and a response that is not an array of saved marks is reported as
+   *  "no answer" rather than guessed at. A caller that needs the ids (the
+   *  graph does — an un-persisted window has no id, so its × has nothing to
+   *  send) asks for the date instead when it gets `null`. Tolerating it is what
+   *  lets this method and the two `save=` props widen in one commit without
+   *  waiting on the service. */
+  async saveAvailabilityMark(
+    req: SaveAvailabilityMarkRequest,
+  ): Promise<SavedAvailabilityMark[] | null> {
+    const body = await this.json(`/social/availability-marks`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(req),
     });
+    const day = z.array(SavedAvailabilityMark).safeParse(body);
+    return day.success ? day.data : null;
   }
 
   /** Remove ONE drawn window, by the opaque id it came back with. Idempotent —

@@ -415,6 +415,7 @@
 				load={(from, days) => api.getAvailabilityMarks({ circle: circle.id }, from, days)}
 				loadFree={(from, days) => api.getAvailabilityFree({ circle: circle.id }, from, days)}
 				save={(m) => api.saveAvailabilityMark(m)}
+				remove={(markId) => api.deleteAvailabilityMarkById(markId)}
 				clear={(date) => api.deleteAvailabilityMark(date)}
 			/>
 		</section>

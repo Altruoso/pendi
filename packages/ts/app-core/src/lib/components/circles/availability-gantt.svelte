@@ -8,19 +8,32 @@
 	//     day-plan gaps (shown only for those who share their free time). It
 	//     strengthens with how many of the people here are open then. Ambient
 	//     information: nobody did anything to produce it.
-	//   · a BAR with someone's face is time they set aside on purpose. Mine is
-	//     draggable (avatar at its end, × at its start); everyone else's sits
-	//     read-only in its own lane beside it. Someone deciding to make room for
-	//     you is the one thing on this graph that took intent, so it never gets
-	//     averaged into the wash — it stays a bar, with a face, at full strength.
+	//   · a BAR with someone's face is time they set aside on purpose. A day
+	//     holds AS MANY of those as the person drew — free before work and free
+	//     again after dinner is one ordinary Tuesday — so each window is its own
+	//     bar. Mine are draggable (face at each one's end, × at its start);
+	//     everyone else's sit read-only in that person's own lane beside mine.
+	//     Someone deciding to make room for you is the one thing on this graph
+	//     that took intent, so it never gets averaged into the wash — it stays a
+	//     bar, with a face, at full strength.
 	//
 	// Planned hangouts wash their cells in the accent color underneath. Drag
-	// empty space to draw, drag the bar to move it, tap a cell to pin who's free
-	// there. Keyboard works too: Enter/Space on a day plants a default evening
-	// mark, arrows nudge the bar, Delete clears.
-	import type { AvailabilityMark, PublicUser } from '@pendi/types';
+	// empty space to draw ANOTHER window, drag a bar to move it, drag its face to
+	// change when it ends, tap a cell to pin who's free there. Overlapping or
+	// touching windows join into one, here and on the server, through the same
+	// `mergeClockWindows`. Keyboard works too: Enter/Space on a day adds an hour,
+	// arrows nudge the focused bar, Alt+arrows change where it ends, Delete
+	// removes it; the eraser beside a date clears everything drawn there.
+	import { mergeClockWindows } from '@pendi/types';
+	import type {
+		AvailabilityMark,
+		ClockWindow,
+		PublicUser,
+		SaveAvailabilityMarkRequest,
+		SavedAvailabilityMark
+	} from '@pendi/types';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
-	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Eraser, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
 	import Loader from '@pendi/ui/loader';
@@ -35,6 +48,7 @@
 		load,
 		loadFree,
 		save,
+		remove,
 		clear,
 		version = 0,
 		events = []
@@ -44,13 +58,31 @@
 		/** Everyone else on this surface (the friend, or the circle's members). */
 		others: PublicUser[];
 		/** Fetch the hand-drawn marks for [from, from+days) — the editable layer
-		 *  (my own drives the draggable bar). The page owns the api + scope. */
-		load: (from: string, days: number) => Promise<AvailabilityMark[]>;
+		 *  (my own drive the draggable bars). The page owns the api + scope.
+		 *  Every row here was persisted, so every row is addressable:
+		 *  `SavedAvailabilityMark`, not `AvailabilityMark`. A bar the user can see
+		 *  and cannot delete is the failure that would buy. */
+		load: (from: string, days: number) => Promise<SavedAvailabilityMark[]>;
 		/** Fetch each visible person's COMPUTED free time (schedule gaps within
 		 *  open hours) for the window — this, and only this, is the tint. Shown
 		 *  only for people who share. Omit for a purely manual surface. */
 		loadFree?: (from: string, days: number) => Promise<AvailabilityMark[]>;
-		save: (mark: { date: string; start: string; end: string }) => Promise<void>;
+		/** Draw ONE window. `id` absent adds a window to that date; `id` present
+		 *  re-draws THAT window — a move, a resize — and sending it is the whole
+		 *  difference between moving a bar and stacking a second one on top of
+		 *  where it used to be, because the server merges what it is given into
+		 *  the date's other windows.
+		 *
+		 *  Resolves to the date's windows AFTER that merge — the canonical answer,
+		 *  which is what gets rendered — or `null` from a server that doesn't hand
+		 *  the day back, in which case we ask for the date rather than leave a
+		 *  guess standing as if it were the truth. */
+		save: (mark: SaveAvailabilityMarkRequest) => Promise<SavedAvailabilityMark[] | null>;
+		/** Remove ONE window by the opaque id it came back with. Idempotent
+		 *  server-side: an id naming nothing is a no-op, not an error. */
+		remove: (id: string) => Promise<void>;
+		/** Clear EVERY window I drew on a date — the day's own gesture, kept
+		 *  alongside the per-window × because losing it would be a regression. */
 		clear: (date: string) => Promise<void>;
 		/** Bump to refetch (the page's availability.changed live handler). */
 		version?: number;
@@ -69,10 +101,15 @@
 	// you cannot see is the same as a cell that isn't there.
 	const ALPHA_MIN = 9;
 	const ALPHA_MAX = 30; // a full house mixes ~30% foreground into the cell
-	const BAR_X = 14; // where my bar sits inside its day column
-	const LANE_X = 34; // the first lane for someone ELSE's drawn mark…
+	const BAR_X = 14; // where my bars sit inside their day column
+	const LANE_X = 34; // the first lane for someone ELSE's drawn marks…
 	const LANE_PX = 13; // …and the step between those lanes
 	const MAX_LANES = 5; // how many of them fit in a day column before "+N"
+	// A bar shorter than this has no room to hold three separate targets — its ×
+	// at the start, its body to move, its face to resize — so below it the face
+	// goes back to being just a face and Alt+arrows are the way to resize. A
+	// resize grip that swallowed the whole bar would take the move away instead.
+	const RESIZE_MIN_PX = 48;
 
 	// ── The visible window ────────────────────────────────────────────────────
 	const pad = (n: number) => String(n).padStart(2, '0');
@@ -94,10 +131,17 @@
 	}
 
 	// ── Data (fetch on window/version change; optimistic on my edits) ─────────
-	// Two layers, kept apart end to end: hand-drawn `marks` (drawn as bars — my
-	// own is the draggable one) and computed `free` (each sharing person's
-	// schedule gaps, drawn as the tint). Only the chip reads both, and it says
-	// which is which.
+	// Two layers, kept apart end to end: hand-drawn `marks` (drawn as bars, one
+	// per window — mine are the draggable ones) and computed `free` (each sharing
+	// person's schedule gaps, drawn as the tint). Only the chip reads both, and
+	// it says which is which.
+	//
+	// A mark of mine can be in `marks` before it exists on the server — that is
+	// what the optimistic paint is — and such a window has NO id, which is
+	// exactly what an absent id means (`AvailabilityMark.id`). Nothing reads an
+	// id straight off a rendered bar for that reason: the write path looks the
+	// window up by its bounds, inside a job that runs after the previous write
+	// settled the date.
 	let marks = $state<AvailabilityMark[]>([]);
 	let free = $state<AvailabilityMark[]>([]);
 	// A load that fails is NOT the same as "nobody's free": if we conflate them,
@@ -135,6 +179,15 @@
 			(rows) => {
 				if (mine !== loadSeq) return;
 				marks = rows;
+				// A load is a server answer too, so it is where these days' ids come
+				// from until a write of mine replaces them (see `canonical`).
+				for (let i = 0; i < DAYS; i++) {
+					const d = shiftDay(from, i);
+					canonical.set(
+						d,
+						rows.filter((m) => m.user === me.id && m.date === d)
+					);
+				}
 				loadFailed = false;
 				marksPending = false;
 				marksWindow = from;
@@ -171,8 +224,17 @@
 
 	const people = $derived([me, ...others.filter((p) => p.id !== me.id)]);
 	const nameOf = (p: PublicUser) => (p.id === me.id ? 'You' : p.name);
-	const markOf = (userId: string, date: string) =>
-		marks.find((m) => m.user === userId && m.date === date);
+	// Every window this person drew on this date, earliest first — a date holds
+	// as many as they drew. The server re-merges a date on every write, so these
+	// normally arrive disjoint and non-touching; nothing here divides by that.
+	// Two tabs writing one date are not serialized, so a read can catch an
+	// overlap, and the answer is that overlapping bars simply draw over one
+	// another until the next write settles the date.
+	const windowsOf = (userId: string, date: string) =>
+		marks
+			.filter((m) => m.user === userId && m.date === date)
+			.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+	const myWindows = (date: string) => windowsOf(me.id, date);
 	// The two layers stay SEPARATE, and the distinction is the whole point.
 	// Computed free time is the shape of someone's day — it belongs in the tint,
 	// which is ambient by nature. A hand-drawn mark is someone deciding to make
@@ -182,14 +244,16 @@
 	const derivedSegsOf = (userId: string, date: string) =>
 		free.filter((m) => m.user === userId && m.date === date);
 
-	// Everyone ELSE who has drawn a mark on this date, each given its own lane
-	// beside mine. Only hand-drawn marks earn a bar: computed free time is an
-	// inference about someone's day, while a mark is something they said.
+	// Everyone ELSE who has drawn on this date, each given ONE lane beside mine —
+	// a lane is a person, not a window, so their evening and their morning stack
+	// in the same column of the graph and stay legible as theirs. Only hand-drawn
+	// marks earn a bar: computed free time is an inference about someone's day,
+	// while a mark is something they said.
 	const otherBars = (date: string) => {
 		const drawn = people
 			.filter((p) => p.id !== me.id)
-			.map((user) => ({ user, mark: markOf(user.id, date) }))
-			.filter((r): r is { user: PublicUser; mark: AvailabilityMark } => r.mark != null);
+			.map((user) => ({ user, windows: windowsOf(user.id, date) }))
+			.filter((r) => r.windows.length > 0);
 		return {
 			lanes: drawn.slice(0, MAX_LANES).map((r, i) => ({ ...r, x: LANE_X + i * LANE_PX })),
 			overflow: Math.max(0, drawn.length - MAX_LANES)
@@ -201,6 +265,10 @@
 		return h * 60 + m;
 	};
 	const toHHMM = (n: number) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
+	/** A window's end in minutes, reading the 23:59 cap as the end of the day —
+	 *  "HH:MM" cannot say 24:00, so a window drawn to midnight is stored one
+	 *  minute short and must not read back as one minute short. */
+	const endMinOf = (m: { end: string }) => (toMin(m.end) >= 1439 ? 1440 : toMin(m.end));
 	const yOf = (min: number) => (min / SNAP) * ROW_PX;
 	const snapMin = (min: number) => Math.max(0, Math.min(1440, Math.round(min / SNAP) * SNAP));
 	const cellOf = (min: number) => Math.max(0, Math.min(CELLS - 1, Math.floor(min / SNAP)));
@@ -288,16 +356,195 @@
 	 * only while a draft/move gesture is live. */
 	function gestureScrollLock(node: HTMLElement) {
 		const eat = (ev: TouchEvent) => {
-			if (draft || move) ev.preventDefault();
+			if (draft || grab) ev.preventDefault();
 		};
 		node.addEventListener('touchmove', eat, { passive: false });
 		return { destroy: () => node.removeEventListener('touchmove', eat) };
 	}
 
-	// ── Drawing (a vertical drag on empty space; Enter/Space plants a mark) ───
+	// ── Writing: one queued path for everything that changes MY windows ───────
+	// A draw, a move, a resize, a keyboard nudge, a per-window delete and the
+	// day's clear all land here, and each does the same three things in the same
+	// order: paint the answer we expect, ask the server, render what the server
+	// actually said. The paint runs the SAME `mergeClockWindows` the server runs,
+	// so the bar the user let go of lands where it will stay — but it is a mirror
+	// of a decision made elsewhere, never the decision, which is what the third
+	// step is for.
+	//
+	// They are SERIALIZED, and that is not tidiness. The server re-merges the
+	// whole date from a read in an earlier round trip: the write is atomic but
+	// NOT isolated, so two of my own writes to one date in flight together can
+	// each compute against the other's pre-write snapshot and one of them is
+	// silently undone. One queue means this client never races itself. It says
+	// nothing about a second tab — hence, again, rendering the answer.
+	//
+	// Serializing also hands every job a settled day to read, which is what lets
+	// a gesture find the window it is editing by the BOUNDS it grabbed: an
+	// optimistic window has no id (nothing has written it yet), so an edit begun
+	// before the previous save landed would otherwise send no id — and an id-less
+	// edit is a CREATE, which the server merges with where the bar used to be.
+	let queue: Promise<void> = Promise.resolve();
+	function run(job: () => Promise<void>): Promise<void> {
+		const next = queue.then(job, job);
+		queue = next.then(
+			() => {},
+			() => {}
+		);
+		return next;
+	}
+
+	/** Replace MY windows on one date, leaving everyone else's alone. */
+	function setMine(date: string, rows: readonly AvailabilityMark[]) {
+		marks = [...marks.filter((m) => !(m.user === me.id && m.date === date)), ...rows];
+	}
+
+	// The day the SERVER last described, per date it has answered for. Ids live
+	// only here: a painted window has not been written, so it has none, and an
+	// edit that BEGINS on a painted window — a nudge onto a bar that the nudge
+	// before it merged — would otherwise have nothing to address and land as a
+	// create, stacking onto what it meant to move. Every job runs after the one
+	// ahead of it settled, so an id read here inside a job is the one the server
+	// handed back for the state that job is looking at.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const canonical = new Map<string, AvailabilityMark[]>();
+	/** The server's answer for a date: what to render, and the ids to address. */
+	function landDay(date: string, rows: readonly AvailabilityMark[]) {
+		const day = rows.filter((m) => m.user === me.id && m.date === date);
+		canonical.set(date, day);
+		setMine(date, day);
+	}
+
+	/** The window a gesture grabbed, found by where it was when it started:
+	 *  exactly, or else the window that CONTAINS those bounds because a write in
+	 *  between merged it into a wider one — that wider bar is the one the user is
+	 *  holding, so it is the one to re-draw. */
+	function pickAt(day: readonly AvailabilityMark[], at: ClockWindow) {
+		return (
+			day.find((m) => m.start === at.start && m.end === at.end) ??
+			day.find((m) => m.start <= at.start && m.end >= at.end)
+		);
+	}
+
+	/** My day as it will look once `next` is drawn: the same merge the server
+	 *  performs, over the same windows. A window whose bounds come through the
+	 *  merge untouched keeps its id, exactly as the server keeps it; every other
+	 *  window in the result is one that does not exist yet, and an absent id is
+	 *  how this shape says "not addressable" (`AvailabilityMark.id`). */
+	function mergedDay(
+		date: string,
+		base: readonly AvailabilityMark[],
+		next: ClockWindow,
+		from?: AvailabilityMark
+	): AvailabilityMark[] {
+		const rest = base.filter((m) => m !== from);
+		return mergeClockWindows([...rest, next]).map((w) => ({
+			id: rest.find((m) => m.start === w.start && m.end === w.end)?.id,
+			user: me.id,
+			date,
+			start: w.start,
+			end: w.end
+		}));
+	}
+
+	/** Render what the SERVER says the date holds, in place of the paint. A
+	 *  server that answers without the merged day leaves us holding a guess whose
+	 *  windows have no ids — and a window with no id cannot be deleted — so ask
+	 *  for that one date rather than live with it. */
+	async function settle(date: string, day: SavedAvailabilityMark[] | null) {
+		if (day) {
+			landDay(date, day);
+			return;
+		}
+		try {
+			landDay(date, await load(date, 1));
+		} catch {
+			/* keep the paint standing; the next load or live poke corrects it */
+		}
+	}
+
+	/**
+	 * Draw one window. `at` is where the window being re-drawn was when the
+	 * gesture began — absent for a brand new one, which is why a drag on empty
+	 * space ADDS rather than replaces the day.
+	 *
+	 * Its id is what makes an edit an edit. Sent, the server re-draws that
+	 * window; omitted, the server adds a window and merges it with the one still
+	 * sitting at the old position, so a move would come back as one long bar
+	 * running from the old start to the new end.
+	 */
+	function writeWindow(date: string, next: ClockWindow, at?: ClockWindow): Promise<void> {
+		// Any queued nudge goes first, so this job opens on a settled day. Pointer
+		// gestures already flush when they arm; this covers the keyboard's add,
+		// which has no arming step.
+		void flushPending();
+		return run(async () => {
+			const base = myWindows(date);
+			const from = at ? pickAt(base, at) : undefined;
+			loadSeq++; // a page-load GET still in flight must not clobber this
+			setMine(date, mergedDay(date, base, next, from));
+			try {
+				await settle(date, await save({ id: from?.id, date, start: next.start, end: next.end }));
+			} catch {
+				setMine(date, base);
+				toast.error("Couldn't save that availability.");
+			}
+		});
+	}
+
+	/** Remove ONE window — the × on that bar, or Delete while it has focus. The
+	 *  id is read inside the job, after everything queued ahead of it has landed
+	 *  and said what the date now holds: a window moved a moment ago carries a
+	 *  NEW id (the server re-creates a row whose bounds changed), and a delete
+	 *  addressed to an id that names nothing is a silent no-op — the × would
+	 *  simply look broken. */
+	function removeWindow(date: string, at: ClockWindow): Promise<void> {
+		void flushPending(); // a queued nudge lands first: it is what gives this
+		// window the id this job is about to look up
+		return run(async () => {
+			const base = myWindows(date);
+			const target = pickAt(base, at);
+			if (!target) return; // already gone — which is what was asked for
+			if (!target.id) {
+				toast.error("Couldn't remove that just now.");
+				return;
+			}
+			const left = base.filter((m) => m !== target);
+			loadSeq++;
+			setMine(date, left);
+			try {
+				await remove(target.id);
+				// Nothing here merges, so the paint IS the answer — but the day the
+				// server describes has to lose the row too, or an id that names a
+				// deleted window could still be handed to a later edit.
+				canonical.set(date, left);
+			} catch {
+				setMine(date, base);
+				toast.error("Couldn't remove that.");
+			}
+		});
+	}
+
+	/** Clear the whole day: every window I drew on it, in one gesture. */
+	function clearDay(date: string): Promise<void> {
+		dropPending(); // a clear supersedes any queued nudge
+		return run(async () => {
+			const base = myWindows(date);
+			loadSeq++;
+			setMine(date, []);
+			try {
+				await clear(date);
+				canonical.set(date, []); // same reason as the per-window delete
+			} catch {
+				setMine(date, base);
+				toast.error("Couldn't clear that.");
+			}
+		});
+	}
+
+	// ── Drawing (a vertical drag on empty space ADDS a window) ────────────────
 	let draft = $state<{ date: string; a: number; b: number; cell: number } | null>(null);
 	function armDraw(el: HTMLElement, pointerId: number, clientY: number, date: string) {
-		flushPending();
+		void flushPending();
 		const rect = el.getBoundingClientRect();
 		const raw = ((clientY - rect.top) / rect.height) * 1440;
 		draft = { date, a: snapMin(raw), b: snapMin(raw), cell: cellOf(raw) };
@@ -347,155 +594,196 @@
 			togglePin(date, cell);
 			return;
 		}
-		await commitMark({ date, start: toHHMM(start), end: toHHMM(Math.min(end, 1439)) });
+		// No `at`, so this is a NEW window: a drag on the day adds one. It takes
+		// nothing away — where it overlaps or touches what is already there, the
+		// two join into one wider window rather than the day being replaced.
+		await writeWindow(date, { start: toHHMM(start), end: toHHMM(Math.min(end, 1439)) });
 	}
-	// Optimistic write + save with a full rollback: the pre-existing mark (if
-	// any) is captured BEFORE the write and restored on failure. Invalidate any
-	// in-flight fetch first — a slow page-load GET resolving after this would
-	// otherwise clobber the freshly drawn bar with stale rows.
-	async function commitMark(mark: { date: string; start: string; end: string }) {
-		const prev = markOf(me.id, mark.date);
-		loadSeq++;
-		marks = [
-			...marks.filter((m) => !(m.user === me.id && m.date === mark.date)),
-			{ user: me.id, ...mark }
-		];
-		try {
-			await save(mark);
-		} catch {
-			marks = marks.filter((m) => !(m.user === me.id && m.date === mark.date));
-			if (prev) marks = [...marks, prev];
-			toast.error("Couldn't save that availability.");
+	// The non-drag way in: Enter/Space on a day adds an hour of free time — the
+	// first hour still free from 18:00 on, wrapping past midnight — so pressing
+	// it twice gives two windows rather than re-drawing the one it just made,
+	// which the merge would fold straight back into one. A day already covered
+	// end to end has nothing to add and does nothing.
+	function plantSlot(date: string): ClockWindow | null {
+		const mine = myWindows(date);
+		for (let i = 0; i < 24; i++) {
+			const s = ((18 + i) % 24) * 60;
+			const e = Math.min(s + 60, 1439);
+			if (!mine.some((m) => toMin(m.start) < e && endMinOf(m) > s))
+				return { start: toHHMM(s), end: toHHMM(e) };
 		}
+		return null;
 	}
-	// The non-drag way in: Enter/Space on an unmarked day plants a default
-	// evening mark, which the arrow keys can then nudge from the bar.
 	function colKeydown(e: KeyboardEvent, date: string) {
-		if ((e.key !== 'Enter' && e.key !== ' ') || markOf(me.id, date)) return;
+		// Only the day itself. My bars and their ×s live INSIDE this column, so
+		// their keys bubble up here: without this, Enter on a bar — or on the ×
+		// that just removed one — would also plant a window, every time.
+		if (e.target !== e.currentTarget) return;
+		if (e.key !== 'Enter' && e.key !== ' ') return;
 		e.preventDefault();
-		void commitMark({ date, start: '18:00', end: '19:00' });
-	}
-	async function cancelMark(date: string) {
-		dropPending(); // a clear supersedes any queued nudge
-		loadSeq++; // same stale-read guard as commitMark
-		const prev = markOf(me.id, date);
-		marks = marks.filter((m) => !(m.user === me.id && m.date === date));
-		try {
-			await clear(date);
-		} catch {
-			if (prev) marks = [...marks, prev];
-			toast.error("Couldn't clear that.");
-		}
+		const slot = plantSlot(date);
+		if (slot) void writeWindow(date, slot);
 	}
 
-	// ── Moving (a drag on MY bar slides the whole window, duration kept) ──────
-	let move = $state<{
+	// ── Moving and resizing (a drag on one of MY bars) ────────────────────────
+	// Grabbing a bar's BODY moves that window and keeps its length; grabbing the
+	// face at its END changes when it ends and leaves its start alone. Either
+	// way the window's bounds at grab time travel with the gesture as `at`: that
+	// is how the write finds which window it is re-drawing, and sending that
+	// window's id is the whole difference between moving a bar and stacking a
+	// second one where it used to be.
+	let grab = $state<{
+		kind: 'move' | 'resize';
 		date: string;
+		at: ClockWindow;
+		start: number; // the window's start in minutes — a resize never moves it
 		dur: number;
-		origStart: number;
-		curStart: number;
+		cur: number; // a move's new start; a resize's new end
 		fromY: number;
 	} | null>(null);
-	function armMove(
+	function armGrab(
 		el: HTMLElement,
 		pointerId: number,
 		clientY: number,
+		kind: 'move' | 'resize',
 		date: string,
 		m: AvailabilityMark
 	) {
-		flushPending();
+		void flushPending();
 		const s = toMin(m.start);
-		const eMin = toMin(m.end) >= 1439 ? 1440 : toMin(m.end); // 23:59 is a full-day cap
-		move = { date, dur: Math.max(eMin - s, SNAP), origStart: s, curStart: s, fromY: clientY };
+		const eMin = endMinOf(m);
+		grab = {
+			kind,
+			date,
+			at: { start: m.start, end: m.end },
+			start: s,
+			dur: Math.max(eMin - s, SNAP),
+			cur: kind === 'move' ? s : eMin,
+			fromY: clientY
+		};
 		try {
 			el.setPointerCapture(pointerId);
 		} catch {
 			/* the pointer is already gone */
 		}
 	}
-	function barPointerDown(e: PointerEvent, date: string, m: AvailabilityMark) {
+	function barPointerDown(
+		e: PointerEvent,
+		kind: 'move' | 'resize',
+		date: string,
+		m: AvailabilityMark
+	) {
 		e.stopPropagation(); // never also start a draw underneath
 		const el = e.currentTarget as HTMLElement;
 		if (e.pointerType === 'touch') {
-			armLater(e, () => armMove(el, e.pointerId, e.clientY, date, m));
+			armLater(e, () => armGrab(el, e.pointerId, e.clientY, kind, date, m));
 			return;
 		}
 		e.preventDefault();
-		armMove(el, e.pointerId, e.clientY, date, m);
+		armGrab(el, e.pointerId, e.clientY, kind, date, m);
 	}
 	function barPointerMove(e: PointerEvent) {
 		if (pressSlop(e)) return;
-		moveMove(e);
+		moveGrab(e);
 	}
-	function moveMove(e: PointerEvent) {
-		if (!move) return;
-		const delta = Math.round((((e.clientY - move.fromY) / DAY_PX) * 1440) / SNAP) * SNAP;
-		move = { ...move, curStart: Math.max(0, Math.min(1440 - move.dur, move.origStart + delta)) };
+	function moveGrab(e: PointerEvent) {
+		if (!grab) return;
+		const delta = Math.round((((e.clientY - grab.fromY) / DAY_PX) * 1440) / SNAP) * SNAP;
+		const cur =
+			grab.kind === 'move'
+				? Math.max(0, Math.min(1440 - grab.dur, grab.start + delta))
+				: // A resize can shorten the window to one cell but never past its
+					// own start: a zero-width window covers nothing, and the server
+					// refuses it rather than reading it as "delete this".
+					Math.max(grab.start + SNAP, Math.min(1440, grab.start + grab.dur + delta));
+		grab = { ...grab, cur };
 	}
 	function barPointerUp() {
 		if (press) {
 			cancelPress(); // a touch tap on the bar is a no-op, as a mouse tap is
 			return;
 		}
-		void endMove();
+		void endGrab();
 	}
-	async function endMove() {
-		if (!move) return;
-		const { date, dur, origStart, curStart } = move;
-		move = null;
-		if (curStart === origStart) return;
-		const prev = markOf(me.id, date);
-		const mark = { date, start: toHHMM(curStart), end: toHHMM(Math.min(curStart + dur, 1439)) };
-		loadSeq++; // the stale-read guard covers moves too
-		marks = [
-			...marks.filter((m) => !(m.user === me.id && m.date === date)),
-			{ user: me.id, ...mark }
-		];
-		try {
-			await save(mark);
-		} catch {
-			marks = marks.filter((m) => !(m.user === me.id && m.date === date));
-			if (prev) marks = [...marks, prev];
-			toast.error("Couldn't move that.");
-		}
+	async function endGrab() {
+		if (!grab) return;
+		const g = grab;
+		grab = null;
+		if (g.kind === 'move' ? g.cur === g.start : g.cur === g.start + g.dur) return;
+		const start = g.kind === 'move' ? g.cur : g.start;
+		const end = g.kind === 'move' ? g.cur + g.dur : g.cur;
+		await writeWindow(
+			g.date,
+			{ start: toHHMM(start), end: toHHMM(Math.min(end, 1439)) },
+			g.at // …which carries the id: this is a re-draw of THAT window
+		);
 	}
 
-	// ── Keyboard nudges on the bar, folded into one debounced save ────────────
-	// Each arrow press moves the mark optimistically; the save flushes ~600ms
-	// after the last one (and on blur, unmount, or the start of any pointer
-	// gesture) so a held key doesn't fire a request per repeat. `prev` is
-	// captured before the FIRST write of a burst so a failed save rolls the
-	// whole burst back.
+	// ── Keyboard nudges on a bar, folded into one debounced save ──────────────
+	// Each arrow press repaints the window optimistically; the save flushes
+	// ~600ms after the last one (and on blur, unmount, or the start of any
+	// pointer gesture) so a held key doesn't fire a request per repeat. A burst
+	// carries the day as it stood BEFORE its first press: every repaint is
+	// computed from that, so the tenth press nudges the window by ten cells
+	// rather than nudging an already-nudged window, and one failed save rolls
+	// the whole burst back. It carries the window's bounds at that moment too —
+	// that is what the flush looks the window (and its id) up by.
 	const NUDGE_SAVE_MS = 600;
 	let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
 	let pending: {
-		mark: { date: string; start: string; end: string };
-		prev: AvailabilityMark | undefined;
+		date: string;
+		at: ClockWindow;
+		before: AvailabilityMark[];
+		next: ClockWindow;
 	} | null = null;
-	function queueSave(mark: { date: string; start: string; end: string }) {
-		if (pending && pending.mark.date !== mark.date) flushPending();
-		const prev = pending ? pending.prev : markOf(me.id, mark.date);
+	function queueNudge(date: string, w: AvailabilityMark, next: ClockWindow) {
+		// The same burst continues while the bar being nudged is the one the last
+		// press produced; anything else (another window, another day) closes the
+		// burst and saves it before starting the next.
+		const burst =
+			pending &&
+			pending.date === date &&
+			pending.next.start === w.start &&
+			pending.next.end === w.end
+				? pending
+				: null;
+		if (!burst) void flushPending();
+		const at = burst ? burst.at : { start: w.start, end: w.end };
+		const before = burst ? burst.before : myWindows(date);
 		loadSeq++; // the same stale-read guard as pointer edits
-		marks = [
-			...marks.filter((m) => !(m.user === me.id && m.date === mark.date)),
-			{ user: me.id, ...mark }
-		];
-		pending = { mark, prev };
+		setMine(date, mergedDay(date, before, next, pickAt(before, at)));
+		pending = { date, at, before, next };
 		if (nudgeTimer !== undefined) clearTimeout(nudgeTimer);
-		nudgeTimer = setTimeout(flushPending, NUDGE_SAVE_MS);
+		nudgeTimer = setTimeout(() => void flushPending(), NUDGE_SAVE_MS);
 	}
-	function flushPending() {
+	function flushPending(): Promise<void> {
 		if (nudgeTimer !== undefined) {
 			clearTimeout(nudgeTimer);
 			nudgeTimer = undefined;
 		}
 		const p = pending;
-		if (!p) return;
+		if (!p) return Promise.resolve();
 		pending = null;
-		void save(p.mark).catch(() => {
-			marks = marks.filter((m) => !(m.user === me.id && m.date === p.mark.date));
-			if (p.prev) marks = [...marks, p.prev];
-			toast.error("Couldn't save that availability.");
+		return run(async () => {
+			// The window this burst is re-drawing — and the part that matters, its
+			// id. `p.before` is the day the burst opened on, which can itself be a
+			// paint: a burst that began on a bar the burst before it had just
+			// merged. A painted window has no id, and by the time this job runs the
+			// write ahead of it HAS settled, so the day the server last described
+			// carries the same bounds with a real id on them.
+			const snap = pickAt(p.before, p.at);
+			const id = snap?.id ?? pickAt(canonical.get(p.date) ?? [], p.at)?.id;
+			loadSeq++;
+			setMine(p.date, mergedDay(p.date, p.before, p.next, snap));
+			try {
+				await settle(
+					p.date,
+					await save({ id, date: p.date, start: p.next.start, end: p.next.end })
+				);
+			} catch {
+				setMine(p.date, p.before);
+				toast.error("Couldn't save that availability.");
+			}
 		});
 	}
 	function dropPending() {
@@ -505,20 +793,30 @@
 		}
 		pending = null;
 	}
-	$effect(() => () => flushPending()); // never lose a queued nudge on unmount
+	$effect(() => () => void flushPending()); // never lose a queued nudge on unmount
 	function barKeydown(e: KeyboardEvent, date: string, m: AvailabilityMark) {
 		if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
 			e.preventDefault();
 			const step = (e.shiftKey ? 60 : SNAP) * (e.key === 'ArrowUp' ? -1 : 1);
 			const s = toMin(m.start);
-			const eMin = toMin(m.end) >= 1439 ? 1440 : toMin(m.end);
+			const eMin = endMinOf(m);
+			if (e.altKey) {
+				// Alt: change where the window ENDS — the keyboard's resize, the
+				// same edit as dragging the face at the bar's end, so neither
+				// input is the only way to shorten a window.
+				const end = Math.max(s + SNAP, Math.min(1440, eMin + step));
+				if (end !== eMin) queueNudge(date, m, { start: m.start, end: toHHMM(Math.min(end, 1439)) });
+				return;
+			}
 			const dur = Math.max(eMin - s, SNAP);
 			const start = Math.max(0, Math.min(1440 - dur, s + step));
 			if (start !== s)
-				queueSave({ date, start: toHHMM(start), end: toHHMM(Math.min(start + dur, 1439)) });
+				queueNudge(date, m, { start: toHHMM(start), end: toHHMM(Math.min(start + dur, 1439)) });
 		} else if (e.key === 'Delete' || e.key === 'Backspace') {
+			// Delete removes THIS window, not the day — the day's own clear is the
+			// eraser beside its date, which is a tab stop of its own.
 			e.preventDefault();
-			void cancelMark(date);
+			void removeWindow(date, { start: m.start, end: m.end });
 		}
 	}
 
@@ -535,12 +833,12 @@
 		if (pinned && matrixEl && !matrixEl.contains(e.target as Node)) pinned = null;
 	}
 	function trackHover(e: PointerEvent, date: string) {
-		if (draft || move) return;
+		if (draft || grab) return;
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const cell = cellOf(((e.clientY - rect.top) / rect.height) * 1440);
 		if (hover?.date !== date || hover.cell !== cell) hover = { date, cell };
 	}
-	const activeCell = $derived(draft || move ? null : (pinned ?? hover));
+	const activeCell = $derived(draft || grab ? null : (pinned ?? hover));
 	const chip = $derived.by(() => {
 		if (!activeCell) return null;
 		const di = dates.indexOf(activeCell.date);
@@ -552,10 +850,7 @@
 		// this" must not arrive looking like "their calendar happens to be empty".
 		const spans = (seg: { start: string; end: string }) =>
 			toMin(seg.start) < e && toMin(seg.end) > s;
-		const marked = people.filter((p) => {
-			const m = markOf(p.id, activeCell.date);
-			return m != null && spans(m);
-		});
+		const marked = people.filter((p) => windowsOf(p.id, activeCell.date).some(spans));
 		const open = people.filter(
 			(p) => !marked.includes(p) && derivedSegsOf(p.id, activeCell.date).some(spans)
 		);
@@ -631,9 +926,26 @@
 		<div class="grid flex-1 grid-cols-3 gap-px pl-10">
 			{#each dates as date (date)}
 				{@const l = dayLabel(date)}
-				<div class="text-center">
+				<div class="relative text-center">
 					<p class="text-xs font-medium {date === today ? 'text-primary' : ''}">{l.weekday}</p>
 					<p class="text-[11px] text-muted-foreground">{l.day}</p>
+					<!-- Clearing the whole day belongs to the DAY, so it lives beside
+					     the date rather than on one of the bars — a per-window × on a
+					     bar removes that window and nothing else, and the two would be
+					     indistinguishable sitting on top of each other. Out of the
+					     matrix entirely, so it can never eat a drag; absolutely
+					     positioned, so appearing doesn't shift the header. -->
+					{#if myWindows(date).length}
+						<button
+							type="button"
+							aria-label="Clear your availability on {date}"
+							title="Clear the free time you drew on {l.weekday} {l.day}"
+							class="absolute top-1/2 right-0 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground/70 transition-colors before:absolute before:-inset-1.5 hover:text-destructive focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+							onclick={() => void clearDay(date)}
+						>
+							<Eraser class="size-3" />
+						</button>
+					{/if}
 				</div>
 			{/each}
 		</div>
@@ -652,8 +964,13 @@
 				<li>It comes from each person's day plan, shared with the switch above.</li>
 				<li>A bar with someone's face is time they set aside on purpose.</li>
 				<li>Drag on a day to set aside time of your own; on touch, press and hold first.</li>
-				<li>Drag your bar to move it; × clears the day.</li>
-				<li>With a keyboard: Enter plants a mark, arrows nudge it, Delete clears.</li>
+				<li>Draw as many windows on a day as you have — overlapping ones join up.</li>
+				<li>Drag one of your bars to move it, or drag its face to change when it ends.</li>
+				<li>× on a bar removes that window; the eraser by a date clears the whole day.</li>
+				<li>
+					With a keyboard: Enter adds an hour, arrows nudge it, Alt+arrows change where it ends,
+					Delete removes it.
+				</li>
 			</ul>
 		</InfoHint>
 	</div>
@@ -698,9 +1015,8 @@
 			{#each dates as date, di (date)}
 				{@const runs = heat.get(date) ?? []}
 				{@const dayEvents = events.filter((x) => x.date === date)}
-				{@const myM = markOf(me.id, date)}
+				{@const mine = myWindows(date)}
 				{@const theirs = otherBars(date)}
-				{@const mv = move?.date === date ? move : null}
 				<div
 					role="button"
 					tabindex="0"
@@ -763,27 +1079,33 @@
 						></div>
 					{/each}
 
-					<!-- Everyone else's drawn marks: one read-only bar per person, their
-					     face at its end. `pointer-events-none` throughout, so the column
-					     underneath still draws, hovers and pins straight through them. -->
+					<!-- Everyone else's drawn marks: ONE LANE PER PERSON, holding every
+					     window they drew that day, each with their face at its end.
+					     `pointer-events-none` throughout, so the column underneath still
+					     draws, hovers and pins straight through them. Two of someone's
+					     windows can briefly be read overlapping (nothing serializes two
+					     writers on a date); they just draw over each other, which is why
+					     nothing here divides by them being disjoint. -->
 					{#each theirs.lanes as lane (lane.user.id)}
-						{@const top = yOf(toMin(lane.mark.start))}
-						{@const h = Math.max(yOf(toMin(lane.mark.end)) - top, 8)}
-						<div
-							role="img"
-							aria-label="{lane.user.name} marked free {formatClock(lane.mark.start)}–{formatClock(
-								lane.mark.end
-							)} on {date}"
-							class="pointer-events-none absolute z-10 w-4 -translate-x-1/2"
-							style="left:{lane.x}px; top:{top}px; height:{h}px"
-						>
+						{#each lane.windows as w, wi (wi)}
+							{@const top = yOf(toMin(w.start))}
+							{@const h = Math.max(yOf(endMinOf(w)) - top, 8)}
 							<div
-								class="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-foreground/75"
-							></div>
-							<span class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2" style="top:{h}px">
-								<AvatarChip user={lane.user} class="size-5 ring-2 ring-background" />
-							</span>
-						</div>
+								role="img"
+								aria-label="{lane.user.name} marked free {formatClock(w.start)}–{formatClock(
+									w.end
+								)} on {date}"
+								class="pointer-events-none absolute z-10 w-4 -translate-x-1/2"
+								style="left:{lane.x}px; top:{top}px; height:{h}px"
+							>
+								<div
+									class="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-foreground/75"
+								></div>
+								<span class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2" style="top:{h}px">
+									<AvatarChip user={lane.user} class="size-5 ring-2 ring-background" />
+								</span>
+							</div>
+						{/each}
 					{/each}
 					{#if theirs.overflow}
 						<span
@@ -794,61 +1116,98 @@
 						</span>
 					{/if}
 
-					<!-- My bar: dragging it moves the whole window; arrows nudge it. The
-					     × and avatar sit at its ends but render as SIBLINGS so no
-					     interactive element nests inside the bar's button. -->
-					{#if myM && draft?.date !== date}
-						{@const sMin = mv ? mv.curStart : toMin(myM.start)}
-						{@const eMin = mv ? mv.curStart + mv.dur : toMin(myM.end)}
+					<!-- My windows: one bar each, and they stay put while a new one is
+					     being drawn beside them — a drag adds a window, it doesn't
+					     replace the day. Dragging a bar's body moves that window;
+					     dragging the face at its end changes when it ends; its × removes
+					     that window alone. The × and the face sit at its ends but render
+					     as SIBLINGS, so no interactive element nests inside the bar's
+					     button. -->
+					{#each mine as w, wi (wi)}
+						{@const g =
+							grab && grab.date === date && grab.at.start === w.start && grab.at.end === w.end
+								? grab
+								: null}
+						{@const sMin = g?.kind === 'move' ? g.cur : toMin(w.start)}
+						{@const eMin = g ? (g.kind === 'move' ? g.cur + g.dur : g.cur) : endMinOf(w)}
 						{@const top = yOf(sMin)}
 						{@const h = Math.max(yOf(eMin) - top, 8)}
+						{@const span = `${formatClock(toHHMM(sMin))}–${formatClock(
+							toHHMM(Math.min(eMin, 1439))
+						)}`}
 						<div
 							role="button"
 							tabindex="0"
-							aria-label="Move your availability on {date}"
+							aria-label="Move your free time {span} on {date}"
 							class="absolute z-10 w-4 -translate-x-1/2 cursor-grab rounded-full focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none active:cursor-grabbing"
 							style="left:{BAR_X}px; top:{top}px; height:{h}px"
-							onpointerdown={(e) => barPointerDown(e, date, myM)}
+							onpointerdown={(e) => barPointerDown(e, 'move', date, w)}
 							onpointermove={barPointerMove}
 							onpointerup={barPointerUp}
 							onpointercancel={() => {
 								cancelPress();
-								move = null;
+								grab = null;
 							}}
-							onkeydown={(e) => barKeydown(e, date, myM)}
-							onblur={flushPending}
+							onkeydown={(e) => barKeydown(e, date, w)}
+							onblur={() => void flushPending()}
 						>
 							<div
 								class="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-primary"
 							></div>
 						</div>
+						{#if h >= RESIZE_MIN_PX}
+							<!-- The window's end, as a handle: dragging the face moves only
+							     where this window ends. Deliberately not a tab stop — a day
+							     of windows would otherwise be three stops each — because
+							     Alt+arrows on the bar itself make the same edit. -->
+							<div
+								role="presentation"
+								class="absolute z-10 flex w-6 -translate-x-1/2 -translate-y-1/2 cursor-ns-resize items-center justify-center"
+								style="left:{BAR_X}px; top:{top + h}px; height:22px"
+								onpointerdown={(e) => barPointerDown(e, 'resize', date, w)}
+								onpointermove={barPointerMove}
+								onpointerup={barPointerUp}
+								onpointercancel={() => {
+									cancelPress();
+									grab = null;
+								}}
+							>
+								<AvatarChip user={me} class="size-5 ring-2 ring-background" />
+							</div>
+						{:else}
+							<span
+								role="presentation"
+								class="absolute z-10 -translate-x-1/2 -translate-y-1/2"
+								style="left:{BAR_X}px; top:{top + h}px"
+								onpointerdown={(e) => e.stopPropagation()}
+							>
+								<AvatarChip user={me} class="size-5 ring-2 ring-background" />
+							</span>
+						{/if}
+						<!-- Removing ONE window. Kept quiet on purpose: a day can hold
+						     several of these, and a column of hard-edged buttons would
+						     read as a list of things to undo rather than as time someone
+						     set aside. Renders last so it stays on top of the bar and the
+						     handle it sits between. -->
 						<button
 							type="button"
-							aria-label="Clear your availability on {date}"
-							class="absolute z-10 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors before:absolute before:-inset-1.5 hover:text-destructive focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+							aria-label="Remove your free time {span} on {date}"
+							class="absolute z-20 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-background/80 text-muted-foreground/70 ring-1 ring-border/60 transition-colors before:absolute before:-inset-1.5 hover:bg-background hover:text-destructive hover:ring-border focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
 							style="left:{BAR_X}px; top:{top}px"
 							onpointerdown={(e) => e.stopPropagation()}
-							onclick={() => void cancelMark(date)}
+							onclick={() => void removeWindow(date, { start: w.start, end: w.end })}
 						>
-							<X class="size-3.5" />
+							<X class="size-3" />
 						</button>
-						<span
-							role="presentation"
-							class="absolute z-10 -translate-x-1/2 -translate-y-1/2"
-							style="left:{BAR_X}px; top:{top + h}px"
-							onpointerdown={(e) => e.stopPropagation()}
-						>
-							<AvatarChip user={me} class="size-5 ring-2 ring-background" />
-						</span>
-						{#if mv}
+						{#if g}
 							<p
-								class="pointer-events-none absolute inset-x-0 z-10 -translate-y-full text-center text-[10px] font-medium text-primary"
+								class="pointer-events-none absolute inset-x-0 z-20 -translate-y-full text-center text-[10px] font-medium text-primary"
 								style="top:{top}px"
 							>
-								{formatClock(toHHMM(sMin))}–{formatClock(toHHMM(Math.min(eMin, 1439)))}
+								{span}
 							</p>
 						{/if}
-					{/if}
+					{/each}
 
 					<!-- The in-progress drawing. -->
 					{#if draft && draft.date === date}
