@@ -88,6 +88,34 @@ describe('assetFileUrl', () => {
 		expect(parsed.searchParams.get('v')).toBe('3');
 	});
 
+	it('keeps the epoch in the query when the base carries a fragment', () => {
+		// A fragment never leaves the browser, so an epoch appended after one is a
+		// stamp that busts nothing — the same silent no-op as the directory bug in a
+		// different spelling. The fragment therefore goes back on LAST, after the
+		// stamp, which is why the cut is `?` and `#` separately and not `[?#]`.
+		const url = assetFileUrl(`${DIR}#frag`, FILE, 3);
+		expect(url).toBe(`${TEX}?v=3#frag`);
+		const parsed = new URL(url, ORIGIN);
+		expect(parsed.pathname).toBe(TEX);
+		expect(parsed.searchParams.get('v')).toBe('3');
+		expect(parsed.hash).toBe('#frag');
+		// The assertion that actually matters: what the browser requests and keys on
+		// is the url with the fragment stripped, and THAT has to differ from the
+		// unstamped one. `#frag?v=3` would pass every check above it.
+		const requested = (u: string) => u.split('#')[0];
+		expect(requested(url)).not.toBe(requested(assetFileUrl(`${DIR}#frag`, FILE)));
+	});
+
+	it('reassembles a base with both a query and a fragment in url order', () => {
+		const url = assetFileUrl(`${DIR}?w=512#frag`, FILE, 3);
+		expect(url).toBe(`${TEX}?w=512&v=3#frag`);
+		const parsed = new URL(url, ORIGIN);
+		expect(parsed.pathname).toBe(TEX);
+		expect(parsed.searchParams.get('w')).toBe('512');
+		expect(parsed.searchParams.get('v')).toBe('3');
+		expect(parsed.hash).toBe('#frag');
+	});
+
 	it('gives every epoch its own url, and no epoch the unstamped one', () => {
 		// The bust is exactly this injectivity: same file, one url per epoch, none
 		// of them colliding with the url the browser is already holding.

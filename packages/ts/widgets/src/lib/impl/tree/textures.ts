@@ -58,10 +58,13 @@ export interface TextureCache<T> {
  * and the miss is the re-fetch — which is also why the timing needs no
  * load-order workaround.
  *
- * Superseded entries stay until unmount disposes them. That is one extra
- * texture per bump per live scene, and an admin bumps the epoch about as often
- * as the textures change; evicting them would mean disposing GPU objects the
- * previous frame's material may still reference.
+ * Superseded entries stay until unmount disposes them. Be honest about the size
+ * of that: a bump re-derives BOTH materials, so what is retained is one extra
+ * copy of every texture the scene is using — the bark colour, its normal map
+ * where the preset has one, and the foliage: two or three files, not one — per
+ * bump, per live scene. It is still the right trade. An admin bumps the epoch
+ * about as often as the textures change, and evicting on a bump would mean
+ * disposing GPU objects the previous frame's material may still reference.
  *
  * @param load called once per (url, srgb) pair — it must issue the actual load
  */

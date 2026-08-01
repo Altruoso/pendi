@@ -47,13 +47,23 @@ export function stampAsset(url: string, version?: number): string {
  * @param version the epoch from `ctx.assetVersion`; undefined → the bare url
  */
 export function assetFileUrl(dir: string, file: string, version?: number): string {
-	// Split off any query/hash `dir` already carries so the file still lands on the
-	// PATH and the existing query is preserved after it. Nothing in this package
-	// passes such a base today; this is what keeps that from mattering.
-	const cut = dir.search(/[?#]/);
-	const path = cut === -1 ? dir : dir.slice(0, cut);
-	const query = cut === -1 ? '' : dir.slice(cut);
+	// `dir` is a directory, so everything from its first `?` or `#` is not path and
+	// the file has to be spliced in AHEAD of it. Query and fragment are cut apart
+	// rather than together, and reassembled in url order — path, file, query, stamp,
+	// THEN fragment — because a fragment is never sent to the server. An epoch
+	// appended after one would leave the requested url, and the cache key, identical
+	// to the unstamped one: a stamp that reads as a bust and is not one, which is
+	// the failure this helper exists to end rather than respell. Nothing in this
+	// package passes a base with either today; this is what keeps it from mattering
+	// the day something does.
+	const hashAt = dir.indexOf('#');
+	const hash = hashAt === -1 ? '' : dir.slice(hashAt);
+	const head = hashAt === -1 ? dir : dir.slice(0, hashAt);
+	const queryAt = head.indexOf('?');
+	const path = queryAt === -1 ? head : head.slice(0, queryAt);
+	const query = queryAt === -1 ? '' : head.slice(queryAt);
 	// Exactly one slash at the seam: a doubled one is a different path to the CDN
 	// (and a second cache entry) for the same bytes.
-	return stampAsset(`${path.replace(/\/?$/, '/')}${file.replace(/^\/+/, '')}${query}`, version);
+	const url = `${path.replace(/\/?$/, '/')}${file.replace(/^\/+/, '')}${query}`;
+	return `${stampAsset(url, version)}${hash}`;
 }
