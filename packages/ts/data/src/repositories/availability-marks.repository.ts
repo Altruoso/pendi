@@ -296,16 +296,27 @@ export class AvailabilityMarksRepository extends BaseRepository {
   }
 
   /** @deprecated The one-window-per-day write: replaces the date's windows with
-   *  this single one. Behaviour is unchanged from before multi-window support
-   *  (that is the point — it keeps the API compiling and the app behaving until
-   *  the service moves over), but it can no longer express what the product
-   *  needs. Call `saveWindow`, which adds a window instead of replacing the
-   *  day.
+   *  this single one. It exists to keep the API compiling and the app behaving
+   *  for exactly as long as it takes the service to move onto `saveWindow`, and
+   *  it is deleted with its last call site. Call `saveWindow`, which adds a
+   *  window instead of replacing the day.
    *
-   *  Clear and re-draw in ONE transaction, deliberately: what this replaced was
-   *  a single atomic `UPSERT type::record(...)`, and a deprecated shim is the
-   *  last place that should introduce a window in which the user has no mark at
-   *  all — every live save still comes through here. */
+   *  Clear and re-draw in ONE transaction, deliberately: a deprecated shim is
+   *  the last place that should open a window in which the user has no mark at
+   *  all, and every live save still comes through here.
+   *
+   *  One guarantee IS weaker than the statement it replaced, and it is worth
+   *  naming rather than papering over. The old write was
+   *  `UPSERT type::record('availability_mark', [$uid, $date])`: both writers
+   *  addressed the same key, so the table could not physically hold two rows for
+   *  a day however the requests interleaved. This addresses no shared key — on a
+   *  date with no row yet, two concurrent saves each delete nothing and each
+   *  CREATE a distinct id, and the date ends up with two rows. Transient (the
+   *  next save on that date collapses it) and self-correcting, and the surface
+   *  it can flicker through is `markFor()`'s `.find()` showing whichever row
+   *  sorts first. The fix is not to harden this method — it is to delete it,
+   *  which is what the multi-window service does, and after which two rows on a
+   *  date is the intended state rather than a race. */
   async upsert(
     userId: string,
     date: string,
