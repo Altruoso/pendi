@@ -9,6 +9,7 @@
 	import {
 		adminApi,
 		AdminApiError,
+		type AssetCacheRow,
 		type BrandConfig,
 		type DiscordConfig,
 		type WelcomeKit
@@ -31,6 +32,8 @@
 	let brand = $state<BrandConfig | null>(null);
 	let welcomeKit = $state<WelcomeKit>(DEFAULT_WELCOME_KIT);
 	let brandBusy = $state(false);
+	let assets = $state<AssetCacheRow | null>(null);
+	let assetBusy = $state(false);
 	const welcomeKitLabel = $derived(
 		WELCOME_KITS.find((k) => k.value === welcomeKit)?.label ?? 'Pick a kit'
 	);
@@ -41,16 +44,47 @@
 	async function load() {
 		loading = true;
 		try {
-			const [discord, brandRow] = await Promise.all([adminApi.getDiscord(), adminApi.getBrand()]);
+			const [discord, brandRow, assetRow] = await Promise.all([
+				adminApi.getDiscord(),
+				adminApi.getBrand(),
+				adminApi.getAssets()
+			]);
 			current = discord;
 			url = current?.discordUrl ?? '';
 			enabled = current?.enabled ?? true;
 			brand = brandRow;
+			assets = assetRow;
 			welcomeKit = brandRow?.welcomeKit ?? DEFAULT_WELCOME_KIT;
 		} catch (e) {
 			toast.error(errMsg(e));
 		} finally {
 			loading = false;
+		}
+	}
+
+	/**
+	 * Bump the asset cache epoch.
+	 *
+	 * Confirmed first because it is invisible and global: nothing on any page
+	 * changes, but every client re-downloads the stamped assets on their next
+	 * load. Cheap and safe — the worst case is some extra bandwidth — but not the
+	 * sort of thing to fire from a stray click.
+	 */
+	async function bustAssets() {
+		if (
+			!confirm(
+				'Bump the asset cache epoch?\n\nEvery browser will re-download the stamped static assets (tree textures) on its next load. Use this after replacing an asset that kept its filename.'
+			)
+		)
+			return;
+		assetBusy = true;
+		try {
+			assets = await adminApi.bustAssets();
+			toast.success(`Asset cache epoch is now v${assets?.version ?? '?'}`);
+		} catch (e) {
+			toast.error(errMsg(e));
+		} finally {
+			assetBusy = false;
 		}
 	}
 
@@ -195,6 +229,50 @@
 			<div class="flex gap-2 pt-1">
 				<Button onclick={saveBrand} disabled={brandBusy}>
 					{brandBusy ? 'Saving…' : 'Save'}
+				</Button>
+			</div>
+		</div>
+
+		<div class="max-w-xl space-y-4 rounded-xl border bg-card p-5">
+			<div>
+				<h2 class="font-medium">Static asset cache</h2>
+				<p class="text-sm text-muted-foreground">
+					Images and textures are served with a seven-day cache and no revalidation, which is right
+					for a file whose name identifies its contents. When you replace one that KEEPS its
+					filename, browsers that already hold it will not ask again until the week is up — a
+					redeploy and a CDN purge both miss them, because no request is made. Bumping the epoch
+					changes the address the app asks for, so the next load is a real fetch.
+				</p>
+			</div>
+
+			<div class="flex items-baseline gap-2">
+				<span class="text-sm text-muted-foreground">Current epoch</span>
+				<span class="font-mono text-lg font-semibold tabular-nums">
+					{assets?.version === undefined ? 'never bumped' : `v${assets.version}`}
+				</span>
+			</div>
+
+			{#if assets?.updatedAt}
+				<p class="text-xs text-muted-foreground">
+					Last bumped {new Date(assets.updatedAt).toLocaleString()}{assets.updatedBy
+						? ` by ${assets.updatedBy}`
+						: ''}.
+				</p>
+			{:else}
+				<p class="text-xs text-muted-foreground">
+					Never bumped — asset addresses are currently unstamped.
+				</p>
+			{/if}
+
+			<p class="text-xs text-muted-foreground">
+				Only reaches assets the app builds an address for at runtime (today: the tree's bark and
+				foliage textures). A file referenced from a static page's own markup — the Tree Studio's —
+				needs its filename changed instead.
+			</p>
+
+			<div class="flex gap-2 pt-1">
+				<Button variant="outline" onclick={bustAssets} disabled={assetBusy}>
+					{assetBusy ? 'Bumping…' : 'Bump the epoch'}
 				</Button>
 			</div>
 		</div>

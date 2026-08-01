@@ -12,6 +12,13 @@ export interface ConfigRow {
   discordUrl?: string;
   /** Which illustration kit the signed-out welcome screen uses (`brand` key). */
   welcomeKit?: "retro-warm" | "pendulum";
+  /**
+   * The static-asset cache epoch (`assets` key) — a monotonically increasing
+   * integer the app stamps onto mutable asset urls so bumping it changes their
+   * cache key. Absent until it has ever been bumped, which is a real state: the
+   * app then stamps nothing and the urls stay exactly as deployed.
+   */
+  version?: number;
   /** Whether the value is live; `false` keeps it stored but hides it from apps. */
   enabled: boolean;
   /** ISO timestamp of the last write. */

@@ -15,6 +15,7 @@
 		TreeWidgetState
 	} from '../../types.js';
 	import type { BakedTree, BakedStage, PresetMeta } from '@pendi/florasynth';
+	import { stampAsset } from '../../asset-url.js';
 	import { TreePine, Droplets, Sprout, Eye, ArrowLeft, Settings2 } from '@lucide/svelte';
 	import type { Component } from 'svelte';
 	import { Button } from '@pendi/ui/button';
@@ -112,6 +113,13 @@
 
 	// Where the app serves bark/foliage textures (same-origin, non-isolated).
 	const TEX_BASE = '/florasynth/textures/';
+	// Stamped with the admin-managed cache epoch: these are served
+	// `max-age=604800` with no revalidation, so when their bytes change under the
+	// same name (as they did when the repo's LFS pointers were replaced with the
+	// real images) every browser holding the old copy keeps it for a week and
+	// never asks. The epoch changes the cache KEY so the next load is a real
+	// fetch. Undefined until an admin bumps it, and then the url is unchanged.
+	const texBase = $derived(stampAsset(TEX_BASE, ctx.assetVersion));
 
 	const cfg = $derived(ctx.config as TreeWidgetConfig);
 	const treeId = $derived(typeof cfg.treeItemId === 'string' ? cfg.treeItemId : null);
@@ -357,7 +365,7 @@
 				stage={currentStage}
 				spec={resolved.treeSpec}
 				{preset}
-				textureBaseUrl={TEX_BASE}
+				textureBaseUrl={texBase}
 				interactive={!editing && !fullscreen}
 				onTap={!editing && !fullscreen ? water : undefined}
 				{rainKey}
@@ -509,7 +517,7 @@
 				stage={currentStage}
 				spec={resolved.treeSpec}
 				{preset}
-				textureBaseUrl={TEX_BASE}
+				textureBaseUrl={texBase}
 				interactive
 				keyboard
 				maxLeaves={8000}
