@@ -30,11 +30,14 @@
 		 *  DIRECTORY, and never a stamped one — the epoch goes on `assetVersion`. */
 		textureBaseUrl: string;
 		/** The static-asset cache epoch (`ctx.assetVersion`), passed as the NUMBER it
-		 *  is rather than pre-applied to `textureBaseUrl`: the epoch is a query
-		 *  parameter, and a query parameter can only be appended to a finished file
-		 *  url — on a directory it ends the path and the file name lands inside the
-		 *  query (`/florasynth/textures/?v=3/bark_color2.jpg`, a 403 in production).
-		 *  Undefined until an admin has bumped it, and then urls are unchanged. */
+		 *  is rather than pre-applied to `textureBaseUrl`: a query parameter belongs
+		 *  on the finished FILE url, which is what this scene composes. A base stamped
+		 *  on top of this prop is no longer fatal — the file is spliced in ahead of the
+		 *  query — but it comes back double-stamped (`…/bark_color2.jpg?v=3&v=3`), a
+		 *  second cache key for the same bytes. It WAS fatal: the scene used to append the file
+		 *  after the base's `?`, requesting `/florasynth/textures/?v=3/bark_color2.jpg`
+		 *  — the bare directory, 403 in production. Undefined until an admin has ever
+		 *  bumped the epoch; the urls are bare until then. */
 		assetVersion?: number;
 		/** Hand the camera to OrbitControls (drag/pinch/keys to look around). */
 		interactive?: boolean;

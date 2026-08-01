@@ -2,10 +2,14 @@
  * Stamping a widget's asset URLs with the cache epoch.
  *
  * Why this exists rather than a template literal at each call site: the rule has
- * two edge cases and both are silent when got wrong. An undefined epoch must
- * produce the BARE url (not `?v=undefined`, which is a distinct cache key that
- * would bust every asset on a deployment that never needed busting), and a url
- * that already carries a query must gain `&` rather than a second `?`.
+ * three edge cases and every one of them is silent when got wrong. An undefined
+ * epoch must produce the BARE url (not `?v=undefined`, which is a distinct cache
+ * key that would bust every asset on a deployment that never needed busting); a
+ * url that already carries a query must gain `&` rather than a second `?`; and a
+ * url carrying a fragment must be stamped BEFORE it, because a fragment never
+ * leaves the browser, so an epoch written after one changes nothing the server or
+ * the cache ever sees. A stamp that reads as a bust and is not one is the failure
+ * this module exists to end, in whichever spelling it arrives.
  */
 
 /** The query parameter the epoch rides on. One name, one place. */
@@ -19,13 +23,25 @@ export const ASSET_VERSION_PARAM = 'v';
  * bundles (`/_app/immutable/…`) must NOT be stamped: their url already changes
  * with their content, and adding a query only splits the cache.
  *
+ * Takes a FINISHED file url — one nothing will be appended to afterwards. It may
+ * carry a query and a fragment; it may not be a directory someone else is about
+ * to concatenate a file name onto (that is {@link assetFileUrl}'s job, and the
+ * reason it exists).
+ *
  * @param url     the asset url, absolute or root-relative
  * @param version the epoch from `ctx.assetVersion`; undefined → url unchanged
  */
 export function stampAsset(url: string, version?: number): string {
 	if (version === undefined || !Number.isFinite(version)) return url;
-	const sep = url.includes('?') ? '&' : '?';
-	return `${url}${sep}${ASSET_VERSION_PARAM}=${version}`;
+	// The fragment is cut off first and re-attached last. It is not sent to the
+	// server and is not part of the browser's cache key, so `…/bark.jpg#hi?v=3`
+	// requests byte-for-byte what `…/bark.jpg#hi` requests: the stamp would look
+	// like a bust in the source and be a no-op on the wire.
+	const hashAt = url.indexOf('#');
+	const head = hashAt === -1 ? url : url.slice(0, hashAt);
+	const hash = hashAt === -1 ? '' : url.slice(hashAt);
+	const sep = head.includes('?') ? '&' : '?';
+	return `${head}${sep}${ASSET_VERSION_PARAM}=${version}${hash}`;
 }
 
 /**
@@ -36,11 +52,11 @@ export function stampAsset(url: string, version?: number): string {
  * else concatenate the file onto it is not a smaller version of this function,
  * it is a broken one: `stampAsset('/florasynth/textures/', 3) + 'bark_color2.jpg'`
  * is `/florasynth/textures/?v=3/bark_color2.jpg`, whose `?` ends the path, so the
- * request is for the bare directory. Production answers that with a 403, i.e.
- * every tree texture becomes an error page the moment an admin bumps the epoch —
- * and since the epoch only ever climbs, there is no un-bump. The query has to go
- * on the end of the whole url, so the join must happen before the stamp, in one
- * place, with no component boundary in the middle.
+ * request is for the bare directory, which production answers with a 403. That is
+ * what the tree widget shipped: one bump turned every texture into an error page,
+ * permanently, since the epoch only ever climbs. The query has to go on the end of
+ * the whole url, so the join must happen before the stamp, in one place, with no
+ * component boundary in the middle.
  *
  * @param dir     the directory the assets are served from; trailing slash optional
  * @param file    the file name inside `dir`
@@ -48,14 +64,11 @@ export function stampAsset(url: string, version?: number): string {
  */
 export function assetFileUrl(dir: string, file: string, version?: number): string {
 	// `dir` is a directory, so everything from its first `?` or `#` is not path and
-	// the file has to be spliced in AHEAD of it. Query and fragment are cut apart
-	// rather than together, and reassembled in url order — path, file, query, stamp,
-	// THEN fragment — because a fragment is never sent to the server. An epoch
-	// appended after one would leave the requested url, and the cache key, identical
-	// to the unstamped one: a stamp that reads as a bust and is not one, which is
-	// the failure this helper exists to end rather than respell. Nothing in this
-	// package passes a base with either today; this is what keeps it from mattering
-	// the day something does.
+	// the file has to be spliced in AHEAD of it. Cut the fragment off, then the
+	// query, and rebuild in url order — path, file, query, fragment — leaving the
+	// epoch to `stampAsset`, which knows to write it into the query and before the
+	// fragment. Nothing in this package passes a base carrying either today; this
+	// is what keeps it from mattering the day something does.
 	const hashAt = dir.indexOf('#');
 	const hash = hashAt === -1 ? '' : dir.slice(hashAt);
 	const head = hashAt === -1 ? dir : dir.slice(0, hashAt);
@@ -64,6 +77,6 @@ export function assetFileUrl(dir: string, file: string, version?: number): strin
 	const query = queryAt === -1 ? '' : head.slice(queryAt);
 	// Exactly one slash at the seam: a doubled one is a different path to the CDN
 	// (and a second cache entry) for the same bytes.
-	const url = `${path.replace(/\/?$/, '/')}${file.replace(/^\/+/, '')}${query}`;
-	return `${stampAsset(url, version)}${hash}`;
+	const url = `${path.replace(/\/?$/, '/')}${file.replace(/^\/+/, '')}${query}${hash}`;
+	return stampAsset(url, version);
 }

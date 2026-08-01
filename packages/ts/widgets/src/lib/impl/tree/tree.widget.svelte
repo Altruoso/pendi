@@ -118,11 +118,16 @@
 	// the cache KEY so the next load is a real fetch.
 	//
 	// It goes down to the scene as the NUMBER it is, beside the texture DIRECTORY,
-	// and the scene stamps each finished file url. Applying it to the directory
-	// here is the one thing that cannot work: the scene appends the file name to
-	// whatever base it is handed, so `/florasynth/textures/?v=3` + `bark_color2.jpg`
-	// asks for the bare directory (403 in production) — a bump would replace every
-	// texture with an error page, and permanently, since the epoch only climbs.
+	// and the scene stamps each finished file url (`assetFileUrl` splices the file
+	// in ahead of any query, so the epoch always lands last). Don't ALSO pre-apply it
+	// to the base: the base is a directory, and stamping it as well now comes back
+	// double-stamped — `/florasynth/textures/bark_color2.jpg?v=3&v=3`, which fetches,
+	// but is a second cache key for the same bytes. It used to be far worse. The scene
+	// appended the file name onto whatever base it was handed, so a bump requested
+	// `/florasynth/textures/?v=3/bark_color2.jpg` — the `?` ends the path, making it
+	// a request for the bare directory, 403 in production, and permanent, since the
+	// epoch only climbs. That is what shipped, and moving the join ahead of the
+	// stamp is what ended it.
 	const assetVersion = $derived(ctx.assetVersion);
 
 	const cfg = $derived(ctx.config as TreeWidgetConfig);

@@ -47,10 +47,15 @@ describe('tree texture urls', () => {
 			'/florasynth/textures/bark_normal3.jpg?v=3',
 			'/florasynth/textures/oak_foliage_color.png?v=3'
 		]);
-		// And every one of them is a request for the FILE — the assertion that fails
-		// the moment the epoch moves back onto the directory.
-		for (const url of requested) {
-			expect(new URL(url, 'https://pendi.io').pathname).toBe(url.split('?')[0]);
+		// The same three urls read the way a SERVER reads them, because a literal
+		// comparison is only as good as the literal: the file has to be on the PATH
+		// and the epoch in the QUERY. The shipped url passes neither — parse
+		// `/florasynth/textures/?v=3/bark_color2.jpg` and its pathname is the bare
+		// directory, with the file name sitting inside a query parameter's value.
+		for (const [i, file] of [BARK, BARK_NORMAL, FOLIAGE].entries()) {
+			const parsed = new URL(requested[i], 'https://pendi.io');
+			expect(parsed.pathname).toBe(TREE_TEXTURE_BASE + file);
+			expect(parsed.searchParams.get('v')).toBe('3');
 		}
 	});
 

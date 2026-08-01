@@ -31,6 +31,28 @@ describe('stampAsset', () => {
 		expect(stampAsset(TEX, Number.NaN)).toBe(TEX);
 	});
 
+	it('stamps ahead of a fragment, so the bust reaches the wire', () => {
+		// A fragment never leaves the browser, so `…png#frag?v=3` requests exactly
+		// what `…png#frag` requests: a stamp that reads as a bust in the diff and is
+		// a no-op on the network. Same class of silent failure as the directory bug,
+		// different spelling — the stamp has to be the last thing in the QUERY, not
+		// the last thing in the string.
+		const url = stampAsset(`${TEX}#frag`, 3);
+		expect(url).toBe(`${TEX}?v=3#frag`);
+		const parsed = new URL(url, ORIGIN);
+		expect(parsed.pathname).toBe(TEX);
+		expect(parsed.searchParams.get('v')).toBe('3');
+		expect(parsed.hash).toBe('#frag');
+		// The assertion that matters: strip what the browser strips, and the
+		// stamped url must differ from the unstamped one.
+		const requested = (u: string) => u.split('#')[0];
+		expect(requested(url)).not.toBe(requested(`${TEX}#frag`));
+	});
+
+	it('keeps query and fragment in url order when the url has both', () => {
+		expect(stampAsset(`${TEX}?w=512#frag`, 2)).toBe(`${TEX}?w=512&v=2#frag`);
+	});
+
 	it('gives a different key for every epoch — the whole point', () => {
 		const keys = new Set([1, 2, 3, 4].map((v) => stampAsset(TEX, v)));
 		expect(keys.size).toBe(4);
@@ -91,8 +113,10 @@ describe('assetFileUrl', () => {
 	it('keeps the epoch in the query when the base carries a fragment', () => {
 		// A fragment never leaves the browser, so an epoch appended after one is a
 		// stamp that busts nothing — the same silent no-op as the directory bug in a
-		// different spelling. The fragment therefore goes back on LAST, after the
-		// stamp, which is why the cut is `?` and `#` separately and not `[?#]`.
+		// different spelling. `assetFileUrl` cuts `?` and `#` separately (not `[?#]`)
+		// because it has two different jobs to do with them: splice the file ahead of
+		// the query, and leave the fragment at the end where `stampAsset` knows to
+		// write the epoch in front of it.
 		const url = assetFileUrl(`${DIR}#frag`, FILE, 3);
 		expect(url).toBe(`${TEX}?v=3#frag`);
 		const parsed = new URL(url, ORIGIN);
