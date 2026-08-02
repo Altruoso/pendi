@@ -172,8 +172,16 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 		await page.keyboard.press('Escape');
 
 		// Timeline: the bar announces itself with dates.
+		//
+		// Spelled, not numeric. The label is built from `formatCalendarDate`, whose
+		// default style is `{ month: 'short', day: 'numeric' }` — "Aug 3", not
+		// "08/03" — so the old `\d\d/\d\d` regex stopped matching when dates became
+		// spelled and nothing said so, because the suite was not running. Matching
+		// the month as `\w{3}` rather than naming months keeps this from being a
+		// second thing to update every time the format is tuned, while still
+		// proving the bar announces a RANGE and not just its title.
 		await page.getByRole('tab', { name: 'Timeline' }).click();
-		await expect(page.getByLabel(/Sand the frame, \d\d\/\d\d to \d\d\/\d\d/)).toBeVisible();
+		await expect(page.getByLabel(/Sand the frame, \w{3} \d{1,2} to \w{3} \d{1,2}/)).toBeVisible();
 		await expect(page.getByText('today', { exact: true })).toBeVisible();
 	});
 
