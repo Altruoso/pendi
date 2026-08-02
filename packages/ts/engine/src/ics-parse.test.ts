@@ -308,12 +308,28 @@ describe("parseIcs", () => {
     const largeMs = Date.now() - large;
 
     // 100x the series must not cost meaningfully more than the budget itself.
-    expect(largeMs).toBeLessThan(Math.max(smallMs * 4, 15_000));
+    expect(largeMs).toBeLessThan(Math.max(smallMs * 4, 45_000));
     // Deliberately hostile input (2k MINUTELY series running since 2010), so
     // this legitimately takes seconds. The assertion above is the real guard;
-    // the harness timeout must sit above its 15s budget or the harness fails
-    // first and the bound is never actually asserted.
-  }, 30_000);
+    // the harness timeout must sit above its budget or the harness fails first
+    // and the bound is never actually asserted.
+    //
+    // BOTH NUMBERS ARE WALL CLOCK ON A SHARED MACHINE, which is what made the
+    // old 15s/30s pair fail in CI while passing everywhere else. This work is
+    // CPU-bound and vitest runs files in parallel workers: the same test takes
+    // ~4s alone, ~12s inside the local suite, and blew past 30s on a two-core
+    // runner — not because the parse got slower but because it spent most of
+    // that descheduled. The ratio half of the bound is immune to that (both
+    // halves are measured under the same contention); the absolute floor is not,
+    // so it is set for the slowest machine that runs this rather than the
+    // fastest.
+    //
+    // Loosening it costs nothing real. The regression this exists to catch is a
+    // budget that is not shared across series, and the comment at the top of the
+    // test is exact about what that does: it blocks for HOURS. Forty-five
+    // seconds separates that from a slow runner just as decisively as fifteen
+    // did, and unlike fifteen it does not fail on a machine that is merely busy.
+  }, 120_000);
 
   it("still expands an old low-frequency series into the window", () => {
     // The pre-window prune that makes the budget affordable must not skip
