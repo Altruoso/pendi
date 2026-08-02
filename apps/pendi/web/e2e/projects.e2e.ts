@@ -7,6 +7,22 @@ import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } fro
 // with zero AI keys, which is exactly the floor the feature guarantees. The
 // selectors are roles/labels on purpose; the suite doubles as an a11y check.
 
+/** Set the project editor's "Finish by (optional)" date.
+ *
+ *  It is a `DateField`, not an `<input type="date">`: a segmented control built
+ *  on @internationalized/date (DESIGN.md forbids raw `Date` for user-facing
+ *  dates), so `getByLabel(...).fill()` resolves to the wrapper and Playwright
+ *  rejects it with "Element is not an <input>". The field carries a typed-entry
+ *  box for exactly this — click to open, type ISO, Enter commits. Same shape as
+ *  `fillDob` in onboarding.po.ts; kept beside its own suite rather than shared,
+ *  because the two address different fields. */
+async function fillFinishBy(page: Page, iso: string): Promise<void> {
+	await page.getByLabel('Finish by (optional)').click();
+	const typed = page.getByLabel('Type a date as YYYY-MM-DD');
+	await typed.fill(iso);
+	await typed.press('Enter');
+}
+
 async function loginOnboarded(page: Page, request: APIRequestContext): Promise<void> {
 	const { token, email } = await mintSession(request, { name: 'Project User' });
 	await seedProfile(request, token);
@@ -160,7 +176,7 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 		await page.goto('/projects');
 		await page.getByRole('button', { name: 'New project' }).click();
 		await page.getByLabel('What are you building?').fill('Yesterday thing');
-		await page.getByLabel('Finish by (optional)').fill('2026-01-01');
+		await fillFinishBy(page, '2026-01-01');
 		await page.getByRole('button', { name: 'Create project' }).click();
 
 		// Straight onto the derived shelf: collapsed section with the count.
@@ -173,7 +189,7 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 
 		// Give it a new date → it returns to the active list.
 		await page.getByRole('button', { name: 'Give it a new date' }).click();
-		await page.getByLabel('Finish by (optional)').fill('2027-01-01');
+		await fillFinishBy(page, '2027-01-01');
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.getByRole('button', { name: /Past their date/ })).toHaveCount(0);
 		await expect(page.getByText('Yesterday thing')).toBeVisible();
@@ -188,25 +204,25 @@ test.describe('the How you focus section (Life > You) persists dials', () => {
 		await page.getByRole('button', { name: 'How you focus' }).click();
 		// Each dial is a single-select SegmentedControl (a toggle group), so the
 		// options expose radio semantics: role=radio + aria-checked.
-		await expect(page.getByRole('radio', { name: 'Starting is the hard part' })).toBeVisible();
+		await expect(page.getByRole('radio', { name: 'The hard part' })).toBeVisible();
 
 		// Pick a side; the shared quiet autosave persists it.
-		await page.getByRole('radio', { name: 'Starting is the hard part' }).click();
+		await page.getByRole('radio', { name: 'The hard part' }).click();
 		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 
 		await page.reload();
 		await page.getByRole('button', { name: 'How you focus' }).click();
-		await expect(page.getByRole('radio', { name: 'Starting is the hard part' })).toHaveAttribute(
+		await expect(page.getByRole('radio', { name: 'The hard part' })).toHaveAttribute(
 			'aria-checked',
 			'true'
 		);
 
 		// Tap again to clear — unset must mean exactly the usual planning.
-		await page.getByRole('radio', { name: 'Starting is the hard part' }).click();
+		await page.getByRole('radio', { name: 'The hard part' }).click();
 		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 		await page.reload();
 		await page.getByRole('button', { name: 'How you focus' }).click();
-		await expect(page.getByRole('radio', { name: 'Starting is the hard part' })).toHaveAttribute(
+		await expect(page.getByRole('radio', { name: 'The hard part' })).toHaveAttribute(
 			'aria-checked',
 			'false'
 		);

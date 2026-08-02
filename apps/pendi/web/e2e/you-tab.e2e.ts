@@ -31,7 +31,7 @@ test.describe('Life > You — the merged three-tab surface', () => {
 		await expect(page.getByText('Cultivate', { exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'About you' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'How you focus' })).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Essentials' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Breaks' })).toBeVisible();
 		await expect(page.getByRole('button', { name: "Pendi's read on you" })).toBeVisible();
 	});
 
@@ -44,17 +44,21 @@ test.describe('Life > You — the merged three-tab surface', () => {
 		await expect(page.getByText('Your world', { exact: true })).toBeVisible();
 	});
 
-	test('an Essentials toggle autosaves and survives a reload', async ({ page, request }) => {
+	// The section is titled "Breaks" now (it was "Essentials"); the toggle inside
+	// it is unchanged. Renamed here rather than in the test name alone, because a
+	// name that says Essentials and a selector that says Breaks is how the next
+	// rename goes unnoticed.
+	test('a Breaks toggle autosaves and survives a reload', async ({ page, request }) => {
 		await loginOnboarded(page, request);
 		await page.goto('/life?tab=you');
-		await page.getByRole('button', { name: 'Essentials' }).click();
+		await page.getByRole('button', { name: 'Breaks' }).click();
 
 		const skip = page.getByLabel('I skip this meal').first();
 		await skip.click();
 		await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 
 		await page.reload();
-		await page.getByRole('button', { name: 'Essentials' }).click();
+		await page.getByRole('button', { name: 'Breaks' }).click();
 		await expect(page.getByLabel('I skip this meal').first()).toBeChecked();
 	});
 });
