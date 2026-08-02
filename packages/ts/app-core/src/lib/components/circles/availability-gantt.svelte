@@ -13,9 +13,11 @@
 	//     again after dinner is one ordinary Tuesday — so each window is its own
 	//     bar. Mine are draggable, with the face at each one's end; pointing at
 	//     one — or tapping it — offers the × that removes that window, standing
-	//     in its own column beside the bars so it never covers the bar it
-	//     belongs to. Everyone else's sit read-only in that person's own lane
-	//     beside mine. Someone deciding to make room for you is the one thing on
+	//     clear of MY bars' column so it never covers the window it belongs to.
+	//     It does land on the first other person's lane while it is showing —
+	//     there is no third column to put it in (see X_LANE) — but only for as
+	//     long as one of my own windows is pointed at. Everyone else's sit
+	//     read-only in that person's own lane beside mine. Someone deciding to make room for you is the one thing on
 	//     this graph that took intent, so it never gets averaged into the wash —
 	//     it stays a bar, with a face, at full strength.
 	//
@@ -107,7 +109,14 @@
 	const ALPHA_MIN = 9;
 	const ALPHA_MAX = 30; // a full house mixes ~30% foreground into the cell
 	const BAR_X = 14; // where my bars sit inside their day column
-	const LANE_X = 34; // the first lane for someone ELSE's drawn marks…
+	// The first lane for someone ELSE's drawn marks. Deliberately the same x as
+	// the × (see X_LANE): a day column is a third of the width on a phone, and
+	// the five lanes plus their "+N" chip already reach its right edge, so there
+	// is no third column to move either one into. The × wins while it shows —
+	// it is z-20 over the lane's z-10 — and it only shows while one of MY windows
+	// is pointed at. Derived rather than written as 34 so that nudging the ×
+	// cannot silently start covering more of the lane than this.
+	const LANE_X = BAR_X + 20;
 	const LANE_PX = 13; // …and the step between those lanes
 	const MAX_LANES = 5; // how many of them fit in a day column before "+N"
 	// TWO targets share one of my bars: the face at its end — 22px tall and
@@ -138,7 +147,11 @@
 	// looks free — the reveal band has to grow with it, and a wider band hands
 	// rows to the window ABOVE, which shrinks what is hittable on the tightest
 	// days rather than growing it.
-	const X_LANE = BAR_X + 20;
+	// One number, not two that happen to agree: this is the first lane's column,
+	// and the × shares it on purpose (the note at LANE_X says why there is
+	// nowhere else). Writing it as its own `BAR_X + 20` is what let the two drift
+	// into looking independent while being identical.
+	const X_LANE = LANE_X;
 	const X_HALF = 12;
 	const xAt = (top: number) => Math.max(top, X_HALF);
 
@@ -1086,7 +1099,7 @@
 				<li>It comes from each person's day plan, shared with the switch above.</li>
 				<li>A bar with someone's face is time they set aside on purpose.</li>
 				<li>Drag on a day to set aside time of your own; on touch, press and hold first.</li>
-				<li>Draw as many windows on a day as you have — overlapping ones join up.</li>
+				<li>Draw as many windows on a day as you have — ones that overlap or meet join up.</li>
 				<li>
 					Drag one of your bars to move it — on a taller one, the face at its end changes when it
 					ends (Alt+arrows do that on any bar).
@@ -1349,8 +1362,11 @@
 						     one: a 24px button cannot live in the bar's own 16px column
 						     without swallowing the 8px bar and the face a 15-minute window
 						     is picked up by, and it cannot be nudged clear vertically
-						     either, because the next window may start 8px away. Its own
-						     column, one at a time, is what leaves every bar whole.
+						     either, because the next window may start 8px away. Clear of my
+						     bars' column, one at a time, is what leaves every window of
+						     MINE whole — and it is bought by covering ~20px of the first
+						     other person's lane while it shows, which is the trade named
+						     at X_LANE.
 						     It stays MOUNTED when it isn't showing — transparent and inert,
 						     never absent — so it keeps its place in the tab order and in
 						     the accessibility tree, and focus brings it back into view for
