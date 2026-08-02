@@ -1,7 +1,16 @@
 <script module lang="ts">
 	import { defineMeta } from '@storybook/addon-svelte-csf';
 	import type { ArgTypes } from 'storybook/internal/types';
+	import type { ComponentProps } from 'svelte';
 	import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
+
+	/** What these stories actually drive, taken FROM the components rather than
+	 *  restated: `class` off Root, `variant` and `size` off Item. Storybook cannot
+	 *  infer it — `defineMeta` knows only `component: ToggleGroup.Root` — so the
+	 *  snippet has to say. It used to say `Record<string, unknown>`, which types
+	 *  every `args.x` as `unknown` and fails on the way into a real prop. */
+	type ToggleGroupStoryArgs = Pick<ComponentProps<typeof ToggleGroup.Root>, 'class'> &
+		Pick<ComponentProps<typeof ToggleGroup.Item>, 'variant' | 'size'>;
 
 	// Locally declared across the group: Root { ref, value, class, children },
 	// Item { ref, class, variant, size, children }.
@@ -62,7 +71,7 @@
 </script>
 
 <Story name="Single: energy check-in">
-	{#snippet template(args: Record<string, unknown>)}
+	{#snippet template(args: ToggleGroupStoryArgs)}
 		<div class="flex flex-col gap-2">
 			<ToggleGroup.Root type="single" bind:value={energyNow} class={args.class}>
 				<ToggleGroup.Item value="gentle" variant={args.variant} size={args.size}>

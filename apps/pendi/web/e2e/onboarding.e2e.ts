@@ -61,12 +61,18 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		await ob.expectGuestStep(page, 4);
 		await expect(page.getByRole('heading', { name: 'A first look at your day' })).toBeVisible();
 		await expect(page.getByText(/Save your\s+setup to keep this day/)).toBeVisible();
-		// Tapping a block opens its read-only detail card — the full title and
-		// warm note, for the screens where the block is too narrow to carry them.
+		// Tapping a block opens its read-only detail card — the full title, for the
+		// screens where the block is too narrow to carry it.
+		//
+		// This used to also assert the block's warm note (/A proper lunch/). The
+		// seeded meals in `DEFAULT_BREAKS` carry only a label, kind and anchor now,
+		// so there is no note on a default Lunch to find, and the assertion was
+		// checking product copy that no longer exists rather than behaviour that
+		// broke. The card's note row itself is unchanged — `event-details.svelte`
+		// still renders `block.notes` when a block has one.
 		await page.getByText('Lunch', { exact: true }).first().click();
 		const detail = page.getByRole('dialog');
 		await expect(detail.getByRole('heading', { name: 'Lunch' })).toBeVisible();
-		await expect(detail.getByText(/A proper lunch/)).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(detail).toHaveCount(0);
 		await ob.clickContinue(page);

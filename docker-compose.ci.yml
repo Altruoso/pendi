@@ -10,12 +10,21 @@
 # host volumes (data lives in each container's own writable layer). Fresh, fast,
 # and free of host-permission issues every run.
 services:
-  # Let the one-shot package builder reach the Turborepo remote cache, so
-  # `build:packages` (turbo build) replays unchanged packages instead of
-  # rebuilding them from scratch inside the container. TURBO_TOKEN/TURBO_TEAM are
-  # interpolated from the workflow env (GitHub secret + variable); they merge with
-  # the base service's CI=true and are harmlessly empty when run locally.
-  packages:
+  # Let the package watcher reach the Turborepo remote cache, so its first build
+  # (turbo build, before it starts watching) replays unchanged packages instead
+  # of rebuilding them from scratch inside the container. TURBO_TOKEN/TURBO_TEAM
+  # are interpolated from the workflow env (GitHub secret + variable); they merge
+  # with the base service's CI=true and are harmlessly empty when run locally.
+  #
+  # The name has to match docker-compose.yml EXACTLY. An override naming a
+  # service the base file does not define is not ignored — compose adds it as a
+  # new service, and a service with neither an image nor a build context makes
+  # the whole project invalid, so every `docker compose` call fails with
+  # "service X has neither an image nor a build context specified" before a
+  # single container starts. This said `packages` after the base service was
+  # renamed to `packages-watch`, which is what took the E2E job down at "Start
+  # the stack" rather than at any test.
+  packages-watch:
     environment:
       TURBO_TOKEN: ${TURBO_TOKEN:-}
       TURBO_TEAM: ${TURBO_TEAM:-}
