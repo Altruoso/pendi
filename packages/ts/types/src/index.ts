@@ -4024,18 +4024,7 @@ export function mergeClockWindows(
  *  read can catch one person's windows overlapping. It self-corrects on the
  *  next write to that date; a UI that divides by "windows can't overlap" would
  *  not.
- *
- *  TRANSITIONAL (one-window-per-day write) — the paragraph above is the
- *  contract this shape exists FOR, and is not yet what a running server does.
- *  The availability service still saves through the marks repository's
- *  deprecated `upsert`, which REPLACES the date with the single window it was
- *  handed and drops `id` on the floor, so today a date holds at most one row
- *  per person. Nothing here is wrong for a client to rely on once the service
- *  moves to `saveWindow`; until it does, a client that sends an `id` to move a
- *  window wipes the rest of that day instead. The change that switches the
- *  service over is the change that deletes this paragraph and every other note
- *  carrying that marker — `grep -rn "TRANSITIONAL (one-window-per-day write)"`
- *  is the list, which is what the marker is for. */
+ */
 export const AvailabilityMark = z.object({
   /**
    * OPAQUE, server-assigned handle for one drawn window. Never parse it and
@@ -4088,14 +4077,7 @@ export type SavedAvailabilityMark = z.infer<typeof SavedAvailabilityMark>;
  *  optimistic mirror of it — is the truth. An `id` that names no window at all
  *  is treated as a create: the id says which window is being edited, it is not
  *  a lock, and a stale one must not throw away the user's drag.
- *
- *  TRANSITIONAL (one-window-per-day write) — DO NOT SEND `id` YET. The
- *  availability service still writes through the marks repository's deprecated
- *  `upsert`, which ignores `id` and replaces the whole date, so a move sent
- *  with an id today deletes the day's other windows rather than re-drawing
- *  one. The repository already implements the paragraph above (`saveWindow`);
- *  the service is what has not moved. Delete this note in the change that
- *  moves it. */
+ */
 export const SaveAvailabilityMarkRequest = z
   .object({
     /** `.min(1)` deliberately, matching `DeleteAvailabilityMarkRequest`: an id

@@ -2116,12 +2116,7 @@ export class PendiClient {
    *  carries is a REQUIRED, NON-EMPTY field here rather than a hopeful one: a
    *  bar the user can see but not delete is worse than a loud failure at the
    *  boundary.
-   *
-   *  TRANSITIONAL (one-window-per-day write) — "several per person per date" is
-   *  the contract, not yet the server's behaviour: the save path still replaces
-   *  the date, so today at most one row per person per date comes back. Reading
-   *  is already correct for both worlds, which is why this method needs no
-   *  change when the service moves; `saveAvailabilityMark` below does. */
+   */
   async getAvailabilityMarks(
     scope: { friend?: string; circle?: string },
     from: string,
@@ -2167,32 +2162,7 @@ export class PendiClient {
    *  present re-draws that one (a move, a resize). Either way the server merges
    *  the date's windows afterwards, so a draw that overlaps or touches its
    *  neighbours comes back as one wider window.
-   *
-   *  TRANSITIONAL (one-window-per-day write) — DO NOT SEND `req.id` YET, and
-   *  do not read the paragraph above as a description of the live endpoint. The
-   *  availability service still saves through the marks repository's deprecated
-   *  `upsert`: it ignores `id` and REPLACES the date with the one window it was
-   *  given, so an id-carrying move today wipes that day's other windows, and an
-   *  id-less second draw replaces the first instead of merging beside it. The
-   *  repository already does the merging write (`saveWindow`); the service is
-   *  the part that has not moved, and the change that moves it deletes this
-   *  note here and its twins in `@pendi/types`.
-   *
-   *  RESOLVES TO THE MERGED DAY — the date's windows as they stand after the
-   *  write, read back from storage rather than predicted — so a window the
-   *  user just drew learns its own id in the same round trip, and the
-   *  per-window delete can be offered on that bar immediately. The graph paints
-   *  its own `mergeClockWindows` guess while this is in flight and then renders
-   *  THIS, which is the only one of the two that is true.
-   *
-   *  `null` means the server did not tell us, and is not an error: the endpoint
-   *  answers `{ ok: true }` until the availability service moves to the merging
-   *  write, and a response that is not an array of saved marks is reported as
-   *  "no answer" rather than guessed at. A caller that needs the ids (the
-   *  graph does — an un-persisted window has no id, so its × has nothing to
-   *  send) asks for the date instead when it gets `null`. Tolerating it is what
-   *  lets this method and the two `save=` props widen in one commit without
-   *  waiting on the service. */
+   */
   async saveAvailabilityMark(
     req: SaveAvailabilityMarkRequest,
   ): Promise<SavedAvailabilityMark[] | null> {
