@@ -154,9 +154,18 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 		await expect(
 			page.getByRole('group', { name: 'In progress column' }).getByText('Sand the frame')
 		).toBeVisible();
-		// Persisted: reload, reopen, still in progress.
+		// Persisted: reload, still in progress.
+		//
+		// Do NOT reopen the project here. Which card is expanded now rides the URL
+		// as `?p=<id>` (projects.svelte writes it in `writeUrlState`, and a mount
+		// effect reads it back), so the reload lands with "Board trip" ALREADY open
+		// on its Board tab — `?tab=` carries that the same way. Clicking the header
+		// row again would call `select()` with the id it already holds, and that
+		// path collapses the card. The tab then genuinely does not exist, which is
+		// exactly how this test used to fail: not a stale selector, a stale
+		// assumption about what a reload throws away.
 		await page.reload();
-		await page.getByRole('button', { name: /Board trip/ }).click();
+		await expect(page.getByRole('tab', { name: 'Board' })).toBeVisible();
 		await page.getByRole('tab', { name: 'Board' }).click();
 		await page.getByRole('button', { name: 'Step actions for Sand the frame' }).click();
 		await expect(page.getByRole('menuitem', { name: 'Move to To do' })).toBeVisible();
