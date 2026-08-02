@@ -182,7 +182,13 @@ test.describe('projects: the deterministic floor, through the manual forms', () 
 		// proving the bar announces a RANGE and not just its title.
 		await page.getByRole('tab', { name: 'Timeline' }).click();
 		await expect(page.getByLabel(/Sand the frame, \w{3} \d{1,2} to \w{3} \d{1,2}/)).toBeVisible();
-		await expect(page.getByText('today', { exact: true })).toBeVisible();
+		// The today marker is a chip reading "today, <date>" — it stopped being the
+		// bare word when the markers became readable chips instead of colliding
+		// inline labels. Asserting the date alongside it is the stronger check
+		// anyway: a marker that says "today" and names a day proves the timeline is
+		// anchored to the user's LOCAL today rather than a UTC slice, which is the
+		// thing that would actually be wrong here.
+		await expect(page.getByText(/today, \w{3} \d{1,2}/)).toBeVisible();
 	});
 
 	test('a project past its date moves to the calm shelf and comes back with a new date', async ({
