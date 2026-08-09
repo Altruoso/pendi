@@ -304,6 +304,11 @@ function build(seed: Seed = {}) {
 /** Wait out the fire-and-forget `void this.push…` on the send paths. */
 const settle = () => new Promise((r) => setImmediate(r));
 
+/** A `joinedAt` planted on a stored row before an act that must not re-stamp
+ *  it. Far enough back that a restamp is unmistakable, so the assertion pins
+ *  the write rather than racing the millisecond the test runs in. */
+const JOINED_LONG_AGO = '2020-01-01T00:00:00.000Z';
+
 /** Series rows by member, for the assertions that are about WHOSE numbers came
  *  back rather than about the order they arrived in. The shipped order is
  *  joinedAt then user id, and `joinedAt` is a real clock — two rows written
@@ -1544,7 +1549,11 @@ describe('TrackerComparisonsService', () => {
     ).toBe('participant');
   });
 
-  it('lets a watcher who taps accept twice settle rather than error', async () => {
+  it('lets a watcher who taps accept twice settle, writing nothing the second time', async () => {
+    // Asserted on the SIDE EFFECTS, not just on the resulting kind. Returning
+    // early is the whole of what the guard does, and a version that fell
+    // through would leave the same kind behind while re-writing the row and
+    // buzzing somebody — so resulting state alone cannot tell the two apart.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} } },
@@ -1554,10 +1563,67 @@ describe('TrackerComparisonsService', () => {
       friendReq({ inviteAs: 'watcher' }) as never,
     );
     await w.svc.accept(FRIEND, cmp.id, {} as never);
+    await settle();
+
+    // Age the row to a sentinel, so a restamp is unmistakable rather than a
+    // race against the millisecond the test happens to run in.
+    const row = w.members.get(memberKey(cmp.id, FRIEND));
+    (row as { joinedAt: string }).joinedAt = JOINED_LONG_AGO;
+    w.pushes.length = 0;
+    w.emitted.length = 0;
+
     await expect(
       w.svc.accept(FRIEND, cmp.id, {} as never),
     ).resolves.toBeDefined();
+    await settle();
+
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.kind).toBe('watcher');
+    // `joinedAt` is load-bearing well past display order: `stewardOf` hands the
+    // comparison to the earliest-joined live member, so a redundant tap that
+    // re-stamped it would quietly move somebody down the succession for having
+    // answered twice.
+    expect(w.members.get(memberKey(cmp.id, FRIEND))?.joinedAt).toBe(
+      JOINED_LONG_AGO,
+    );
+    // And nothing happened, so nobody is told anything: no push to the steward
+    // about a person they already know joined, and no live nudge about a chart
+    // that did not move.
+    expect(w.pushes).toEqual([]);
+    expect(w.emitted).toEqual([]);
+  });
+
+  it('treats an accept from somebody already in as a rebind, not a second joining', async () => {
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': {} },
+        [FRIEND]: { 't-friend': {}, 't-other': {} },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    await settle();
+
+    const row = w.members.get(memberKey(cmp.id, FRIEND));
+    (row as { joinedAt: string }).joinedAt = JOINED_LONG_AGO;
+    w.pushes.length = 0;
+    w.emitted.length = 0;
+
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-other' } as never);
+    await settle();
+
+    // The swap lands…
+    expect(w.members.get(memberKey(cmp.id, FRIEND))?.tracker).toBe('t-other');
+    // …as a rebind. They joined once, and the row still says when.
+    expect(w.members.get(memberKey(cmp.id, FRIEND))?.joinedAt).toBe(
+      JOINED_LONG_AGO,
+    );
+    // Swapping which tracker feeds a comparison is a live chart update, which
+    // does go out…
+    expect(w.emitted.flatMap((e) => e.ids)).toContain(OWNER);
+    // …and never a buzz. "They joined" a second time would be an uninvited
+    // notification about a thing that did not happen.
+    expect(w.pushes).toEqual([]);
   });
 
   // ── The numbers are participants only ─────────────────────────────────────
