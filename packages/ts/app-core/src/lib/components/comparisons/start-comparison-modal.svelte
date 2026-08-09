@@ -143,15 +143,29 @@
 		!!picked && !!name.trim() && !!resolvedScope && !!resolvedAudienceId && !saving
 	);
 
-	/** "Both of us" reads wrong for a circle and "Everyone" reads wrong for one
-	 *  friend, so the label follows the audience. The MEANING is identical. */
+	/**
+	 * "Both of us" reads wrong for a circle and "Everyone" reads wrong for one
+	 * friend, so the label follows the audience. The MEANING is identical.
+	 *
+	 * The same rule governs `sharingNote` below, and it is grammar and not
+	 * decoration: a circle label is a group, so it takes a plural verb and plural
+	 * company. "Book Club sees how yours is going … someone to keep you honest"
+	 * is the sentence a group audience turns into nonsense, and it introduces the
+	 * least familiar arrangement in the feature, which is the worst place for a
+	 * reader to trip.
+	 */
 	const togetherLabel = $derived(resolvedScope === 'circle' ? 'Everyone' : 'Both of us');
+	const isCircle = $derived(resolvedScope === 'circle');
 	const sharingNote = $derived(
 		inviteAs === 'watcher'
-			? chosenLabel
-				? `${chosenLabel} sees how yours is going and puts nothing in — someone to keep you honest.`
-				: 'They see how yours is going and put nothing in — someone to keep you honest.'
-			: resolvedScope === 'circle'
+			? isCircle
+				? chosenLabel
+					? `Everyone in ${chosenLabel} sees how yours is going and puts nothing in — people to keep you honest.`
+					: 'Everyone in it sees how yours is going and puts nothing in — people to keep you honest.'
+				: chosenLabel
+					? `${chosenLabel} sees how yours is going and puts nothing in — someone to keep you honest.`
+					: 'They see how yours is going and put nothing in — someone to keep you honest.'
+			: isCircle
 				? chosenLabel
 					? `Everyone in ${chosenLabel} puts in one tracker of their own.`
 					: 'Everyone puts in one tracker of their own.'
@@ -193,7 +207,7 @@
 <ResponsiveModal
 	bind:open
 	title="Watch a tracker together"
-	description="One thing you both keep an eye on, side by side."
+	description="One thing to keep an eye on, day by day."
 	class="sm:max-w-md"
 >
 	<div class="space-y-4">

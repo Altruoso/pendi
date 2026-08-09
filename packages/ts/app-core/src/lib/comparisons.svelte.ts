@@ -31,7 +31,7 @@ import type {
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
 import { auth } from './auth.svelte.js';
-import { newlyComparing, reconcileList } from './comparison-view.js';
+import { contributingIds, newlyComparing, reconcileList } from './comparison-view.js';
 import { connectLive, onLive } from './live.js';
 
 /** How long a burst of live events is allowed to coalesce before the entity is
@@ -62,6 +62,13 @@ class ComparisonsStore {
 	 * stops a left comparison from being resurrected by its own pending sync.
 	 */
 	#generation = new Map<string, number>();
+	/**
+	 * The members already known to be contributing, keyed `comparisonId|userId`
+	 * the way `#series` is — the memory that keeps `#announceUpgrades` to one
+	 * line per person. Union-only while a comparison is held, so an out-of-order
+	 * response cannot take somebody back out of it; swept by prefix in `#forget`.
+	 */
+	#announced = new Set<string>();
 	#listRefreshing = false;
 	#listRefreshDirty = false;
 	#started = false;
@@ -205,6 +212,12 @@ class ComparisonsStore {
 		for (const key of [...this.#seriesDirty]) {
 			if (key.startsWith(`${id}|`)) this.#seriesDirty.delete(key);
 		}
+		// Nothing left to keep quiet about either. If the viewer is ever offered
+		// this one again it arrives fresh, and who is contributing THEN is a
+		// different arrangement from the one this remembered.
+		for (const key of [...this.#announced]) {
+			if (key.startsWith(`${id}|`)) this.#announced.delete(key);
+		}
 	}
 
 	#onChanged(id: string): void {
@@ -250,14 +263,35 @@ class ComparisonsStore {
 	 * halves of the comparison exist at the same instant, and because the moment
 	 * belongs to whoever is signed in, not to whoever happens to have the chart
 	 * open — the live event arrives wherever they are.
+	 *
+	 * **"Once" is `#announced`, not the diff, and that is the load-bearing part.**
+	 * A diff against the cache is only as stable as the cache, and this one writes
+	 * any same-generation response in ARRIVAL order: with two windows open, a
+	 * response that left the server BEFORE the bind can land after one that left
+	 * after it, quietly reverting the cached kind to `watcher` and re-arming the
+	 * comparison for a second identical toast on the next fresh read. Remembering
+	 * who is already contributing survives that, because the memory is a union and
+	 * a stale row can only fail to add to it.
 	 */
 	#announceUpgrades(next: TrackerComparison): void {
 		const me = auth.user?.id;
 		if (!me) return;
 		for (const u of newlyComparing(this.#cache.get(next.id), next, me)) {
+			if (this.#announced.has(`${next.id}|${u.id}`)) continue;
 			const first = u.name.trim().split(/\s+/)[0] || u.name;
 			toast(`${first} is comparing alongside you now.`);
 		}
+		// Everyone contributing in THIS answer is known from here on, whether or
+		// not anything was said about them — a first read seeds it with the people
+		// already in, so nobody is announced for having been there all along.
+		//
+		// The one thing this deliberately gives up: somebody who leaves, is invited
+		// back as a watcher and upgrades a second time gets no second line, because
+		// the set is only emptied when the comparison is dropped (`#forget`). A
+		// missed repeat is a smaller harm than the same sentence twice, and this
+		// cannot grow without bound — it holds one entry per member of a held
+		// comparison and nothing else.
+		for (const id of contributingIds(next)) this.#announced.add(`${next.id}|${id}`);
 	}
 
 	/**

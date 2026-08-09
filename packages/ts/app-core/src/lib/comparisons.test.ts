@@ -11,6 +11,7 @@ import type {
 import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 import {
 	COMPARISON_PALETTE,
+	contributingIds,
 	goalBar,
 	inCircle,
 	invitedAs,
@@ -324,6 +325,33 @@ describe('goalBar', () => {
 	});
 });
 
+describe('contributingIds', () => {
+	it('is the accepted PARTICIPANTS, and nobody else', () => {
+		// Watchers have no days and pending invitees have consented to nothing, so
+		// neither is in the numbers — the same filter the series itself applies.
+		const c = comparison({}, [
+			['me', 'accepted', 't1'],
+			['ada', 'accepted', undefined, 'watcher'],
+			['sam', 'pending'],
+			['ben', 'accepted']
+		]);
+		expect(contributingIds(c)).toEqual(['me', 'ben']);
+	});
+
+	it('counts a legacy row with no kind, which is the whole back-compat rule', () => {
+		const c = comparison({}, [['ada', 'accepted', 't1']]);
+		const legacy = {
+			...c,
+			members: c.members.map((m) => {
+				const row: Record<string, unknown> = { ...m };
+				delete row.kind;
+				return row;
+			})
+		} as unknown as TrackerComparison;
+		expect(contributingIds(legacy)).toEqual(['ada']);
+	});
+});
+
 describe('newlyComparing', () => {
 	const watching = () =>
 		comparison({}, [
@@ -370,6 +398,32 @@ describe('newlyComparing', () => {
 
 	it('stays quiet while a watcher is still watching', () => {
 		expect(newlyComparing(watching(), watching(), 'me')).toEqual([]);
+	});
+
+	it('THE DOUBLE TOAST: a memory of who contributes survives an out-of-order read', () => {
+		// The store writes any same-generation response in ARRIVAL order, so with
+		// two windows open a response that left the server BEFORE the bind can land
+		// after one that left after it — reverting the cached kind and re-arming
+		// this diff for a second identical announcement. `contributingIds` is the
+		// memory that outlives that, because the store unions it and a stale row
+		// can only fail to add.
+		const announced = new Set(contributingIds(watching()));
+		expect(announced.has('ada')).toBe(false);
+
+		// The post-bind response lands: news, and ada is remembered.
+		expect(newlyComparing(watching(), comparingNow(), 'me').map((u) => u.id)).toEqual(['ada']);
+		for (const id of contributingIds(comparingNow())) announced.add(id);
+
+		// The pre-bind response lands late and reverts the cache. It says nothing —
+		// and, crucially, cannot take ada back out of the memory.
+		expect(newlyComparing(comparingNow(), watching(), 'me')).toEqual([]);
+		for (const id of contributingIds(watching())) announced.add(id);
+		expect(announced.has('ada')).toBe(true);
+
+		// The refetch that follows sees the same transition all over again — and
+		// the memory is what keeps it silent.
+		expect(newlyComparing(watching(), comparingNow(), 'me').map((u) => u.id)).toEqual(['ada']);
+		expect(announced.has('ada')).toBe(true);
 	});
 
 	it('does not fire for a participant who merely swapped their tracker', () => {

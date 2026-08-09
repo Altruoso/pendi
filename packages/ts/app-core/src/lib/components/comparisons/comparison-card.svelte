@@ -58,6 +58,10 @@
 			.toString()
 	);
 
+	/** Which of the two views the card is showing. Only ever 'today' or 'back' —
+	 *  the control below hands back '' when the lit chip is tapped again, and an
+	 *  empty value here matches no branch, so the body would fall through to the
+	 *  chart's loading skeleton and animate forever with nothing in flight. */
 	let view = $state('today');
 
 	const mine = $derived(viewerRow(comparison, currentUserId));
@@ -224,6 +228,12 @@
 		</a>
 		<SegmentedControl
 			bind:value={view}
+			onValueChange={(v) => {
+				// Deselecting is allowed by the control and means nothing here: there
+				// is no third view, so an empty value falls back to the default rather
+				// than leaving the row unlit and the body matching no branch at all.
+				if (!v) view = 'today';
+			}}
 			items={[
 				{ value: 'today', label: 'Today' },
 				{ value: 'back', label: 'Looking back' }

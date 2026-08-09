@@ -343,6 +343,22 @@ export function goalBar(value: number, target: number | undefined): GoalBar | nu
  * invitee accepting is a different event with its own arrival, and a member
  * this read simply did not carry is not news about anybody.
  */
+/**
+ * Everyone whose days are in this comparison's numbers right now — accepted
+ * participants, watchers and pending invitees excluded.
+ *
+ * Paired with {@link newlyComparing}: that one says who just STARTED
+ * contributing, this one says who is contributing at all, and the difference is
+ * what lets a caller remember the answer across reads. See the store's
+ * `#announced`, which unions this on every absorb so a response that arrives
+ * out of order cannot re-arm an announcement already made.
+ */
+export function contributingIds(c: TrackerComparison): string[] {
+	return c.members
+		.filter((m) => m.status === 'accepted' && isComparisonParticipant(m.kind))
+		.map((m) => m.user.id);
+}
+
 export function newlyComparing(
 	prev: TrackerComparison | null | undefined,
 	next: TrackerComparison,

@@ -496,8 +496,14 @@
 								</p>
 								<p class="truncate text-xs text-muted-foreground">
 									{#if asWatcher}
+										<!-- Verb-free around the label on purpose. `withWhomLabel`
+										     returns a LIST for a circle ("Ada and Sam", "Ada, Sam and
+										     2 others"), so any sentence that conjugates against it
+										     reads "Ada and Sam is doing" the moment a circle
+										     comparison has two accepted members. "how it's going for"
+										     agrees with one name and with five. -->
 										{withWhom
-											? `Follow along with how ${withWhom} is doing`
+											? `Follow along with how it's going for ${withWhom}`
 											: 'An invitation to follow along'}
 									{:else}
 										{withWhom
