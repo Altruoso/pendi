@@ -4,18 +4,36 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import { type Circle, type FriendEdge, type IncomingInvite, type Meetup } from '@pendi/types';
+	import {
+		type Circle,
+		type FriendEdge,
+		type IncomingInvite,
+		type Meetup,
+		type TrackerComparison
+	} from '@pendi/types';
 	import * as Dialog from '@pendi/ui/dialog';
 	import Loader from '@pendi/ui/loader';
 	import * as Popover from '@pendi/ui/popover';
 	import { Button } from '@pendi/ui/button';
 	import ListRow from '@pendi/ui/list-row';
 	import EmptyState from '@pendi/ui/empty-state';
-	import { Plus, UserPlus, Users, Check, X, CalendarHeart, Clock, Share } from '@lucide/svelte';
+	import {
+		Plus,
+		UserPlus,
+		Users,
+		Check,
+		X,
+		CalendarHeart,
+		Clock,
+		Share,
+		BarChart3
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
+	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { pendingFor } from '$lib/comparison-view.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import ConversationRow from '$lib/components/chat/conversation-row.svelte';
@@ -26,6 +44,7 @@
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
 	import PlanHangoutFlow from '$lib/components/circles/plan-hangout-flow.svelte';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import BindTrackerModal from '$lib/components/comparisons/bind-tracker-modal.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -67,7 +86,15 @@
 	const pendingMeetups = $derived(
 		meetups.filter((m) => m.status === 'pending' && m.direction === 'in')
 	);
-	const hasRequests = $derived(invites.length + pendingIn.length + pendingMeetups.length > 0);
+	// Comparison offers live in the same inbox as every other "someone is asking
+	// you something": the store owns their loading and their live refresh, so
+	// there is nothing to add to loadRequests().
+	const pendingComparisons = $derived(
+		serverBacked() && auth.user ? pendingFor(comparisons.list() ?? [], auth.user.id) : []
+	);
+	const hasRequests = $derived(
+		invites.length + pendingIn.length + pendingMeetups.length + pendingComparisons.length > 0
+	);
 
 	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 	const dayLabel = (date: string) => {
@@ -115,6 +142,7 @@
 		view = 'ready';
 		if (serverBacked()) {
 			conversations.start();
+			comparisons.start();
 			void conversations.refreshSummaries();
 			void loadRequests();
 			liveUnsubs = [
@@ -175,6 +203,35 @@
 				accept ? "Locked in — it's on both your calendars now. 🧡" : 'Declined gently.'
 			);
 			await loadRequests();
+		} catch {
+			toast.error("Couldn't respond just now.");
+		}
+	}
+
+	// A comparison offer is answered by naming which of YOUR trackers goes in —
+	// that choice IS the consent, so accepting opens the picker rather than being
+	// a bare yes. Declining needs nothing and asks nothing.
+	let acceptTarget = $state<TrackerComparison | null>(null);
+	let acceptOpen = $state(false);
+	let acceptBusy = $state(false);
+
+	async function acceptComparison(trackerId: string) {
+		if (!acceptTarget) return;
+		acceptBusy = true;
+		try {
+			await comparisons.accept(acceptTarget.id, { trackerId });
+			toast.success("You're in 🧡");
+			acceptOpen = false;
+		} catch {
+			toast.error("Couldn't respond just now.");
+		} finally {
+			acceptBusy = false;
+		}
+	}
+
+	async function declineComparison(c: TrackerComparison) {
+		try {
+			await comparisons.decline(c.id);
 		} catch {
 			toast.error("Couldn't respond just now.");
 		}
@@ -397,6 +454,45 @@
 							</Button>
 						</div>
 					{/each}
+
+					{#each pendingComparisons as c (c.id)}
+						{@const from = c.members.find((m) => m.user.id === c.owner)?.user}
+						<div class="flex items-center gap-3 rounded-xl border p-3">
+							{#if from}
+								<AvatarChip user={from} class="size-9" />
+							{:else}
+								<BarChart3 class="size-5 shrink-0 text-primary" />
+							{/if}
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-sm font-medium">
+									{c.emoji ? `${c.emoji} ` : ''}{c.name}
+								</p>
+								<p class="truncate text-xs text-muted-foreground">
+									{from
+										? `${firstName(from.name)} invited you to watch this together`
+										: 'Watch this together'}
+								</p>
+							</div>
+							<Button
+								size="sm"
+								class="gap-1 whitespace-nowrap"
+								onclick={() => {
+									acceptTarget = c;
+									acceptOpen = true;
+								}}
+							>
+								<Check class="size-3.5" /> Pick a tracker
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label="Decline"
+								onclick={() => declineComparison(c)}
+							>
+								<X class="size-3.5" />
+							</Button>
+						</div>
+					{/each}
 				</section>
 			{/if}
 
@@ -482,6 +578,19 @@
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>
+
+<!-- Answering a comparison offer: the picker IS the acceptance, so there is no
+     separate yes to press. -->
+{#if acceptTarget}
+	<BindTrackerModal
+		bind:open={acceptOpen}
+		title={`Join “${acceptTarget.name}”`}
+		description="Only this tracker's daily numbers are shared. You can change it later, or step out any time."
+		confirmLabel="I'm in"
+		busy={acceptBusy}
+		onPick={acceptComparison}
+	/>
+{/if}
 
 <!-- Invite a friend — one surface that merges the email invite (desktop + anyone you
      have an address for) with the native share sheet for people not on Pendi yet.

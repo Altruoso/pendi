@@ -1,0 +1,80 @@
+/**
+ * Pure, viewer-relative readings of a {@link TrackerComparison}: whose row is
+ * whose, who is in, which comparisons belong to a given relationship, and what
+ * color each member's line takes.
+ *
+ * Kept OUT of `comparisons.svelte.ts` on purpose. This package's vitest config
+ * deliberately bypasses the Svelte plugin because its unit tests cover PURE
+ * modules, so a helper that lives beside `$state` cannot be imported by a test
+ * at all. Splitting them is what makes these testable — see comparisons.test.ts.
+ */
+import type { ComparisonMember, TrackerComparison } from '@pendi/types';
+
+/** The viewer's OWN member row, which is the only one carrying a `trackerId`. */
+export function viewerRow(c: TrackerComparison, userId: string): ComparisonMember | undefined {
+	return c.members.find((m) => m.user.id === userId);
+}
+
+/** The viewer has been offered this comparison and has not answered yet. */
+export function isPendingFor(c: TrackerComparison, userId: string): boolean {
+	return viewerRow(c, userId)?.status === 'pending';
+}
+
+/** Whoever started it — they alone rename it, move its goal, or delete it.
+ *  Read off `owner` rather than a member row, as the type's doc requires. */
+export function isOwnedBy(c: TrackerComparison, userId: string): boolean {
+	return c.owner === userId;
+}
+
+/** Members who are in. Never sorted — the server's order is the only order,
+ *  because any sort we chose here would be a ranking. */
+export function joinedMembers(c: TrackerComparison): ComparisonMember[] {
+	return c.members.filter((m) => m.status === 'accepted');
+}
+
+/** Members who have been invited and have not answered. They are not in yet;
+ *  they are not late, and nobody is waiting on them. */
+export function notInYet(c: TrackerComparison): ComparisonMember[] {
+	return c.members.filter((m) => m.status === 'pending');
+}
+
+/** Every comparison shared with one friend — a friend-scope comparison carries
+ *  no `audienceId` (its audience IS its member rows), so match on membership. */
+export function withFriend(list: TrackerComparison[], friendUserId: string): TrackerComparison[] {
+	return list.filter(
+		(c) => c.scope === 'friend' && c.members.some((m) => m.user.id === friendUserId)
+	);
+}
+
+/** Every comparison scoped to one circle. */
+export function inCircle(list: TrackerComparison[], circleId: string): TrackerComparison[] {
+	return list.filter((c) => c.scope === 'circle' && c.audienceId === circleId);
+}
+
+/** The offers waiting on the viewer — the requests-inbox source. */
+export function pendingFor(list: TrackerComparison[], userId: string): TrackerComparison[] {
+	return list.filter((c) => isPendingFor(c, userId));
+}
+
+/** The line colors, in the members' own order. The viewer takes the accent so
+ *  they can find themselves; everybody else cycles the kind palette. Purely
+ *  positional, so the same person keeps the same color across every refetch —
+ *  and it is assigned by member ORDER, never by anybody's numbers. */
+export const COMPARISON_PALETTE = [
+	'var(--kind-work)',
+	'var(--kind-movement)',
+	'var(--kind-rest)',
+	'var(--kind-personal)',
+	'var(--kind-connection)',
+	'var(--kind-break)'
+] as const;
+
+export function seriesColors(memberIds: string[], currentUserId: string): Record<string, string> {
+	const out: Record<string, string> = {};
+	let i = 0;
+	for (const id of memberIds) {
+		if (id === currentUserId) out[id] = 'var(--primary)';
+		else out[id] = COMPARISON_PALETTE[i++ % COMPARISON_PALETTE.length];
+	}
+	return out;
+}

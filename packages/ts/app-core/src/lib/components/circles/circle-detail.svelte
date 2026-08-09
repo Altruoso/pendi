@@ -22,6 +22,7 @@
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
 	import HangoutRow from './hangout-row.svelte';
+	import ComparisonsSection from '$lib/components/comparisons/comparisons-section.svelte';
 
 	let {
 		circle,
@@ -496,6 +497,23 @@
 				calendar when they're in.
 			</p>
 		{/if}
+	</section>
+
+	<Separator />
+
+	<!-- Watching together: metrics this circle agreed to follow side by side.
+	     Everyone puts in ONE tracker of their own, and a member who hasn't
+	     joined one yet is simply not in it yet. -->
+	<section class="space-y-2">
+		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+			Watching together
+		</h3>
+		<ComparisonsSection
+			scope="circle"
+			audienceId={circle.id}
+			audienceLabel={circle.name}
+			{currentUserId}
+		/>
 	</section>
 
 	<Separator />
