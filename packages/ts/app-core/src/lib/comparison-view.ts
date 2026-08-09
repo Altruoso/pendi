@@ -328,22 +328,6 @@ export function goalBar(value: number, target: number | undefined): GoalBar | nu
 }
 
 /**
- * Who went from watching to contributing between two reads of the same
- * comparison — the people whose line the viewer's chart is about to gain.
- *
- * **This exists so that never happens silently.** A watcher upgrades by binding
- * a tracker, which is theirs to do and needs nobody's fresh yes: someone
- * offering more of themselves inside an audience you already chose is not a
- * harm. But a chart that quietly grows a line and refits its band is a change
- * to what the viewer is looking at, and it should read as a moment somebody had
- * rather than as a picture that reshaped itself.
- *
- * Narrow on purpose: an ACCEPTED watcher becoming an ACCEPTED participant, and
- * never the viewer themselves — they just did it and already know. A pending
- * invitee accepting is a different event with its own arrival, and a member
- * this read simply did not carry is not news about anybody.
- */
-/**
  * Everyone whose days are in this comparison's numbers right now — accepted
  * participants, watchers and pending invitees excluded.
  *
@@ -359,6 +343,22 @@ export function contributingIds(c: TrackerComparison): string[] {
 		.map((m) => m.user.id);
 }
 
+/**
+ * Who went from watching to contributing between two reads of the same
+ * comparison — the people whose line the viewer's chart is about to gain.
+ *
+ * **This exists so that never happens silently.** A watcher upgrades by binding
+ * a tracker, which is theirs to do and needs nobody's fresh yes: someone
+ * offering more of themselves inside an audience you already chose is not a
+ * harm. But a chart that quietly grows a line and refits its band is a change
+ * to what the viewer is looking at, and it should read as a moment somebody had
+ * rather than as a picture that reshaped itself.
+ *
+ * Narrow on purpose: an ACCEPTED watcher becoming an ACCEPTED participant, and
+ * never the viewer themselves — they just did it and already know. A pending
+ * invitee accepting is a different event with its own arrival, and a member
+ * this read simply did not carry is not news about anybody.
+ */
 export function newlyComparing(
 	prev: TrackerComparison | null | undefined,
 	next: TrackerComparison,
