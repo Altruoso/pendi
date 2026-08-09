@@ -2492,6 +2492,11 @@ export class PendiClient {
    * member who has none. Whoever was invited as a PARTICIPANT must still send
    * one and the server refuses them without it — an empty body never quietly
    * converts somebody into a watcher. See `AcceptComparisonRequest`.
+   *
+   * Which one the viewer was invited as is on their OWN member row's `kind`,
+   * carried on the pending row itself — read that to decide whether to show a
+   * tracker picker or a plain "start watching", rather than building a form
+   * that can only be refused.
    */
   async acceptTrackerComparison(
     id: string,

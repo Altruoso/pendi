@@ -90,17 +90,34 @@ describe("ComparisonMemberKind — absent means participant", () => {
 
 describe("isComparisonParticipant / isComparisonWatcher", () => {
   /**
-   * Every branch a reader can actually hand these, including the two the STORED
-   * row produces (`undefined` from an absent column) and the database layer can
-   * produce (`null`). The enum's own values are enumerated from the schema
-   * rather than written out, so a third kind added later arrives here as a
-   * failing test rather than as an untested branch.
+   * How every declared kind should read, written out BY HAND.
+   *
+   * The hand-writing is the point. An earlier cut computed this as
+   * `k !== "watcher"` — the implementation's own expression — which made the
+   * table a tautology: it auto-blessed every future enum value as a participant
+   * while looking exactly like coverage, and a third kind added to the enum
+   * passed the whole suite untested. Restating the implementation proves
+   * nothing about it.
+   *
+   * Typed as a TOTAL `Record`, which is the guard that replaced that: adding an
+   * option to {@link ComparisonMemberKind} fails `tsc` right here until
+   * somebody writes its row and decides which side of the series it falls on.
+   * The runtime check below catches the same omission for anyone running the
+   * suite without a typecheck, so the guard holds either way.
    */
+  const EXPECTED_PARTICIPANT: Record<ComparisonMemberKind, boolean> = {
+    participant: true,
+    watcher: false,
+  };
+
+  /** Every branch a reader can actually hand these, including the two the
+   *  STORED row produces (`undefined` from an absent column) and the database
+   *  layer can produce (`null`). */
   const cases: Array<[ComparisonMemberKind | undefined | null, boolean]> = [
     [undefined, true],
     [null, true],
     ...ComparisonMemberKind.options.map(
-      (k): [ComparisonMemberKind, boolean] => [k, k !== "watcher"],
+      (k): [ComparisonMemberKind, boolean] => [k, EXPECTED_PARTICIPANT[k]],
     ),
   ];
 
@@ -114,9 +131,18 @@ describe("isComparisonParticipant / isComparisonWatcher", () => {
     }
   });
 
-  it("covers every value the enum declares", () => {
-    // Distinctness: the predicate has to actually separate the options, or a
-    // green suite above would only prove it returns a constant.
+  it("has a decided row for every kind the enum declares", () => {
+    // The runtime half of the guard above: a kind added to the enum and not to
+    // the table fails HERE, by name, rather than slipping through as an
+    // untested branch.
+    expect(Object.keys(EXPECTED_PARTICIPANT).sort()).toEqual(
+      [...ComparisonMemberKind.options].sort(),
+    );
+  });
+
+  it("actually separates the options rather than returning a constant", () => {
+    // Distinctness: without this a predicate hard-wired to `true` would satisfy
+    // every expectation above that happens to expect a participant.
     expect(
       new Set(ComparisonMemberKind.options.map(isComparisonWatcher)).size,
     ).toBe(2);

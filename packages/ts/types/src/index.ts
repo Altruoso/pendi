@@ -7816,10 +7816,15 @@ export type ComparisonMember = z.infer<typeof ComparisonMember>;
  * `members` carries EVERYBODY in it, watchers included — a watcher is a member
  * who contributes nothing (see {@link ComparisonMemberKind}), not a separate
  * list. It is therefore never SHORTER than
- * {@link ComparisonSeriesResponse.series}, which is participants alone, and is
- * exactly as long whenever every member the viewer can see is an accepted,
- * bound participant — which is every comparison that predates watchers. Equal
- * length is not permission to zip the two: see that field for why.
+ * {@link ComparisonSeriesResponse.series}, which is participants alone, and the
+ * two come out exactly as long whenever every member the viewer can see is an
+ * accepted, BOUND participant and there are no more than fifty of them. That is
+ * the settled state of an established comparison rather than a rule, and three
+ * ordinary things break it with no watcher anywhere in sight: a pending
+ * invitee, an accepted participant who has not picked a tracker yet, and the
+ * fifty-first participant, whom the series cap drops. A comparison is BORN in
+ * two of those states — the creator accepted and bound, everybody else pending.
+ * Equal length is never permission to zip the two: see that field for why.
  */
 export const TrackerComparison = z.object({
   id: z.string(),
@@ -8014,6 +8019,13 @@ export type BindComparisonTrackerRequest = z.infer<
  *  - **absent** — you are joining as a watcher: you will see the participants'
  *    days and contribute none of your own.
  *
+ * **Which of the two a form should offer is on the viewer's OWN member row:
+ * `kind` (see {@link ComparisonMember}), which a PENDING row already carries —
+ * the invitation records what was offered before it is answered.** Read it to
+ * decide whether to put a tracker picker in front of somebody or a plain "start
+ * watching", instead of guessing and building a form that can only be refused.
+ *
+
  * **The pairing is checked by the SERVICE with a `BadRequestException`, not by
  * a `.refine()` here.** A refinement makes the derived `.omit()`/`.partial()`
  * shapes throw at module evaluation, which takes the API down at import time
