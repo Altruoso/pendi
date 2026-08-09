@@ -18,7 +18,9 @@
 	import { trackerWithSignal, type Tracker, type TrackerSystem } from '@pendi/types';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { api } from '$lib/api.js';
+	import { runtime } from '$lib/runtime.js';
 	import LifeSection from '$lib/components/life-section.svelte';
+	import StartComparisonModal from '$lib/components/comparisons/start-comparison-modal.svelte';
 
 	let sectionOpen = $state(false);
 	let editorOpen = $state(false);
@@ -124,6 +126,15 @@
 		editingId = id;
 		editorOpen = true;
 	}
+
+	// The door out to "watch this with someone" — the moment you want it is the
+	// moment you're already looking at your own count. Only where there is
+	// someone to watch it with: a single-device profile has no friends or
+	// circles, so the affordance simply isn't there rather than opening onto an
+	// empty picker.
+	const canShare = $derived(runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted');
+	let shareOpen = $state(false);
+	let shareTrackerId = $state<string | undefined>(undefined);
 </script>
 
 <LifeSection
@@ -186,6 +197,22 @@
 									: ''}"
 							/>
 						</button>
+						{#if canShare}
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon"
+								class="shrink-0 text-muted-foreground hover:text-foreground"
+								aria-label="Watch {t.name} with someone"
+								title="Watch this with someone"
+								onclick={() => {
+									shareTrackerId = t.id;
+									shareOpen = true;
+								}}
+							>
+								<Users class="size-4" />
+							</Button>
+						{/if}
 						<Button
 							type="button"
 							variant="ghost"
@@ -224,3 +251,4 @@
 
 <TrackerConfig bind:open={editorOpen} {ctx} trackerId={editingId} manage />
 <GroupManager bind:open={groupsOpen} {ctx} />
+<StartComparisonModal bind:open={shareOpen} trackerId={shareTrackerId} />
