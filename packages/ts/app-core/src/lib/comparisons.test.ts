@@ -26,22 +26,29 @@ const user = (id: string): PublicUser => ({
  *  per ComparisonMember, is only ever populated on the VIEWER's own row. */
 type MemberSpec = [string, ComparisonMemberStatus] | [string, ComparisonMemberStatus, string];
 
+/**
+ * `steward` is the user the SERVER would be answering — the wire projects
+ * `role: 'owner'` onto that one person's own row and nobody else's, so the
+ * fixture models it the same way. Omit it for a payload where the viewer is not
+ * the steward, which is what everyone else's copy of the same comparison looks
+ * like. `owner` stays the historical creator, independent of it.
+ */
 function comparison(
 	over: Partial<Omit<TrackerComparison, 'members'>> = {},
-	members: MemberSpec[] = []
+	members: MemberSpec[] = [],
+	steward?: string
 ): TrackerComparison {
-	const owner = over.owner ?? 'me';
 	return {
 		id: 'c1',
 		scope: 'friend',
 		name: 'Water',
 		createdAt: '2026-08-01T00:00:00.000Z',
+		owner: 'me',
 		...over,
-		owner,
 		members: members.map(([id, status, trackerId]) => ({
 			user: user(id),
 			status,
-			role: id === owner ? ('owner' as const) : ('member' as const),
+			role: id === steward ? ('owner' as const) : ('member' as const),
 			joinedAt: '2026-08-01T00:00:00.000Z',
 			trackerId,
 			hasBound: !!trackerId
@@ -49,7 +56,7 @@ function comparison(
 	};
 }
 
-describe('viewerRow / isPendingFor / isOwnedBy', () => {
+describe('viewerRow / isPendingFor', () => {
 	const c = comparison({ owner: 'me' }, [
 		['me', 'accepted', 't-mine'],
 		['sam', 'pending']
@@ -68,9 +75,69 @@ describe('viewerRow / isPendingFor / isOwnedBy', () => {
 		// Someone with no row at all is not pending — they were never offered it.
 		expect(isPendingFor(c, 'nobody')).toBe(false);
 	});
+});
 
-	it('reads ownership off `owner`, not off a member row’s role', () => {
+describe('isOwnedBy', () => {
+	it('is true for the creator while they are still the steward', () => {
+		const c = comparison(
+			{ owner: 'me' },
+			[
+				['me', 'accepted', 't1'],
+				['sam', 'pending']
+			],
+			'me'
+		);
 		expect(isOwnedBy(c, 'me')).toBe(true);
+	});
+
+	it('THE ORPHAN: the steward keeps their affordances after the creator left', () => {
+		// `ghost` created it and is no longer a member. Reading `c.owner` would
+		// hide Edit / Invite / Delete from sam, whom the server would happily let
+		// use them — the orphaned comparison, on the client side of the wire.
+		const c = comparison({ owner: 'ghost' }, [['sam', 'accepted', 't1']], 'sam');
+		expect(c.owner).not.toBe('sam');
+		expect(isOwnedBy(c, 'sam')).toBe(true);
+	});
+
+	it('is false for the recorded creator once stewardship has moved on', () => {
+		const c = comparison(
+			{ owner: 'me' },
+			[
+				['me', 'accepted', 't1'],
+				['sam', 'accepted', 't2']
+			],
+			'sam'
+		);
+		// Still the creator on the wire, but no longer the one who may act.
+		expect(c.owner).toBe('me');
+		expect(isOwnedBy(c, 'me')).toBe(false);
+	});
+
+	it('never finds a steward on somebody ELSE’s row', () => {
+		// The flag rides only on the requesting user's row, so a payload answered
+		// FOR `me` carries nothing about sam. Searching the member list for "the
+		// one whose role is owner" finds either you or nobody, by construction —
+		// which is what stops the absence of a steward from disclosing a block.
+		const answeredForMe = comparison(
+			{ owner: 'me' },
+			[
+				['me', 'accepted', 't1'],
+				['sam', 'accepted', 't2']
+			],
+			'me'
+		);
+		expect(isOwnedBy(answeredForMe, 'sam')).toBe(false);
+		expect(answeredForMe.members.filter((m) => m.role === 'owner')).toHaveLength(1);
+	});
+
+	it('is false for everyone when no row carries the flag', () => {
+		// What a non-steward's copy looks like: absence means "not you", and says
+		// nothing about who the steward is or whether one is hidden.
+		const c = comparison({ owner: 'ghost' }, [
+			['me', 'accepted', 't1'],
+			['sam', 'accepted', 't2']
+		]);
+		expect(isOwnedBy(c, 'me')).toBe(false);
 		expect(isOwnedBy(c, 'sam')).toBe(false);
 	});
 });
@@ -145,10 +212,10 @@ describe('pendingFor', () => {
 
 describe('withWhomLabel', () => {
 	it('names the ACCEPTED members, never the owner', () => {
-		// `owner` is who may act now — the server reassigns it when the creator
-		// stops being a live member — so a surface that said "owner invited you"
-		// would credit a person who never sent it. Here `ghost` is the recorded
-		// owner and is not even a live member; the label must not mention them.
+		// `owner` is the historical CREATOR and is never reassigned, so it can name
+		// somebody who has long since left — a surface that said "owner invited
+		// you" would credit a person who is not even here. Here `ghost` created it
+		// and is not a member at all; the label must not mention them.
 		const c = comparison({ owner: 'ghost' }, [
 			['me', 'pending'],
 			['sam', 'accepted', 't1']

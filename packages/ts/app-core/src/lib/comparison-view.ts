@@ -22,31 +22,44 @@ export function isPendingFor(c: TrackerComparison, userId: string): boolean {
 
 /**
  * Whether this viewer may act on the comparison — rename it, move or clear its
- * goal, invite, delete. Read off `owner` rather than a member row, as the type's
- * doc requires.
+ * goal, invite, delete.
  *
- * **`owner` on the wire is WHO MAY ACT NOW, not who created it.** The frozen
- * type still says "whoever created it", and for most rows that is the same
- * person — but when the recorded creator is no longer a live member (they left
- * the circle, the friendship ended) stewardship falls to the earliest-joined
- * live accepted member and the server reports THEM here, so a comparison whose
- * creator walked away does not become permanently unmanageable. The stored row
- * keeps the creator, because deletion keys on it.
+ * **This is NOT `c.owner === userId`, and the difference is the whole point.**
+ * The two fields carry different facts:
  *
- * So this is safe for AFFORDANCES and wrong for ATTRIBUTION: never render
- * `owner` as "started by" or "invited you" — the moment stewardship falls, that
- * prints a person who did no such thing. Use {@link withWhomLabel}, which reads
- * membership, when a surface needs to say who is involved.
+ *  - `c.owner` is the CREATOR. Historical, and permanent. It does not say who
+ *    may act, and once the creator stops being a live member it names somebody
+ *    with no power over the row at all.
+ *  - `members[].role === 'owner'` is STEWARDSHIP, and the server projects it
+ *    **only onto the requesting user's own row**, and only when that user is the
+ *    current steward. It is never present on anybody else's row, so searching
+ *    the member list for "the one whose role is owner" finds either you or
+ *    nobody.
+ *
+ * That confinement is a privacy decision, not an accident. If the flag rode on
+ * whichever member is steward, a viewer who is accepted and live and can see no
+ * steward anywhere would learn one exists and is being hidden from them — and
+ * only a block hides a live accepted member. Keeping it on the viewer's own row
+ * makes its absence say the same thing to everyone: you are not the steward.
+ *
+ * So read the viewer's own row. Reading `c.owner` here silently strips Edit,
+ * Invite and Delete from the person the server would happily let use them, the
+ * moment a creator walks away — the orphaned-comparison problem, on the client
+ * side of the wire.
+ *
+ * And never render either field as ATTRIBUTION — not "started by", not "invited
+ * you". `c.owner` may be someone long gone, and the role flag is only ever about
+ * the viewer. Use {@link withWhomLabel}, which reads membership.
  */
 export function isOwnedBy(c: TrackerComparison, userId: string): boolean {
-	return c.owner === userId;
+	return viewerRow(c, userId)?.role === 'owner';
 }
 
 /**
  * Who the viewer would be watching this with, named from the ACCEPTED members
  * rather than from `owner` — see the attribution warning above. Returns '' when
- * nobody else is in yet, which is a real state (a pending offer whose steward
- * has since stepped out) and not a gap to paper over with "Someone".
+ * nobody else is in yet, which is a real state — a pending offer whose inviter
+ * has since stepped out — and not a gap to paper over with "Someone".
  */
 export function withWhomLabel(c: TrackerComparison, currentUserId: string): string {
 	const first = (n: string) => n.trim().split(/\s+/)[0] || n;

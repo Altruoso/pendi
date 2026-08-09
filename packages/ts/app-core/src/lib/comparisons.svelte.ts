@@ -38,7 +38,9 @@ const SYNC_DEBOUNCE_MS = 400;
 
 class ComparisonsStore {
 	#list = $state<TrackerComparison[] | undefined>(undefined);
-	#listLoading = false;
+	/** Started-once marker for the lazy first read; the dedupe itself lives on
+	 *  `#listRefreshing`, which both paths now share. */
+	#listStarted = false;
 	#cache = new SvelteMap<string, TrackerComparison | null>();
 	#inflight = new Set<string>();
 	/** Keyed `id|from|to`, mirroring tracker-state's series cache. */
@@ -81,23 +83,14 @@ class ComparisonsStore {
 	/** The comparisons the viewer takes part in, pending ones included.
 	 *  `undefined` while the first load is in flight. Reactive. */
 	list(): TrackerComparison[] | undefined {
-		if (this.#list === undefined && !this.#listLoading) {
-			this.#listLoading = true;
-			// The very first read needs the same guard as a refresh: declining an
-			// offer while it is in flight must not be undone when it lands.
-			const snapshot = new Map(this.#generation);
-			void (async () => {
-				try {
-					const rows: TrackerComparison[] = await api.listTrackerComparisons();
-					this.#primeList(rows, snapshot);
-				} catch {
-					// No comparison backend in this mode (or a blip): an empty list is a
-					// calm empty section, never an error screen.
-					this.#list = [];
-				} finally {
-					this.#listLoading = false;
-				}
-			})();
+		// The first load IS a refresh — same request, same guard, same dedupe. They
+		// used to be separate paths with a flag each, neither checking the other, so
+		// on a cold store the two could overlap; and if the first-load read then
+		// FAILED after a refresh had already succeeded, its catch wiped a good list
+		// to empty. One path cannot race itself.
+		if (this.#list === undefined && !this.#listStarted) {
+			this.#listStarted = true;
+			void this.refreshList();
 		}
 		return this.#list;
 	}
@@ -268,7 +261,10 @@ class ComparisonsStore {
 		try {
 			this.#primeList(await api.listTrackerComparisons(), snapshot);
 		} catch {
-			/* transient — the next event or action retries */
+			// No comparison backend in this mode (or a blip). Fill in the calm empty
+			// list ONLY when nothing has ever landed — a failure must never wipe a
+			// list some earlier read already delivered.
+			if (this.#list === undefined) this.#list = [];
 		} finally {
 			this.#listRefreshing = false;
 			if (this.#listRefreshDirty) {

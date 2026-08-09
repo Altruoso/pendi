@@ -457,13 +457,14 @@
 
 					{#each pendingComparisons as c (c.id)}
 						<!-- Named from the ACCEPTED members, never from `owner`: `owner` is
-						     who may act on a comparison now, and the server reassigns it
-						     when the creator stops being a live member — so "X invited you"
-						     off that field credits someone who never sent it. Who you'd be
-						     watching with is the thing this row actually needs to say, and
-						     membership is where that truthfully lives. The leading glyph is
-						     an icon rather than a face for the same reason (and matches the
-						     meetup row above, which is also not about one person). -->
+						     the historical creator and is never reassigned, so "X invited
+						     you" off that field can credit someone who has already left.
+						     Who you'd be watching with is what this row actually needs to
+						     say — it answers "who will see my numbers", which is the
+						     question being consented to — and membership is where that
+						     truthfully lives. The leading glyph is an icon rather than a
+						     face for the same reason (and matches the meetup row above,
+						     which is also not about one person). -->
 						{@const withWhom = withWhomLabel(c, auth.user?.id ?? '')}
 						<div class="flex items-center gap-3 rounded-xl border p-3">
 							<BarChart3 class="size-5 shrink-0 text-primary" />

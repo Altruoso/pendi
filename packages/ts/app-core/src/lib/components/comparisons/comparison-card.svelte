@@ -129,12 +129,12 @@
 		{@render head()}
 		<p class="text-xs text-muted-foreground">
 			{#if pending}
-				<!-- Deliberately names nobody. `owner` is who may ACT on a comparison,
-				     not who started it: when the creator stops being a live member the
-				     server hands stewardship to the earliest-joined member, so
-				     attributing the invitation to `owner` would credit a person who
-				     never sent it. This card already sits on the friend's or circle's
-				     page, which says who it is with far better than a name here. -->
+				<!-- Deliberately names nobody. The only field that looks like an author
+				     is `owner`, and it is the historical CREATOR — never reassigned, so
+				     it happily names someone who has since left, and attributing the
+				     invitation to it would credit a person who is no longer even here.
+				     This card also already sits on the friend's or circle's page, which
+				     says who it is with far better than a name here would. -->
 				An invitation to watch this together. Pick one of your trackers and you're in.
 			{:else}
 				Pick which of your trackers counts here.

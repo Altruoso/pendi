@@ -57,7 +57,10 @@
 		view === 'ready' && comparison ? comparisons.series(id, from, to) : undefined
 	);
 
-	const owner = $derived(!!comparison && isOwnedBy(comparison, currentUserId));
+	// Stewardship, not authorship: `isOwnedBy` reads the viewer's own member row,
+	// because `comparison.owner` is the historical creator and may name somebody who
+	// has since left. Named for what it gates so it cannot drift back.
+	const canManage = $derived(!!comparison && isOwnedBy(comparison, currentUserId));
 	const mine = $derived(comparison ? viewerRow(comparison, currentUserId) : undefined);
 
 	const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
@@ -325,7 +328,7 @@
 		</section>
 
 		<section class="mt-6 flex flex-col items-start gap-1">
-			{#if owner}
+			{#if canManage}
 				<Button variant="ghost" class="gap-1.5" onclick={openEdit}>
 					<Pencil class="size-4" /> Edit what you're watching
 				</Button>
