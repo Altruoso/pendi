@@ -7893,10 +7893,25 @@ export const ComparisonBand = z.object({
 });
 export type ComparisonBand = z.infer<typeof ComparisonBand>;
 
-/** A single day's value sitting ABOVE `band.axisMax` — enough to place the
- *  clamp marker and say whose day it is, without the renderer re-deriving
- *  anything. High side only, for the same reason `aboveAxis` is: a low day has
- *  nothing to clamp. */
+/**
+ * A single day's value sitting ABOVE `band.axisMax` — enough to draw it and say
+ * whose day it is, without the renderer re-deriving anything. High side only,
+ * for the same reason `aboveAxis` is: a low day has nothing to clamp.
+ *
+ * **ONE MARKER PER POINT IS THE WRONG READING, and it is the reading this array
+ * invites.** Where a member's {@link ComparisonMemberSeries.aboveAxis} is true,
+ * their points are not a scatter of separate exceptions — they are THAT
+ * MEMBER'S OFF-SCALE SERIES, and must be drawn once, as one series, labelled
+ * with their real number. Draw them individually and the person the feature was
+ * built to show separately gets about thirty "beyond the chart" badges a month,
+ * which is scorekeeping about one member dressed up as chart furniture. Someone
+ * who logs twenty glasses a day among people logging twelve is not having
+ * thirty exceptional days; they are having their ordinary days, higher up.
+ *
+ * Points belonging to a member whose `aboveAxis` is FALSE are the other case,
+ * and there the per-day marker is right: a genuinely unusual day for someone
+ * whose typical day fits on the axis.
+ */
 export const ComparisonOutlierPoint = z.object({
   userId: z.string(),
   day: z.iso.date(),
@@ -7904,9 +7919,18 @@ export const ComparisonOutlierPoint = z.object({
 });
 export type ComparisonOutlierPoint = z.infer<typeof ComparisonOutlierPoint>;
 
-/** Everything one chart needs in one response: who is in it, what they logged,
- *  and how to scale it. `from`/`to` are inclusive local days, echoed back so a
- *  late response can be matched to the window that asked for it. */
+/**
+ * Everything one chart needs in one response: who is in it, what they logged,
+ * and how to scale it. `from`/`to` are inclusive local days, echoed back so a
+ * late response can be matched to the window that asked for it.
+ *
+ * `outlierPoints` is grouped BY MEMBER before it is drawn, never iterated flat:
+ * a member with `aboveAxis` renders as a single off-scale series carrying their
+ * real number, and only the remaining points — days that stand out for someone
+ * whose typical day fits on the axis — become individual markers. See
+ * {@link ComparisonOutlierPoint}; drawing the array flat is the one mistake
+ * this payload makes easy and should not.
+ */
 export const ComparisonSeriesResponse = z.object({
   comparison: TrackerComparison,
   from: z.iso.date(),

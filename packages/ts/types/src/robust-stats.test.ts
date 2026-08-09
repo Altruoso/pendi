@@ -159,9 +159,11 @@ describe("outlierFlags", () => {
   });
 
   it("marks nobody below three values", () => {
-    // A friend comparison is exactly two people. With two numbers each sits the
-    // same distance from their shared median, so any verdict would amount to
-    // "the larger one is unusual" — which is not a finding, it is an ordering.
+    // With two numbers each sits the same distance from their shared median, so
+    // any verdict would amount to "the larger one is unusual" — which is not a
+    // finding, it is an ordering. This is about the SAMPLE and says nothing
+    // about how many people are in a comparison: two people's month is sixty-odd
+    // values, and it is judged like any other sample that size.
     expect(outlierFlags([12, 20])).toEqual([false, false]);
     expect(outlierFlags([1, 1000])).toEqual([false, false]);
     expect(outlierFlags([5])).toEqual([false]);
