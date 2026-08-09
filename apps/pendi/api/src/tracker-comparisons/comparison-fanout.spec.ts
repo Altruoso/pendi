@@ -16,6 +16,9 @@ const LOGGER = 'u-logger';
  *  (`ComparisonMemberKind`), and this person is the opposite of one. */
 const OTHER = 'u-other';
 const INVITEE = 'u-invitee';
+/** A member who accepted an invitation to WATCH: `kind: 'watcher'`, nothing
+ *  bound, no series of their own — and entitled to hear the chart move. */
+const WATCHER = 'u-watcher';
 
 function build(
   members: ComparisonMemberRow[],
@@ -186,6 +189,24 @@ describe('ComparisonFanoutService.trackerChanged', () => {
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
     expect(w.emitted.flatMap((e) => e.ids)).toContain(LOGGER);
+  });
+
+  it('nudges a watcher, who has no other way of finding out', async () => {
+    // The fan-out is keyed on WHO IS IN THE COMPARISON, not on who contributes
+    // to it — every accepted, live, visible member hears that the chart moved.
+    // A watcher needs that more than anybody: they log nothing, so they can
+    // never move the chart themselves, and a stale one is a stale one until
+    // they think to reload. Nothing here filters on `kind`, and nothing should.
+    const w = build(
+      [row(LOGGER), row(WATCHER, { tracker: undefined, kind: 'watcher' })],
+      { friends: [[LOGGER, WATCHER]] },
+    );
+    w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
+    await settle();
+    expect(w.emitted).toHaveLength(1);
+    expect([...(w.emitted[0]?.ids ?? [])].sort()).toEqual(
+      [LOGGER, WATCHER].sort(),
+    );
   });
 
   it('ignores a tracker that feeds no comparison', async () => {

@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  AcceptComparisonRequest,
   BindComparisonTrackerRequest,
   CreateComparisonRequest,
   InviteToComparisonRequest,
@@ -66,13 +67,24 @@ export class TrackerComparisonsController {
     return this.comparisons.series(userId, id, from, to, tzOffsetMin);
   }
 
+  /**
+   * Answer an invitation. `trackerId` is OPTIONAL in the body, which is what
+   * lets a WATCHER through a door that used to demand the one thing they do not
+   * have — this route parsed a rebind's body until watchers existed, so an
+   * empty accept 400'd here before the service ever saw it.
+   *
+   * The schema being permissive does not make the rule permissive: whether an
+   * absent `trackerId` is allowed depends on what THIS caller was invited as,
+   * which is state, not shape. `TrackerComparisonsService.accept` holds that
+   * table and refuses a participant who sends nothing.
+   */
   @Post(':id/accept')
   accept(
     @Body() body: unknown,
     @CurrentUserId() userId: string,
     @Param('id') id: string,
   ): Promise<TrackerComparison> {
-    const parsed = BindComparisonTrackerRequest.safeParse(body);
+    const parsed = AcceptComparisonRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.comparisons.accept(userId, id, parsed.data);
   }
