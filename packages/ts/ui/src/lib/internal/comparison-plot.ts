@@ -32,27 +32,38 @@ import type { ComparisonOutlierPoint } from '@pendi/types';
  * The collisions are exact, not theoretical: four of the seven accents share a
  * hue angle with a `--kind-*` token, Sky with `--kind-work` at 235°, Sage with
  * `--kind-movement` at 150°, Lavender with `--kind-rest` at 300° and Clementine
- * with `--kind-break` at 55°. On the light families Sky is `oklch(0.62 0.11
- * 235)` and so is `--kind-work` — the same three numbers, so the two lines are
- * one colour. On the dark families they separate only by lightness (Sky has no
- * dark override, so it keeps 0.62 against `--kind-work`'s 0.7 at the same
- * hue), which is a weaker distinction than any other pair in this palette. A
- * Sky user comparing with a single friend is the most ordinary configuration
- * this feature has, and it is the one that breaks. So the accent tokens stay
- * out, and the `--kind-*` family plus `--leisure` and `--mind` supply eight
- * fixed hues instead — all defined in every theme block, so the palette still
- * follows `data-theme` while owing nothing to `data-accent`.
+ * — the DEFAULT accent — with `--kind-break` at 55°. On **Dawn and Light** (the
+ * bare `:root` block, which `light` does not override) Sky is
+ * `oklch(0.62 0.11 235)` and so is `--kind-work`: the same three numbers, so
+ * the two lines are one colour. Elsewhere they stay close rather than equal —
+ * `contrast` and `sand` restate `--kind-work` at their own lightness and
+ * chroma, and on the dark families Sky keeps 0.62 (it has no dark override)
+ * against `--kind-work`'s 0.7 at the same hue. A Sky user comparing with a
+ * single friend is the most ordinary configuration this feature has, and it is
+ * the one that breaks. So the accent tokens stay out, and the `--kind-*` family
+ * plus `--leisure` and `--mind` supply eight fixed hues instead — all defined
+ * in every theme block, so the palette still follows `data-theme` while owing
+ * nothing to `data-accent`.
  *
- * Hues in slot order: 235°, 55°, 150°, 330°, 195°, 20°, 300°, 110°. Two
- * properties actually hold, and neither is "no two ever collide":
+ * Hues in slot order, on the base block: 235°, 55°, 150°, 330°, 195°, 20°,
+ * 300°, 110°. **`sand` shifts several of these by a few degrees** (work 240°,
+ * movement 160°, connection 15°), so the guarantees below are the worst case
+ * across all six theme blocks, not the base block's own figures:
  *
- *  - **Consecutive slots are at least 80° apart**, so each member added is far
- *    from the one before them.
- *  - **The first four are at least 85° apart pairwise** — which covers the
- *    common comparison. Past that the spread necessarily tightens: eight hues
- *    over a 360° wheel average 45°, and by the eighth slot the closest pair
- *    (`--leisure` 330° and `--kind-rest` 300°) is about 30° apart, separated
- *    further by lightness and chroma but not by hue alone.
+ *  - **Consecutive slots are at least 75° apart** — the tightest is `sand`'s
+ *    connection 15° → rest 300°. So each member added is far from the one
+ *    before them.
+ *  - **The first four are at least 80° apart pairwise** — the tightest is
+ *    `sand`'s work 240° ↔ movement 160° — which covers the common comparison.
+ *    Past that the spread necessarily tightens: eight hues over a 360° wheel
+ *    average 45°, and by the eighth slot the closest pair (`--leisure` 330° and
+ *    `--kind-rest` 300°) is about 30° apart.
+ *
+ * Hue angle is the pessimistic reading, because lightness and chroma separate
+ * these too. Minimum pairwise OKLab ΔE over all eight slots runs 0.069 (dusk,
+ * leisure/rest) to 0.082 — and the theme with the tightest ANGLES, `sand`, is
+ * the best-separated of the six perceptually, which is exactly why the angle
+ * figures above must not be read as the whole story in either direction.
  *
  * **Past the eighth member the colours repeat.** That is survivable only
  * because colour is never the sole carrier of identity here: the legend names

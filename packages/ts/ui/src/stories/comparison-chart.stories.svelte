@@ -73,6 +73,30 @@
 		hasOutliers: false
 	};
 
+	// NINE people — the only fixture that exercises the whole palette. Slots 0–7
+	// are the eight fixed hues; the ninth member wraps back to slot 0 and shares
+	// a colour with the first, which is deliberate and visible here rather than
+	// discovered in production. It is survivable because the legend names
+	// everybody: colour is never the sole carrier of identity.
+	const bigCircle = ['You', 'Sam', 'Ril', 'Noa', 'Kit', 'Ari', 'Wren', 'Tam', 'Bo'].map(
+		(label, i) =>
+			person(
+				`b${i}`,
+				label,
+				// A different base per person so nine lines stay tellable apart, and
+				// a couple of un-logged days scattered through so the gaps show.
+				month(4 + i, [0, 1, -1, 2, 0, -2, 1, 3, 0, -1], i % 3 === 0 ? [6 + i, 19 - i] : []),
+				4 + i
+			)
+	);
+	const bigCircleBand: ComparisonBand = {
+		center: 8,
+		low: 4,
+		high: 13,
+		axisMax: 16,
+		hasOutliers: false
+	};
+
 	// Ade logs about twenty a day among people logging seven. Their `typical`
 	// is above the axis, so they are ONE rail — not thirty badges.
 	const adeCounts = month(20, [0, 2, -2, 1, 3, -1, 0, 2, -3, 1]);
@@ -154,6 +178,24 @@
 >
 	{#snippet template(args)}
 		<!-- Five members, five fixed palette slots, nobody ordered by value. -->
+		<div class="w-full max-w-xl">
+			<ComparisonChart {...args} />
+		</div>
+	{/snippet}
+</Story>
+
+<Story
+	name="The whole palette, and past it"
+	args={{
+		series: bigCircle,
+		band: bigCircleBand,
+		ariaLabel: 'Glasses of water across a circle of nine, last 30 days'
+	}}
+>
+	{#snippet template(args)}
+		<!-- Nine members: all eight palette slots, then the wrap. Bo shares You's
+		     colour — the legend is what tells them apart, which is the whole
+		     reason the repeat is allowed to happen. -->
 		<div class="w-full max-w-xl">
 			<ComparisonChart {...args} />
 		</div>
