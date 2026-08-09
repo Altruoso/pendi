@@ -502,8 +502,9 @@
 	<Separator />
 
 	<!-- Watching together: metrics this circle agreed to follow side by side.
-	     Everyone puts in ONE tracker of their own, and a member who hasn't
-	     joined one yet is simply not in it yet. -->
+	     Every participant puts in ONE tracker of their own; a member can also be
+	     invited to simply watch, which is a whole way to be in it and not a half
+	     one. A member who hasn't answered yet is simply not in it yet. -->
 	<section class="space-y-2">
 		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 			Watching together

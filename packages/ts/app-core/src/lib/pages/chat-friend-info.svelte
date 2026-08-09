@@ -287,9 +287,9 @@
 
 			<Separator class="my-6" />
 
-			<!-- Metrics the two of you agreed to watch side by side. Each of you puts
-			     in ONE tracker of your own, so nothing else of either list is
-			     visible here. -->
+			<!-- Metrics the two of you agreed to watch side by side. Each PARTICIPANT
+			     puts in ONE tracker of their own — and one of you can simply watch
+			     instead — so nothing else of either list is visible here. -->
 			<section class="space-y-3">
 				<h2 class="text-sm font-medium">Watching together</h2>
 				<ComparisonsSection
