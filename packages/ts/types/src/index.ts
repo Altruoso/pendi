@@ -10,6 +10,11 @@ import { z } from "zod";
 // (which can't depend on app-core). See ./format.ts.
 export * from "./format.js";
 
+// Median/MAD statistics — the one answer to "what is typical here, and who is
+// far from it", shared by whoever computes a comparison and whoever draws it.
+// See ./robust-stats.ts.
+export * from "./robust-stats.js";
+
 /**
  * Shared Zod schemas for Pendi.
  *
@@ -3838,6 +3843,15 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    * always refetches `GET /subscription` for the authoritative entitlement.
    */
   z.object({ type: z.literal("subscription.changed") }),
+  /**
+   * A tracker comparison the user takes part in moved: its membership or
+   * settings changed, or one of its members logged into the tracker they bound
+   * to it. Coarse like the rest — one event for both, carrying only the id, and
+   * the client refetches that comparison's series. Deliberately NOT two events:
+   * the client's response to either is the same refetch, and splitting them
+   * would leak WHICH member logged to everyone on the stream.
+   */
+  z.object({ type: z.literal("comparison.changed"), comparisonId: z.string() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 
@@ -6492,6 +6506,11 @@ export const NotificationCategory = z.enum([
   // reaching out, this is a content broadcast — so it is opt-IN, invited in
   // context from the Playlist.
   "mediaReleases",
+  // Somebody invited you to watch a metric side by side, or answered your
+  // invitation. A person reaching out about a thing you both do — the same
+  // shape as a friend request, and kept out of `friendRequests` so silencing
+  // one never silences the other.
+  "comparisons",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
   // a subscription charge reminder is legally required, so it is never
   // user-suppressible (the sender treats a missing pref key as "always on").
@@ -6527,6 +6546,10 @@ export const NotificationPrefs = z.object({
   /** Opt-IN: a content broadcast, not a person reaching out, so existing users
    *  are never retroactively enrolled by a schema default. */
   mediaReleases: z.boolean().default(false),
+  /** ON, for the same reason as `friendRequests`: another PERSON is inviting
+   *  you into something, and an invitation nobody hears is an invitation that
+   *  did not happen. */
+  comparisons: z.boolean().default(true),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 
@@ -7558,3 +7581,274 @@ export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse> & {
   revision?: never;
   revisedAt?: never;
 };
+
+// ── Tracker comparisons: one metric, watched side by side ────────────────────
+//
+// A comparison is a NAMED METRIC — "Water", "Gym visits" — that two friends, or
+// the members of a circle, agree to watch together. Each participant binds ONE
+// of their OWN trackers to it, which is what keeps this from being a window
+// into anybody's tracker list: the only series that ever leaves a person's
+// account is the single one they picked, and it only reaches people whose
+// invitation they already accepted.
+//
+// Two decisions worth stating up front, because every surface downstream
+// inherits them:
+//
+//  1. **The audience is keyed by an enum, never a field per kind.** One
+//     `scope` discriminant plus the id it needs — not `friendId` AND
+//     `circleId` AND a third one when the next audience arrives.
+//  2. **Declining or leaving DELETES the member row**, exactly as `friendship`
+//     does. There is no `declined` status to keep, because a record of who
+//     said no is a thing the product has no use for and the person who said it
+//     never asked to leave behind.
+
+/** Who a comparison is shared with. A new audience is a new value here, never
+ *  a new column on the comparison. */
+export const ComparisonScope = z.enum(["friend", "circle"]);
+export type ComparisonScope = z.infer<typeof ComparisonScope>;
+
+/** Where a participant stands. Only two, deliberately: declining or leaving
+ *  removes the row rather than parking it in a third state. */
+export const ComparisonMemberStatus = z.enum(["pending", "accepted"]);
+export type ComparisonMemberStatus = z.infer<typeof ComparisonMemberStatus>;
+
+/** The owner is whoever started the comparison — they alone rename it, move
+ *  its goal line, or delete it. Everyone else is a member, and a member's
+ *  power over their OWN row (bind, rebind, leave) is total. */
+export const ComparisonRole = z.enum(["owner", "member"]);
+export type ComparisonRole = z.infer<typeof ComparisonRole>;
+
+/**
+ * One participant, as the VIEWER is allowed to see them.
+ *
+ * This is a per-viewer projection, not the stored row: the server fills it in
+ * differently depending on who is asking, and the one field that differs is
+ * `trackerId`.
+ */
+export const ComparisonMember = z.object({
+  user: PublicUser,
+  status: ComparisonMemberStatus,
+  role: ComparisonRole,
+  /** When they were invited (pending) or accepted — the row's own age. */
+  joinedAt: z.iso.datetime(),
+  /**
+   * Which of the viewer's trackers is bound — **populated ONLY on the viewer's
+   * own row**, and absent on everybody else's.
+   *
+   * Another member's tracker id is not the viewer's business: it addresses a
+   * record in that person's private tracker list, and handing it out would turn
+   * a shared metric into a handle on the account behind it. The viewer needs
+   * their own id to render "you are comparing your Water tracker" and to
+   * pre-select the rebind picker; nobody needs anyone else's.
+   */
+  trackerId: z.string().optional(),
+  /**
+   * Whether this member has bound a tracker at all. This IS the part other
+   * members legitimately need — it is the difference between "Sam logs nothing"
+   * and "Sam hasn't picked a tracker yet", and a chart that cannot tell those
+   * apart quietly accuses somebody.
+   */
+  hasBound: z.boolean(),
+});
+export type ComparisonMember = z.infer<typeof ComparisonMember>;
+
+/**
+ * A comparison from the viewer's side, members embedded — the same shape
+ * {@link Circle} uses, so the list and the detail view are one payload.
+ *
+ * `unit`, `emoji` and `target` describe the SHARED metric, not any one
+ * person's tracker: participants may each have named their own tracker
+ * something different, and this is the name everyone sees.
+ */
+export const TrackerComparison = z.object({
+  id: z.string(),
+  scope: ComparisonScope,
+  /** Present iff `scope === "circle"` — the circle whose members are the
+   *  audience. The pairing is enforced by the service (see
+   *  {@link CreateComparisonRequest}), not by a schema refinement. */
+  circleId: z.string().optional(),
+  /** User id of whoever created it. Compare against the signed-in user rather
+   *  than reading a role off a member row when deciding what to render. */
+  owner: z.string(),
+  name: z.string().min(1).max(80),
+  /** "glasses", "visits", "min" — labels the axis. Matches `Tracker.unit`'s
+   *  budget so a tracker's own unit can be offered as the default. */
+  unit: z.string().max(24).optional(),
+  emoji: z.string().max(16).optional(),
+  /**
+   * An optional SHARED daily goal, drawn as a goal line across everyone's
+   * series. Deliberately separate from each participant's own
+   * `Tracker.target`: this is the number the group agreed to look at, and it
+   * never overwrites the private goal anybody set for themselves.
+   */
+  target: z.number().nonnegative().optional(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime().optional(),
+  members: z.array(ComparisonMember),
+});
+export type TrackerComparison = z.infer<typeof TrackerComparison>;
+
+/**
+ * Start a comparison, binding your own tracker in the same act — there is no
+ * such thing as a comparison whose creator has not picked a series, so the two
+ * are one request.
+ *
+ * **`scope` ↔ `circleId`/`friendUserId` is checked by the SERVICE, with a
+ * `BadRequestException` — not by a `.refine()` here.** A refinement on this
+ * schema would make `.omit()`/`.partial()` throw at module evaluation, which
+ * takes the API down at import time and is invisible to `tsc` (see AI.md). So
+ * the rule is written down instead of typed: `scope: "circle"` requires
+ * `circleId` and ignores `friendUserId`; `scope: "friend"` requires
+ * `friendUserId` and ignores `circleId`.
+ *
+ * This is also the shape a manual form and an LLM tool both fill, field for
+ * field, so the two paths cannot drift.
+ */
+export const CreateComparisonRequest = z.object({
+  scope: ComparisonScope,
+  /** Required when `scope` is "circle": every accepted member of the circle is
+   *  invited. */
+  circleId: z.string().optional(),
+  /** Required when `scope` is "friend": the one person being invited. Must be
+   *  an accepted friend — the server checks. */
+  friendUserId: z.string().optional(),
+  name: z.string().min(1).max(80),
+  unit: z.string().max(24).optional(),
+  emoji: z.string().max(16).optional(),
+  target: z.number().nonnegative().optional(),
+  /** The creator's OWN tracker id. Rejected if it belongs to anybody else. */
+  trackerId: z.string(),
+});
+export type CreateComparisonRequest = z.infer<typeof CreateComparisonRequest>;
+
+/**
+ * Edit the shared metric — owner only, enforced server-side.
+ *
+ * Picked from {@link CreateComparisonRequest} rather than re-declared, so the
+ * two can never disagree about what a name or a target is. `scope`, its
+ * audience ids and `trackerId` are all excluded on purpose: moving a
+ * comparison to a different audience is a different comparison, and changing
+ * whose tracker is bound is {@link BindComparisonTrackerRequest}'s job on the
+ * caller's own row.
+ *
+ * An absent key means "leave it alone". There is no way to CLEAR `unit`,
+ * `emoji` or `target` through this shape — see the hand-off notes if a surface
+ * needs one.
+ */
+export const UpdateComparisonRequest = CreateComparisonRequest.pick({
+  name: true,
+  unit: true,
+  emoji: true,
+  target: true,
+}).partial();
+export type UpdateComparisonRequest = z.infer<typeof UpdateComparisonRequest>;
+
+/**
+ * Bind one of your own trackers to a comparison.
+ *
+ * ONE shape for two moments — accepting an invitation (which is only complete
+ * once you have chosen what to compare) and swapping the series later — because
+ * they are the same act: "this tracker of mine is the one that counts here."
+ */
+export const BindComparisonTrackerRequest = z.object({
+  trackerId: z.string(),
+});
+export type BindComparisonTrackerRequest = z.infer<
+  typeof BindComparisonTrackerRequest
+>;
+
+/** Invite more people. Ids, not emails: a comparison is only ever offered to
+ *  someone the inviter already shares a friendship or a circle with, so there
+ *  is nobody to reach who does not already have an account. */
+export const InviteToComparisonRequest = z.object({
+  userIds: z.array(z.string()).min(1).max(50),
+});
+export type InviteToComparisonRequest = z.infer<
+  typeof InviteToComparisonRequest
+>;
+
+/**
+ * One member's numbers over the requested window.
+ *
+ * Only ACCEPTED members appear here. A pending invitee has consented to
+ * nothing yet, and someone who accepted but has not bound a tracker has no
+ * series to send.
+ */
+export const ComparisonMemberSeries = z.object({
+  userId: z.string(),
+  /**
+   * Local `YYYY-MM-DD` → that day's value, mirroring {@link TrackerData}.
+   *
+   * An ABSENT day is an UN-LOGGED day, never a measured zero. Nothing may
+   * back-fill the gaps with zeros: that turns "I did not record this" into "I
+   * did none of this", which is both false and unkind, and it drags every
+   * centre in {@link ComparisonBand} toward the floor.
+   */
+  counts: z.record(z.string(), z.number()),
+  /** The MEDIAN of this member's POSITIVE days in the window — their ordinary
+   *  day, not their average day. `median` from ./robust-stats.ts computes it;
+   *  0 when they logged nothing. */
+  typical: z.number(),
+  /** Sum over the window. Absent days contribute nothing, which is the same
+   *  arithmetic either way and stated here so nobody re-derives it. */
+  total: z.number(),
+  /**
+   * Whether this member's `typical` reads as far from the group's.
+   *
+   * Computed by `outlierFlags` over every accepted member's `typical`, so it is
+   * false for the whole comparison whenever there are fewer than three of
+   * them — a two-person comparison never marks anybody, because with two
+   * numbers "unusual" just means "the larger one". See MIN_OUTLIER_SAMPLE.
+   */
+  outlier: z.boolean(),
+});
+export type ComparisonMemberSeries = z.infer<typeof ComparisonMemberSeries>;
+
+/**
+ * The shape of the chart itself, computed by `robustBand` in ./robust-stats.ts.
+ *
+ * The whole point is that ONE enormous value does not get to rescale everyone
+ * else's ordinary one into the floor of the chart: the axis is fitted to the
+ * data most people logged, and anything past it is drawn clamped with a marker
+ * rather than by stretching the axis to meet it.
+ */
+export const ComparisonBand = z.object({
+  /** The median the chart centres on — the whole sample's, so it is the same
+   *  reference the outlier verdicts were judged against. */
+  center: z.number(),
+  /** Smallest ordinary value — the bottom of "what most people log". */
+  low: z.number(),
+  /** Largest ordinary value — the top of it. Both are real observations, not a
+   *  computed interval around the centre. */
+  high: z.number(),
+  /** Suggested y-axis top: covers every NON-outlier value plus a little
+   *  headroom, never falls below `target`, and is never 0. */
+  axisMax: z.number(),
+  /** At least one value sits ABOVE `axisMax` and must be drawn clamped with a
+   *  marker. An unusually LOW value does not set this — it is inside the axis
+   *  already and needs no special drawing. */
+  hasOutliers: z.boolean(),
+});
+export type ComparisonBand = z.infer<typeof ComparisonBand>;
+
+/** A single value that fell outside the band — enough to place the marker and
+ *  say whose it is, without the renderer re-deriving the verdict. */
+export const ComparisonOutlierPoint = z.object({
+  userId: z.string(),
+  day: z.iso.date(),
+  value: z.number(),
+});
+export type ComparisonOutlierPoint = z.infer<typeof ComparisonOutlierPoint>;
+
+/** Everything one chart needs in one response: who is in it, what they logged,
+ *  and how to scale it. `from`/`to` are inclusive local days, echoed back so a
+ *  late response can be matched to the window that asked for it. */
+export const ComparisonSeriesResponse = z.object({
+  comparison: TrackerComparison,
+  from: z.iso.date(),
+  to: z.iso.date(),
+  series: z.array(ComparisonMemberSeries),
+  band: ComparisonBand,
+  outlierPoints: z.array(ComparisonOutlierPoint),
+});
+export type ComparisonSeriesResponse = z.infer<typeof ComparisonSeriesResponse>;

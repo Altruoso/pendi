@@ -81,6 +81,25 @@ export const STATEMENTS: readonly string[] = [
      OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
   `DELETE invite WHERE inviter = $uid OR invitedUserId = $uid
      OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
+  // Tracker comparisons — the shared metric and one row per participant.
+  //
+  // Three statements rather than two, and they sit HERE rather than beside the
+  // tracker deletes above, because the collection reads `circle`: a comparison
+  // scoped to a circle this user owns has to be gathered while that circle row
+  // still exists, and the circle is deleted two statements below. Move this
+  // block after those and the subquery silently returns nothing.
+  //
+  // What goes: every comparison the user OWNS (nobody else can rename or
+  // delete it, so it would be unreachable), every comparison scoped to a
+  // circle they own (the circle is going, exactly as its hangouts and invites
+  // do), and their own membership row in anyone else's comparison. What stays:
+  // other people's comparisons, minus this user's row and series.
+  `LET $delComparisonIds = (SELECT VALUE meta::id(id) FROM tracker_comparison
+     WHERE owner = $uid
+       OR circleId IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid));`,
+  `DELETE tracker_comparison_member WHERE user = $uid
+     OR comparison IN $delComparisonIds;`,
+  `DELETE tracker_comparison WHERE meta::id(id) IN $delComparisonIds;`,
   `DELETE circle_member WHERE user = $uid
      OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
   `DELETE circle WHERE owner = $uid;`,
@@ -160,6 +179,8 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "availability_window",
   "availability_grant",
   "availability_mark",
+  "tracker_comparison",
+  "tracker_comparison_member",
   "hangout",
   "invite",
   "circle_member",

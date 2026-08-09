@@ -54,6 +54,10 @@ import { CycleLogRepository } from "./repositories/cycle-log.repository";
 import { JournalRepository } from "./repositories/journal.repository";
 import { TrackerRepository } from "./repositories/tracker.repository";
 import { TrackerGroupRepository } from "./repositories/tracker-group.repository";
+import {
+  ComparisonMemberRepository,
+  TrackerComparisonRepository,
+} from "./repositories/tracker-comparison.repository";
 import { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
@@ -124,6 +128,10 @@ export interface PendiRepositories {
   journals: JournalRepository;
   trackers: TrackerRepository;
   trackerGroups: TrackerGroupRepository;
+  /** One metric watched side by side with friends or a circle, plus the row
+   *  per participant recording which of their own trackers feeds it. */
+  trackerComparisons: TrackerComparisonRepository;
+  comparisonMembers: ComparisonMemberRepository;
   activityCounters: ActivityCounterRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
@@ -217,6 +225,8 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     journals: new JournalRepository(handle),
     trackers: new TrackerRepository(handle),
     trackerGroups: new TrackerGroupRepository(handle),
+    trackerComparisons: new TrackerComparisonRepository(handle),
+    comparisonMembers: new ComparisonMemberRepository(handle),
     activityCounters: new ActivityCounterRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),

@@ -79,6 +79,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS project_cadence SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS progress_event SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS plan_conflict_decision SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS tracker_comparison SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS tracker_comparison_member SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -194,5 +196,22 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- publicToken is never a candidate for WHERE token = $tok, whatever it is
     -- called. Name order breaks ties between genuine candidates, nothing more.
     DEFINE INDEX IF NOT EXISTS calendar_feed_token_public ON calendar_feed FIELDS publicToken;
+    -- Tracker comparisons. The parent row is read by owner ("comparisons I
+    -- started") and by circle (a circle's shared metrics); membership is read
+    -- three ways, and all three are on the hot path.
+    DEFINE INDEX IF NOT EXISTS tracker_comparison_owner ON tracker_comparison FIELDS owner;
+    DEFINE INDEX IF NOT EXISTS tracker_comparison_circle ON tracker_comparison FIELDS circleId;
+    DEFINE INDEX IF NOT EXISTS tracker_comparison_member_comparison ON tracker_comparison_member FIELDS comparison;
+    -- Not optional, and not a "nice to have for later": every tracker write
+    -- asks "is this tracker bound to a comparison, and who therefore needs the
+    -- live update". Without it that question is a full scan of every
+    -- membership row in the deployment, on every single log.
+    --
+    -- It also sorts BEFORE tracker_comparison_member_user, which is what the
+    -- planner needs: the lookup binds the tracker AND the user, both indexes
+    -- cover a predicate column, and SurrealDB breaks that tie by NAME ORDER —
+    -- so the narrow one has to win alphabetically, and "tracker" < "user".
+    DEFINE INDEX IF NOT EXISTS tracker_comparison_member_tracker ON tracker_comparison_member FIELDS tracker;
+    DEFINE INDEX IF NOT EXISTS tracker_comparison_member_user ON tracker_comparison_member FIELDS user;
   `);
 }
