@@ -101,6 +101,12 @@ import {
   type AddAvailabilityGrantRequest,
   type CreateCircleRequest,
   type CreateHangoutRequest,
+  TrackerComparison,
+  ComparisonSeriesResponse,
+  type BindComparisonTrackerRequest,
+  type CreateComparisonRequest,
+  type InviteToComparisonRequest,
+  type UpdateComparisonRequest,
   DashboardState,
   FeedRecommendation,
   FocusSession,
@@ -2407,6 +2413,143 @@ export class PendiClient {
       await this.json(`/availability-grants/${encodeURIComponent(id)}`, {
         method: "DELETE",
       }),
+    );
+  }
+
+  // ── Tracker comparisons (a metric friends watch together) ────────────────
+
+  /**
+   * Every method here is a MANUAL door — creating a comparison, binding your
+   * tracker, inviting, leaving. Per AI.md no chat tool may own any of these:
+   * the form IS the capability.
+   *
+   * Note the asymmetry the routes inherit from the domain. Anything that
+   * changes the SHARED metric (`update`, `invite`) is owner-only and answers
+   * with the whole comparison; anything a member does to their OWN row
+   * (`accept`, `bind`) also answers with the whole comparison, because their
+   * membership changed inside it. Only the three exits — decline, leave,
+   * delete — answer with nothing, since there is either no comparison left to
+   * send or no longer a viewer entitled to see it.
+   */
+
+  /** Every comparison the signed-in user is in, pending invitations included —
+   *  a pending row is how the invitation itself is surfaced. */
+  async listTrackerComparisons(): Promise<TrackerComparison[]> {
+    return z
+      .array(TrackerComparison)
+      .parse(await this.json(`/tracker-comparisons`));
+  }
+
+  async getTrackerComparison(id: string): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.json(`/tracker-comparisons/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /** Start one, binding your own tracker in the same act — `audienceId` is a
+   *  circle id or a friend's user id, read through `scope`. */
+  async createTrackerComparison(
+    input: CreateComparisonRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.post(`/tracker-comparisons`, input),
+    );
+  }
+
+  /** Edit the shared metric (owner only). A merge: an omitted key keeps what is
+   *  stored, and `null` clears it — `target: null` removes the shared goal
+   *  line, while `target: 0` is a goal of zero. */
+  async updateTrackerComparison(
+    id: string,
+    patch: UpdateComparisonRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.patch(`/tracker-comparisons/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  /** Owner only — ends it for everybody. A member who wants out uses
+   *  {@link leaveTrackerComparison}. */
+  async deleteTrackerComparison(id: string): Promise<void> {
+    await this.del(`/tracker-comparisons/${encodeURIComponent(id)}`);
+  }
+
+  /** Accept an invitation, which is only complete once you have chosen what to
+   *  compare — hence the same body as a rebind. */
+  async acceptTrackerComparison(
+    id: string,
+    input: BindComparisonTrackerRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.post(
+        `/tracker-comparisons/${encodeURIComponent(id)}/accept`,
+        input,
+      ),
+    );
+  }
+
+  async declineTrackerComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/tracker-comparisons/${encodeURIComponent(id)}/decline`,
+      {},
+    );
+  }
+
+  async leaveTrackerComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/tracker-comparisons/${encodeURIComponent(id)}/leave`,
+      {},
+    );
+  }
+
+  /** Swap which of your OWN trackers counts here. Rebinding is always yours to
+   *  do — no owner approval, and nobody else's binding is yours to change. */
+  async bindTrackerComparisonTracker(
+    id: string,
+    input: BindComparisonTrackerRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.patch(
+        `/tracker-comparisons/${encodeURIComponent(id)}/tracker`,
+        input,
+      ),
+    );
+  }
+
+  /** Invite more people (owner). Ids, not emails — only someone already inside
+   *  the friendship or circle can be offered a place. */
+  async inviteToTrackerComparison(
+    id: string,
+    input: InviteToComparisonRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.post(
+        `/tracker-comparisons/${encodeURIComponent(id)}/invite`,
+        input,
+      ),
+    );
+  }
+
+  /**
+   * Everything one chart needs over the inclusive local days `[from, to]`: each
+   * accepted member's series, the band the axis is fitted to, and the points
+   * that sit above it. `tz` is the client's `getTimezoneOffset()` in minutes,
+   * for local-day bucketing; omitted, the server buckets by its own reckoning,
+   * which shifts a day's boundary for anyone not on it.
+   */
+  async getTrackerComparisonSeries(
+    id: string,
+    from: string,
+    to: string,
+    tz?: number,
+  ): Promise<ComparisonSeriesResponse> {
+    const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${
+      tz == null ? "" : `&tz=${tz}`
+    }`;
+    return ComparisonSeriesResponse.parse(
+      await this.json(
+        `/tracker-comparisons/${encodeURIComponent(id)}/series?${q}`,
+      ),
     );
   }
 
