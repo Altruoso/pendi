@@ -93,22 +93,30 @@ const row = (
 const settle = () => new Promise((r) => setImmediate(r));
 
 describe('ComparisonFanoutService.trackerChanged', () => {
-  it('nudges the other accepted members when a log lands', async () => {
+  it('nudges every accepted member when a log lands, the logger included', async () => {
     const w = build([row(LOGGER), row(WATCHER)], {
       friends: [[LOGGER, WATCHER]],
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    expect(w.emitted).toEqual([{ ids: [WATCHER], comparisonId: 'cmp1' }]);
+    expect(w.emitted).toHaveLength(1);
+    expect(w.emitted[0]?.comparisonId).toBe('cmp1');
+    expect([...(w.emitted[0]?.ids ?? [])].sort()).toEqual(
+      [LOGGER, WATCHER].sort(),
+    );
   });
 
-  it('leaves a pending invitee out — they consented to nothing yet', async () => {
+  it('nudges the logger even when they are the only one in yet', async () => {
+    // A pending invitee still consented to nothing and hears nothing. But the
+    // logger's own chart has to move: nobody else's log is coming to refresh it
+    // for them, and a comparison waiting on its first acceptance is exactly when
+    // somebody sits watching their own line.
     const w = build([row(LOGGER), row(INVITEE, { status: 'pending' })], {
       friends: [[LOGGER, INVITEE]],
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    expect(w.emitted).toEqual([]);
+    expect(w.emitted).toEqual([{ ids: [LOGGER], comparisonId: 'cmp1' }]);
   });
 
   it('stops reaching somebody once the friendship is gone', async () => {
@@ -118,7 +126,10 @@ describe('ComparisonFanoutService.trackerChanged', () => {
     const w = build([row(LOGGER), row(WATCHER)], { friends: [] });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    expect(w.emitted).toEqual([]);
+    // The ex-friend hears nothing. The logger still does — a dormant comparison
+    // is still THEIRS to look at, and their own line has to move in it.
+    expect(w.emitted.flatMap((e) => e.ids)).not.toContain(WATCHER);
+    expect(w.emitted).toEqual([{ ids: [LOGGER], comparisonId: 'cmp1' }]);
   });
 
   it('stays silent when the logger themselves has been unfriended', async () => {
@@ -143,26 +154,35 @@ describe('ComparisonFanoutService.trackerChanged', () => {
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    expect(w.emitted).toEqual([]);
+    // The blocked party hears nothing; the logger's own chart still moves.
+    expect(w.emitted.flatMap((e) => e.ids)).not.toContain(WATCHER);
+    expect(w.emitted).toEqual([{ ids: [LOGGER], comparisonId: 'cmp1' }]);
 
-    // Control: same circle, same rows, no block — the nudge does arrive, so the
-    // assertion above is the block doing the work and not the harness.
+    // Control: same circle, same rows, no block — the nudge does reach the other
+    // person, so the assertion above is the block doing the work and not the
+    // harness.
     const open = build([row(LOGGER), row(WATCHER)], {
       comparison: { scope: 'circle', audienceId: 'c-1' },
       circle: [LOGGER, WATCHER],
     });
     open.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    expect(open.emitted).toEqual([{ ids: [WATCHER], comparisonId: 'cmp1' }]);
+    expect(open.emitted.flatMap((e) => e.ids)).toContain(WATCHER);
   });
 
-  it('never tells the person who just logged — their own client knows', async () => {
+  it('tells the person who just logged — their own client cannot recompute it', async () => {
+    // The inverse of this assertion shipped first, on the reasoning that a
+    // logging client already knows what it wrote. It knows its own TRACKER
+    // count; it cannot know the comparison's band, anyone's typical, or which
+    // points fall off-scale, because all three are fitted to every member's days
+    // at once. Without this the logger watched everybody's line move but their
+    // own, until they reloaded.
     const w = build([row(LOGGER), row(WATCHER)], {
       friends: [[LOGGER, WATCHER]],
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    expect(w.emitted.flatMap((e) => e.ids)).not.toContain(LOGGER);
+    expect(w.emitted.flatMap((e) => e.ids)).toContain(LOGGER);
   });
 
   it('ignores a tracker that feeds no comparison', async () => {

@@ -137,8 +137,8 @@ export class ComparisonFanoutService {
   }
 
   /**
-   * A tracker's numbers moved — nudge the other accepted members of every
-   * comparison it feeds.
+   * A tracker's numbers moved — nudge every accepted member of every comparison
+   * it feeds, the person who logged included.
    *
    * Fire-and-forget BY CONTRACT: this runs on the log write path, where the
    * only thing that matters is that the log is saved. It never awaits into the
@@ -174,9 +174,16 @@ export class ComparisonFanoutService {
       // same data — the nudge is about one person's day, and a block has to
       // stop that reaching the other person by every route it has.
       const reachable = await this.visibleIds(userId, live);
-      const others = [...reachable].filter((id) => id !== userId);
-      if (!others.length) continue;
-      this.realtime?.emitToUsers(others, {
+      // The logger hears this too, and that is not redundant with their own
+      // write. Their client holds an optimistic count for the TRACKER, but a
+      // comparison series is computed from everybody's days at once — the band,
+      // each typical, which points sit off-scale — so the logging tab has
+      // nothing to recompute for itself and must re-read like anyone else.
+      // Leaving them out looked exactly like the bug it was: other people's
+      // lines moving while your own stayed still until you reloaded. It also
+      // reaches their OTHER devices, which know nothing about the write at all.
+      if (!reachable.size) continue;
+      this.realtime?.emitToUsers(reachable, {
         type: 'comparison.changed',
         comparisonId: comparison.id,
       });
