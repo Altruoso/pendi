@@ -134,6 +134,23 @@ export async function liveMemberIds(
  *
  * Blocks are mutual-effect (`ModerationService`), so `blockedEitherWayIds`
  * answers symmetrically and one call covers both directions.
+ *
+ * **Two docs in the frozen foundation are falsified by this, and both are
+ * computation contracts rather than prose** — they exist so that separate
+ * surfaces cannot guess differently, which makes a stale one worse than none:
+ *
+ *  - `ComparisonBand` — the band is computed over "every accepted member's
+ *    every logged day in the window, in one flat sample". It is not: the cloud
+ *    excludes members hidden from the REQUESTING VIEWER, so **the band is
+ *    per-viewer**, and two people looking at the same comparison can honestly
+ *    see different axes. That is the correct behaviour — showing a blocked
+ *    person's days to scale the chart would leak them through the axis — but it
+ *    has to be written down, because a surface that assumes one canonical band
+ *    per comparison will cache or share it across viewers.
+ *  - `ComparisonMemberSeries` — "A member who has bound a tracker but logged
+ *    NOTHING in the window still appears" holds only for members the viewer may
+ *    see. A bound, accepted member on the other side of a block does not appear
+ *    at all, which is the point.
  */
 export async function visibleMemberIds(
   blocks: Pick<UserBlockRepository, 'blockedEitherWayIds'>,
