@@ -20,10 +20,45 @@ export function isPendingFor(c: TrackerComparison, userId: string): boolean {
 	return viewerRow(c, userId)?.status === 'pending';
 }
 
-/** Whoever started it — they alone rename it, move its goal, or delete it.
- *  Read off `owner` rather than a member row, as the type's doc requires. */
+/**
+ * Whether this viewer may act on the comparison — rename it, move or clear its
+ * goal, invite, delete. Read off `owner` rather than a member row, as the type's
+ * doc requires.
+ *
+ * **`owner` on the wire is WHO MAY ACT NOW, not who created it.** The frozen
+ * type still says "whoever created it", and for most rows that is the same
+ * person — but when the recorded creator is no longer a live member (they left
+ * the circle, the friendship ended) stewardship falls to the earliest-joined
+ * live accepted member and the server reports THEM here, so a comparison whose
+ * creator walked away does not become permanently unmanageable. The stored row
+ * keeps the creator, because deletion keys on it.
+ *
+ * So this is safe for AFFORDANCES and wrong for ATTRIBUTION: never render
+ * `owner` as "started by" or "invited you" — the moment stewardship falls, that
+ * prints a person who did no such thing. Use {@link withWhomLabel}, which reads
+ * membership, when a surface needs to say who is involved.
+ */
 export function isOwnedBy(c: TrackerComparison, userId: string): boolean {
 	return c.owner === userId;
+}
+
+/**
+ * Who the viewer would be watching this with, named from the ACCEPTED members
+ * rather than from `owner` — see the attribution warning above. Returns '' when
+ * nobody else is in yet, which is a real state (a pending offer whose steward
+ * has since stepped out) and not a gap to paper over with "Someone".
+ */
+export function withWhomLabel(c: TrackerComparison, currentUserId: string): string {
+	const first = (n: string) => n.trim().split(/\s+/)[0] || n;
+	const others = c.members
+		.filter((m) => m.status === 'accepted' && m.user.id !== currentUserId)
+		.map((m) => first(m.user.name));
+	if (others.length === 0) return '';
+	if (others.length === 1) return others[0];
+	if (others.length === 2) return `${others[0]} and ${others[1]}`;
+	return `${others[0]}, ${others[1]} and ${others.length - 2} other${
+		others.length - 2 === 1 ? '' : 's'
+	}`;
 }
 
 /** Members who are in. Never sorted — the server's order is the only order,
@@ -57,6 +92,63 @@ export function pendingFor(list: TrackerComparison[], userId: string): TrackerCo
 }
 
 /**
+ * Fold a freshly-read list from the server into what the client already holds,
+ * given which ids the user changed WHILE the read was in flight (`moved`).
+ *
+ * This exists because a whole-list read is the one write path a per-row guard
+ * does not naturally cover, and it produced a durable ghost: any `#sync` failure
+ * (ordinary churn — being removed from a comparison makes its entity read 403)
+ * kicks off a list read; the response already contains pending offer B; the user
+ * taps "Not now" on B; the list lands and puts B back. Declining again fails
+ * server-side, and a declined non-member receives no further events, so the
+ * offer sits in the inbox for the rest of the session.
+ *
+ * The rule is that a late answer may not overrule a deliberate local act, and it
+ * cuts three ways — hence three outputs rather than one filtered list:
+ *
+ *  - **Untouched rows** are taken as sent. The server is authoritative.
+ *  - **A row the user moved** keeps whatever is held locally: dropped stays
+ *    dropped (declined, left), and a row just written stays as written, because
+ *    an answer that predates the write is stale about it by definition.
+ *  - **Forgetting** is only ever the server's news — a row it no longer lists —
+ *    and only about rows this answer is still current for. Without that second
+ *    condition a comparison created a moment ago, which the read predates, would
+ *    be deleted by it.
+ *
+ * A locally-fresh row the server did not mention is appended rather than lost,
+ * which is what keeps a just-created comparison on screen.
+ */
+export function reconcileList(
+	rows: TrackerComparison[],
+	held: ReadonlyMap<string, TrackerComparison | null>,
+	moved: (id: string) => boolean
+): { list: TrackerComparison[]; prime: TrackerComparison[]; forget: string[] } {
+	const serverIds = new Set(rows.map((c) => c.id));
+	const list: TrackerComparison[] = [];
+	const prime: TrackerComparison[] = [];
+	for (const row of rows) {
+		if (!moved(row.id)) {
+			prime.push(row);
+			list.push(row);
+			continue;
+		}
+		const local = held.get(row.id);
+		if (local) list.push(local);
+	}
+	const forget: string[] = [];
+	for (const [id, local] of held) {
+		if (local === null || serverIds.has(id)) continue;
+		if (moved(id)) {
+			// Created (or freshly written) after this read went out — keep it.
+			list.push(local);
+			continue;
+		}
+		forget.push(id);
+	}
+	return { list, prime, forget };
+}
+
+/**
  * The line colors, in the members' own order.
  *
  * **Every entry is accent-INDEPENDENT, and that is the whole point.** An earlier
@@ -72,9 +164,12 @@ export function pendingFor(list: TrackerComparison[], userId: string): TrackerCo
  * an accent-driven token.
  *
  * The same eight tokens, in this order, are what the chart component uses for
- * its own defaults. The mirroring is deliberate: two lists that are supposed to
- * agree and are maintained apart is how a member's line and their legend swatch
- * end up different colors.
+ * its own defaults. The mirroring is deliberate, and the failure it prevents is
+ * a person changing colour between surfaces: everything here passes explicit
+ * colours, so a surface that ever renders the chart WITHOUT them falls back to
+ * the component's own list, and if the two disagree the same member is drawn one
+ * colour on a card and another somewhere else. (Within a single chart there is
+ * no risk — line and legend both read the one `color` they were handed.)
  *
  * Two properties this preserves. Colour is assigned by member ORDER and never by
  * anybody's numbers — a palette that reacted to totals would be a ranking. And

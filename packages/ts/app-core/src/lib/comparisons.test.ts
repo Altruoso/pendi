@@ -8,12 +8,19 @@ import {
 	joinedMembers,
 	notInYet,
 	pendingFor,
+	reconcileList,
 	seriesColors,
 	viewerRow,
-	withFriend
+	withFriend,
+	withWhomLabel
 } from './comparison-view.js';
 
-const user = (id: string): PublicUser => ({ id, name: `Name ${id}`, email: `${id}@example.com` });
+// A two-word name so first-name extraction is actually exercised: "sam" → "Sam Lee".
+const user = (id: string): PublicUser => ({
+	id,
+	name: `${id[0].toUpperCase()}${id.slice(1)} Lee`,
+	email: `${id}@example.com`
+});
 
 /** `[userId, status]`, plus the tracker id on rows that have bound one — which,
  *  per ComparisonMember, is only ever populated on the VIEWER's own row. */
@@ -133,6 +140,117 @@ describe('pendingFor', () => {
 		];
 		expect(pendingFor(list, 'me').map((c) => c.id)).toEqual(['a']);
 		expect(pendingFor(list, 'sam').map((c) => c.id)).toEqual(['b', 'c']);
+	});
+});
+
+describe('withWhomLabel', () => {
+	it('names the ACCEPTED members, never the owner', () => {
+		// `owner` is who may act now — the server reassigns it when the creator
+		// stops being a live member — so a surface that said "owner invited you"
+		// would credit a person who never sent it. Here `ghost` is the recorded
+		// owner and is not even a live member; the label must not mention them.
+		const c = comparison({ owner: 'ghost' }, [
+			['me', 'pending'],
+			['sam', 'accepted', 't1']
+		]);
+		expect(withWhomLabel(c, 'me')).toBe('Sam');
+	});
+
+	it('excludes the viewer, and anyone not in yet', () => {
+		const c = comparison({}, [
+			['me', 'accepted', 't1'],
+			['sam', 'accepted'],
+			['ada', 'pending']
+		]);
+		// Ada has consented to nothing yet and is not someone you are watching with.
+		expect(withWhomLabel(c, 'me')).toBe('Sam');
+	});
+
+	it('joins two, then summarises', () => {
+		const many = (n: number) =>
+			comparison({}, [
+				['me', 'accepted', 't1'],
+				...Array.from({ length: n }, (_, i) => [`p${i}`, 'accepted'] as MemberSpec)
+			]);
+		expect(withWhomLabel(many(2), 'me')).toBe('P0 and P1');
+		expect(withWhomLabel(many(3), 'me')).toBe('P0, P1 and 1 other');
+		expect(withWhomLabel(many(5), 'me')).toBe('P0, P1 and 3 others');
+	});
+
+	it('is empty when nobody else is in — a real state, not a gap to fill', () => {
+		const c = comparison({}, [['me', 'pending']]);
+		expect(withWhomLabel(c, 'me')).toBe('');
+	});
+});
+
+describe('reconcileList', () => {
+	const A = comparison({ id: 'A' }, [['me', 'accepted', 't1']]);
+	const B = comparison({ id: 'B' }, [['me', 'pending']]);
+	const nothingMoved = () => false;
+
+	it('takes the server list whole when nothing changed under it', () => {
+		const held = new Map<string, TrackerComparison | null>();
+		const { list, prime, forget } = reconcileList([A, B], held, nothingMoved);
+		expect(list.map((c) => c.id)).toEqual(['A', 'B']);
+		expect(prime.map((c) => c.id)).toEqual(['A', 'B']);
+		expect(forget).toEqual([]);
+	});
+
+	it('THE GHOST: an offer declined while the read was in flight stays gone', () => {
+		// The exact sequence: a sync failure kicks off a list read whose response
+		// already contains pending offer B; the user taps "Not now"; the list lands.
+		// B must not come back — declining again fails server-side and a declined
+		// non-member gets no events, so the row would sit there all session.
+		const held = new Map<string, TrackerComparison | null>([
+			['A', A],
+			['B', null] // #forget wrote this
+		]);
+		const { list, prime, forget } = reconcileList([A, B], held, (id) => id === 'B');
+		expect(list.map((c) => c.id)).toEqual(['A']);
+		expect(prime.map((c) => c.id)).toEqual(['A']);
+		expect(forget).toEqual([]);
+	});
+
+	it('keeps a locally-written row rather than the stale one the read carried', () => {
+		// Accepting bumps the generation, so a read that predates it is out of date
+		// about that row even though the row is still ours.
+		const staleB = { ...B, name: 'old name' };
+		const freshB = { ...B, name: 'new name' };
+		const held = new Map<string, TrackerComparison | null>([['B', freshB]]);
+		const { list, prime } = reconcileList([staleB], held, (id) => id === 'B');
+		expect(list).toEqual([freshB]);
+		// Crucially NOT primed — priming would overwrite the fresh row with the stale.
+		expect(prime).toEqual([]);
+	});
+
+	it('does not delete a comparison created after the read went out', () => {
+		// The server list predates the create, so `C` is absent from it. Forgetting
+		// on absence alone would remove a comparison the user just made.
+		const C = comparison({ id: 'C' }, [['me', 'accepted', 't9']]);
+		const held = new Map<string, TrackerComparison | null>([
+			['A', A],
+			['C', C]
+		]);
+		const { list, forget } = reconcileList([A], held, (id) => id === 'C');
+		expect(forget).toEqual([]);
+		expect(list.map((c) => c.id).sort()).toEqual(['A', 'C']);
+	});
+
+	it('still forgets what the server genuinely dropped', () => {
+		// The one thing only the server can tell us — and it must keep working, or
+		// the guard would have traded one stale row for another.
+		const held = new Map<string, TrackerComparison | null>([
+			['A', A],
+			['B', B]
+		]);
+		const { list, forget } = reconcileList([A], held, nothingMoved);
+		expect(forget).toEqual(['B']);
+		expect(list.map((c) => c.id)).toEqual(['A']);
+	});
+
+	it('does not re-forget rows already dropped locally', () => {
+		const held = new Map<string, TrackerComparison | null>([['B', null]]);
+		expect(reconcileList([], held, nothingMoved).forget).toEqual([]);
 	});
 });
 

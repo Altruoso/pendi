@@ -41,7 +41,6 @@
 	const pending = $derived(isPendingFor(comparison, currentUserId));
 	const unbound = $derived(!!mine && mine.status === 'accepted' && !mine.hasBound);
 	const needsMe = $derived(pending || unbound);
-	const inviter = $derived(comparison.members.find((m) => m.user.id === comparison.owner)?.user);
 	const waiting = $derived(notInYet(comparison).filter((m) => m.user.id !== currentUserId));
 
 	// The chart only loads once the viewer is actually in — a pending offer has no
@@ -130,10 +129,13 @@
 		{@render head()}
 		<p class="text-xs text-muted-foreground">
 			{#if pending}
-				{inviter && inviter.id !== currentUserId
-					? `${firstName(inviter.name)} would like to watch this with you.`
-					: 'Someone would like to watch this with you.'}
-				Pick one of your trackers and you're in.
+				<!-- Deliberately names nobody. `owner` is who may ACT on a comparison,
+				     not who started it: when the creator stops being a live member the
+				     server hands stewardship to the earliest-joined member, so
+				     attributing the invitation to `owner` would credit a person who
+				     never sent it. This card already sits on the friend's or circle's
+				     page, which says who it is with far better than a name here. -->
+				An invitation to watch this together. Pick one of your trackers and you're in.
 			{:else}
 				Pick which of your trackers counts here.
 			{/if}

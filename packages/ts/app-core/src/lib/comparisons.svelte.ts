@@ -27,6 +27,7 @@ import type {
 	UpdateComparisonRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+import { reconcileList } from './comparison-view.js';
 import { connectLive, onLive } from './live.js';
 
 /** How long a burst of live events is allowed to coalesce before the entity is
@@ -55,6 +56,8 @@ class ComparisonsStore {
 	 * stops a left comparison from being resurrected by its own pending sync.
 	 */
 	#generation = new Map<string, number>();
+	#listRefreshing = false;
+	#listRefreshDirty = false;
 	#started = false;
 	#unsubs: Array<() => void> = [];
 	#syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -80,11 +83,13 @@ class ComparisonsStore {
 	list(): TrackerComparison[] | undefined {
 		if (this.#list === undefined && !this.#listLoading) {
 			this.#listLoading = true;
+			// The very first read needs the same guard as a refresh: declining an
+			// offer while it is in flight must not be undone when it lands.
+			const snapshot = new Map(this.#generation);
 			void (async () => {
 				try {
 					const rows: TrackerComparison[] = await api.listTrackerComparisons();
-					this.#list = rows;
-					for (const c of rows) this.#cache.set(c.id, c);
+					this.#primeList(rows, snapshot);
 				} catch {
 					// No comparison backend in this mode (or a blip): an empty list is a
 					// calm empty section, never an error screen.
@@ -170,6 +175,10 @@ class ComparisonsStore {
 	 *  produced synchronously from a user's own action. */
 	#absorb(c: TrackerComparison, gen?: number): void {
 		if (gen !== undefined && gen !== this.#gen(c.id)) return;
+		// No `gen` means the caller just produced this from the user's own action,
+		// so it supersedes anything already in flight — including a whole-list read
+		// that predates it and would otherwise delete a just-created comparison.
+		if (gen === undefined) this.#bumpGen(c.id);
 		this.#cache.set(c.id, c);
 		if (this.#list === undefined) return;
 		this.#list = this.#list.some((x) => x.id === c.id)
@@ -229,17 +238,43 @@ class ComparisonsStore {
 		}
 	}
 
-	/** Re-read the list from the server (also re-primes every entity cache). */
+	/**
+	 * Fold a freshly-read list into the caches. `snapshot` is the generation map
+	 * captured BEFORE the read went out, so `reconcileList` can tell which rows
+	 * the user changed while it was in flight — the guard a whole-list write does
+	 * not get for free, and the one path through which a declined offer used to
+	 * come back (see reconcileList's own doc).
+	 */
+	#primeList(rows: TrackerComparison[], snapshot: Map<string, number>): void {
+		const moved = (id: string) => (snapshot.get(id) ?? 0) !== this.#gen(id);
+		const { list, prime, forget } = reconcileList(rows, this.#cache, moved);
+		// Prime before forgetting: `#forget` bumps generations, which would change
+		// `moved`'s answers underneath a decision already made.
+		for (const c of prime) this.#cache.set(c.id, c);
+		for (const id of forget) this.#forget(id);
+		this.#list = list;
+	}
+
+	/** Re-read the list from the server (also re-primes every entity cache).
+	 *  Deduped like the series fetch: overlapping reads could otherwise land out
+	 *  of order and let a staler list overwrite a fresher one. */
 	async refreshList(): Promise<void> {
+		if (this.#listRefreshing) {
+			this.#listRefreshDirty = true;
+			return;
+		}
+		this.#listRefreshing = true;
+		const snapshot = new Map(this.#generation);
 		try {
-			const rows: TrackerComparison[] = await api.listTrackerComparisons();
-			const live = new Set(rows.map((c) => c.id));
-			for (const c of rows) this.#cache.set(c.id, c);
-			// Anything we held that the server no longer lists is gone for us.
-			for (const id of [...this.#cache.keys()]) if (!live.has(id)) this.#forget(id);
-			this.#list = rows;
+			this.#primeList(await api.listTrackerComparisons(), snapshot);
 		} catch {
 			/* transient — the next event or action retries */
+		} finally {
+			this.#listRefreshing = false;
+			if (this.#listRefreshDirty) {
+				this.#listRefreshDirty = false;
+				void this.refreshList();
+			}
 		}
 	}
 
