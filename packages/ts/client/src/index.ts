@@ -103,6 +103,7 @@ import {
   type CreateHangoutRequest,
   TrackerComparison,
   ComparisonSeriesResponse,
+  type AcceptComparisonRequest,
   type BindComparisonTrackerRequest,
   type CreateComparisonRequest,
   type InviteToComparisonRequest,
@@ -2477,11 +2478,24 @@ export class PendiClient {
     await this.del(`/tracker-comparisons/${encodeURIComponent(id)}`);
   }
 
-  /** Accept an invitation, which is only complete once you have chosen what to
-   *  compare — hence the same body as a rebind. */
+  /**
+   * Accept an invitation.
+   *
+   * `trackerId` is OPTIONAL here, and its absence is the whole of how somebody
+   * joins as a WATCHER — seeing the participants' days while contributing none
+   * of their own. Send one to join as a participant, which is also how a person
+   * invited to watch chooses to contribute instead.
+   *
+   * It used to take a rebind's body, on the reasoning that accepting was only
+   * complete once you had chosen what to compare. That stopped being true when
+   * watchers arrived: a required `trackerId` cannot express the one kind of
+   * member who has none. Whoever was invited as a PARTICIPANT must still send
+   * one and the server refuses them without it — an empty body never quietly
+   * converts somebody into a watcher. See `AcceptComparisonRequest`.
+   */
   async acceptTrackerComparison(
     id: string,
-    input: BindComparisonTrackerRequest,
+    input: AcceptComparisonRequest,
   ): Promise<TrackerComparison> {
     return TrackerComparison.parse(
       await this.post(
@@ -2536,8 +2550,11 @@ export class PendiClient {
 
   /**
    * Everything one chart needs over the inclusive local days `[from, to]`: each
-   * accepted member's series, the band the axis is fitted to, and the points
-   * that sit above it. `tz` is the client's `getTimezoneOffset()` in minutes,
+   * accepted PARTICIPANT's series, the band the axis is fitted to, and the
+   * points that sit above it. Not every member — a watcher binds nothing and
+   * has no days, so they appear in `comparison.members` and nowhere in
+   * `series`, which is why the two are joined on `userId` and never by index.
+   * `tz` is the client's `getTimezoneOffset()` in minutes,
    * for local-day bucketing; omitted, the server buckets by its own reckoning,
    * which shifts a day's boundary for anyone not on it.
    *

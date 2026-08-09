@@ -63,14 +63,17 @@
  * **Which sample the comparison feature feeds in** — stated here because two
  * readings draw materially different charts:
  *
- *  - {@link robustBand} takes the per-(member, day) CLOUD of positive values
- *    across every accepted member and the whole window. `ComparisonBand` and
- *    `ComparisonOutlierPoint` both come from that one call.
- *  - A member's own summary is compared against the resulting band
- *    (`typical > axisMax`), not scored against the other members. There is no
- *    second outlier verdict over the members' typicals: a per-person label is
- *    the one thing this module must not hand a social feature, so the wire
- *    carries only the drawing fact (`ComparisonMemberSeries.aboveAxis`).
+ *  - {@link robustBand} takes the per-(participant, day) CLOUD of positive
+ *    values across every accepted PARTICIPANT and the whole window.
+ *    `ComparisonBand` and `ComparisonOutlierPoint` both come from that one
+ *    call. Not every member: a comparison's WATCHERS bind nothing and have no
+ *    days, so they are absent from the sample entirely and cannot move the
+ *    centre, the band edges or the axis (see `ComparisonMemberKind`).
+ *  - A participant's own summary is compared against the resulting band
+ *    (`typical > axisMax`), not scored against the other participants. There is
+ *    no second outlier verdict over their typicals: a per-person label is the
+ *    one thing this module must not hand a social feature, so the wire carries
+ *    only the drawing fact (`ComparisonMemberSeries.aboveAxis`).
  *
  * Every function is total and non-mutating: an empty input gets a defined
  * answer rather than a NaN, and the caller's array is never sorted in place.

@@ -11,7 +11,10 @@ import { ComparisonFanoutService } from './comparison-fanout.service';
  */
 
 const LOGGER = 'u-logger';
-const WATCHER = 'u-watcher';
+/** The other PARTICIPANT — `row()` binds them a tracker. Deliberately not named
+ *  "watcher": that is now a wire term for a member who binds nothing
+ *  (`ComparisonMemberKind`), and this person is the opposite of one. */
+const OTHER = 'u-other';
 const INVITEE = 'u-invitee';
 
 function build(
@@ -94,15 +97,15 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 describe('ComparisonFanoutService.trackerChanged', () => {
   it('nudges every accepted member when a log lands, the logger included', async () => {
-    const w = build([row(LOGGER), row(WATCHER)], {
-      friends: [[LOGGER, WATCHER]],
+    const w = build([row(LOGGER), row(OTHER)], {
+      friends: [[LOGGER, OTHER]],
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
     expect(w.emitted).toHaveLength(1);
     expect(w.emitted[0]?.comparisonId).toBe('cmp1');
     expect([...(w.emitted[0]?.ids ?? [])].sort()).toEqual(
-      [LOGGER, WATCHER].sort(),
+      [LOGGER, OTHER].sort(),
     );
   });
 
@@ -123,19 +126,19 @@ describe('ComparisonFanoutService.trackerChanged', () => {
     // Same rows, same accepted statuses — only the friendship is missing. An
     // "accepted" member row is not evidence the relationship still exists, and
     // even a bare refresh cue would tell them WHEN their ex-friend logged.
-    const w = build([row(LOGGER), row(WATCHER)], { friends: [] });
+    const w = build([row(LOGGER), row(OTHER)], { friends: [] });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
     // The ex-friend hears nothing. The logger still does — a dormant comparison
     // is still THEIRS to look at, and their own line has to move in it.
-    expect(w.emitted.flatMap((e) => e.ids)).not.toContain(WATCHER);
+    expect(w.emitted.flatMap((e) => e.ids)).not.toContain(OTHER);
     expect(w.emitted).toEqual([{ ids: [LOGGER], comparisonId: 'cmp1' }]);
   });
 
   it('stays silent when the logger themselves has been unfriended', async () => {
-    const w = build([row(LOGGER, { role: 'member' }), row(WATCHER)], {
+    const w = build([row(LOGGER, { role: 'member' }), row(OTHER)], {
       friends: [],
-      comparison: { owner: WATCHER },
+      comparison: { owner: OTHER },
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
@@ -146,28 +149,28 @@ describe('ComparisonFanoutService.trackerChanged', () => {
     // The friendship is gone (a block severs it) but this is a CIRCLE-scope
     // comparison, so both are still live and liveness alone would let the nudge
     // through — telling the blocked party exactly when the other one logged.
-    const w = build([row(LOGGER), row(WATCHER)], {
+    const w = build([row(LOGGER), row(OTHER)], {
       comparison: { scope: 'circle', audienceId: 'c-1' },
       // Both remain in the circle; only the block stands between them.
-      circle: [LOGGER, WATCHER],
-      blocks: [[LOGGER, WATCHER]],
+      circle: [LOGGER, OTHER],
+      blocks: [[LOGGER, OTHER]],
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
     // The blocked party hears nothing; the logger's own chart still moves.
-    expect(w.emitted.flatMap((e) => e.ids)).not.toContain(WATCHER);
+    expect(w.emitted.flatMap((e) => e.ids)).not.toContain(OTHER);
     expect(w.emitted).toEqual([{ ids: [LOGGER], comparisonId: 'cmp1' }]);
 
     // Control: same circle, same rows, no block — the nudge does reach the other
     // person, so the assertion above is the block doing the work and not the
     // harness.
-    const open = build([row(LOGGER), row(WATCHER)], {
+    const open = build([row(LOGGER), row(OTHER)], {
       comparison: { scope: 'circle', audienceId: 'c-1' },
-      circle: [LOGGER, WATCHER],
+      circle: [LOGGER, OTHER],
     });
     open.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    expect(open.emitted.flatMap((e) => e.ids)).toContain(WATCHER);
+    expect(open.emitted.flatMap((e) => e.ids)).toContain(OTHER);
   });
 
   it('tells the person who just logged — their own client cannot recompute it', async () => {
@@ -177,8 +180,8 @@ describe('ComparisonFanoutService.trackerChanged', () => {
     // points fall off-scale, because all three are fitted to every member's days
     // at once. Without this the logger watched everybody's line move but their
     // own, until they reloaded.
-    const w = build([row(LOGGER), row(WATCHER)], {
-      friends: [[LOGGER, WATCHER]],
+    const w = build([row(LOGGER), row(OTHER)], {
+      friends: [[LOGGER, OTHER]],
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
@@ -186,8 +189,8 @@ describe('ComparisonFanoutService.trackerChanged', () => {
   });
 
   it('ignores a tracker that feeds no comparison', async () => {
-    const w = build([row(LOGGER), row(WATCHER)], {
-      friends: [[LOGGER, WATCHER]],
+    const w = build([row(LOGGER), row(OTHER)], {
+      friends: [[LOGGER, OTHER]],
     });
     w.svc.trackerChanged(LOGGER, 't-unbound');
     await settle();

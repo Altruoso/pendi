@@ -7815,8 +7815,11 @@ export type ComparisonMember = z.infer<typeof ComparisonMember>;
  *
  * `members` carries EVERYBODY in it, watchers included — a watcher is a member
  * who contributes nothing (see {@link ComparisonMemberKind}), not a separate
- * list. It is therefore longer than {@link ComparisonSeriesResponse.series},
- * which is participants alone.
+ * list. It is therefore never SHORTER than
+ * {@link ComparisonSeriesResponse.series}, which is participants alone, and is
+ * exactly as long whenever every member the viewer can see is an accepted,
+ * bound participant — which is every comparison that predates watchers. Equal
+ * length is not permission to zip the two: see that field for why.
  */
 export const TrackerComparison = z.object({
   id: z.string(),
@@ -8192,12 +8195,20 @@ export type ComparisonOutlierPoint = z.infer<typeof ComparisonOutlierPoint>;
  * and how to scale it. `from`/`to` are inclusive local days, echoed back so a
  * late response can be matched to the window that asked for it.
  *
- * **`comparison.members` and `series` are deliberately different lengths.** The
- * first is everybody in the comparison, watchers included; the second is the
- * participants alone, because a watcher has no days (see
- * {@link ComparisonMemberKind}). Zipping the two by index pairs somebody's name
- * with somebody else's numbers — join them on `userId`, and expect members with
+ * **`comparison.members` and `series` can differ in LENGTH and in ORDER, so
+ * join them on `userId` and never by index.** The first is everybody in the
+ * comparison, watchers included; the second is the participants alone, because
+ * a watcher has no days (see {@link ComparisonMemberKind}). Expect members with
  * no series at all.
+ *
+ * Equal length proves nothing, and that is the trap worth spelling out. The two
+ * arrays are sorted by `joinedAt` with DIFFERENT tiebreakers — members by
+ * display NAME, series by USER ID — and the series is additionally capped at
+ * fifty while the member list is not. So two people who joined in the same
+ * instant can sit in opposite orders in arrays of identical length, and an
+ * index zip then prints one person's name over another person's numbers. That
+ * is the harm this paragraph exists to prevent, and it long predates watchers:
+ * it is reachable in any comparison at all.
  *
  * `outlierPoints` is grouped BY MEMBER before it is drawn, never iterated flat:
  * a member with `aboveAxis` renders as a single off-scale series carrying their

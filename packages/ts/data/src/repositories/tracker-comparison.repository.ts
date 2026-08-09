@@ -50,8 +50,18 @@ import { BaseRepository } from "../base.repository";
 /** The shared metric definition — normal surreal record id. */
 export interface TrackerComparisonRow {
   id: string;
-  /** User id of the creator. The only account that may rename, retarget or
-   *  delete it; also what account deletion purges by. */
+  /**
+   * User id of the CREATOR. Historical, never reassigned, and what account
+   * deletion purges by.
+   *
+   * **Not who may rename, retarget or delete it.** That is the current STEWARD,
+   * derived per read — normally the creator, but once they stop being a live
+   * member it falls to the earliest-joined live accepted member (`stewardOf` in
+   * the API, and `ComparisonRole` in `@pendi/types`, which publish the rule).
+   * This column is not the answer to "who may act", in either direction: a
+   * creator who left the circle no longer may, and an heir who never created it
+   * does.
+   */
   owner: string;
   scope: ComparisonScope;
   /** The audience, read through `scope`: a circle id when `scope` is "circle",
