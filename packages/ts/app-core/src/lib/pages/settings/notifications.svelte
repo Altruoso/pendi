@@ -56,6 +56,11 @@
 					desc: "When you're invited into a circle. Rare."
 				},
 				{
+					key: 'comparisons',
+					title: 'Shared trackers',
+					desc: 'When someone asks to watch a tracker alongside you, and when someone answers. Rare.'
+				},
+				{
 					key: 'stories',
 					title: 'Stories',
 					desc: 'When a friend posts a story. A few a day at most.'

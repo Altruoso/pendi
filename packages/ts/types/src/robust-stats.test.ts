@@ -235,6 +235,22 @@ describe("outlierFlags", () => {
     ]);
   });
 
+  it("sits on a seam where the two branches meet — pinned, not fixed", () => {
+    // The module header documents this discontinuity, so it is pinned here to
+    // keep the documentation true. One glass of jitter in the majority moves
+    // the MAD off zero, which switches which branch judges the sample, and the
+    // tie branch is the more eager of the two: the 13 is flagged on the left
+    // and not on the right. Inherent to Iglewicz–Hoaglin (a rule that changes
+    // estimator when the MAD hits zero has a seam exactly there), not something
+    // this module introduced — and far from where the confident cases live.
+    expect(medianAbsoluteDeviation([8, 8, 8, 8, 13])).toBe(0);
+    expect(outlierFlags([8, 8, 8, 8, 13])[4]).toBe(true);
+
+    expect(medianAbsoluteDeviation([8, 7, 9, 8, 13])).toBe(1);
+    expect(modifiedZScores([8, 7, 9, 8, 13])[4]).toBeCloseTo(3.3725, 4);
+    expect(outlierFlags([8, 7, 9, 8, 13])[4]).toBe(false);
+  });
+
   it("honours a caller-supplied threshold on the modified-z path", () => {
     expect(MODIFIED_Z_THRESHOLD).toBe(3.5);
     // A sample with real spread, and a cut-off a cautious caller could raise.

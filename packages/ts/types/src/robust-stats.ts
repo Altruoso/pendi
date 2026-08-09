@@ -36,6 +36,21 @@
  * because it is a named, citable statistic — but read its warning before using
  * it to decide anything.
  *
+ * **The seam between those two branches is real, and a verdict near it is worth
+ * less than one far from it.** `[8, 8, 8, 8, 13]` flags the 13: the majority
+ * tie exactly, so the tie branch runs and 13 is more than half again past 8.
+ * `[8, 7, 9, 8, 13]` does not flag it: one glass of jitter in the majority puts
+ * the MAD at 1, which sends the same sample down the z branch, where 13 scores
+ * 3.37 against a 3.5 cut-off. Same story, opposite answers, and the tie branch
+ * is the more eager of the two.
+ *
+ * That discontinuity is inherent to Iglewicz–Hoaglin — a rule that switches
+ * estimator when the MAD hits zero has a seam wherever the MAD hits zero, and
+ * this module inherited it rather than introducing it. It is written down here
+ * because a reader deciding how much to trust a marginal flag needs to know
+ * that a sample sitting on the seam could have gone either way, and that the
+ * confident cases (a 200 among 12s; a quiet week) are nowhere near it.
+ *
  * **Only positive values reach these functions, and NOTHING here can tell
  * absence from zero.** An un-logged day is absence, not a measured zero: a 0
  * left in the sample is treated as a value, and among a group logging twelve it
@@ -94,8 +109,13 @@ export const MODIFIED_Z_THRESHOLD = 3.5;
  *
  * With two numbers each sits exactly as far from their shared median as the
  * other does, so ANY flag is arbitrary — one of two friends would be declared
- * unusual purely by being the larger. Below this the answer is "nobody",
- * which is why a friend comparison (exactly two people) never marks anyone.
+ * unusual purely by being the larger. Below this the answer is "nobody".
+ *
+ * This bounds the SAMPLE, not the comparison. A two-person comparison feeds a
+ * month of both people's days into one cloud — sixty-odd values, not two — so a
+ * friend's enormous Saturday is clamped and marked there exactly as it would be
+ * in a circle. What the constant rules out is a verdict drawn from two numbers,
+ * whoever they belong to.
  */
 export const MIN_OUTLIER_SAMPLE = 3;
 
@@ -115,9 +135,24 @@ const DEFAULT_MIN_SPAN = 1;
 
 /**
  * How far past the shared value a log has to sit, as a FRACTION of it, before
- * the tie-majority branch calls it the odd one out. 0.5 means half again:
- * where everybody logs twelve, eighteen is still the same kind of day and
- * nineteen is a different one.
+ * the tie-majority branch calls it the odd one out. 0.5 means half again.
+ *
+ * **The number is calibrated to a specified case, not derived from legibility.**
+ * The requirement of record is "if someone logs 20 glasses of water, and others
+ * all have 12, the outlier should display separately" — so 20-versus-12 is the
+ * boundary that must separate, and 20/12 is 1.67×. Any margin at or above
+ * 0.667 stops flagging it. A larger cut-off was considered and rejected for
+ * exactly that reason: 2.5× would read better as "obviously extreme", and it
+ * would fail the case the feature was asked for.
+ *
+ * Be clear about what this cut-off is NOT doing, because the module header's
+ * argument does not reach it. Legibility is why the mechanism exists — it is
+ * what stops a 200 among 12s flattening everybody — but at 1.67× nothing is
+ * flattened: twelve against an axis that stretched to hold the twenty is 60%
+ * of the height, 55% once headroom is added, which is a perfectly readable
+ * chart. At this margin the flag is not rescuing anyone's bar; it is a
+ * statement that one person's day is a different kind of day. That is a product
+ * judgement, and the product owner made it.
  *
  * Relative rather than absolute because the branch has no spread to scale by —
  * the whole majority sits on one number — and a fixed distance would mean
