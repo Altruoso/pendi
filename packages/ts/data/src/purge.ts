@@ -94,9 +94,15 @@ export const STATEMENTS: readonly string[] = [
   // circle they own (the circle is going, exactly as its hangouts and invites
   // do), and their own membership row in anyone else's comparison. What stays:
   // other people's comparisons, minus this user's row and series.
+  //
+  // `scope = 'circle'` is what makes `targetId` mean a circle id. It is not
+  // redundant: the column is keyed by the scope enum, so the day a second
+  // audience stores ITS id there, this predicate still selects only circles
+  // instead of quietly matching on a collision.
   `LET $delComparisonIds = (SELECT VALUE meta::id(id) FROM tracker_comparison
      WHERE owner = $uid
-       OR circleId IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid));`,
+       OR (scope = 'circle'
+           AND targetId IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid)));`,
   `DELETE tracker_comparison_member WHERE user = $uid
      OR comparison IN $delComparisonIds;`,
   `DELETE tracker_comparison WHERE meta::id(id) IN $delComparisonIds;`,

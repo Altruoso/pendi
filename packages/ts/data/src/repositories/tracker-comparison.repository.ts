@@ -46,14 +46,18 @@ export interface TrackerComparisonRow {
    *  delete it; also what account deletion purges by. */
   owner: string;
   scope: ComparisonScope;
-  /** Set iff `scope` is "circle". A top-level scalar (not a nested object) so
-   *  `tracker_comparison_circle` can index it. */
-  circleId?: string;
+  /** The audience, read through `scope`: a circle id when `scope` is "circle",
+   *  absent for "friend" (whose audience is exactly its member rows). ONE
+   *  column for every kind, so a new audience is a new scope value rather than
+   *  a new column, an index and a purge clause. A top-level scalar (not a
+   *  nested object) so `tracker_comparison_target` can index it. */
+  targetId?: string;
   name: string;
   unit?: string;
   emoji?: string;
   /** The SHARED daily goal drawn as a goal line — never anybody's private
-   *  `Tracker.target`. */
+   *  `Tracker.target`, and not to be confused with `targetId` above, which is
+   *  the audience. */
   target?: number;
   createdAt: string;
   updatedAt?: string;
@@ -123,11 +127,15 @@ export class TrackerComparisonRepository extends BaseRepository {
     });
   }
 
-  async listByCircle(circleId: string): Promise<TrackerComparisonRow[]> {
+  /** Every comparison scoped to one audience — a circle id today, whatever the
+   *  next `scope` value keys off tomorrow. Named for the COLUMN, because
+   *  `listByCircle` would be the per-kind naming the audience rule exists to
+   *  keep out of this layer. */
+  async listByTargetId(targetId: string): Promise<TrackerComparisonRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM tracker_comparison
-         WHERE circleId = $cid ORDER BY createdAt ASC;`,
-      { cid: circleId },
+         WHERE targetId = $tid ORDER BY createdAt ASC;`,
+      { tid: targetId },
     );
     return (rows ?? []).flatMap((r) => {
       const p = this.plain(r);
@@ -135,18 +143,21 @@ export class TrackerComparisonRepository extends BaseRepository {
     });
   }
 
-  /** Merge the owner-editable meta and hand back the fresh row. MERGE cannot
-   *  remove a key, so this can change `unit`/`emoji`/`target` but not clear
-   *  them — an absent key means "leave it alone", exactly as the wire's
-   *  `UpdateComparisonRequest` says. */
+  /**
+   * Merge the owner-editable meta and hand back the fresh row.
+   *
+   * An absent key leaves the stored value alone; an explicit `null` CLEARS it,
+   * which is what `UpdateComparisonRequest`'s nullable fields map onto. The
+   * mechanism is the one `cohesion.repository.ts` documents: MERGE cannot
+   * remove a key, but it can store a null, and `plain()` strips nulls on read —
+   * so a nulled field comes back absent. `name` is not nullable, because a
+   * comparison with no name is not a comparison.
+   */
   async patch(
     id: string,
-    data: Partial<
-      Pick<
-        TrackerComparisonRow,
-        "name" | "unit" | "emoji" | "target" | "updatedAt"
-      >
-    >,
+    data: Partial<Pick<TrackerComparisonRow, "name" | "updatedAt">> & {
+      [K in "unit" | "emoji" | "target"]?: TrackerComparisonRow[K] | null;
+    },
   ): Promise<TrackerComparisonRow | null> {
     await this.db.query(
       `UPDATE tracker_comparison MERGE $__data WHERE meta::id(id) = $cid;`,
@@ -162,13 +173,14 @@ export class TrackerComparisonRepository extends BaseRepository {
     );
   }
 
-  /** Cascade when a circle goes. A circle-scoped comparison outlives its circle
-   *  as a group nobody is in any more, so it is removed with it — the same call
-   *  account deletion makes in SQL (see purge.ts). Callers must drop the
-   *  membership rows too ({@link ComparisonMemberRepository.removeAllForComparison}). */
-  async removeByCircle(circleId: string): Promise<void> {
-    await this.db.query(`DELETE tracker_comparison WHERE circleId = $cid;`, {
-      cid: circleId,
+  /** Cascade when the audience itself goes — today, a deleted circle. A
+   *  circle-scoped comparison outlives its circle as a group nobody is in any
+   *  more, so it is removed with it, which is the same call account deletion
+   *  makes in SQL (see purge.ts). Callers must drop the membership rows too
+   *  ({@link ComparisonMemberRepository.removeAllForComparison}). */
+  async removeByTargetId(targetId: string): Promise<void> {
+    await this.db.query(`DELETE tracker_comparison WHERE targetId = $tid;`, {
+      tid: targetId,
     });
   }
 }

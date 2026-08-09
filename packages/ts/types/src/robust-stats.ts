@@ -13,17 +13,49 @@
  * actually is. That is the whole reason this module exists — the shared picture
  * has to stay legible for the people who are NOT the extreme.
  *
- * The rule is Iglewicz & Hoaglin's modified z-score (NIST/SEMATECH e-Handbook
- * §1.3.5.17), with their own MAD-is-zero fallback. That fallback is not an edge
- * case here: identical logs are the NORMAL shape of a small comparison (five
- * people, four of them on twelve), and a raw MAD of zero would otherwise make
- * every score infinite or undefined.
+ * **The decision rule has TWO branches, and the second one is the common case.**
+ * {@link outlierFlags} is the only function that decides anything:
  *
- * **Only positive values reach these functions.** An un-logged day is absence,
- * not a measured zero, and folding those zeros in would drag every centre
- * toward "did not log". Callers filter first. There is precedent: the tracker
- * heatmap's `stats()` (`packages/ts/widgets/src/lib/impl/heatmap/cells.ts`) has
- * always computed over the positive days for exactly this reason.
+ *  - **Real spread (MAD > 0)** — Iglewicz & Hoaglin's modified z-score
+ *    (NIST/SEMATECH e-Handbook §1.3.5.17), cut off at 3.5.
+ *  - **A tie majority (MAD = 0)** — a strict majority of the sample sit on
+ *    EXACTLY the same value. That is not a rare degeneracy here, it is the
+ *    normal shape of a small comparison, and the published mean-deviation
+ *    fallback cannot serve it: that score works out to `1 / (1.253314·p)`,
+ *    where `p` is the fraction of the sample that deviates, so it is blind to
+ *    HOW FAR the deviation goes. Twelve, twelve, two hundred scores the same
+ *    2.39 as twelve, twelve, thirteen, and no amount of extra data moves it —
+ *    three members logging 12 a day and one logging 200 a day for a month still
+ *    scores 3.19 and flags nobody, leaving an axis of 220 and everybody's
+ *    twelve drawn at 5% of the chart. So this branch measures the distance
+ *    directly instead: a value more than {@link TIE_RELATIVE_MARGIN} away from
+ *    the shared value (with a small absolute floor, so one glass versus two is
+ *    never a finding) is the odd one out.
+ *
+ * `modifiedZScores` still implements the textbook rule including its fallback,
+ * because it is a named, citable statistic — but read its warning before using
+ * it to decide anything.
+ *
+ * **Only positive values reach these functions, and NOTHING here can tell
+ * absence from zero.** An un-logged day is absence, not a measured zero: a 0
+ * left in the sample is treated as a value, and among a group logging twelve it
+ * is far enough from the median to be flagged — branding somebody who simply
+ * has not logged yet as the odd one out. Callers filter to `> 0` FIRST. There
+ * is precedent: the tracker heatmap's `stats()`
+ * (`packages/ts/widgets/src/lib/impl/heatmap/cells.ts`) has always computed
+ * over the positive days for exactly this reason.
+ *
+ * **Which sample the comparison feature feeds in** — stated here because two
+ * readings draw materially different charts:
+ *
+ *  - {@link robustBand} takes the per-(member, day) CLOUD of positive values
+ *    across every accepted member and the whole window. `ComparisonBand` and
+ *    `ComparisonOutlierPoint` both come from that one call.
+ *  - A member's own summary is compared against the resulting band
+ *    (`typical > axisMax`), not scored against the other members. There is no
+ *    second outlier verdict over the members' typicals: a per-person label is
+ *    the one thing this module must not hand a social feature, so the wire
+ *    carries only the drawing fact (`ComparisonMemberSeries.aboveAxis`).
  *
  * Every function is total and non-mutating: an empty input gets a defined
  * answer rather than a NaN, and the caller's array is never sorted in place.
@@ -81,6 +113,26 @@ const AXIS_HEADROOM = 0.1;
  */
 const DEFAULT_MIN_SPAN = 1;
 
+/**
+ * How far past the shared value a log has to sit, as a FRACTION of it, before
+ * the tie-majority branch calls it the odd one out. 0.5 means half again:
+ * where everybody logs twelve, eighteen is still the same kind of day and
+ * nineteen is a different one.
+ *
+ * Relative rather than absolute because the branch has no spread to scale by —
+ * the whole majority sits on one number — and a fixed distance would mean
+ * wildly different things for glasses of water and minutes of practice.
+ */
+export const TIE_RELATIVE_MARGIN = 0.5;
+
+/**
+ * …and the smallest ABSOLUTE distance that branch will ever act on, whatever
+ * the relative margin works out to. Where the shared value is one or two, half
+ * again is a difference of a single unit, and one glass versus two is noise,
+ * not a finding about a person.
+ */
+export const TIE_ABSOLUTE_FLOOR = 2;
+
 /** The middle value (mean of the middle two when the count is even); 0 for an
  *  empty sample, which is the only non-NaN answer available. */
 export function median(xs: readonly number[]): number {
@@ -113,13 +165,22 @@ export function meanAbsoluteDeviation(xs: readonly number[]): number {
 }
 
 /**
- * Iglewicz–Hoaglin modified z-scores, index-aligned with the input.
+ * Iglewicz–Hoaglin modified z-scores, index-aligned with the input — the
+ * textbook statistic, including the fallback the textbook specifies.
+ *
+ * **Do not decide anything with the MAD = 0 branch; use {@link outlierFlags}.**
+ * That branch is magnitude-blind: for a sample where a majority share the
+ * median exactly, every deviator's score collapses to `1 / (1.253314·p)` with
+ * `p` the deviating fraction, so it says the same thing about a value one unit
+ * away as about one a thousand units away, and nobody who makes up more than
+ * about 22.8% of the sample can ever clear 3.5 however extreme they are.
+ * `outlierFlags` measures that case directly instead.
  *
  * Three branches, in order:
- *  1. **MAD > 0** — `0.6745·(x − median) / MAD`, the published score.
- *  2. **MAD = 0** — the majority of the sample shares one value, so the MAD
- *     carries no information. Fall back to `(x − median) / (1.253314·meanAD)`.
- *     This is the ordinary case for a small comparison, not a rescue path.
+ *  1. **MAD > 0** — `0.6745·(x − median) / MAD`, the published score, and the
+ *     one that is safe to read as "how unusual is this".
+ *  2. **MAD = 0** — `(x − median) / (1.253314·meanAD)`. Published, and subject
+ *     to the warning above.
  *  3. **Both 0** — every value is identical. Nothing deviates from anything, so
  *     every score is exactly 0 rather than a division by zero.
  */
@@ -134,26 +195,53 @@ export function modifiedZScores(xs: readonly number[]): number[] {
 }
 
 /**
- * Which values sit further than `threshold` from typical, in either direction,
- * index-aligned with the input.
+ * Which values sit far enough from typical, in either direction, to be the odd
+ * one out — index-aligned with the input. The ONLY function here that decides
+ * anything.
  *
- * Below {@link MIN_OUTLIER_SAMPLE} values every flag is false — see that
+ * Below {@link MIN_OUTLIER_SAMPLE} values every flag is false: see that
  * constant for why two numbers cannot produce a non-arbitrary verdict.
  *
- * One property worth knowing before trusting a small sample: on the MAD-zero
- * fallback, a LONE different value among `n` identical ones scores `n/1.253314`
- * regardless of how far away it is, so it clears 3.5 from five values up and
- * never below that. Twelve, twelve, twelve, two hundred is three ordinary logs
- * and one enormous one, and this returns all-false — deliberately. Four points
- * is not enough evidence to call one of them unusual, and the alternative is a
- * rule that brands somebody the odd one out of a group of four.
+ * Two branches, and which one runs is decided by the data, not by a knob:
+ *
+ *  - **MAD > 0** — the sample has real spread, so the modified z-score is
+ *    meaningful and `threshold` cuts it off. `[12, 11, 13, 200]` goes here.
+ *  - **MAD = 0** — equivalently (and this is exact, not approximate) a STRICT
+ *    MAJORITY of the sample sit on the median exactly. There is no spread to
+ *    scale a score by, so the distance is judged directly: further than
+ *    {@link TIE_RELATIVE_MARGIN} of the shared value away, and at least
+ *    {@link TIE_ABSOLUTE_FLOOR} away in absolute terms. `[12, 12, 12, 12, 20]`
+ *    and `[12, 12, 200]` both go here and both flag their odd value;
+ *    `[12, 12, 13]` goes here and flags nothing, because a glass either way is
+ *    not a finding about a person.
+ *
+ * `threshold` governs the FIRST branch only — it is a z-score cut-off, and the
+ * tie branch has no z-score to cut. The tie branch's two knobs are exported
+ * constants rather than parameters, so the rule stays inspectable and the same
+ * for everyone looking at the same chart.
+ *
+ * Symmetric on purpose: an unusually LOW value is flagged too. That is the
+ * correct maths, and the place to decide what a person may be TOLD about
+ * themselves is the wire shape, not here — `ComparisonMemberSeries` surfaces
+ * only the high side, and only as a drawing instruction.
  */
 export function outlierFlags(
   xs: readonly number[],
   threshold: number = MODIFIED_Z_THRESHOLD,
 ): boolean[] {
   if (xs.length < MIN_OUTLIER_SAMPLE) return xs.map(() => false);
-  return modifiedZScores(xs).map((z) => Math.abs(z) > threshold);
+  const centre = median(xs);
+  const mad = medianAbsoluteDeviation(xs);
+  if (mad > 0) {
+    return xs.map(
+      (x) => Math.abs((MAD_SCALE * (x - centre)) / mad) > threshold,
+    );
+  }
+  const margin = Math.max(
+    TIE_RELATIVE_MARGIN * Math.abs(centre),
+    TIE_ABSOLUTE_FLOOR,
+  );
+  return xs.map((x) => Math.abs(x - centre) > margin);
 }
 
 /** Knobs for {@link robustBand}. All optional; the defaults are the ones the

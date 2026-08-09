@@ -7591,16 +7591,27 @@ export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse> & {
 // account is the single one they picked, and it only reaches people whose
 // invitation they already accepted.
 //
-// Two decisions worth stating up front, because every surface downstream
+// Three decisions worth stating up front, because every surface downstream
 // inherits them:
 //
 //  1. **The audience is keyed by an enum, never a field per kind.** One
-//     `scope` discriminant plus the id it needs — not `friendId` AND
-//     `circleId` AND a third one when the next audience arrives.
+//     `scope` discriminant plus ONE `targetId` — not `friendUserId` AND
+//     `circleId` AND a third one when the next audience arrives. Same shape as
+//     {@link AddAvailabilityGrantRequest}, which models this exact
+//     circle-or-person axis. Adding an audience is a new enum value and a
+//     service branch; it is not a schema change here, in the row, in the index,
+//     or in the purge.
 //  2. **Declining or leaving DELETES the member row**, exactly as `friendship`
 //     does. There is no `declined` status to keep, because a record of who
 //     said no is a thing the product has no use for and the person who said it
 //     never asked to leave behind.
+//  3. **A friend-scope comparison is readable only while the friendship is
+//     live and accepted**, re-checked on EVERY read rather than trusted from
+//     the member row — the same consent model open-hours availability already
+//     uses. Two people who unfriend each other must stop seeing each other's
+//     daily logs at once, and an "accepted" membership row is not evidence
+//     that the relationship it was granted under still exists. Enforcement
+//     belongs to the API; this is the rule it enforces.
 
 /** Who a comparison is shared with. A new audience is a new value here, never
  *  a new column on the comparison. */
@@ -7663,10 +7674,16 @@ export type ComparisonMember = z.infer<typeof ComparisonMember>;
 export const TrackerComparison = z.object({
   id: z.string(),
   scope: ComparisonScope,
-  /** Present iff `scope === "circle"` — the circle whose members are the
-   *  audience. The pairing is enforced by the service (see
-   *  {@link CreateComparisonRequest}), not by a schema refinement. */
-  circleId: z.string().optional(),
+  /**
+   * The audience this comparison is scoped to, read through `scope`: a CIRCLE
+   * id when `scope` is "circle", and absent for "friend", whose audience is
+   * exactly its member rows. One field for every kind, so a third audience is
+   * a new `scope` value rather than a fourth column.
+   *
+   * NOT related to `target` below, which is the shared daily goal. This one
+   * identifies WHO is comparing; that one is the number they compare against.
+   */
+  targetId: z.string().optional(),
   /** User id of whoever created it. Compare against the signed-in user rather
    *  than reading a role off a member row when deciding what to render. */
   owner: z.string(),
@@ -7677,9 +7694,11 @@ export const TrackerComparison = z.object({
   emoji: z.string().max(16).optional(),
   /**
    * An optional SHARED daily goal, drawn as a goal line across everyone's
-   * series. Deliberately separate from each participant's own
-   * `Tracker.target`: this is the number the group agreed to look at, and it
-   * never overwrites the private goal anybody set for themselves.
+   * series — the number, not the audience (that is `targetId` above).
+   * Deliberately separate from each participant's own `Tracker.target`: this is
+   * the number the group agreed to look at, and it never overwrites the
+   * private goal anybody set for themselves. Absent means the group is simply
+   * watching, with nothing to fall short of.
    */
   target: z.number().nonnegative().optional(),
   createdAt: z.iso.datetime(),
@@ -7693,25 +7712,26 @@ export type TrackerComparison = z.infer<typeof TrackerComparison>;
  * such thing as a comparison whose creator has not picked a series, so the two
  * are one request.
  *
- * **`scope` ↔ `circleId`/`friendUserId` is checked by the SERVICE, with a
- * `BadRequestException` — not by a `.refine()` here.** A refinement on this
+ * **What `targetId` means is decided by `scope`, and the SERVICE checks it with
+ * a `BadRequestException` — not a `.refine()` here.** A refinement on this
  * schema would make `.omit()`/`.partial()` throw at module evaluation, which
  * takes the API down at import time and is invisible to `tsc` (see AI.md). So
- * the rule is written down instead of typed: `scope: "circle"` requires
- * `circleId` and ignores `friendUserId`; `scope: "friend"` requires
- * `friendUserId` and ignores `circleId`.
+ * the rule is written down instead of typed:
+ *
+ *  - `scope: "circle"` → `targetId` is a circle id, and the caller must be a
+ *    member of it. Every accepted member of that circle is invited.
+ *  - `scope: "friend"` → `targetId` is the invited person's user id, and they
+ *    must be an ACCEPTED friend. Only they are invited.
  *
  * This is also the shape a manual form and an LLM tool both fill, field for
  * field, so the two paths cannot drift.
  */
 export const CreateComparisonRequest = z.object({
   scope: ComparisonScope,
-  /** Required when `scope` is "circle": every accepted member of the circle is
-   *  invited. */
-  circleId: z.string().optional(),
-  /** Required when `scope` is "friend": the one person being invited. Must be
-   *  an accepted friend — the server checks. */
-  friendUserId: z.string().optional(),
+  /** Who this is with — a circle id or a friend's user id, read through
+   *  `scope`. Never both, and never a second field: see the audience rule at
+   *  the top of this block. */
+  targetId: z.string(),
   name: z.string().min(1).max(80),
   unit: z.string().max(24).optional(),
   emoji: z.string().max(16).optional(),
@@ -7725,22 +7745,36 @@ export type CreateComparisonRequest = z.infer<typeof CreateComparisonRequest>;
  * Edit the shared metric — owner only, enforced server-side.
  *
  * Picked from {@link CreateComparisonRequest} rather than re-declared, so the
- * two can never disagree about what a name or a target is. `scope`, its
- * audience ids and `trackerId` are all excluded on purpose: moving a
- * comparison to a different audience is a different comparison, and changing
- * whose tracker is bound is {@link BindComparisonTrackerRequest}'s job on the
- * caller's own row.
+ * two can never disagree about what a name or a target is. `scope`, `targetId`
+ * and `trackerId` are all excluded on purpose: moving a comparison to a
+ * different audience is a different comparison, and changing whose tracker is
+ * bound is {@link BindComparisonTrackerRequest}'s job on the caller's own row.
  *
- * An absent key means "leave it alone". There is no way to CLEAR `unit`,
- * `emoji` or `target` through this shape — see the hand-off notes if a surface
- * needs one.
+ * **Absent leaves the stored value alone; `null` CLEARS it.** Nullable for the
+ * reason every clearable field in this file is (see
+ * {@link UpdateProjectRequest}): the update is a merge, so an omitted key keeps
+ * what is stored and there would otherwise be no way back.
+ *
+ * `target` matters most here. A group that decides to stop measuring itself
+ * against a number is making the healthiest move available to it, and a shared
+ * goal that can be set but never removed turns a thing they chose into a thing
+ * they are stuck with. `target: null` removes the goal line; `target: 0` is a
+ * goal of zero, which is a different statement and not the eraser.
  */
 export const UpdateComparisonRequest = CreateComparisonRequest.pick({
   name: true,
   unit: true,
   emoji: true,
   target: true,
-}).partial();
+})
+  .partial()
+  .extend({
+    // Nullability layered onto the SAME field schemas, so the length and sign
+    // limits can never drift from the create form's.
+    unit: CreateComparisonRequest.shape.unit.nullable(),
+    emoji: CreateComparisonRequest.shape.emoji.nullable(),
+    target: CreateComparisonRequest.shape.target.nullable(),
+  });
 export type UpdateComparisonRequest = z.infer<typeof UpdateComparisonRequest>;
 
 /**
@@ -7773,6 +7807,11 @@ export type InviteToComparisonRequest = z.infer<
  * Only ACCEPTED members appear here. A pending invitee has consented to
  * nothing yet, and someone who accepted but has not bound a tracker has no
  * series to send.
+ *
+ * A member who has bound a tracker but logged NOTHING in the window still
+ * appears, with empty `counts`, `typical: 0` and `total: 0` — they are part of
+ * the comparison, and leaving them out would read as having left it. What they
+ * are never part of is a verdict: absence is not a low score (see `aboveAxis`).
  */
 export const ComparisonMemberSeries = z.object({
   userId: z.string(),
@@ -7786,26 +7825,45 @@ export const ComparisonMemberSeries = z.object({
    */
   counts: z.record(z.string(), z.number()),
   /** The MEDIAN of this member's POSITIVE days in the window — their ordinary
-   *  day, not their average day. `median` from ./robust-stats.ts computes it;
-   *  0 when they logged nothing. */
+   *  day, not their average day. `median` from ./robust-stats.ts computes it,
+   *  over the positive days ONLY; 0 when they logged nothing, which means
+   *  "nothing to say" rather than "a typical day of zero". */
   typical: z.number(),
   /** Sum over the window. Absent days contribute nothing, which is the same
    *  arithmetic either way and stated here so nobody re-derives it. */
   total: z.number(),
   /**
-   * Whether this member's `typical` reads as far from the group's.
+   * Whether this member's `typical` sits ABOVE {@link ComparisonBand.axisMax},
+   * so their summary must be drawn CLAMPED at the ceiling with a marker rather
+   * than to scale — the same treatment {@link ComparisonOutlierPoint} gets.
    *
-   * Computed by `outlierFlags` over every accepted member's `typical`, so it is
-   * false for the whole comparison whenever there are fewer than three of
-   * them — a two-person comparison never marks anybody, because with two
-   * numbers "unusual" just means "the larger one". See MIN_OUTLIER_SAMPLE.
+   * A drawing instruction, and deliberately not a verdict about a person.
+   * `outlierFlags` is symmetric and correctly so, but the low tail is NOT
+   * surfaced here: there is nothing to clamp at the bottom of a chart, so the
+   * only thing a renderer could do with a low flag is characterise somebody,
+   * and the only characterisation that fits is "behind". Pendi shows progress
+   * with warmth rather than scorekeeping, and it does not nag or shame — so a
+   * member logging less than everyone else gets a shorter bar, which is the
+   * whole of what the data says, and no badge.
+   *
+   * FALSE by construction for a member who logged nothing: `typical` is 0 and 0
+   * is never above the axis. Absence is absence.
    */
-  outlier: z.boolean(),
+  aboveAxis: z.boolean(),
 });
 export type ComparisonMemberSeries = z.infer<typeof ComparisonMemberSeries>;
 
 /**
- * The shape of the chart itself, computed by `robustBand` in ./robust-stats.ts.
+ * The shape of the chart itself, computed by `robustBand` in ./robust-stats.ts
+ * over the per-(member, day) CLOUD of positive values — every accepted member's
+ * every logged day in the window, in one flat sample. Stated because it is not
+ * the only readable choice: banding the members' typicals instead draws a
+ * materially different chart, and three surfaces guessing separately would draw
+ * three of them.
+ *
+ * Days with no log are ABSENT from that cloud (and a stored 0 means un-logged,
+ * so it is filtered out too — `robust-stats.ts` cannot tell absence from zero
+ * and will happily flag a zero as unusual).
  *
  * The whole point is that ONE enormous value does not get to rescale everyone
  * else's ordinary one into the floor of the chart: the axis is fitted to the
@@ -7831,8 +7889,10 @@ export const ComparisonBand = z.object({
 });
 export type ComparisonBand = z.infer<typeof ComparisonBand>;
 
-/** A single value that fell outside the band — enough to place the marker and
- *  say whose it is, without the renderer re-deriving the verdict. */
+/** A single day's value sitting ABOVE `band.axisMax` — enough to place the
+ *  clamp marker and say whose day it is, without the renderer re-deriving
+ *  anything. High side only, for the same reason `aboveAxis` is: a low day has
+ *  nothing to clamp. */
 export const ComparisonOutlierPoint = z.object({
   userId: z.string(),
   day: z.iso.date(),

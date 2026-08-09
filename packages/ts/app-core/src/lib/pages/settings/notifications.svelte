@@ -123,7 +123,8 @@
 		reminders: true,
 		planBlocks: false,
 		dayBrief: false,
-		mediaReleases: false
+		mediaReleases: false,
+		comparisons: true
 	});
 	let quiet = $state<NotificationQuietHoursState>({
 		enabled: false,
