@@ -45,6 +45,17 @@ export interface ComparisonAudienceDeps {
  * stop crossing accounts immediately — without deleting anything, so
  * re-friending brings the comparison back exactly as it was.
  *
+ * **"Exactly as it was" includes every day logged while estranged, and that is
+ * an unpaid debt, not a feature.** Resuming replays months recorded in the
+ * privacy of a cut-off, retroactively readable with no fresh consent moment and
+ * no notice to either person. Deletion is the wrong cure — it would destroy a
+ * comparison over a fortnight's falling-out — so the fix is upstream, in the
+ * UI: a restored comparison MUST be surfaced at the moment the relationship
+ * resumes, as something witnessed (a notice, or a re-offer) rather than
+ * something that quietly reappears. Whoever adds a `resumedAt`-style field or a
+ * re-consent flow should start here; until then this file is where the gap
+ * lives and this paragraph is the whole of the record of it.
+ *
  * Two audiences, keyed off `scope` so a third is a new branch and not a new
  * column:
  *

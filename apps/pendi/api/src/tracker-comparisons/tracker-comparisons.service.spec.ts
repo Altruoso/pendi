@@ -708,14 +708,21 @@ describe('TrackerComparisonsService', () => {
 
     // Left as it was, this comparison would sit in the circle with every one of
     // its controls belonging to somebody no remaining member can even see.
-    const seen = await w.svc.get(FRIEND, cmp.id);
-    expect(seen.owner).toBe(THIRD);
-    // The wire never names the departed creator, and `role` agrees with `owner`
-    // so a client reading either one renders the same affordances.
-    expect(seen.members.map((m) => m.user.id).sort()).toEqual(
+    const asHeir = await w.svc.get(THIRD, cmp.id);
+    const asOther = await w.svc.get(FRIEND, cmp.id);
+
+    // `owner` stays the CREATOR — a historical fact, the same for both readers,
+    // and carrying no signal about who is currently present.
+    expect(asHeir.owner).toBe(OWNER);
+    expect(asOther.owner).toBe(OWNER);
+
+    // Stewardship rides `role`, and ONLY on the reader's own row. The heir is
+    // told they may act; nobody is told who else may.
+    expect(asHeir.members.find((m) => m.role === 'owner')?.user.id).toBe(THIRD);
+    expect(asOther.members.find((m) => m.role === 'owner')).toBeUndefined();
+    expect(asOther.members.map((m) => m.user.id).sort()).toEqual(
       [FRIEND, THIRD].sort(),
     );
-    expect(seen.members.find((m) => m.role === 'owner')?.user.id).toBe(THIRD);
 
     // And the stewardship is real, not cosmetic.
     await expect(
@@ -739,17 +746,101 @@ describe('TrackerComparisonsService', () => {
     );
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
 
+    const iAmSteward = async (uid: string) =>
+      (await w.svc.get(uid, cmp.id)).members.some(
+        (m) => m.user.id === uid && m.role === 'owner',
+      );
+
     w.circles.set('c-1', [FRIEND]);
-    expect((await w.svc.get(FRIEND, cmp.id)).owner).toBe(FRIEND);
+    expect(await iAmSteward(FRIEND)).toBe(true);
 
     // Derived, not written: a temporary absence must not permanently hand away
     // somebody's comparison, the same way a lapsed friendship does not delete
     // one.
     w.circles.set('c-1', [OWNER, FRIEND]);
-    expect((await w.svc.get(FRIEND, cmp.id)).owner).toBe(OWNER);
+    expect(await iAmSteward(FRIEND)).toBe(false);
+    expect(await iAmSteward(OWNER)).toBe(true);
     await expect(
       w.svc.update(FRIEND, cmp.id, { name: 'Nope' } as never),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('never lets the payload reveal that a blocked person is still here running it', async () => {
+    // The residue the split was made for. Steward S is hidden from V by a
+    // block; naming S in `owner` would hand V an id they already hold — it is
+    // in their own block list — and thereby announce that S is still present.
+    // Marking a visible steward would leak the same fact by ABSENCE: an
+    // accepted, live viewer seeing no `role: 'owner'` anywhere could only
+    // conclude the steward was hidden from them.
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND, THIRD] },
+      trackers: {
+        [OWNER]: { 't-owner': {} },
+        [FRIEND]: { 't-friend': {} },
+        [THIRD]: { 't-third': {} },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+    w.block(FRIEND, OWNER);
+
+    const seen = await w.svc.get(FRIEND, cmp.id);
+    // The creator's id ships, because it is a historical fact — but the creator
+    // IS the steward here, so this is precisely the case where naming the
+    // steward would have leaked. It reads the same as any other comparison.
+    expect(seen.owner).toBe(OWNER);
+    expect(seen.members.map((m) => m.user.id).sort()).toEqual(
+      [FRIEND, THIRD].sort(),
+    );
+    // Absence is uninformative: a non-steward viewer sees no `role: 'owner'`
+    // whether or not a block is involved, which is what makes it say nothing.
+    expect(seen.members.find((m) => m.role === 'owner')).toBeUndefined();
+    const unblocked = await w.svc.get(THIRD, cmp.id);
+    expect(unblocked.members.find((m) => m.role === 'owner')).toBeUndefined();
+
+    // And the flag still means what it must for the person it is about.
+    expect(
+      (await w.svc.get(OWNER, cmp.id)).members.find((m) => m.role === 'owner')
+        ?.user.id,
+    ).toBe(OWNER);
+  });
+
+  it('never offers an affordance the server would refuse', async () => {
+    // The property that rules out a per-viewer steward: `role` is computed from
+    // the SAME steward `requireSteward` enforces, so a rendered button cannot
+    // 403.
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND] },
+      trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    for (const stage of [
+      () => w.circles.set('c-1', [OWNER, FRIEND]),
+      () => w.circles.set('c-1', [FRIEND]),
+    ]) {
+      stage();
+      for (const uid of [OWNER, FRIEND]) {
+        const view = await w.svc.get(uid, cmp.id).catch(() => null);
+        if (!view) continue;
+        const flagged = view.members.some(
+          (m) => m.user.id === uid && m.role === 'owner',
+        );
+        const allowed = await w.svc
+          .update(uid, cmp.id, { name: 'Probe' } as never)
+          .then(() => true)
+          .catch(() => false);
+        expect(flagged).toBe(allowed);
+      }
+    }
   });
 
   it('lets an heir leave — only the person who started it has to delete instead', async () => {
@@ -763,7 +854,11 @@ describe('TrackerComparisonsService', () => {
     );
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
     w.circles.set('c-1', [FRIEND]);
-    expect((await w.svc.get(FRIEND, cmp.id)).owner).toBe(FRIEND);
+    expect(
+      (await w.svc.get(FRIEND, cmp.id)).members.find(
+        (m) => m.user.id === FRIEND,
+      )?.role,
+    ).toBe('owner');
 
     // An heir never asked to look after this. Cornering them into "delete it or
     // stay in it forever" would be a worse trap than the one being fixed.
@@ -893,15 +988,59 @@ describe('TrackerComparisonsService', () => {
     expect(w.pushes[1].category).toBe('comparisons');
   });
 
-  it('never reaches somebody who blocked the inviter', async () => {
+  it('refuses to start a comparison with somebody you blocked, even if the friendship survived', async () => {
+    // Blocking severs the friendship, so this is normally unreachable — but
+    // `ModerationService.block` swallows a failed sever, and a surviving edge
+    // must not become a door back in.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} } },
     });
     w.block(OWNER, FRIEND);
-    await w.svc.create(OWNER, friendReq() as never);
+    await expect(
+      w.svc.create(OWNER, friendReq() as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
     await settle();
     expect(w.pushes).toHaveLength(0);
+  });
+
+  it('leaves a blocked circle-mate out of the arrangement entirely, not just out of the push', async () => {
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND, THIRD] },
+      trackers: { [OWNER]: { 't-owner': {} } },
+      blocks: [[OWNER, FRIEND]],
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await settle();
+    // Suppressing the push was never enough on its own: without this the
+    // invitation ROW lands, and a pending arrangement about the blocker's daily
+    // numbers turns up in the blocked person's list.
+    expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
+    expect(w.members.get(memberKey(cmp.id, THIRD))?.status).toBe('pending');
+    expect(w.pushes.flatMap((p) => p.ids)).toEqual([THIRD]);
+  });
+
+  it('skips a blocked id on invite, in the same silence as any other that does not qualify', async () => {
+    const w = build({
+      friends: [
+        [OWNER, FRIEND, 'accepted'],
+        [OWNER, THIRD, 'accepted'],
+      ],
+      trackers: { [OWNER]: { 't-owner': {} } },
+      blocks: [[OWNER, THIRD]],
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    const after = await w.svc.invite(OWNER, cmp.id, {
+      userIds: [THIRD],
+    } as never);
+    await settle();
+    expect(after.members.map((m) => m.user.id).sort()).toEqual(
+      [OWNER, FRIEND].sort(),
+    );
+    expect(w.members.get(memberKey(cmp.id, THIRD))).toBeUndefined();
   });
 
   // ── The chart ─────────────────────────────────────────────────────────────

@@ -95,8 +95,13 @@ async function gatherCapped<T, R>(
  *     SERIES only once you have accepted.
  *  3. **Membership is not consent — the relationship is.** Every read
  *     re-derives who is still a friend / still in the circle
- *     ({@link liveMemberIds}); nothing is deleted when a relationship ends, so
- *     the comparison goes dormant and comes back intact if it resumes.
+ *     ({@link liveMemberIds}), and who they may see of it
+ *     ({@link visibleMemberIds}, which is what makes a block stop the numbers
+ *     and not merely the pushes). Nothing is deleted when a relationship ends,
+ *     so the comparison goes dormant and comes back intact if it resumes —
+ *     including everything logged in between, which is a consent gap this
+ *     layer cannot close alone. See {@link liveMemberIds}: a UI surface owes a
+ *     resumption its own visible moment.
  *
  * Deliberately NOT here: an LLM tool. AI.md requires a manual path for every
  * capability and never requires a tool on top; a comparison invite is a
@@ -290,8 +295,14 @@ export class TrackerComparisonsService {
 
     const at = nowIso();
     const added: string[] = [];
+    // Same rule as starting one: a blocked pair is not drawn into a shared
+    // arrangement about anybody's daily numbers. Skipped in silence with every
+    // other id that does not qualify, so it stays non-revealing.
+    const blocked = new Set(await this.blocks.blockedEitherWayIds(userId));
     for (const target of new Set(req.userIds)) {
-      if (target === userId || already.has(target)) continue;
+      if (target === userId || already.has(target) || blocked.has(target)) {
+        continue;
+      }
       const ok =
         ctx.comparison.scope === 'circle'
           ? !!(await this.circleMembers
@@ -649,10 +660,28 @@ export class TrackerComparisonsService {
         'You can compare with people you are already friends with.',
       );
     }
+    // Blocking severs the friendship, so this is normally unreachable — but
+    // `ModerationService.block` swallows a failed sever, and a surviving edge
+    // must not become a way to start a shared arrangement with somebody you
+    // blocked. Same message, so it still reveals nothing.
+    if (await this.isBlockedWith(userId, audienceId)) {
+      throw new BadRequestException(
+        'You can compare with people you are already friends with.',
+      );
+    }
     return audienceId;
   }
 
-  /** Everyone else in a circle the caller is actually in. */
+  /**
+   * Everyone else in a circle the caller is actually in, minus anyone on either
+   * side of a block with them.
+   *
+   * Suppressing the push and the ping was not enough on its own: without this
+   * the invitation ROW still lands, so a blocked person finds a pending
+   * arrangement about the blocker's daily numbers sitting in their list. If you
+   * have blocked someone you should not be drawing them into that, and the same
+   * holds from their side, which is why the filter is symmetric.
+   */
   private async circleAudience(
     userId: string,
     audienceId: string,
@@ -663,9 +692,21 @@ export class TrackerComparisonsService {
         'You can start a comparison in a circle you are part of.',
       );
     }
+    const blocked = new Set(await this.blocks.blockedEitherWayIds(userId));
     return (await this.circleMembers.listByCircle(audienceId))
       .map((m) => m.user)
-      .filter((uid) => uid !== userId);
+      .filter((uid) => uid !== userId && !blocked.has(uid));
+  }
+
+  /** Whether a block stands between these two, in either direction. */
+  private async isBlockedWith(
+    userId: string,
+    otherId: string,
+  ): Promise<boolean> {
+    const blocked = await this.blocks
+      .blockedEitherWayIds(userId)
+      .catch(() => [otherId]);
+    return blocked.includes(otherId);
   }
 
   // ── Wire shape ─────────────────────────────────────────────────────────────
@@ -683,13 +724,50 @@ export class TrackerComparisonsService {
    * tracker id addresses a record in their private tracker list, so everyone
    * else's row carries `hasBound` and nothing more.
    *
-   * And `owner` — plus the matching `role: 'owner'` — reports the CURRENT
-   * steward rather than the stored creator, so the two can never disagree about
-   * who the affordances belong to. `TrackerComparison.owner`'s own doc tells
-   * clients to compare that field against the signed-in user rather than read a
-   * role off a member row; shipping a creator there who has left the circle
-   * would hand every remaining member a comparison whose buttons belong to
-   * somebody they can no longer even see.
+   * And the two fields that say who may ACT are split, because putting the
+   * current steward in `owner` leaked the thing `visible` exists to hide.
+   *
+   * `owner` carries the stored CREATOR. That is a historical fact, constant
+   * whoever is asking and whether or not that person is still live, so it
+   * supports no inference about who is currently present. Naming the steward
+   * there did: with a block between the viewer and the steward, the steward
+   * vanishes from `members` while their id ships in `owner` — an id the viewer
+   * already holds, because it is in their own block list — so the payload
+   * announced that the person they blocked is still here and running the thing.
+   *
+   * `role: 'owner'` carries stewardship, and **only ever on the viewer's OWN
+   * row**, exactly as `trackerId` is. Marking a visible steward who is somebody
+   * else re-opens the same leak from the other side: an accepted, live viewer
+   * who is not the steward and can see no `role: 'owner'` anywhere has learnt
+   * that the steward is live, accepted, and hidden from them — which can only
+   * mean a block. Confining the flag to the viewer's own row makes its absence
+   * mean the same thing for everybody ("you are not the steward"), so there is
+   * nothing left to read off it.
+   *
+   * The cost is deliberate: nobody can render "Sam looks after this". A client
+   * answers the only question it needs — may I act — from its own row, computed
+   * from the SAME steward `requireSteward` enforces, so an affordance can never
+   * disagree with the server and no button 403s. And a product that refuses to
+   * rank its members loses little by not badging one of them.
+   *
+   * **Three sentences in the frozen types disagree with this, and pretending
+   * otherwise would hand the next reader a false spec.** Named precisely so the
+   * follow-up is mechanical:
+   *
+   *  1. `TrackerComparison.owner` — "User id of whoever created it." STILL
+   *     TRUE, and the reason this field went back to the creator. But its
+   *     second sentence, "Compare against the signed-in user rather than
+   *     reading a role off a member row when deciding what to render", is now
+   *     exactly backwards: `owner` is a historical attribution and is NOT who
+   *     may act. Reading your own row's `role` is the correct test.
+   *  2. `ComparisonRole` — "The owner is whoever started the comparison — they
+   *     alone rename it, move its goal line, or delete it." conflates two facts
+   *     that only coincide until a creator leaves a circle. On a member row
+   *     `owner` now means MAY ACT (the steward); who started it is
+   *     `TrackerComparison.owner`. That conflation predates this track and is
+   *     owed an amendment whichever shape had been chosen.
+   *  3. `ComparisonMember` — "the one field that differs is `trackerId`" is no
+   *     longer true; `role` is per-viewer for the reason above.
    */
   private async toWire(
     row: TrackerComparisonRow,
@@ -708,7 +786,9 @@ export class TrackerComparisonsService {
           {
             user,
             status: m.status,
-            role: (m.user === steward ? 'owner' : 'member') as ComparisonRole,
+            role: (m.user === viewerId && m.user === steward
+              ? 'owner'
+              : 'member') as ComparisonRole,
             joinedAt: m.joinedAt,
             hasBound: !!m.tracker,
             ...(m.user === viewerId && m.tracker
@@ -717,9 +797,10 @@ export class TrackerComparisonsService {
           },
         ];
       })
+      // Viewer-independent order: sorting stewardship to the top would move the
+      // viewer's own row around depending on who they are.
       .sort(
         (a, b) =>
-          Number(b.role === 'owner') - Number(a.role === 'owner') ||
           a.joinedAt.localeCompare(b.joinedAt) ||
           a.user.name.localeCompare(b.user.name),
       );
@@ -727,7 +808,7 @@ export class TrackerComparisonsService {
       id: row.id,
       scope: row.scope,
       ...(row.audienceId ? { audienceId: row.audienceId } : {}),
-      owner: steward,
+      owner: row.owner,
       name: row.name,
       ...(row.unit ? { unit: row.unit } : {}),
       ...(row.emoji ? { emoji: row.emoji } : {}),
