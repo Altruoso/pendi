@@ -197,11 +197,11 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- called. Name order breaks ties between genuine candidates, nothing more.
     DEFINE INDEX IF NOT EXISTS calendar_feed_token_public ON calendar_feed FIELDS publicToken;
     -- Tracker comparisons. The parent row is read by owner ("comparisons I
-    -- started") and by audience — targetId holds a circle id today and keys off
-    -- the scope enum, so a new audience is a new scope VALUE and this index
+    -- started") and by audience — audienceId holds a circle id today and keys
+    -- off the scope enum, so a new audience is a new scope VALUE and this index
     -- keeps working. Membership is read three ways, all three on the hot path.
     DEFINE INDEX IF NOT EXISTS tracker_comparison_owner ON tracker_comparison FIELDS owner;
-    DEFINE INDEX IF NOT EXISTS tracker_comparison_target ON tracker_comparison FIELDS targetId;
+    DEFINE INDEX IF NOT EXISTS tracker_comparison_audience ON tracker_comparison FIELDS audienceId;
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_comparison ON tracker_comparison_member FIELDS comparison;
     -- Not optional, and not a "nice to have for later": every tracker write
     -- asks "is this tracker bound to a comparison, and who therefore needs the

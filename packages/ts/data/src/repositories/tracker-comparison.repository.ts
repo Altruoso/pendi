@@ -50,14 +50,14 @@ export interface TrackerComparisonRow {
    *  absent for "friend" (whose audience is exactly its member rows). ONE
    *  column for every kind, so a new audience is a new scope value rather than
    *  a new column, an index and a purge clause. A top-level scalar (not a
-   *  nested object) so `tracker_comparison_target` can index it. */
-  targetId?: string;
+   *  nested object) so `tracker_comparison_audience` can index it. */
+  audienceId?: string;
   name: string;
   unit?: string;
   emoji?: string;
   /** The SHARED daily goal drawn as a goal line — never anybody's private
-   *  `Tracker.target`, and not to be confused with `targetId` above, which is
-   *  the audience. */
+   *  `Tracker.target`, and not `audienceId` above, which is who the comparison
+   *  is with. */
   target?: number;
   createdAt: string;
   updatedAt?: string;
@@ -131,11 +131,11 @@ export class TrackerComparisonRepository extends BaseRepository {
    *  next `scope` value keys off tomorrow. Named for the COLUMN, because
    *  `listByCircle` would be the per-kind naming the audience rule exists to
    *  keep out of this layer. */
-  async listByTargetId(targetId: string): Promise<TrackerComparisonRow[]> {
+  async listByAudienceId(audienceId: string): Promise<TrackerComparisonRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM tracker_comparison
-         WHERE targetId = $tid ORDER BY createdAt ASC;`,
-      { tid: targetId },
+         WHERE audienceId = $aid ORDER BY createdAt ASC;`,
+      { aid: audienceId },
     );
     return (rows ?? []).flatMap((r) => {
       const p = this.plain(r);
@@ -178,9 +178,9 @@ export class TrackerComparisonRepository extends BaseRepository {
    *  more, so it is removed with it, which is the same call account deletion
    *  makes in SQL (see purge.ts). Callers must drop the membership rows too
    *  ({@link ComparisonMemberRepository.removeAllForComparison}). */
-  async removeByTargetId(targetId: string): Promise<void> {
-    await this.db.query(`DELETE tracker_comparison WHERE targetId = $tid;`, {
-      tid: targetId,
+  async removeByAudienceId(audienceId: string): Promise<void> {
+    await this.db.query(`DELETE tracker_comparison WHERE audienceId = $aid;`, {
+      aid: audienceId,
     });
   }
 }

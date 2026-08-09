@@ -7595,12 +7595,15 @@ export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse> & {
 // inherits them:
 //
 //  1. **The audience is keyed by an enum, never a field per kind.** One
-//     `scope` discriminant plus ONE `targetId` — not `friendUserId` AND
+//     `scope` discriminant plus ONE `audienceId` — not `friendUserId` AND
 //     `circleId` AND a third one when the next audience arrives. Same shape as
 //     {@link AddAvailabilityGrantRequest}, which models this exact
-//     circle-or-person axis. Adding an audience is a new enum value and a
-//     service branch; it is not a schema change here, in the row, in the index,
-//     or in the purge.
+//     circle-or-person axis over one `targetId`; the field is named for the
+//     audience here because `target` on this entity is already the shared daily
+//     goal, and two fields a letter apart meaning "which circle" and "how many
+//     glasses" is a collision waiting for somebody who never read this block.
+//     Adding an audience is a new enum value and a service branch; it is not a
+//     schema change here, in the row, in the index, or in the purge.
 //  2. **Declining or leaving DELETES the member row**, exactly as `friendship`
 //     does. There is no `declined` status to keep, because a record of who
 //     said no is a thing the product has no use for and the person who said it
@@ -7680,10 +7683,10 @@ export const TrackerComparison = z.object({
    * exactly its member rows. One field for every kind, so a third audience is
    * a new `scope` value rather than a fourth column.
    *
-   * NOT related to `target` below, which is the shared daily goal. This one
-   * identifies WHO is comparing; that one is the number they compare against.
+   * NOT `target` below, which is the shared daily goal. This one identifies WHO
+   * is comparing; that one is the number they compare against.
    */
-  targetId: z.string().optional(),
+  audienceId: z.string().optional(),
   /** User id of whoever created it. Compare against the signed-in user rather
    *  than reading a role off a member row when deciding what to render. */
   owner: z.string(),
@@ -7694,7 +7697,7 @@ export const TrackerComparison = z.object({
   emoji: z.string().max(16).optional(),
   /**
    * An optional SHARED daily goal, drawn as a goal line across everyone's
-   * series — the number, not the audience (that is `targetId` above).
+   * series — the number, not the audience (that is `audienceId` above).
    * Deliberately separate from each participant's own `Tracker.target`: this is
    * the number the group agreed to look at, and it never overwrites the
    * private goal anybody set for themselves. Absent means the group is simply
@@ -7712,15 +7715,15 @@ export type TrackerComparison = z.infer<typeof TrackerComparison>;
  * such thing as a comparison whose creator has not picked a series, so the two
  * are one request.
  *
- * **What `targetId` means is decided by `scope`, and the SERVICE checks it with
- * a `BadRequestException` — not a `.refine()` here.** A refinement on this
+ * **What `audienceId` means is decided by `scope`, and the SERVICE checks it
+ * with a `BadRequestException` — not a `.refine()` here.** A refinement on this
  * schema would make `.omit()`/`.partial()` throw at module evaluation, which
  * takes the API down at import time and is invisible to `tsc` (see AI.md). So
  * the rule is written down instead of typed:
  *
- *  - `scope: "circle"` → `targetId` is a circle id, and the caller must be a
+ *  - `scope: "circle"` → `audienceId` is a circle id, and the caller must be a
  *    member of it. Every accepted member of that circle is invited.
- *  - `scope: "friend"` → `targetId` is the invited person's user id, and they
+ *  - `scope: "friend"` → `audienceId` is the invited person's user id, and they
  *    must be an ACCEPTED friend. Only they are invited.
  *
  * This is also the shape a manual form and an LLM tool both fill, field for
@@ -7730,8 +7733,8 @@ export const CreateComparisonRequest = z.object({
   scope: ComparisonScope,
   /** Who this is with — a circle id or a friend's user id, read through
    *  `scope`. Never both, and never a second field: see the audience rule at
-   *  the top of this block. */
-  targetId: z.string(),
+   *  the top of this block. Not `target` below, which is the daily goal. */
+  audienceId: z.string(),
   name: z.string().min(1).max(80),
   unit: z.string().max(24).optional(),
   emoji: z.string().max(16).optional(),
@@ -7745,8 +7748,9 @@ export type CreateComparisonRequest = z.infer<typeof CreateComparisonRequest>;
  * Edit the shared metric — owner only, enforced server-side.
  *
  * Picked from {@link CreateComparisonRequest} rather than re-declared, so the
- * two can never disagree about what a name or a target is. `scope`, `targetId`
- * and `trackerId` are all excluded on purpose: moving a comparison to a
+ * two can never disagree about what a name or a target is. `scope`,
+ * `audienceId` and `trackerId` are all excluded on purpose: moving a
+ * comparison to a
  * different audience is a different comparison, and changing whose tracker is
  * bound is {@link BindComparisonTrackerRequest}'s job on the caller's own row.
  *
