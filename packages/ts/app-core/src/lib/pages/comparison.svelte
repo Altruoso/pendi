@@ -64,6 +64,10 @@
 	let { id }: { id: string } = $props();
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
+	/** How far back Looking back looks, as the window control's own value. Only
+	 *  ever one of its three options — the control hands back '' when the lit
+	 *  chip is tapped again, and it is guarded there rather than only here, so
+	 *  the chart and the chips can never disagree about which window is showing. */
 	let days = $state('30');
 
 	const windowDays = $derived(Number(days) || 30);
@@ -404,6 +408,13 @@
 
 				<SegmentedControl
 					bind:value={days}
+					onValueChange={(v) => {
+						// Deselecting is allowed by the control and means nothing here:
+						// there is no fourth window. Without this, tapping the lit chip
+						// empties the value, `windowDays` falls back to 30, and the chart
+						// silently changes window with no chip lit to say which one it is.
+						if (!v) days = '30';
+					}}
 					items={[
 						{ value: '7', label: '7 days' },
 						{ value: '30', label: '30 days' },
