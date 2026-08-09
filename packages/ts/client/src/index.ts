@@ -2424,12 +2424,15 @@ export class PendiClient {
    * the form IS the capability.
    *
    * Note the asymmetry the routes inherit from the domain. Anything that
-   * changes the SHARED metric (`update`, `invite`) is owner-only and answers
-   * with the whole comparison; anything a member does to their OWN row
-   * (`accept`, `bind`) also answers with the whole comparison, because their
-   * membership changed inside it. Only the three exits — decline, leave,
-   * delete — answer with nothing, since there is either no comparison left to
-   * send or no longer a viewer entitled to see it.
+   * changes the SHARED metric (`update`, `invite`, `delete`) is restricted to
+   * whoever currently looks after the comparison — its STEWARD, which is not
+   * necessarily its creator; ask the viewer's own member row (`role ===
+   * 'owner'`), never `comparison.owner`, before offering one of them. Anything
+   * a member does to their OWN row (`accept`, `bind`) is always theirs to do.
+   * Everything but the three exits answers with the whole comparison, because
+   * membership changed inside it; decline, leave and delete answer with
+   * nothing, since there is either no comparison left to send or no longer a
+   * viewer entitled to see it.
    */
 
   /** Every comparison the signed-in user is in, pending invitations included —
@@ -2456,9 +2459,9 @@ export class PendiClient {
     );
   }
 
-  /** Edit the shared metric (owner only). A merge: an omitted key keeps what is
-   *  stored, and `null` clears it — `target: null` removes the shared goal
-   *  line, while `target: 0` is a goal of zero. */
+  /** Edit the shared metric (steward only — see the block above). A merge: an
+   *  omitted key keeps what is stored, and `null` clears it — `target: null`
+   *  removes the shared goal line, while `target: 0` is a goal of zero. */
   async updateTrackerComparison(
     id: string,
     patch: UpdateComparisonRequest,
@@ -2468,7 +2471,7 @@ export class PendiClient {
     );
   }
 
-  /** Owner only — ends it for everybody. A member who wants out uses
+  /** Steward only — ends it for everybody. A member who wants out uses
    *  {@link leaveTrackerComparison}. */
   async deleteTrackerComparison(id: string): Promise<void> {
     await this.del(`/tracker-comparisons/${encodeURIComponent(id)}`);
@@ -2516,8 +2519,9 @@ export class PendiClient {
     );
   }
 
-  /** Invite more people (owner). Ids, not emails — only someone already inside
-   *  the friendship or circle can be offered a place. */
+  /** Invite more people (steward). Ids, not emails — only someone already
+   *  inside the friendship or circle can be offered a place, and anyone on
+   *  either side of a block with the caller is skipped in silence. */
   async inviteToTrackerComparison(
     id: string,
     input: InviteToComparisonRequest,
@@ -2536,6 +2540,11 @@ export class PendiClient {
    * that sit above it. `tz` is the client's `getTimezoneOffset()` in minutes,
    * for local-day bucketing; omitted, the server buckets by its own reckoning,
    * which shifts a day's boundary for anyone not on it.
+   *
+   * **The whole payload is PER-VIEWER — the band included.** Members hidden
+   * from the signed-in user are absent from `series` AND from the cloud the
+   * band is fitted to, so a cache holding this by (comparison, window) alone is
+   * only ever safe within one signed-in session. See `ComparisonBand`.
    */
   async getTrackerComparisonSeries(
     id: string,

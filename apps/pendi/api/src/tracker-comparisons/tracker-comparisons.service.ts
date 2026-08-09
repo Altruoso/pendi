@@ -275,9 +275,9 @@ export class TrackerComparisonsService {
   }
 
   /**
-   * Invite more people. Owner only, and only from the audience the comparison
-   * already has: an accepted friend of theirs, or a fellow member of its
-   * circle.
+   * Invite more people. Steward only ({@link stewardOf} — not necessarily the
+   * creator), and only from the audience the comparison already has: an
+   * accepted friend of theirs, or a fellow member of its circle.
    *
    * An id that does not qualify is skipped in silence rather than refused. A
    * per-id error would answer "does this account exist" and "are these two
@@ -682,11 +682,9 @@ export class TrackerComparisonsService {
    * have blocked someone you should not be drawing them into that, and the same
    * holds from their side, which is why the filter is symmetric.
    *
-   * **This falsifies one sentence in the frozen foundation:**
-   * `CreateComparisonRequest` promises that for a circle scope "Every accepted
-   * member of that circle is invited." Every accepted member EXCEPT a blocked
-   * pair, now. (`InviteToComparisonRequest`'s "only ever offered to someone the
-   * inviter already shares a friendship or a circle with" survives untouched —
+   * `CreateComparisonRequest` states this exclusion as part of what a circle
+   * scope means. (`InviteToComparisonRequest`'s "only ever offered to someone
+   * the inviter already shares a friendship or a circle with" needed no change —
    * it states a necessary condition, and this only narrows it further.)
    */
   private async circleAudience(
@@ -757,31 +755,10 @@ export class TrackerComparisonsService {
    * disagree with the server and no button 403s. And a product that refuses to
    * rank its members loses little by not badging one of them.
    *
-   * **Three sentences in the frozen types disagree with THIS projection, and
-   * pretending otherwise would hand the next reader a false spec.** Named
-   * precisely so the follow-up is mechanical:
-   *
-   *  1. `TrackerComparison.owner` — "User id of whoever created it." STILL
-   *     TRUE, and the reason this field went back to the creator. But its
-   *     second sentence, "Compare against the signed-in user rather than
-   *     reading a role off a member row when deciding what to render", is now
-   *     exactly backwards: `owner` is a historical attribution and is NOT who
-   *     may act. Reading your own row's `role` is the correct test.
-   *  2. `ComparisonRole` — "The owner is whoever started the comparison — they
-   *     alone rename it, move its goal line, or delete it." conflates two facts
-   *     that only coincide until a creator leaves a circle. On a member row
-   *     `owner` now means MAY ACT (the steward); who started it is
-   *     `TrackerComparison.owner`. That conflation predates this track and is
-   *     owed an amendment whichever shape had been chosen.
-   *  3. `ComparisonMember` — "the one field that differs is `trackerId`" is no
-   *     longer true; `role` is per-viewer for the reason above.
-   *
-   * Four more sentences are falsified elsewhere in this feature, and are
-   * documented at their own cause rather than piled up here: two by derived
-   * stewardship ({@link stewardOf}), two by per-viewer visibility
-   * ({@link visibleMemberIds}), and one by the blocked-pair skip
-   * ({@link TrackerComparisonsService.circleAudience}). Seven in total, plus a
-   * repository comment. The hand-off lists them together.
+   * This split IS the published contract, not an implementation detail of it:
+   * `TrackerComparison.owner`, `ComparisonRole` and `ComparisonMember` in
+   * `@pendi/types` each state it from the consumer's side. Change the projection
+   * here and those three go stale in the same commit.
    */
   private async toWire(
     row: TrackerComparisonRow,
@@ -964,15 +941,9 @@ export class TrackerComparisonsService {
  * so nothing is administerable, which is the honest answer for a comparison
  * with nobody left in it. The circle cascade and the account purge collect it.
  *
- * **Two docs in the frozen foundation are falsified by this**, both the same
- * started-it/may-act conflation, and both read by somebody deciding whether to
- * render an edit affordance:
- *
- *  - `UpdateComparisonRequest` — "Edit the shared metric — owner only,
- *    enforced server-side." Wrong in BOTH directions now: a creator who left
- *    the circle cannot edit, and an heir who never created it can.
- *  - `tracker-comparison.repository.ts:147` — "Merge the owner-editable meta
- *    and hand back the fresh row." Same conflation, one layer down.
+ * This is the rule `ComparisonRole` and `UpdateComparisonRequest` publish to
+ * clients, and the one `TrackerComparisonRepository.patch` names as its caller;
+ * all three say steward rather than owner because of what happens here.
  */
 export function stewardOf(
   comparison: Pick<TrackerComparisonRow, 'owner'>,

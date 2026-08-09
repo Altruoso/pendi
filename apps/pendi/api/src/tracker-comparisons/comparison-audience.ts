@@ -135,22 +135,15 @@ export async function liveMemberIds(
  * Blocks are mutual-effect (`ModerationService`), so `blockedEitherWayIds`
  * answers symmetrically and one call covers both directions.
  *
- * **Two docs in the frozen foundation are falsified by this, and both are
- * computation contracts rather than prose** — they exist so that separate
- * surfaces cannot guess differently, which makes a stale one worse than none:
- *
- *  - `ComparisonBand` — the band is computed over "every accepted member's
- *    every logged day in the window, in one flat sample". It is not: the cloud
- *    excludes members hidden from the REQUESTING VIEWER, so **the band is
- *    per-viewer**, and two people looking at the same comparison can honestly
- *    see different axes. That is the correct behaviour — showing a blocked
- *    person's days to scale the chart would leak them through the axis — but it
- *    has to be written down, because a surface that assumes one canonical band
- *    per comparison will cache or share it across viewers.
- *  - `ComparisonMemberSeries` — "A member who has bound a tracker but logged
- *    NOTHING in the window still appears" holds only for members the viewer may
- *    see. A bound, accepted member on the other side of a block does not appear
- *    at all, which is the point.
+ * **This is what makes the CHART per-viewer, and that reaches further than the
+ * member list.** The band is fitted to the cloud of the days this viewer
+ * receives, so excluding somebody changes the centre, the band edges and the
+ * axis top — two people can honestly see different axes for the same comparison
+ * and window. Scaling the chart to a blocked person's days would leak them
+ * through the axis just as surely as drawing their line would. Both
+ * `ComparisonMemberSeries` and `ComparisonBand` state that per-viewer contract
+ * for consumers, including the rule it implies: no cache key over (comparison,
+ * window) that omits the viewer.
  */
 export async function visibleMemberIds(
   blocks: Pick<UserBlockRepository, 'blockedEitherWayIds'>,

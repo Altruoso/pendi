@@ -144,7 +144,12 @@ export class TrackerComparisonRepository extends BaseRepository {
   }
 
   /**
-   * Merge the owner-editable meta and hand back the fresh row.
+   * Merge the shared metric's meta and hand back the fresh row.
+   *
+   * Not "owner-editable": who may call this is the current STEWARD, which is
+   * derived per read and is not always the `owner` column (see
+   * `ComparisonRole`). This layer enforces neither — the service decides who may
+   * reach it, and does so from the same derivation every viewer computes.
    *
    * An absent key leaves the stored value alone; an explicit `null` CLEARS it,
    * which is what `UpdateComparisonRequest`'s nullable fields map onto. The
