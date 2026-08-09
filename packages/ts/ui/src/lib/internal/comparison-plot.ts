@@ -22,67 +22,30 @@
 
 import { parseDate } from '@internationalized/date';
 import type { ComparisonOutlierPoint } from '@pendi/types';
+import { COMPARISON_PALETTE } from './comparison-palette.js';
 
 /**
- * Member colours, assigned by position and never by value.
+ * The member colours — re-exported, never redeclared.
  *
- * **Every entry is accent-INDEPENDENT, and that is the constraint that picked
- * them.** `--chart-1` resolves to `var(--primary)`, which follows `data-accent`
- * — a free user choice — so a palette containing it has no fixed hue at all.
- * The collisions are exact, not theoretical: four of the seven accents share a
- * hue angle with a `--kind-*` token, Sky with `--kind-work` at 235°, Sage with
- * `--kind-movement` at 150°, Lavender with `--kind-rest` at 300° and Clementine
- * — the DEFAULT accent — with `--kind-break` at 55°. On **Dawn and Light** (the
- * bare `:root` block, which `light` does not override) Sky is
- * `oklch(0.62 0.11 235)` and so is `--kind-work`: the same three numbers, so
- * the two lines are one colour. Elsewhere they stay close rather than equal —
- * `contrast` and `sand` restate `--kind-work` at their own lightness and
- * chroma, and on the dark families Sky keeps 0.62 (it has no dark override)
- * against `--kind-work`'s 0.7 at the same hue. A Sky user comparing with a
- * single friend is the most ordinary configuration this feature has, and it is
- * the one that breaks. So the accent tokens stay out, and the `--kind-*` family
- * plus `--leisure` and `--mind` supply eight fixed hues instead — all defined
- * in every theme block, so the palette still follows `data-theme` while owing
- * nothing to `data-accent`.
- *
- * Hues in slot order, on the base block: 235°, 55°, 150°, 330°, 195°, 20°,
- * 300°, 110°. **`sand` shifts several of these by a few degrees** (work 240°,
- * movement 160°, connection 15°), so the guarantees below are the worst case
- * across all six theme blocks, not the base block's own figures:
- *
- *  - **Consecutive slots are at least 75° apart** — the tightest is `sand`'s
- *    connection 15° → rest 300°. So each member added is far from the one
- *    before them.
- *  - **The first four are at least 80° apart pairwise** — the tightest is
- *    `sand`'s work 240° ↔ movement 160° — which covers the common comparison.
- *    Past that the spread necessarily tightens: eight hues over a 360° wheel
- *    average 45°, and by the eighth slot the closest pair (`--leisure` 330° and
- *    `--kind-rest` 300°) is about 30° apart.
- *
- * Hue angle is the pessimistic reading, because lightness and chroma separate
- * these too. Minimum pairwise OKLab ΔE over all eight slots runs 0.069 (dusk,
- * leisure/rest) to 0.082 — and the theme with the tightest ANGLES, `sand`, is
- * the best-separated of the six perceptually, which is exactly why the angle
- * figures above must not be read as the whole story in either direction.
- *
- * **Past the eighth member the colours repeat.** That is survivable only
- * because colour is never the sole carrier of identity here: the legend names
- * every member beside their swatch, and an off-scale rail carries its own
- * label. A reader who cannot tell two lines apart can always still read who is
- * who.
+ * The list itself lives in `comparison-palette.ts` because `@pendi/app-core`
+ * needs the identical eight tokens in the identical order to build the explicit
+ * per-member colours its surfaces pass in, and a second copy here would be a
+ * copy neither package's tests could see drift in. See that module for why
+ * every entry has to be accent-independent.
  */
-export const COMPARISON_PALETTE = [
-	'var(--kind-work)',
-	'var(--kind-break)',
-	'var(--kind-movement)',
-	'var(--leisure)',
-	'var(--mind)',
-	'var(--kind-connection)',
-	'var(--kind-rest)',
-	'var(--kind-personal)'
-] as const;
+export { COMPARISON_PALETTE };
 
-/** The palette entry for a member at `index`, wrapping past the end. */
+/**
+ * The palette entry for a member at `index`, wrapping past the end.
+ *
+ * **Positional, and deliberately blind to who is looking.** This is the chart's
+ * fallback for a series that arrived with no `color`; the viewer-aware
+ * assignment (slot 0 reserved for whoever is reading, wherever they sit in the
+ * member list) is `seriesColors` in `@pendi/app-core`, and the two disagree
+ * whenever the viewer is not first. A presentational component has no notion of
+ * a viewer, so it cannot reproduce that — which is why every surface passes
+ * explicit colours and this stays a floor rather than a second opinion.
+ */
 export function paletteColor(index: number): string {
 	const n = COMPARISON_PALETTE.length;
 	// A negative index is a caller bug, not a reason to hand back `undefined`.

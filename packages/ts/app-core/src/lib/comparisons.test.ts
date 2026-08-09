@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ComparisonMemberStatus, PublicUser, TrackerComparison } from '@pendi/types';
+// Imported through the package entry point, not by relative path, so this test
+// exercises the same resolution the app does — an export map that stopped
+// publishing the palette would fail here rather than at somebody's build.
+import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 import {
 	COMPARISON_PALETTE,
 	inCircle,
@@ -322,25 +326,30 @@ describe('reconcileList', () => {
 });
 
 describe('seriesColors', () => {
-	// The palette is pinned by VALUE, not just by length. Every entry has to be a
-	// token `data-accent` cannot move: the accents and the kind tokens come off
-	// the same wheel, and an accent-driven colour here means Sky renders
-	// character-identically to --kind-work on Dawn — at two members, which is
-	// every 1:1 friend comparison. This list also mirrors the chart component's
-	// own defaults, so a member's line and their legend swatch agree.
-	const ACCENT_INDEPENDENT = [
-		'var(--kind-work)',
-		'var(--kind-break)',
-		'var(--kind-movement)',
-		'var(--leisure)',
-		'var(--mind)',
-		'var(--kind-connection)',
-		'var(--kind-rest)',
-		'var(--kind-personal)'
-	];
+	// A SEAM test, in the sense containment-seam.test.ts is one: it asserts that
+	// what this package colours members with is literally the chart component's
+	// list, reached through the published entry point rather than copied.
+	//
+	// It is written as an identity check and not as eight restated literals on
+	// purpose. Both halves of this feature were built at once and each pinned its
+	// own copy of the array; neither suite could see the other, so a later edit to
+	// one would fail only that one, and "update the test to match" would read as a
+	// local fix while the same person silently changed colour between a card and
+	// the full view. A shared export makes that drift unrepresentable, and this
+	// test fails loudly if anybody reintroduces a private copy here.
+	it('is the chart component’s own list, not a copy of it', () => {
+		expect([...COMPARISON_PALETTE]).toEqual([...UI_COMPARISON_PALETTE]);
+	});
 
 	it('is built only from tokens the accent axis cannot touch', () => {
-		expect([...COMPARISON_PALETTE]).toEqual(ACCENT_INDEPENDENT);
+		// `@pendi/ui` additionally proves every one of these is defined in EVERY
+		// theme block of app.css; here we only guard the shape, so a token that is
+		// accent-driven (or misspelled into nothing) cannot reach a member's line.
+		expect(COMPARISON_PALETTE).toHaveLength(8);
+		for (const color of COMPARISON_PALETTE) {
+			expect(color).not.toMatch(/--chart-\d|--primary|--ring/);
+			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)\)$/);
+		}
 	});
 
 	it('never hands anyone an accent-driven token — not even the viewer', () => {

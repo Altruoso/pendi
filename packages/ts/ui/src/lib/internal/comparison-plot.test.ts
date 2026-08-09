@@ -10,6 +10,7 @@ import {
 	stackLabels,
 	toSegments
 } from './comparison-plot.js';
+import { COMPARISON_PALETTE as SHARED_PALETTE } from './comparison-palette.js';
 
 describe('enumerateDays', () => {
 	it('is inclusive at both ends', () => {
@@ -247,6 +248,15 @@ describe('dayTicks', () => {
 });
 
 describe('paletteColor', () => {
+	it('re-exports the shared palette rather than declaring a second one', () => {
+		// `@pendi/app-core` imports the same module to build its viewer-aware
+		// colours, so the two packages can only agree while this stays a
+		// re-export. A local array here would pass every other test in this file
+		// and still make one person two different colours across two surfaces —
+		// which is exactly how this feature was written before the merge.
+		expect(COMPARISON_PALETTE).toBe(SHARED_PALETTE);
+	});
+
 	it('assigns by position, in fixed order', () => {
 		expect(paletteColor(0)).toBe(COMPARISON_PALETTE[0]);
 		expect(paletteColor(3)).toBe(COMPARISON_PALETTE[3]);

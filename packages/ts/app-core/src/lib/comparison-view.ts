@@ -9,6 +9,21 @@
  * at all. Splitting them is what makes these testable — see comparisons.test.ts.
  */
 import type { ComparisonMember, TrackerComparison } from '@pendi/types';
+import { COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
+
+/**
+ * The line colours, re-exported from the ONE module that declares them.
+ *
+ * It lives in `@pendi/ui` rather than here because the chart component needs
+ * the same eight tokens in the same order for its positional fallback, and two
+ * copies is precisely the failure this feature already nearly shipped: each
+ * package pinned its own array in its own test, so a future edit would fail one
+ * suite and "update the test to match" would look like a local fix while the
+ * same person quietly changed colour between a card and the full view. See
+ * `@pendi/ui/comparison-palette` for why every entry has to be
+ * accent-independent.
+ */
+export { COMPARISON_PALETTE };
 
 /** The viewer's OWN member row, which is the only one carrying a `trackerId`. */
 export function viewerRow(c: TrackerComparison, userId: string): ComparisonMember | undefined {
@@ -162,47 +177,34 @@ export function reconcileList(
 }
 
 /**
- * The line colors, in the members' own order.
+ * The line colours for one comparison, in the members' own order.
  *
- * **Every entry is accent-INDEPENDENT, and that is the whole point.** An earlier
- * cut gave the viewer `var(--primary)` so they could find themselves, which
- * quietly broke DESIGN.md's promise that any accent works on any theme: the
- * accents and the kind tokens were drawn from the same wheel, so four of the
+ * **This is the viewer-aware assignment, and it is not the chart's.** The chart
+ * has a positional fallback (`paletteColor`) for a series that arrives without a
+ * colour; it knows nothing about who is reading, so it cannot reserve a slot for
+ * them. That is why every surface calls this and passes explicit colours — the
+ * component default is a floor, never a second opinion, and the two agree only
+ * when the viewer happens to be first in the member list.
+ *
+ * An earlier cut gave the viewer `var(--primary)` so they could find themselves,
+ * which quietly broke DESIGN.md's promise that any accent works on any theme:
+ * the accents and the kind tokens were drawn from the same wheel, so four of the
  * seven collide with a slot. Sky is `oklch(0.62 0.11 235)` and so is
  * `--kind-work` — character-identical on Dawn and Light, at TWO members, i.e.
  * every 1:1 friend comparison. Clementine, the default, is indistinguishable
  * from `--kind-break` on Dusk/Dark/Umber. No test can see it, because this
  * function emits token names and the clash only exists after CSS resolves them.
- * So `--primary` is not offered to anybody here, and nothing in this list may be
- * an accent-driven token.
- *
- * The same eight tokens, in this order, are what the chart component uses for
- * its own defaults. The mirroring is deliberate, and the failure it prevents is
- * a person changing colour between surfaces: everything here passes explicit
- * colours, so a surface that ever renders the chart WITHOUT them falls back to
- * the component's own list, and if the two disagree the same member is drawn one
- * colour on a card and another somewhere else. (Within a single chart there is
- * no risk — line and legend both read the one `color` they were handed.)
+ * So `--primary` is not offered to anybody here, and the shared palette this
+ * draws from admits no accent-driven token at all.
  *
  * Two properties this preserves. Colour is assigned by member ORDER and never by
  * anybody's numbers — a palette that reacted to totals would be a ranking. And
  * the viewer holds slot 0 rather than being skipped, so their position in the
  * member array never shifts anyone else's slot, and a person keeps their colour
  * between a friend page and a circle page. The viewer is told apart by their
- * LABEL ("You"), not by hue — WCAG 1.4.1 asks for exactly that, and it is the
- * one channel available given the chart's frozen props.
+ * LABEL ("You"), not by hue — WCAG 1.4.1 asks for exactly that, and the chart's
+ * legend prints that label on every surface, the compact card included.
  */
-export const COMPARISON_PALETTE = [
-	'var(--kind-work)',
-	'var(--kind-break)',
-	'var(--kind-movement)',
-	'var(--leisure)',
-	'var(--mind)',
-	'var(--kind-connection)',
-	'var(--kind-rest)',
-	'var(--kind-personal)'
-] as const;
-
 export function seriesColors(memberIds: string[], currentUserId: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	let i = 0;

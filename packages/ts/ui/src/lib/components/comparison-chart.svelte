@@ -101,6 +101,19 @@
 		 *  threshold anyone fails. */
 		target?: number;
 		ariaLabel: string;
+		/**
+		 * Sizes the PLOT, not the whole component — the legend always grows
+		 * underneath it at its natural height.
+		 *
+		 * That split is the only one that works for both callers. A compact card
+		 * wants a 4rem plot and the full view wants 14rem, but each still needs a
+		 * legible legend below: putting the class on the outer column instead made
+		 * `h-16` a 4rem budget for plot AND legend, and since the plot's only
+		 * content is an absolutely-positioned `<svg>` its min-content height is
+		 * zero, so it shrank to a few pixels behind its own axis labels while the
+		 * legend held its line. `h-56` on the full view lost about 30px the same
+		 * way. Pass a height; the component adds the legend to it.
+		 */
 		class?: string;
 	} = $props();
 
@@ -178,7 +191,7 @@
 	const ticks = $derived(dayTicks(dayCount));
 </script>
 
-<div class={cn('flex flex-col gap-3', className)} role="group" aria-label={ariaLabel}>
+<div class="flex flex-col gap-3" role="group" aria-label={ariaLabel}>
 	{#if series.length === 0}
 		<!-- Nobody has bound a tracker yet. The common first state of a brand-new
 		     comparison, and not a failure — so it says what happens next. Picking
@@ -186,13 +199,19 @@
 		     logged nothing still arrives in `series`, so this must not promise
 		     that a day has to be logged first. -->
 		<div
-			class="border-border/70 text-muted-foreground flex h-56 w-full items-center justify-center rounded-xl border border-dashed px-6 text-center text-sm"
+			class={cn(
+				'border-border/70 text-muted-foreground flex h-56 w-full items-center justify-center rounded-xl border border-dashed px-6 text-center text-sm',
+				className
+			)}
 		>
 			Nothing here yet — as soon as someone picks a tracker, they show up.
 		</div>
 	{:else}
-		<!-- The plot owns its height; the legend grows underneath it. -->
-		<div class="relative h-56 w-full">
+		<!-- The plot owns its height; the legend grows underneath it. `class` is
+		     the caller's say over that height (tailwind-merge lets their `h-*`
+		     beat the default), so an empty comparison and a drawn one occupy the
+		     same box on whichever surface asked. -->
+		<div class={cn('relative h-56 w-full', className)}>
 			<LayerCake
 				data={frame}
 				x="x"

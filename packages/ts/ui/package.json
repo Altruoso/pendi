@@ -165,6 +165,11 @@
 			"svelte": "./dist/internal/activity-style.js",
 			"default": "./dist/internal/activity-style.js"
 		},
+		"./comparison-palette": {
+			"types": "./dist/internal/comparison-palette.d.ts",
+			"svelte": "./dist/internal/comparison-palette.js",
+			"default": "./dist/internal/comparison-palette.js"
+		},
 		"./containment": {
 			"types": "./dist/internal/containment.d.ts",
 			"svelte": "./dist/internal/containment.js",
