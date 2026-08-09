@@ -686,19 +686,22 @@
 		</ul>
 
 		{#if series.length === 1}
-			<!-- One line in the chart. Says who is drawn without claiming who is
-			     HERE, and without promising anyone else will bind.
+			<!-- One line in the chart. Says who is drawn, in person-language, without
+			     claiming who is HERE and without promising anyone else will bind.
 
-			     It used to read "Just you so far — the rest fills in as everyone
-			     picks a tracker", which was wrong twice over. A watcher reading a
-			     one-participant comparison is not the person named in the strip, so
-			     "you" addressed the wrong reader; and watchers never will pick a
-			     tracker, so "the rest fills in" promised something the design does
-			     not do. One participant and several watchers is a whole comparison,
-			     not a half-built one, and this line must not tell anybody they are
-			     waiting. -->
+			     Three things it must not do, each learned the hard way. It must not
+			     say "you": the reader may be a WATCHER, who binds nothing and is not
+			     the person named in the strip. It must not say the rest will fill
+			     in: watchers never do pick a tracker, and one participant among
+			     several watchers is a whole comparison rather than a half-built one,
+			     so nobody may be told they are waiting. And it must not retreat into
+			     counting things to stay safe — a line about one person's effort,
+			     read most often by that person, should sound like the rest of this
+			     component ("as soon as someone picks a tracker, they show up") and
+			     not like an inventory of trackers. Person-language, conditional
+			     tense, no second person. -->
 			<p class="text-muted-foreground text-[11px]">
-				One tracker in this chart — anyone else who picks one joins it here.
+				One person's days so far — anyone who picks a tracker shows up beside them.
 			</p>
 		{/if}
 	{/if}
