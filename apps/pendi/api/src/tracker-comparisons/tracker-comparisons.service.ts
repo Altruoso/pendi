@@ -12,6 +12,7 @@ import {
   type ComparisonMember,
   type ComparisonMemberSeries,
   type ComparisonOutlierPoint,
+  type ComparisonRole,
   type ComparisonSeriesResponse,
   type CreateComparisonRequest,
   type InviteToComparisonRequest,
@@ -130,14 +131,20 @@ export class TrackerComparisonsService {
       const memberRows = await this.members.listByComparison(row.id);
       const live = await this.fanout.liveIds(row, memberRows);
       if (!live.has(userId)) continue;
-      out.push(await this.toWire(row, memberRows, live, userId));
+      out.push(await this.wireOf(row, memberRows, live, userId));
     }
     return out;
   }
 
   async get(userId: string, id: string): Promise<TrackerComparison> {
     const ctx = await this.loadForMember(userId, id);
-    return this.toWire(ctx.comparison, ctx.memberRows, ctx.live, userId);
+    return this.toWire(
+      ctx.comparison,
+      ctx.memberRows,
+      ctx.visible,
+      userId,
+      ctx.steward,
+    );
   }
 
   // ── Starting one ───────────────────────────────────────────────────────────
@@ -196,10 +203,9 @@ export class TrackerComparisonsService {
     }
 
     const memberRows = await this.members.listByComparison(row.id);
-    await this.fanout.changed(row, memberRows, { exclude: userId });
+    await this.fanout.changed(row, memberRows, { actor: userId });
     void this.pushInvited(userId, row, invitees);
-    const live = await this.fanout.liveIds(row, memberRows);
-    return this.toWire(row, memberRows, live, userId);
+    return this.reload(row, userId);
   }
 
   // ── Owning one ─────────────────────────────────────────────────────────────
@@ -210,7 +216,7 @@ export class TrackerComparisonsService {
     req: UpdateComparisonRequest,
   ): Promise<TrackerComparison> {
     const ctx = await this.loadForMember(userId, id);
-    this.requireOwner(ctx.me);
+    this.requireSteward(ctx, userId);
 
     // Absent leaves the stored value; an explicit null clears it. The
     // repository stores the null and strips it again on read.
@@ -226,25 +232,39 @@ export class TrackerComparisonsService {
     if (req.emoji !== undefined) data.emoji = req.emoji;
     if (req.target !== undefined) data.target = req.target;
     if (!Object.keys(data).length) {
-      return this.toWire(ctx.comparison, ctx.memberRows, ctx.live, userId);
+      return this.toWire(
+        ctx.comparison,
+        ctx.memberRows,
+        ctx.visible,
+        userId,
+        ctx.steward,
+      );
     }
     data.updatedAt = nowIso();
 
     const updated = (await this.comparisons.patch(id, data)) ?? ctx.comparison;
-    await this.fanout.changed(updated, ctx.memberRows, { exclude: userId });
-    return this.toWire(updated, ctx.memberRows, ctx.live, userId);
+    await this.fanout.changed(updated, ctx.memberRows, { actor: userId });
+    return this.toWire(
+      updated,
+      ctx.memberRows,
+      ctx.visible,
+      userId,
+      ctx.steward,
+    );
   }
 
   async remove(userId: string, id: string): Promise<void> {
     const ctx = await this.loadForMember(userId, id);
-    this.requireOwner(ctx.me);
+    this.requireSteward(ctx, userId);
     // Member rows first — the comparison row is the only thing that names them.
     await this.members.removeAllForComparison(id);
     await this.comparisons.remove(id);
-    // `ctx.live` was resolved BEFORE the rows went: once they are gone there is
-    // nobody left to work out who needed telling.
+    // Resolved BEFORE the rows went: once they are gone there is nobody left to
+    // work out who needed telling. Blocks are applied here as everywhere else,
+    // via the same visible-set filter the reads use.
+    const reachable = await this.fanout.visibleIds(userId, ctx.live);
     this.fanout.emitTo(
-      [...ctx.live].filter((uid) => uid !== userId),
+      [...reachable].filter((uid) => uid !== userId),
       id,
     );
   }
@@ -265,7 +285,7 @@ export class TrackerComparisonsService {
     req: InviteToComparisonRequest,
   ): Promise<TrackerComparison> {
     const ctx = await this.loadForMember(userId, id);
-    this.requireOwner(ctx.me);
+    this.requireSteward(ctx, userId);
     const already = new Set(ctx.memberRows.map((m) => m.user));
 
     const at = nowIso();
@@ -292,13 +312,10 @@ export class TrackerComparisonsService {
 
     const memberRows = await this.members.listByComparison(id);
     if (added.length) {
-      await this.fanout.changed(ctx.comparison, memberRows, {
-        exclude: userId,
-      });
+      await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
       void this.pushInvited(userId, ctx.comparison, added);
     }
-    const live = await this.fanout.liveIds(ctx.comparison, memberRows);
-    return this.toWire(ctx.comparison, memberRows, live, userId);
+    return this.reload(ctx.comparison, userId);
   }
 
   // ── Being in one ───────────────────────────────────────────────────────────
@@ -319,10 +336,9 @@ export class TrackerComparisonsService {
     await this.members.acceptWithTracker(id, userId, req.trackerId, nowIso());
 
     const memberRows = await this.members.listByComparison(id);
-    await this.fanout.changed(ctx.comparison, memberRows, { exclude: userId });
-    void this.pushJoined(userId, ctx.comparison);
-    const live = await this.fanout.liveIds(ctx.comparison, memberRows);
-    return this.toWire(ctx.comparison, memberRows, live, userId);
+    await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
+    void this.pushJoined(userId, ctx.comparison, ctx.steward);
+    return this.reload(ctx.comparison, userId);
   }
 
   /** Swap which of your own trackers feeds this comparison. Ownership is
@@ -338,9 +354,8 @@ export class TrackerComparisonsService {
     await this.members.bind(id, userId, req.trackerId);
 
     const memberRows = await this.members.listByComparison(id);
-    await this.fanout.changed(ctx.comparison, memberRows, { exclude: userId });
-    const live = await this.fanout.liveIds(ctx.comparison, memberRows);
-    return this.toWire(ctx.comparison, memberRows, live, userId);
+    await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
+    return this.reload(ctx.comparison, userId);
   }
 
   /** Turn down an invitation. The row goes; there is no `declined` state,
@@ -350,14 +365,18 @@ export class TrackerComparisonsService {
   }
 
   /** Step out of a comparison you had accepted. Same act on the same row as
-   *  declining, so they share a path — the owner is the one person it is not
-   *  open to, mirroring circles: they delete instead. */
+   *  declining, so they share a path — the person who STARTED it is the one it
+   *  is not open to, mirroring circles: they delete instead. */
   leave(userId: string, id: string): Promise<void> {
     return this.exit(userId, id);
   }
 
   private async exit(userId: string, id: string): Promise<void> {
     const ctx = await this.loadForMember(userId, id);
+    // Gated on the CREATOR's row rather than on who is currently steward: an
+    // heir (see {@link stewardOf}) never asked to look after this, and cornering
+    // them into "delete it or stay forever" would be a worse trap than the one
+    // stewardship exists to undo. When they go, stewardship simply moves on.
     if (ctx.me.role === 'owner') {
       throw new BadRequestException(
         'You started this one — delete it rather than leaving it behind.',
@@ -365,9 +384,12 @@ export class TrackerComparisonsService {
     }
     await this.members.remove(id, userId);
     const memberRows = await this.members.listByComparison(id);
-    // `also` puts the leaver back on the list exactly once: their own view has
-    // to drop the comparison, and they are no longer in the rows to be found.
-    await this.fanout.changed(ctx.comparison, memberRows, { also: [userId] });
+    // `also` puts the leaver back on the list exactly once: their own devices
+    // have to drop the comparison, and they are no longer in the rows.
+    await this.fanout.changed(ctx.comparison, memberRows, {
+      actor: userId,
+      also: [userId],
+    });
   }
 
   // ── The chart ──────────────────────────────────────────────────────────────
@@ -376,10 +398,12 @@ export class TrackerComparisonsService {
    * Everyone's numbers over one window, plus the band the chart draws itself
    * around.
    *
-   * Only ACCEPTED members with a bound tracker and live consent are read. A
-   * member who has bound something and logged nothing still appears, with empty
-   * counts — they are in the comparison, and leaving them out would read as
-   * having left it.
+   * Only ACCEPTED members with a bound tracker whom THIS viewer may see are
+   * read — live consent, minus anyone on either side of a block with them, so
+   * two people who blocked each other in a shared circle get charts that leave
+   * the other out. A member who has bound something and logged nothing still
+   * appears, with empty counts — they are in the comparison, and leaving them
+   * out would read as having left it.
    *
    * Nothing non-positive ever reaches the statistics. A stored 0 means
    * un-logged, not "did none of this", and `robust-stats.ts` cannot tell the
@@ -411,7 +435,7 @@ export class TrackerComparisonsService {
 
     const participants = ctx.memberRows
       .filter(
-        (m) => m.status === 'accepted' && m.tracker && ctx.live.has(m.user),
+        (m) => m.status === 'accepted' && m.tracker && ctx.visible.has(m.user),
       )
       .sort(
         (a, b) =>
@@ -465,8 +489,9 @@ export class TrackerComparisonsService {
       comparison: await this.toWire(
         ctx.comparison,
         ctx.memberRows,
-        ctx.live,
+        ctx.visible,
         userId,
+        ctx.steward,
       ),
       from,
       to,
@@ -518,24 +543,23 @@ export class TrackerComparisonsService {
   // ── Consent ────────────────────────────────────────────────────────────────
 
   /**
-   * Load a comparison for somebody who must be in it, with the live audience
-   * already resolved.
+   * Load a comparison for somebody who must be in it, with both audiences and
+   * the current steward already resolved.
    *
    * A caller who is not a member, and a member whose relationship has lapsed,
    * both get the SAME "not found" — the first because a comparison they are not
    * in is none of their business, the second because a dormant comparison is
    * genuinely not there for them until the friendship or the circle membership
    * comes back.
+   *
+   * A block does NOT cost somebody their membership: `live` still contains
+   * them, so they keep the comparison and everyone else in it. What they lose
+   * is the other party, and that is `visible`'s job.
    */
   private async loadForMember(
     userId: string,
     id: string,
-  ): Promise<{
-    comparison: TrackerComparisonRow;
-    memberRows: ComparisonMemberRow[];
-    me: ComparisonMemberRow;
-    live: Set<string>;
-  }> {
+  ): Promise<ComparisonContext> {
     const comparison = await this.comparisons.byId(id);
     if (!comparison) throw new NotFoundException('No such comparison');
     const memberRows = await this.members.listByComparison(id);
@@ -543,13 +567,52 @@ export class TrackerComparisonsService {
     if (!me) throw new NotFoundException('No such comparison');
     const live = await this.fanout.liveIds(comparison, memberRows);
     if (!live.has(userId)) throw new NotFoundException('No such comparison');
-    return { comparison, memberRows, me, live };
+    const visible = await this.fanout.visibleIds(userId, live);
+    return {
+      comparison,
+      memberRows,
+      me,
+      live,
+      visible,
+      steward: stewardOf(comparison, memberRows, live),
+    };
   }
 
-  private requireOwner(me: ComparisonMemberRow): void {
-    if (me.role !== 'owner') {
+  /** Read a comparison back for one viewer after a write. */
+  private async reload(
+    comparison: TrackerComparisonRow,
+    viewerId: string,
+  ): Promise<TrackerComparison> {
+    const memberRows = await this.members.listByComparison(comparison.id);
+    const live = await this.fanout.liveIds(comparison, memberRows);
+    return this.wireOf(comparison, memberRows, live, viewerId);
+  }
+
+  private async wireOf(
+    comparison: TrackerComparisonRow,
+    memberRows: ComparisonMemberRow[],
+    live: Set<string>,
+    viewerId: string,
+  ): Promise<TrackerComparison> {
+    const visible = await this.fanout.visibleIds(viewerId, live);
+    return this.toWire(
+      comparison,
+      memberRows,
+      visible,
+      viewerId,
+      stewardOf(comparison, memberRows, live),
+    );
+  }
+
+  /**
+   * Renaming, retargeting, inviting and deleting belong to whoever currently
+   * looks after the comparison — see {@link stewardOf} for why that is not
+   * always the person who started it.
+   */
+  private requireSteward(ctx: ComparisonContext, userId: string): void {
+    if (ctx.steward !== userId) {
       throw new ForbiddenException(
-        'Whoever started this comparison looks after its details.',
+        'Whoever looks after this comparison changes its details.',
       );
     }
   }
@@ -610,21 +673,34 @@ export class TrackerComparisonsService {
   /**
    * The comparison as THIS viewer may see it.
    *
-   * Two projections happen here and both are load-bearing. Members whose
-   * consent has lapsed are absent — dormant, not removed. And `trackerId` is
-   * filled in on the viewer's OWN row only: another member's tracker id
-   * addresses a record in their private tracker list, so everyone else's row
-   * carries `hasBound` and nothing more.
+   * Three projections happen here and all are load-bearing.
+   *
+   * Members the viewer may not see are absent — whether because their consent
+   * lapsed (dormant, not removed) or because a block stands between the two of
+   * them. Nobody is told which.
+   *
+   * `trackerId` is filled in on the viewer's OWN row only: another member's
+   * tracker id addresses a record in their private tracker list, so everyone
+   * else's row carries `hasBound` and nothing more.
+   *
+   * And `owner` — plus the matching `role: 'owner'` — reports the CURRENT
+   * steward rather than the stored creator, so the two can never disagree about
+   * who the affordances belong to. `TrackerComparison.owner`'s own doc tells
+   * clients to compare that field against the signed-in user rather than read a
+   * role off a member row; shipping a creator there who has left the circle
+   * would hand every remaining member a comparison whose buttons belong to
+   * somebody they can no longer even see.
    */
   private async toWire(
     row: TrackerComparisonRow,
     memberRows: readonly ComparisonMemberRow[],
-    live: ReadonlySet<string>,
+    visible: ReadonlySet<string>,
     viewerId: string,
+    steward: string,
   ): Promise<TrackerComparison> {
-    const visible = memberRows.filter((m) => live.has(m.user));
-    const users = await this.userResolver.resolve(visible.map((m) => m.user));
-    const members: ComparisonMember[] = visible
+    const shown = memberRows.filter((m) => visible.has(m.user));
+    const users = await this.userResolver.resolve(shown.map((m) => m.user));
+    const members: ComparisonMember[] = shown
       .flatMap((m) => {
         const user = users.get(m.user);
         if (!user) return [];
@@ -632,7 +708,7 @@ export class TrackerComparisonsService {
           {
             user,
             status: m.status,
-            role: m.role,
+            role: (m.user === steward ? 'owner' : 'member') as ComparisonRole,
             joinedAt: m.joinedAt,
             hasBound: !!m.tracker,
             ...(m.user === viewerId && m.tracker
@@ -651,7 +727,7 @@ export class TrackerComparisonsService {
       id: row.id,
       scope: row.scope,
       ...(row.audienceId ? { audienceId: row.audienceId } : {}),
-      owner: row.owner,
+      owner: steward,
       name: row.name,
       ...(row.unit ? { unit: row.unit } : {}),
       ...(row.emoji ? { emoji: row.emoji } : {}),
@@ -667,9 +743,15 @@ export class TrackerComparisonsService {
   /**
    * Somebody was invited into a comparison. One person reaching out to another
    * about a thing they both do — so it rides the `comparisons` category, which
-   * is on by default for the same reason friend requests are, and goes through
-   * the notifications service so blocks, per-category prefs and quiet hours all
-   * apply without this path re-implementing any of them.
+   * is on by default for the same reason friend requests are.
+   *
+   * Per-category prefs and quiet hours are the notifications service's job and
+   * are not re-implemented here. **Blocks are NOT** — that layer states plainly
+   * that it does not know the social graph and that callers hand it an
+   * already-filtered recipient set, so the filter below is the only thing
+   * standing between a blocked pair and a push. It is not redundant with
+   * anything; deleting it starts sending comparison invites to people who
+   * blocked the sender.
    *
    * Best-effort by contract: a push that cannot be sent never fails the
    * invitation that prompted it.
@@ -713,19 +795,28 @@ export class TrackerComparisonsService {
     }
   }
 
-  /** Tell whoever started it that somebody joined. Nothing else notifies — a
-   *  friend logging a glass of water is a live chart update, not a buzz. */
+  /**
+   * Tell whoever looks after it that somebody joined — the current steward, not
+   * the stored creator, so the notice reaches a person who can still open the
+   * thing it is about. Nothing else notifies: a friend logging a glass of water
+   * is a live chart update, not a buzz.
+   *
+   * The block filter here is load-bearing for the same reason as
+   * {@link pushInvited}'s — the notifications layer does not know the social
+   * graph.
+   */
   private async pushJoined(
     actorId: string,
     row: TrackerComparisonRow,
+    steward: string,
   ): Promise<void> {
-    if (!this.notifications || row.owner === actorId) return;
+    if (!this.notifications || steward === actorId) return;
     try {
       const blocked = new Set(await this.blocks.blockedEitherWayIds(actorId));
-      if (blocked.has(row.owner)) return;
+      if (blocked.has(steward)) return;
       const who = (await this.users.publicById(actorId))?.name || 'Someone';
       await this.notifications.notifyUsers(
-        [row.owner],
+        [steward],
         {
           title: `${who} joined ${row.name}`,
           body: 'Their days show up alongside yours now.',
@@ -743,6 +834,65 @@ export class TrackerComparisonsService {
       /* best-effort */
     }
   }
+}
+
+/**
+ * Who currently looks after a comparison.
+ *
+ * Normally the person who started it. But a circle-scope comparison's owner is
+ * live only while they are still in its circle, and when they leave, every
+ * owner-only act — rename, retarget, invite, delete — would otherwise belong to
+ * somebody no living member can reach. The comparison would sit in the circle
+ * as an unadministerable fixture until the circle itself was deleted, and the
+ * survivors' only move would be to leave it one at a time. PRODUCT.md's "Pendi
+ * proposes; the person decides" does not survive a shared artifact nobody can
+ * decide anything about.
+ *
+ * So stewardship is DERIVED, not transferred: when the recorded owner is not
+ * live, it falls to the earliest-joined member who is (ties broken by user id,
+ * so every caller and every viewer computes the same answer). Three properties
+ * follow, and each of them is why this is derivation rather than a write:
+ *
+ *  - **It is reversible.** An owner who rejoins the circle is steward again,
+ *    which is exactly how the rest of this feature treats a relationship coming
+ *    back. A persisted hand-over would make a temporary absence permanent.
+ *  - **It cannot be missed.** A transfer only fires on the departures somebody
+ *    remembered to hook; this is a function of the current state, so it is
+ *    already correct for every route out of a circle, present and future.
+ *  - **It fits the frozen contract.** `tracker_comparison.owner` is documented
+ *    as the CREATOR and is what account deletion purges by;
+ *    `TrackerComparisonRepository` offers no way to write it, and inventing one
+ *    would change what purge means. See the hand-off: a persisted transfer is a
+ *    foundation decision, not this track's.
+ *
+ * When nobody is live, the creator is returned — no living person matches it,
+ * so nothing is administerable, which is the honest answer for a comparison
+ * with nobody left in it. The circle cascade and the account purge collect it.
+ */
+export function stewardOf(
+  comparison: Pick<TrackerComparisonRow, 'owner'>,
+  members: readonly ComparisonMemberRow[],
+  live: ReadonlySet<string>,
+): string {
+  if (live.has(comparison.owner)) return comparison.owner;
+  const heir = members
+    .filter((m) => m.status === 'accepted' && live.has(m.user))
+    .sort(
+      (a, b) =>
+        a.joinedAt.localeCompare(b.joinedAt) || a.user.localeCompare(b.user),
+    )[0];
+  return heir?.user ?? comparison.owner;
+}
+
+/** A comparison loaded for one person, with both audiences resolved. `live` is
+ *  who is in it at all; `visible` is who THIS person may see of them. */
+interface ComparisonContext {
+  comparison: TrackerComparisonRow;
+  memberRows: ComparisonMemberRow[];
+  me: ComparisonMemberRow;
+  live: Set<string>;
+  visible: Set<string>;
+  steward: string;
 }
 
 /** Inclusive day count between two `YYYY-MM-DD`s. UTC arithmetic on purpose:

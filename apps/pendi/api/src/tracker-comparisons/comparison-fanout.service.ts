@@ -4,11 +4,12 @@ import {
   ComparisonMemberRepository,
   FriendshipRepository,
   TrackerComparisonRepository,
+  UserBlockRepository,
   type ComparisonMemberRow,
   type TrackerComparisonRow,
 } from '@pendi/data';
 import { RealtimeService } from '../realtime/realtime.service';
-import { liveMemberIds } from './comparison-audience';
+import { liveMemberIds, visibleMemberIds } from './comparison-audience';
 
 /**
  * Who hears that a comparison moved.
@@ -22,11 +23,12 @@ import { liveMemberIds } from './comparison-audience';
  * other way would be a dependency cycle.
  *
  * Every fan-out here is filtered through {@link liveMemberIds} rather than the
- * membership rows alone. `comparison.changed` carries only an id, so a stale
- * recipient would refetch and be told the comparison is gone — but the EVENT
- * ITSELF is information: it says a particular comparison changed at a
- * particular moment. Someone who has been unfriended does not get that timing
- * signal about the person who unfriended them.
+ * membership rows alone, and every fan-out CAUSED BY A PERSON is filtered
+ * through that person's blocks as well. `comparison.changed` carries only an
+ * id, so a stale recipient would refetch and be told the comparison is gone —
+ * but the EVENT ITSELF is information: it says a particular comparison changed
+ * at a particular moment. Someone who has been unfriended, or who is on either
+ * side of a block, does not get that timing signal about the other person.
  */
 @Injectable()
 export class ComparisonFanoutService {
@@ -37,10 +39,13 @@ export class ComparisonFanoutService {
     private readonly members: ComparisonMemberRepository,
     private readonly friendships: FriendshipRepository,
     private readonly circleMembers: CircleMembershipRepository,
+    private readonly blocks: UserBlockRepository,
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
-  /** The live subset of these member rows — see {@link liveMemberIds}. */
+  /** Who is still in the audience at all — see {@link liveMemberIds}. Absolute
+   *  and viewer-independent: it decides who may open the comparison and who is
+   *  eligible to look after it. */
   liveIds(
     comparison: Pick<TrackerComparisonRow, 'scope' | 'audienceId' | 'owner'>,
     members: readonly ComparisonMemberRow[],
@@ -50,6 +55,16 @@ export class ComparisonFanoutService {
       comparison,
       members,
     );
+  }
+
+  /** What ONE person may see of that audience — see {@link visibleMemberIds}.
+   *  Everything a viewer is shown, and every fan-out attributable to an actor,
+   *  goes through this. */
+  visibleIds(
+    viewerId: string,
+    live: ReadonlySet<string>,
+  ): Promise<Set<string>> {
+    return visibleMemberIds(this.blocks, viewerId, live);
   }
 
   /**
@@ -69,17 +84,24 @@ export class ComparisonFanoutService {
    * Tell a comparison's people it changed.
    *
    * PENDING members are included on purpose: an invitation is the news, and a
-   * pending invitee is a member who may read the comparison. `also` carries
-   * whoever is no longer in `members` but still needs to hear it — the person
-   * who just left or was declined out, whose own list must drop it — and
-   * `exclude` drops the actor, whose client already knows what it just did.
+   * pending invitee is a member who may read the comparison.
+   *
+   * `actor` is whoever caused it. They are dropped (their own client already
+   * knows what it just did) and so is anyone on either side of a block with
+   * them — an event attributable to a person is a thing that person is doing,
+   * and somebody who blocked them should not be able to watch them do it.
+   *
+   * `also` carries whoever is no longer in `members` but still needs to hear it
+   * — the person who just left, whose own devices must drop the comparison. It
+   * is applied AFTER those filters, because it names one specific person and
+   * that person is always the actor themselves.
    */
   async changed(
     comparison: TrackerComparisonRow,
     members: readonly ComparisonMemberRow[],
     opts: {
       acceptedOnly?: boolean;
-      exclude?: string;
+      actor?: string;
       also?: readonly string[];
     } = {},
   ): Promise<void> {
@@ -88,9 +110,13 @@ export class ComparisonFanoutService {
       ? members.filter((m) => m.status === 'accepted')
       : members;
     const live = await this.liveIds(comparison, rows);
-    const ids = [...live, ...(opts.also ?? [])].filter(
-      (id) => id !== opts.exclude,
-    );
+    const reachable = opts.actor
+      ? await this.visibleIds(opts.actor, live)
+      : live;
+    const ids = [
+      ...[...reachable].filter((id) => id !== opts.actor),
+      ...(opts.also ?? []),
+    ];
     if (!ids.length) return;
     this.realtime.emitToUsers(ids, {
       type: 'comparison.changed',
@@ -143,7 +169,12 @@ export class ComparisonFanoutService {
       // The logger's OWN consent has to be live too: a series nobody may read
       // is not a series whose changes anybody gets told about.
       if (!live.has(userId)) continue;
-      const others = [...live].filter((id) => id !== userId);
+      // And nobody on either side of a block with them hears it. This is the
+      // same filter the READ path applies, for the same reason and against the
+      // same data — the nudge is about one person's day, and a block has to
+      // stop that reaching the other person by every route it has.
+      const reachable = await this.visibleIds(userId, live);
+      const others = [...reachable].filter((id) => id !== userId);
       if (!others.length) continue;
       this.realtime?.emitToUsers(others, {
         type: 'comparison.changed',

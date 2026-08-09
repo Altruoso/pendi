@@ -37,6 +37,8 @@ interface Seed {
   derived?: Record<string, string[]>;
   /** `${userId}~${trackerId}` → what the derive path returns. */
   derivedSeries?: Record<string, Record<string, number>>;
+  /** `[a, b]` block pairs. Direction is irrelevant — a block is mutual-effect. */
+  blocks?: Array<[string, string]>;
 }
 
 function build(seed: Seed = {}) {
@@ -193,9 +195,20 @@ function build(seed: Seed = {}) {
   const users = {
     publicById: jest.fn(async (id: string) => ({ id, name: id, email: '' })),
   };
-  const blocked = new Set<string>();
+  // Blocks are mutual-effect and the repository answers symmetrically, so the
+  // fake stores unordered pairs and reports every counterpart of whoever asks.
+  const blockPairs = new Set<string>(
+    (seed.blocks ?? []).map(([a, b]) => pairKey(a, b)),
+  );
   const blocks = {
-    blockedEitherWayIds: jest.fn(async () => [...blocked]),
+    blockedEitherWayIds: jest.fn(async (userId: string) =>
+      [...blockPairs].flatMap((pair) => {
+        const [a, b] = pair.split('~');
+        if (a === userId) return [b];
+        if (b === userId) return [a];
+        return [];
+      }),
+    ),
   };
   const pushes: Array<{
     ids: string[];
@@ -220,6 +233,7 @@ function build(seed: Seed = {}) {
     membersRepo as never,
     friendshipsRepo as never,
     circleMembersRepo as never,
+    blocks as never,
     realtime as never,
   );
   const svc = new TrackerComparisonsService(
@@ -247,8 +261,10 @@ function build(seed: Seed = {}) {
     trackerService,
     pushes,
     emitted,
-    blocked,
+    blockPairs,
     realtime,
+    /** Block after the fact, the way a real one lands: mid-comparison. */
+    block: (a: string, b: string) => blockPairs.add(pairKey(a, b)),
     /** Break a friendship without deleting a thing else — the whole point. */
     unfriend: (a: string, b: string) => friends.delete(pairKey(a, b)),
     refriend: (a: string, b: string) => friends.set(pairKey(a, b), 'accepted'),
@@ -493,6 +509,122 @@ describe('TrackerComparisonsService', () => {
     expect(owned.members.map((m) => m.user.id)).toEqual([OWNER]);
   });
 
+  // ── Gate 3b: a block stops the numbers, not just the pushes ───────────────
+  //
+  // `ModerationService.block` severs the friendship but deliberately leaves any
+  // shared CIRCLE intact, so circle liveness alone keeps a blocked pair reading
+  // each other's days. Meanwhile the blocker has watched the other person
+  // vanish from their stories, DMs and lists, and has every reason to believe
+  // the cut-off worked.
+
+  it('stops a blocked pair seeing each other in a circle they both remain in', async () => {
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND, THIRD] },
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 9 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 4 } },
+        [THIRD]: { 't-third': { '2026-08-01': 6 } },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+
+    w.block(OWNER, FRIEND);
+
+    const window = ['2026-08-01', '2026-08-07'] as const;
+    const ownerChart = await w.svc.series(OWNER, cmp.id, ...window, 0);
+    const friendChart = await w.svc.series(FRIEND, cmp.id, ...window, 0);
+    const thirdChart = await w.svc.series(THIRD, cmp.id, ...window, 0);
+
+    // Neither of them can read the other's per-day counts any more…
+    expect(ownerChart.series.map((s) => s.userId).sort()).toEqual(
+      [OWNER, THIRD].sort(),
+    );
+    expect(friendChart.series.map((s) => s.userId).sort()).toEqual(
+      [FRIEND, THIRD].sort(),
+    );
+    // …nor their name and membership…
+    expect(
+      (await w.svc.get(OWNER, cmp.id)).members.map((m) => m.user.id).sort(),
+    ).toEqual([OWNER, THIRD].sort());
+    // …but the block is between the two of THEM. It does not evict either from
+    // a circle they both still belong to, and the bystander sees everyone.
+    expect(thirdChart.series.map((s) => s.userId).sort()).toEqual(
+      [OWNER, FRIEND, THIRD].sort(),
+    );
+    // And neither of them loses the comparison itself.
+    expect((await w.svc.list(FRIEND)).map((c) => c.id)).toEqual([cmp.id]);
+  });
+
+  it('stops a blocked pair who are both merely friends OF the owner', async () => {
+    // The gap liveness cannot see: neither blocked party is the owner, so both
+    // of their edges to the owner survive and both stay live.
+    const w = build({
+      friends: [
+        [OWNER, FRIEND, 'accepted'],
+        [OWNER, THIRD, 'accepted'],
+        [FRIEND, THIRD, 'accepted'],
+      ],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 1 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 2 } },
+        [THIRD]: { 't-third': { '2026-08-01': 3 } },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.invite(OWNER, cmp.id, { userIds: [THIRD] } as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+
+    w.block(FRIEND, THIRD);
+
+    const window = ['2026-08-01', '2026-08-07'] as const;
+    expect(
+      (await w.svc.series(FRIEND, cmp.id, ...window, 0)).series
+        .map((s) => s.userId)
+        .sort(),
+    ).toEqual([OWNER, FRIEND].sort());
+    expect(
+      (await w.svc.series(THIRD, cmp.id, ...window, 0)).series
+        .map((s) => s.userId)
+        .sort(),
+    ).toEqual([OWNER, THIRD].sort());
+    // The owner, who blocked nobody, still sees the whole comparison.
+    expect(
+      (await w.svc.series(OWNER, cmp.id, ...window, 0)).series
+        .map((s) => s.userId)
+        .sort(),
+    ).toEqual([OWNER, FRIEND, THIRD].sort());
+  });
+
+  it('keeps a blocked pair out of the live nudges the other one causes', async () => {
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND, THIRD] },
+      trackers: {
+        [OWNER]: { 't-owner': {} },
+        [FRIEND]: { 't-friend': {} },
+        [THIRD]: { 't-third': {} },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+    w.block(OWNER, FRIEND);
+    w.emitted.length = 0;
+
+    await w.svc.update(OWNER, cmp.id, { name: 'Glasses' } as never);
+    // The event says a particular comparison changed at a particular moment,
+    // and the owner is what changed it. That is a thing they are doing.
+    expect(w.emitted.flatMap((e) => e.ids)).toEqual([THIRD]);
+  });
+
   // ── The per-viewer projection ─────────────────────────────────────────────
 
   it('fills in trackerId on the viewer’s own row only, and hasBound on everybody’s', async () => {
@@ -544,6 +676,99 @@ describe('TrackerComparisonsService', () => {
     await expect(
       w.svc.invite(FRIEND, cmp.id, { userIds: [THIRD] } as never),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  // ── Stewardship: a shared thing always has somebody who can decide ────────
+
+  it('hands a circle comparison to the earliest-joined member left when its owner leaves the circle', async () => {
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND, THIRD] },
+      trackers: {
+        [OWNER]: { 't-owner': {} },
+        [FRIEND]: { 't-friend': {} },
+        [THIRD]: { 't-third': {} },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    // Pin the join order rather than racing the clock: THIRD accepted first.
+    const stamp = (user: string, joinedAt: string) => {
+      const row = w.members.get(memberKey(cmp.id, user));
+      if (!row) throw new Error(`no member row for ${user}`);
+      w.members.set(memberKey(cmp.id, user), { ...row, joinedAt });
+    };
+    stamp(THIRD, '2026-08-02T00:00:00Z');
+    stamp(FRIEND, '2026-08-03T00:00:00Z');
+
+    w.circles.set('c-1', [FRIEND, THIRD]);
+
+    // Left as it was, this comparison would sit in the circle with every one of
+    // its controls belonging to somebody no remaining member can even see.
+    const seen = await w.svc.get(FRIEND, cmp.id);
+    expect(seen.owner).toBe(THIRD);
+    // The wire never names the departed creator, and `role` agrees with `owner`
+    // so a client reading either one renders the same affordances.
+    expect(seen.members.map((m) => m.user.id).sort()).toEqual(
+      [FRIEND, THIRD].sort(),
+    );
+    expect(seen.members.find((m) => m.role === 'owner')?.user.id).toBe(THIRD);
+
+    // And the stewardship is real, not cosmetic.
+    await expect(
+      w.svc.update(FRIEND, cmp.id, { name: 'Nope' } as never),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    const renamed = await w.svc.update(THIRD, cmp.id, {
+      name: 'Ours now',
+    } as never);
+    expect(renamed.name).toBe('Ours now');
+    await expect(w.svc.remove(THIRD, cmp.id)).resolves.toBeUndefined();
+  });
+
+  it('gives stewardship back when the person who started it returns', async () => {
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND] },
+      trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    w.circles.set('c-1', [FRIEND]);
+    expect((await w.svc.get(FRIEND, cmp.id)).owner).toBe(FRIEND);
+
+    // Derived, not written: a temporary absence must not permanently hand away
+    // somebody's comparison, the same way a lapsed friendship does not delete
+    // one.
+    w.circles.set('c-1', [OWNER, FRIEND]);
+    expect((await w.svc.get(FRIEND, cmp.id)).owner).toBe(OWNER);
+    await expect(
+      w.svc.update(FRIEND, cmp.id, { name: 'Nope' } as never),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('lets an heir leave — only the person who started it has to delete instead', async () => {
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND] },
+      trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    w.circles.set('c-1', [FRIEND]);
+    expect((await w.svc.get(FRIEND, cmp.id)).owner).toBe(FRIEND);
+
+    // An heir never asked to look after this. Cornering them into "delete it or
+    // stay in it forever" would be a worse trap than the one being fixed.
+    await expect(w.svc.leave(FRIEND, cmp.id)).resolves.toBeUndefined();
+    expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
   });
 
   it('sends the owner to delete rather than leave, and lets everybody else go', async () => {
@@ -673,7 +898,7 @@ describe('TrackerComparisonsService', () => {
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} } },
     });
-    w.blocked.add(FRIEND);
+    w.block(OWNER, FRIEND);
     await w.svc.create(OWNER, friendReq() as never);
     await settle();
     expect(w.pushes).toHaveLength(0);

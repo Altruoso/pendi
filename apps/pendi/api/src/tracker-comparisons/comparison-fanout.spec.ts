@@ -18,6 +18,9 @@ function build(
   members: ComparisonMemberRow[],
   opts: {
     friends?: Array<[string, string]>;
+    blocks?: Array<[string, string]>;
+    /** Who is in the circle, when the comparison is circle-scoped. */
+    circle?: string[];
     comparison?: Partial<TrackerComparisonRow>;
     listByTracker?: () => Promise<ComparisonMemberRow[]>;
   } = {},
@@ -56,7 +59,18 @@ function build(
           : null,
       ),
     } as never,
-    { get: jest.fn(async () => null) } as never,
+    {
+      get: jest.fn(async (_cid: string, uid: string) =>
+        opts.circle?.includes(uid) ? { circle: 'c-1', user: uid } : null,
+      ),
+    } as never,
+    {
+      blockedEitherWayIds: jest.fn(async (userId: string) =>
+        (opts.blocks ?? []).flatMap(([a, b]) =>
+          a === userId ? [b] : b === userId ? [a] : [],
+        ),
+      ),
+    } as never,
     realtime as never,
   );
   return { svc, emitted, realtime };
@@ -115,6 +129,31 @@ describe('ComparisonFanoutService.trackerChanged', () => {
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
     expect(w.emitted).toEqual([]);
+  });
+
+  it('stops reaching somebody the logger has blocked, circle or not', async () => {
+    // The friendship is gone (a block severs it) but this is a CIRCLE-scope
+    // comparison, so both are still live and liveness alone would let the nudge
+    // through — telling the blocked party exactly when the other one logged.
+    const w = build([row(LOGGER), row(WATCHER)], {
+      comparison: { scope: 'circle', audienceId: 'c-1' },
+      // Both remain in the circle; only the block stands between them.
+      circle: [LOGGER, WATCHER],
+      blocks: [[LOGGER, WATCHER]],
+    });
+    w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
+    await settle();
+    expect(w.emitted).toEqual([]);
+
+    // Control: same circle, same rows, no block — the nudge does arrive, so the
+    // assertion above is the block doing the work and not the harness.
+    const open = build([row(LOGGER), row(WATCHER)], {
+      comparison: { scope: 'circle', audienceId: 'c-1' },
+      circle: [LOGGER, WATCHER],
+    });
+    open.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
+    await settle();
+    expect(open.emitted).toEqual([{ ids: [WATCHER], comparisonId: 'cmp1' }]);
   });
 
   it('never tells the person who just logged — their own client knows', async () => {
