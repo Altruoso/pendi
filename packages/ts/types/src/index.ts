@@ -7585,13 +7585,19 @@ export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse> & {
 // ── Tracker comparisons: one metric, watched side by side ────────────────────
 //
 // A comparison is a NAMED METRIC — "Water", "Gym visits" — that two friends, or
-// the members of a circle, agree to watch together. Each participant binds ONE
+// the members of a circle, agree to watch together. Each PARTICIPANT binds ONE
 // of their OWN trackers to it, which is what keeps this from being a window
 // into anybody's tracker list: the only series that ever leaves a person's
 // account is the single one they picked, and it only reaches people whose
 // invitation they already accepted.
 //
-// Three decisions worth stating up front, because every surface downstream
+// Not everyone in one contributes. A member is either a PARTICIPANT or a
+// WATCHER ({@link ComparisonMemberKind}), so sharing does not have to be a
+// trade: you can let a friend see how your water is going and ask them to keep
+// you honest, without asking them to put a tracker in. One participant and
+// several watchers is a whole comparison, not a half-built one.
+//
+// Four decisions worth stating up front, because every surface downstream
 // inherits them:
 //
 //  1. **The audience is keyed by an enum, never a field per kind.** One
@@ -7615,16 +7621,88 @@ export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse> & {
 //     daily logs at once, and an "accepted" membership row is not evidence
 //     that the relationship it was granted under still exists. Enforcement
 //     belongs to the API; this is the rule it enforces.
+//  4. **Watching is opted into, exactly as contributing is.** A watcher binds
+//     nothing and appears in no series, but they got there by ACCEPTING an
+//     invitation, not by being handed a link — receiving somebody's daily
+//     numbers is a thing the receiver says yes to, and there is no other door
+//     in. The status machine below is identical for both kinds; only the
+//     binding requirement differs.
 
 /** Who a comparison is shared with. A new audience is a new value here, never
  *  a new column on the comparison. */
 export const ComparisonScope = z.enum(["friend", "circle"]);
 export type ComparisonScope = z.infer<typeof ComparisonScope>;
 
-/** Where a participant stands. Only two, deliberately: declining or leaving
- *  removes the row rather than parking it in a third state. */
+/** Where a MEMBER stands — participant and watcher alike, because both accept
+ *  the same way (see {@link ComparisonMemberKind}). Only two states,
+ *  deliberately: declining or leaving removes the row rather than parking it in
+ *  a third. */
 export const ComparisonMemberStatus = z.enum(["pending", "accepted"]);
 export type ComparisonMemberStatus = z.infer<typeof ComparisonMemberStatus>;
+
+/**
+ * What a member DOES in a comparison: contribute a series, or read one.
+ *
+ * Keyed by an enum so a third arrangement is a VALUE rather than a schema
+ * change — the same rule {@link ComparisonScope} follows.
+ *
+ *  - **participant** — binds one of their OWN trackers, appears in
+ *    {@link ComparisonMemberSeries}, and their days are part of
+ *    {@link ComparisonBand}. Every member that existed before watchers did is
+ *    one of these, which is why an ABSENT kind reads as `participant`
+ *    everywhere (see {@link isComparisonParticipant}).
+ *  - **watcher** — binds nothing, appears in no series, and contributes nothing
+ *    to the band or to any statistic drawn from it. They accepted an invitation
+ *    to SEE, and that acceptance is the whole of their consent.
+ *
+ * **The one direction that moves is watcher → participant**, by binding a
+ * tracker ({@link BindComparisonTrackerRequest}), which is always the member's
+ * own act and needs no promotion step. The reverse is deliberately not offered:
+ * everybody else agreed to a side-by-side arrangement with a known set of
+ * people contributing, and quietly stopping while carrying on reading changes
+ * that arrangement for all of them without anyone being asked. It is also the
+ * exact shape this feature must never take — watching people who are still
+ * logging for you. Someone who no longer wants to contribute leaves, which
+ * costs nothing and is honest.
+ *
+ * A participant whose tracker is DELETED has not downgraded: they stay a
+ * participant with an empty series, the same as a participant who logged
+ * nothing. Absence is absence, here as everywhere else in this block.
+ *
+ * A watcher never carries a bound tracker, and anything carrying one is a
+ * participant — every write path that binds sets the kind in the same
+ * statement, so the two cannot drift apart.
+ *
+ * NOT the same axis as {@link ComparisonRole}. `role` is who may rename,
+ * retarget, invite and delete; `kind` is who is in the numbers. They are
+ * independent by construction, and neither implies the other.
+ */
+export const ComparisonMemberKind = z.enum(["participant", "watcher"]);
+export type ComparisonMemberKind = z.infer<typeof ComparisonMemberKind>;
+
+/**
+ * Read a member's kind where it may be ABSENT — which it is on every row stored
+ * before watchers existed, and on anything that has not been through
+ * {@link ComparisonMember}'s parse (a stored row, most of all).
+ *
+ * **Use these rather than comparing the field.** `kind === "participant"` is
+ * FALSE for every legacy row, so a series or a band filtered that way silently
+ * drops the very people it was built to show, and no type checker can see it.
+ * Absent means participant, everywhere, permanently.
+ */
+export function isComparisonParticipant(
+  kind: ComparisonMemberKind | undefined | null,
+): boolean {
+  return kind !== "watcher";
+}
+
+/** The other side of {@link isComparisonParticipant}. Absent is never a
+ *  watcher: watching has to have been asked for and agreed to. */
+export function isComparisonWatcher(
+  kind: ComparisonMemberKind | undefined | null,
+): boolean {
+  return kind === "watcher";
+}
 
 /**
  * Whether the VIEWER may act on the comparison — rename it, move or clear its
@@ -7658,12 +7736,13 @@ export const ComparisonRole = z.enum(["owner", "member"]);
 export type ComparisonRole = z.infer<typeof ComparisonRole>;
 
 /**
- * One participant, as the VIEWER is allowed to see them.
+ * One member, as the VIEWER is allowed to see them.
  *
  * This is a per-viewer projection, not the stored row: the server fills it in
  * differently depending on who is asking, and TWO fields differ — `trackerId`
  * and `role`. Both are confined to the viewer's own row, for reasons stated on
- * each; neither can be read as a fact about anybody else.
+ * each; neither can be read as a fact about anybody else. `kind` is expressly
+ * NOT one of them, and says why on itself.
  *
  * WHICH ROWS are here is per-viewer too. A member the viewer may not see —
  * because a block stands between them, or because that member's own consent has
@@ -7672,6 +7751,25 @@ export type ComparisonRole = z.infer<typeof ComparisonRole>;
 export const ComparisonMember = z.object({
   user: PublicUser,
   status: ComparisonMemberStatus,
+  /**
+   * Whether this member contributes a series or only reads one — see
+   * {@link ComparisonMemberKind}.
+   *
+   * **Unlike `trackerId` and `role`, this is NOT confined to the viewer's own
+   * row, and it must not be.** Anyone whose days are in this chart is owed the
+   * knowledge of who receives them; a watcher the participants cannot see is
+   * precisely the shape this feature exists to avoid. So every member the
+   * viewer may see at all carries their real kind.
+   *
+   * DEFAULTED rather than optional, alone among the fields added to this block
+   * after it shipped. Every stored row that predates watchers is a participant,
+   * so a payload from an API that predates them parses to exactly that, and
+   * every reader gets a value — there is no absent case for two surfaces to
+   * interpret differently. On the STORED row the same field is optional, since
+   * nothing parses it on the way out of the database; that is what
+   * {@link isComparisonParticipant} is for.
+   */
+  kind: ComparisonMemberKind.default("participant"),
   /**
    * Whether the VIEWER may act — see {@link ComparisonRole}. `owner` appears
    * **only on the viewer's own row**, and only when they are the current
@@ -7696,6 +7794,12 @@ export const ComparisonMember = z.object({
    * members legitimately need — it is the difference between "Sam logs nothing"
    * and "Sam hasn't picked a tracker yet", and a chart that cannot tell those
    * apart quietly accuses somebody.
+   *
+   * **Read `kind` first.** For a WATCHER this is always false and carries no
+   * such meaning: they bound nothing because there was never anything for them
+   * to bind, and rendering "hasn't picked a tracker yet" at them invents a wait
+   * nobody is in. The "not yet" reading belongs to an accepted PARTICIPANT
+   * alone.
    */
   hasBound: z.boolean(),
 });
@@ -7708,6 +7812,11 @@ export type ComparisonMember = z.infer<typeof ComparisonMember>;
  * `unit`, `emoji` and `target` describe the SHARED metric, not any one
  * person's tracker: participants may each have named their own tracker
  * something different, and this is the name everyone sees.
+ *
+ * `members` carries EVERYBODY in it, watchers included — a watcher is a member
+ * who contributes nothing (see {@link ComparisonMemberKind}), not a separate
+ * list. It is therefore longer than {@link ComparisonSeriesResponse.series},
+ * which is participants alone.
  */
 export const TrackerComparison = z.object({
   id: z.string(),
@@ -7795,6 +7904,27 @@ export const CreateComparisonRequest = z.object({
   target: z.number().nonnegative().optional(),
   /** The creator's OWN tracker id. Rejected if it belongs to anybody else. */
   trackerId: z.string(),
+  /**
+   * What the people being INVITED join as — participants who will bind a
+   * tracker of their own, or watchers who will only read (see
+   * {@link ComparisonMemberKind}). Absent means participant, which is what
+   * every comparison meant before watchers existed.
+   *
+   * One kind for the whole invitation, because an invitation is one act. To mix
+   * them, invite again with {@link InviteToComparisonRequest}.
+   *
+   * It does NOT apply to the CREATOR, who is always a participant: `trackerId`
+   * above stays required, and binding it is half of what starting a comparison
+   * means. That keeps one from ever existing with nobody having agreed to be
+   * seen — and it makes `inviteAs: "watcher"` exactly the accountability
+   * arrangement, one person logging and everybody else keeping them honest.
+   *
+   * OPTIONAL rather than defaulted, unlike {@link ComparisonMember.kind}: the
+   * service is the only thing that ever reads it, at the moment it writes the
+   * invited rows, so there is one place for the absent case to be handled and
+   * no filter anywhere that a missing value could silently fall out of.
+   */
+  inviteAs: ComparisonMemberKind.optional(),
 });
 export type CreateComparisonRequest = z.infer<typeof CreateComparisonRequest>;
 
@@ -7810,10 +7940,12 @@ export type CreateComparisonRequest = z.infer<typeof CreateComparisonRequest>;
  *
  * Picked from {@link CreateComparisonRequest} rather than re-declared, so the
  * two can never disagree about what a name or a target is. `scope`,
- * `audienceId` and `trackerId` are all excluded on purpose: moving a
- * comparison to a
- * different audience is a different comparison, and changing whose tracker is
- * bound is {@link BindComparisonTrackerRequest}'s job on the caller's own row.
+ * `audienceId`, `trackerId` and `inviteAs` are all excluded on purpose: moving
+ * a comparison to a
+ * different audience is a different comparison, changing whose tracker is
+ * bound is {@link BindComparisonTrackerRequest}'s job on the caller's own row,
+ * and what somebody joined AS is settled by their own invitation and their own
+ * accept — never edited on their behalf from here.
  *
  * **Absent leaves the stored value alone; `null` CLEARS it.** Nullable for the
  * reason every clearable field in this file is (see
@@ -7843,11 +7975,22 @@ export const UpdateComparisonRequest = CreateComparisonRequest.pick({
 export type UpdateComparisonRequest = z.infer<typeof UpdateComparisonRequest>;
 
 /**
- * Bind one of your own trackers to a comparison.
+ * Bind one of your own trackers to a comparison — and, if you were only
+ * watching, become a PARTICIPANT in the same act.
  *
- * ONE shape for two moments — accepting an invitation (which is only complete
- * once you have chosen what to compare) and swapping the series later — because
- * they are the same act: "this tracker of mine is the one that counts here."
+ * This was once one shape for two moments, accepting and rebinding. Accepting
+ * has its own now ({@link AcceptComparisonRequest}), because a watcher accepts
+ * with no tracker at all and a required `trackerId` cannot say that. What is
+ * left here is the single act it always described: "this tracker of mine is the
+ * one that counts here."
+ *
+ * `trackerId` stays REQUIRED, and that is the shape doing real work. There is
+ * deliberately no way to spell "unbind": a participant may not quietly stop
+ * contributing while carrying on watching — see {@link ComparisonMemberKind}
+ * for why that direction is closed — and the exit for someone who is done is to
+ * leave. Binding is also the whole of the upgrade path, so a watcher who calls
+ * this is a participant from that moment, with no separate promotion step and
+ * no state in which a bound tracker and a watching kind are both true.
  */
 export const BindComparisonTrackerRequest = z.object({
   trackerId: z.string(),
@@ -7856,34 +7999,76 @@ export type BindComparisonTrackerRequest = z.infer<
   typeof BindComparisonTrackerRequest
 >;
 
+/**
+ * Accept an invitation to a comparison.
+ *
+ * `trackerId` is optional because the two kinds of member accept differently,
+ * and this is the one place in this block where its absence MEANS something:
+ *
+ *  - **present** — you are joining as a participant, and this is the tracker of
+ *    yours that counts. Somebody invited to WATCH who sends one is joining as a
+ *    participant instead; that is the upgrade, and it is theirs to make.
+ *  - **absent** — you are joining as a watcher: you will see the participants'
+ *    days and contribute none of your own.
+ *
+ * **The pairing is checked by the SERVICE with a `BadRequestException`, not by
+ * a `.refine()` here.** A refinement makes the derived `.omit()`/`.partial()`
+ * shapes throw at module evaluation, which takes the API down at import time
+ * and is invisible to `tsc` (see AI.md); this block's other conditional rule,
+ * {@link CreateComparisonRequest}'s `audienceId`, is written down for exactly
+ * the same reason. The rule: somebody invited as a PARTICIPANT must send a
+ * `trackerId` and is refused without one. Nobody is turned into a watcher by
+ * omitting a field — the arrangement the inviter offered does not change
+ * because a body was empty.
+ */
+export const AcceptComparisonRequest = z.object({
+  trackerId: z.string().optional(),
+});
+export type AcceptComparisonRequest = z.infer<typeof AcceptComparisonRequest>;
+
 /** Invite more people. Ids, not emails: a comparison is only ever offered to
  *  someone the inviter already shares a friendship or a circle with, so there
  *  is nobody to reach who does not already have an account. */
 export const InviteToComparisonRequest = z.object({
   userIds: z.array(z.string()).min(1).max(50),
+  /** What everybody named here joins as — the same field, the same meaning and
+   *  the same absent case as {@link CreateComparisonRequest.inviteAs}. One kind
+   *  per call; invite twice to add some of each. */
+  inviteAs: ComparisonMemberKind.optional(),
 });
 export type InviteToComparisonRequest = z.infer<
   typeof InviteToComparisonRequest
 >;
 
 /**
- * One member's numbers over the requested window.
+ * One PARTICIPANT's numbers over the requested window.
  *
- * Only ACCEPTED members appear here, and only those the REQUESTING VIEWER may
- * see. A pending invitee has consented to nothing yet; someone who accepted but
- * has not bound a tracker has no series to send; and a member whose consent has
- * lapsed, or who is on either side of a block with the viewer, is absent
- * entirely — which is the point of the block, not a gap to explain away.
+ * Only accepted PARTICIPANTS appear here, and only those the REQUESTING VIEWER
+ * may see. A WATCHER never does, and has no entry of any kind: they bound
+ * nothing, so they have no days, and they contribute nothing to this array, to
+ * {@link ComparisonBand}, or to any statistic drawn from either. They are in
+ * the comparison's `members` and nowhere in its numbers — see
+ * {@link ComparisonMemberKind}. A pending invitee has consented to nothing yet;
+ * a participant who accepted but has not bound a tracker has no series to send;
+ * and a member whose consent has lapsed, or who is on either side of a block
+ * with the viewer, is absent entirely — which is the point of the block, not a
+ * gap to explain away.
  *
- * Among the members that survive that filter, one who has bound a tracker but
- * logged NOTHING in the window still appears, with empty `counts`, `typical: 0`
- * and `total: 0` — they are part of the comparison, and leaving them out would
- * read as having left it. What they are never part of is a verdict: absence is
- * not a low score (see `aboveAxis`).
+ * Among the participants that survive that filter, one who has bound a tracker
+ * but logged NOTHING in the window still appears, with empty `counts`,
+ * `typical: 0` and `total: 0` — they are part of the comparison, and leaving
+ * them out would read as having left it. What they are never part of is a
+ * verdict: absence is not a low score (see `aboveAxis`).
+ *
+ * **A single entry is a complete answer, not a half-loaded one.** One
+ * participant and any number of watchers is a first-class arrangement — the
+ * person logging, with people keeping them honest — so nothing may treat a
+ * one-line chart as an error, an empty state, or a comparison waiting to
+ * become real.
  *
  * So this array is PER-VIEWER, exactly as {@link ComparisonBand} is. Two people
  * looking at the same comparison over the same window can honestly receive
- * different member sets, and neither is stale.
+ * different participant sets, and neither is stale.
  */
 export const ComparisonMemberSeries = z.object({
   userId: z.string(),
@@ -7927,20 +8112,26 @@ export type ComparisonMemberSeries = z.infer<typeof ComparisonMemberSeries>;
 
 /**
  * The shape of the chart itself, computed by `robustBand` in ./robust-stats.ts
- * over the per-(member, day) CLOUD of positive values — every logged day in the
- * window belonging to the members of {@link ComparisonMemberSeries}, in one flat
- * sample. Stated because it is not the only readable choice: banding the
- * members' typicals instead draws a materially different chart, and three
- * surfaces guessing separately would draw three of them.
+ * over the per-(participant, day) CLOUD of positive values — every logged day
+ * in the window belonging to the PARTICIPANTS in
+ * {@link ComparisonMemberSeries}, in one flat sample. Stated because it is not
+ * the only readable choice: banding the participants' typicals instead draws a
+ * materially different chart, and three surfaces guessing separately would draw
+ * three of them.
+ *
+ * **Watchers contribute nothing to it, because they have no days.** Adding one
+ * to a comparison cannot move the centre, the band edges or `axisMax`: the
+ * chart's shape is a function of who LOGS, never of who is looking at it.
  *
  * **The cloud is exactly the series the viewer receives, so THE BAND IS
- * PER-VIEWER.** Members hidden from the requesting viewer contribute nothing to
- * it — a block has to stop the numbers, and letting a blocked person's days
- * scale the axis would leak them through the axis. Two people can therefore see
- * different centres, different band edges and a different `axisMax` for the same
- * comparison and window, and both are correct. Nothing may cache a band per
- * (comparison, window) as though it were canonical, or hand one viewer's band to
- * another; a cache key that omits the viewer is a leak.
+ * PER-VIEWER.** Participants hidden from the requesting viewer contribute
+ * nothing to it — a block has to stop the numbers, and letting a blocked
+ * person's days scale the axis would leak them through the axis. Two people can
+ * therefore see different centres, different band edges and a different
+ * `axisMax` for the same comparison and window, and both are correct. Nothing
+ * may cache a band per (comparison, window) as though it were canonical, or
+ * hand one viewer's band to another; a cache key that omits the viewer is a
+ * leak.
  *
  * Days with no log are ABSENT from that cloud (and a stored 0 means un-logged,
  * so it is filtered out too — `robust-stats.ts` cannot tell absence from zero
@@ -8000,6 +8191,13 @@ export type ComparisonOutlierPoint = z.infer<typeof ComparisonOutlierPoint>;
  * Everything one chart needs in one response: who is in it, what they logged,
  * and how to scale it. `from`/`to` are inclusive local days, echoed back so a
  * late response can be matched to the window that asked for it.
+ *
+ * **`comparison.members` and `series` are deliberately different lengths.** The
+ * first is everybody in the comparison, watchers included; the second is the
+ * participants alone, because a watcher has no days (see
+ * {@link ComparisonMemberKind}). Zipping the two by index pairs somebody's name
+ * with somebody else's numbers — join them on `userId`, and expect members with
+ * no series at all.
  *
  * `outlierPoints` is grouped BY MEMBER before it is drawn, never iterated flat:
  * a member with `aboveAxis` renders as a single off-scale series carrying their

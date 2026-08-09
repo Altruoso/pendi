@@ -1,4 +1,5 @@
 import type {
+  ComparisonMemberKind,
   ComparisonMemberStatus,
   ComparisonRole,
   ComparisonScope,
@@ -7,10 +8,11 @@ import { BaseRepository } from "../base.repository";
 
 /**
  * Tracker comparisons — a named metric two friends, or a circle, agree to watch
- * side by side, and one row per participant recording which of their OWN
- * trackers they bound to it.
+ * side by side, and one row per MEMBER: participants recording which of their
+ * OWN trackers they bound to it, and watchers, who bind nothing and are there
+ * to read.
  *
- * Three conventions hold across both repositories here:
+ * Four conventions hold across both repositories here:
  *
  * **1. A membership row is addressed by a composite NATURAL id
  * `[comparisonId, userId]`**, the way `circle_member` is. Joining twice is then
@@ -30,6 +32,12 @@ import { BaseRepository } from "../base.repository";
  * viewer's own row, and exposes a plain `hasBound` boolean for everybody else.
  * That is a rule for whoever maps these rows outward — this layer stores what
  * it is given.
+ *
+ * **4. Every member SELECT lists its columns explicitly**, so a column added to
+ * {@link ComparisonMemberRow} and not to those four lists is silently dropped
+ * on every read — which for `kind` would turn every watcher back into a
+ * participant with nothing to show for it. Add the column in both places or in
+ * neither.
  *
  * **Deletion is by removal, not by a status.** Declining an invitation or
  * leaving deletes the membership row (see {@link ComparisonMemberRepository.remove}),
@@ -63,16 +71,38 @@ export interface TrackerComparisonRow {
   updatedAt?: string;
 }
 
-/** One participant — composite NATURAL id `[comparisonId, userId]`. */
+/** One member — composite NATURAL id `[comparisonId, userId]`. */
 export interface ComparisonMemberRow {
   comparison: string;
   user: string;
-  /** The tracker THIS member bound. Absent until they pick one, which is what
+  /** The tracker THIS member bound. Absent until a participant picks one — and
+   *  permanently absent for a watcher, who has nothing to bind — which is what
    *  the wire's `hasBound` reports. Indexed on its own: every tracker write
    *  asks "who is comparing this series" to decide who gets the live update. */
   tracker?: string;
   status: ComparisonMemberStatus;
   role: ComparisonRole;
+  /**
+   * What this member does here — contribute a series, or read one. The rule
+   * lives on `ComparisonMemberKind` in `@pendi/types`.
+   *
+   * **ABSENT MEANS `participant`.** Every row written before watchers existed
+   * has no such column and every one of them is a participant, so nothing
+   * back-fills it and nothing may read a missing value as anything else. Use
+   * `isComparisonParticipant` / `isComparisonWatcher` rather than comparing the
+   * field yourself: `kind === "participant"` is FALSE for every legacy row, and
+   * a series or a band filtered that way silently loses the people it exists to
+   * show, with nothing for a type checker to catch.
+   *
+   * A watcher never has a `tracker`, and a row that has one is always a
+   * participant — {@link ComparisonMemberRepository.bind} and
+   * {@link ComparisonMemberRepository.acceptWithTracker} each write both columns
+   * in one statement, so the pair cannot drift.
+   *
+   * NOT the same axis as `role`: `role` is who may rename and delete the
+   * comparison, `kind` is who is in its numbers, and neither implies the other.
+   */
+  kind?: ComparisonMemberKind;
   /** When they were invited, and re-stamped when they accept — the moment the
    *  row started meaning what it currently means. */
   joinedAt: string;
@@ -196,7 +226,9 @@ export class ComparisonMemberRepository extends BaseRepository {
   protected tableName = "tracker_comparison_member";
 
   /** Invite or re-add. UPSERT on the natural id, so a second invitation to the
-   *  same person overwrites rather than duplicating. */
+   *  same person overwrites rather than duplicating. The row carries the `kind`
+   *  it is being offered at, so what somebody was invited AS is settled here
+   *  and answered before they ever open it. */
   async add(row: ComparisonMemberRow): Promise<void> {
     await this.db.query(
       `UPSERT type::record('tracker_comparison_member', [$cid, $uid]) CONTENT $data;`,
@@ -209,7 +241,7 @@ export class ComparisonMemberRepository extends BaseRepository {
     userId: string,
   ): Promise<ComparisonMemberRow | null> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT comparison, user, tracker, status, role, joinedAt
+      `SELECT comparison, user, tracker, status, role, kind, joinedAt
          FROM type::record('tracker_comparison_member', [$cid, $uid]);`,
       { cid: comparisonId, uid: userId },
     );
@@ -218,7 +250,7 @@ export class ComparisonMemberRepository extends BaseRepository {
 
   async listByComparison(comparisonId: string): Promise<ComparisonMemberRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT comparison, user, tracker, status, role, joinedAt
+      `SELECT comparison, user, tracker, status, role, kind, joinedAt
          FROM tracker_comparison_member WHERE comparison = $cid;`,
       { cid: comparisonId },
     );
@@ -230,7 +262,7 @@ export class ComparisonMemberRepository extends BaseRepository {
 
   async listByUser(userId: string): Promise<ComparisonMemberRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT comparison, user, tracker, status, role, joinedAt
+      `SELECT comparison, user, tracker, status, role, kind, joinedAt
          FROM tracker_comparison_member WHERE user = $uid;`,
       { uid: userId },
     );
@@ -256,7 +288,7 @@ export class ComparisonMemberRepository extends BaseRepository {
     trackerId: string,
   ): Promise<ComparisonMemberRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
-      `SELECT comparison, user, tracker, status, role, joinedAt
+      `SELECT comparison, user, tracker, status, role, kind, joinedAt
          FROM tracker_comparison_member WHERE tracker = $tid AND user = $uid;`,
       { tid: trackerId, uid: userId },
     );
@@ -266,7 +298,21 @@ export class ComparisonMemberRepository extends BaseRepository {
     });
   }
 
-  /** Point an EXISTING member's row at a different tracker of theirs. */
+  /**
+   * Point an EXISTING member's row at a different tracker of theirs — and make
+   * them a PARTICIPANT if they were only watching.
+   *
+   * One statement, both columns, because binding IS the upgrade: there is no
+   * moment where somebody has a tracker bound and is still contributing
+   * nothing, and no separate promotion call for a caller to forget. A
+   * participant rebinding writes the same kind they already had, so the second
+   * column costs them nothing.
+   *
+   * There is deliberately no inverse. A participant does not quietly stop
+   * contributing while carrying on watching — see `ComparisonMemberKind` in
+   * `@pendi/types` — so `kind` only ever moves in this direction, and the exit
+   * for somebody who is done is {@link remove}.
+   */
   async bind(
     comparisonId: string,
     userId: string,
@@ -274,18 +320,22 @@ export class ComparisonMemberRepository extends BaseRepository {
   ): Promise<void> {
     await this.db.query(
       `UPDATE type::record('tracker_comparison_member', [$cid, $uid])
-         MERGE { tracker: $tid };`,
+         MERGE { tracker: $tid, kind: 'participant' };`,
       { cid: comparisonId, uid: userId, tid: trackerId },
     );
   }
 
   /**
-   * Accept an invitation and bind a tracker in ONE statement.
+   * Accept an invitation and bind a tracker in ONE statement — the way a
+   * PARTICIPANT joins, and equally the way a watcher who chose to contribute
+   * does.
    *
    * Not sugar over `setStatus` + `bind`: those two writes can land apart, and
    * the state between them is a member who counts as accepted while having no
    * series — which every reader has to special-case, and which a failure
-   * between the two calls would make permanent.
+   * between the two calls would make permanent. `kind` rides along for the same
+   * reason it does in {@link bind}: an accepted row with a tracker on it is a
+   * participant's row, and no window exists in which it says otherwise.
    */
   async acceptWithTracker(
     comparisonId: string,
@@ -295,8 +345,34 @@ export class ComparisonMemberRepository extends BaseRepository {
   ): Promise<void> {
     await this.db.query(
       `UPDATE type::record('tracker_comparison_member', [$cid, $uid])
-         MERGE { tracker: $tid, status: 'accepted', joinedAt: $at };`,
+         MERGE { tracker: $tid, kind: 'participant', status: 'accepted',
+                 joinedAt: $at };`,
       { cid: comparisonId, uid: userId, tid: trackerId, at: joinedAt },
+    );
+  }
+
+  /**
+   * Accept an invitation WITHOUT binding anything — the way a WATCHER joins.
+   *
+   * `kind` is deliberately untouched. It was settled when the invitation was
+   * written, and this call is the person saying yes to that arrangement rather
+   * than choosing a different one; leaving the column alone also means this can
+   * never silently downgrade a participant who reached it by mistake. The
+   * service refuses that case before it gets here.
+   *
+   * `joinedAt` is re-stamped exactly as {@link acceptWithTracker} does, so a
+   * watcher's row ages from the moment they accepted like everybody else's —
+   * member ordering and the stewardship heir both read it.
+   */
+  async acceptWithoutTracker(
+    comparisonId: string,
+    userId: string,
+    joinedAt: string,
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE type::record('tracker_comparison_member', [$cid, $uid])
+         MERGE { status: 'accepted', joinedAt: $at };`,
+      { cid: comparisonId, uid: userId, at: joinedAt },
     );
   }
 
