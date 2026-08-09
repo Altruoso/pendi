@@ -137,21 +137,55 @@ describe('pendingFor', () => {
 });
 
 describe('seriesColors', () => {
-	it('gives the viewer the accent and everyone else a distinct palette entry', () => {
-		const colors = seriesColors(['me', 'sam', 'ada'], 'me');
-		expect(colors.me).toBe('var(--primary)');
-		expect(colors.sam).toBe(COMPARISON_PALETTE[0]);
-		expect(colors.ada).toBe(COMPARISON_PALETTE[1]);
+	// The palette is pinned by VALUE, not just by length. Every entry has to be a
+	// token `data-accent` cannot move: the accents and the kind tokens come off
+	// the same wheel, and an accent-driven colour here means Sky renders
+	// character-identically to --kind-work on Dawn — at two members, which is
+	// every 1:1 friend comparison. This list also mirrors the chart component's
+	// own defaults, so a member's line and their legend swatch agree.
+	const ACCENT_INDEPENDENT = [
+		'var(--kind-work)',
+		'var(--kind-break)',
+		'var(--kind-movement)',
+		'var(--leisure)',
+		'var(--mind)',
+		'var(--kind-connection)',
+		'var(--kind-rest)',
+		'var(--kind-personal)'
+	];
+
+	it('is built only from tokens the accent axis cannot touch', () => {
+		expect([...COMPARISON_PALETTE]).toEqual(ACCENT_INDEPENDENT);
 	});
 
-	it('does not spend a palette slot on the viewer, wherever they sit in the order', () => {
-		// The viewer in the middle must not push Ada off Sam's color — otherwise
-		// the same person changes color between a friend page and a circle page.
+	it('never hands anyone an accent-driven token — not even the viewer', () => {
+		// The regression this exists for: `--primary` (and `--ring`, which is the
+		// accent at alpha) collided with four of the seven accents.
+		const forbidden = ['var(--primary)', 'var(--ring)'];
+		for (const ids of [['me'], ['me', 'sam'], ['sam', 'me', 'ada'], ['sam', 'ada']]) {
+			for (const color of Object.values(seriesColors(ids, 'me'))) {
+				expect(forbidden).not.toContain(color);
+			}
+		}
+	});
+
+	it('gives every member a palette entry, the viewer taking slot 0', () => {
+		const colors = seriesColors(['me', 'sam', 'ada'], 'me');
+		expect(colors.me).toBe(COMPARISON_PALETTE[0]);
+		expect(colors.sam).toBe(COMPARISON_PALETTE[1]);
+		expect(colors.ada).toBe(COMPARISON_PALETTE[2]);
+	});
+
+	it('the viewer’s position never shifts anybody else’s slot', () => {
+		// Slot 0 is reserved whether or not the viewer appears, and wherever they
+		// appear — so Sam keeps one colour between a friend page and a circle page
+		// instead of sliding a slot because the server ordered members differently.
 		expect(seriesColors(['sam', 'me', 'ada'], 'me')).toEqual({
-			sam: COMPARISON_PALETTE[0],
-			me: 'var(--primary)',
-			ada: COMPARISON_PALETTE[1]
+			sam: COMPARISON_PALETTE[1],
+			me: COMPARISON_PALETTE[0],
+			ada: COMPARISON_PALETTE[2]
 		});
+		expect(seriesColors(['sam', 'ada'], 'me').sam).toBe(COMPARISON_PALETTE[1]);
 	});
 
 	it('is positional only — the same ids in the same order always map the same', () => {
@@ -159,16 +193,19 @@ describe('seriesColors', () => {
 		expect(seriesColors(ids, 'me')).toEqual(seriesColors([...ids], 'me'));
 	});
 
-	it('assigns distinct colors up to the palette length, then wraps', () => {
-		const ids = Array.from({ length: COMPARISON_PALETTE.length }, (_, i) => `u${i}`);
-		const colors = seriesColors(ids, 'me');
+	it('assigns distinct colors to every member of a full comparison, then wraps', () => {
+		// The viewer plus (palette − 1) others fills it exactly with no repeat.
+		const others = Array.from({ length: COMPARISON_PALETTE.length - 1 }, (_, i) => `u${i}`);
+		const colors = seriesColors(['me', ...others], 'me');
 		expect(new Set(Object.values(colors)).size).toBe(COMPARISON_PALETTE.length);
-		const wrapped = seriesColors([...ids, 'extra'], 'me');
-		expect(wrapped.extra).toBe(COMPARISON_PALETTE[0]);
+		// The next one round-trips to the first NON-viewer slot, never onto slot 0.
+		const wrapped = seriesColors(['me', ...others, 'extra'], 'me');
+		expect(wrapped.extra).toBe(COMPARISON_PALETTE[1]);
+		expect(wrapped.extra).not.toBe(wrapped.me);
 	});
 
 	it('handles a comparison the viewer is not in (a circle they only preview)', () => {
 		const colors = seriesColors(['sam', 'ada'], 'me');
-		expect(Object.values(colors)).not.toContain('var(--primary)');
+		expect(Object.values(colors)).not.toContain(COMPARISON_PALETTE[0]);
 	});
 });

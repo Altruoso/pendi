@@ -139,9 +139,9 @@
 			{/if}
 		</p>
 		<div class="flex flex-wrap gap-2">
-			<Button size="sm" onclick={() => (pickOpen = true)}>
-				{pending ? 'Choose a tracker' : 'Pick a tracker'}
-			</Button>
+			<!-- Same words as the requests inbox: a person meets this offer twice,
+			     there and here, and it is one moment either way. -->
+			<Button size="sm" onclick={() => (pickOpen = true)}>Pick a tracker</Button>
 			{#if pending}
 				<Button size="sm" variant="ghost" onclick={decline}>Not now</Button>
 			{/if}

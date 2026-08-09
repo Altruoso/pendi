@@ -56,25 +56,53 @@ export function pendingFor(list: TrackerComparison[], userId: string): TrackerCo
 	return list.filter((c) => isPendingFor(c, userId));
 }
 
-/** The line colors, in the members' own order. The viewer takes the accent so
- *  they can find themselves; everybody else cycles the kind palette. Purely
- *  positional, so the same person keeps the same color across every refetch —
- *  and it is assigned by member ORDER, never by anybody's numbers. */
+/**
+ * The line colors, in the members' own order.
+ *
+ * **Every entry is accent-INDEPENDENT, and that is the whole point.** An earlier
+ * cut gave the viewer `var(--primary)` so they could find themselves, which
+ * quietly broke DESIGN.md's promise that any accent works on any theme: the
+ * accents and the kind tokens were drawn from the same wheel, so four of the
+ * seven collide with a slot. Sky is `oklch(0.62 0.11 235)` and so is
+ * `--kind-work` — character-identical on Dawn and Light, at TWO members, i.e.
+ * every 1:1 friend comparison. Clementine, the default, is indistinguishable
+ * from `--kind-break` on Dusk/Dark/Umber. No test can see it, because this
+ * function emits token names and the clash only exists after CSS resolves them.
+ * So `--primary` is not offered to anybody here, and nothing in this list may be
+ * an accent-driven token.
+ *
+ * The same eight tokens, in this order, are what the chart component uses for
+ * its own defaults. The mirroring is deliberate: two lists that are supposed to
+ * agree and are maintained apart is how a member's line and their legend swatch
+ * end up different colors.
+ *
+ * Two properties this preserves. Colour is assigned by member ORDER and never by
+ * anybody's numbers — a palette that reacted to totals would be a ranking. And
+ * the viewer holds slot 0 rather than being skipped, so their position in the
+ * member array never shifts anyone else's slot, and a person keeps their colour
+ * between a friend page and a circle page. The viewer is told apart by their
+ * LABEL ("You"), not by hue — WCAG 1.4.1 asks for exactly that, and it is the
+ * one channel available given the chart's frozen props.
+ */
 export const COMPARISON_PALETTE = [
 	'var(--kind-work)',
+	'var(--kind-break)',
 	'var(--kind-movement)',
-	'var(--kind-rest)',
-	'var(--kind-personal)',
+	'var(--leisure)',
+	'var(--mind)',
 	'var(--kind-connection)',
-	'var(--kind-break)'
+	'var(--kind-rest)',
+	'var(--kind-personal)'
 ] as const;
 
 export function seriesColors(memberIds: string[], currentUserId: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	let i = 0;
 	for (const id of memberIds) {
-		if (id === currentUserId) out[id] = 'var(--primary)';
-		else out[id] = COMPARISON_PALETTE[i++ % COMPARISON_PALETTE.length];
+		// Slot 0 is reserved for the viewer whether or not they are in this list,
+		// so everybody else's slot is a function of the other members alone.
+		if (id === currentUserId) out[id] = COMPARISON_PALETTE[0];
+		else out[id] = COMPARISON_PALETTE[1 + (i++ % (COMPARISON_PALETTE.length - 1))];
 	}
 	return out;
 }

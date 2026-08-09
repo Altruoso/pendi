@@ -36,17 +36,22 @@
 		<div class="h-12 animate-pulse rounded-lg bg-muted"></div>
 	</div>
 {:else if trackers.length}
+	<!-- `role="group"`, not `radiogroup`. A radiogroup PROMISES arrow-key movement
+	     and a single tab stop, and shadcn's Radio Group (which implements both)
+	     isn't in @pendi/ui yet — hand-rolling the roles without the behaviour
+	     announces "radio, 1 of 5" to a screen reader for an interaction that does
+	     not exist, on the one control in this feature that has to be trustworthy.
+	     A group of pressed-state buttons claims only what it delivers. -->
 	<div
 		class="max-h-56 space-y-1.5 overflow-y-auto scroll-fade-y [--scroll-fade:8px]"
-		role="radiogroup"
+		role="group"
 		aria-labelledby={labelledBy}
 	>
 		{#each trackers as t (t.id)}
 			{@const picked = value === t.id}
 			<button
 				type="button"
-				role="radio"
-				aria-checked={picked}
+				aria-pressed={picked}
 				onclick={() => (value = t.id)}
 				class="flex w-full items-center gap-2.5 rounded-lg border p-2.5 text-left transition-colors {picked
 					? 'border-primary bg-primary/5'
@@ -69,6 +74,12 @@
 		<p class="mt-1 text-xs text-muted-foreground">
 			Make one in Life › You › Trackers — then it can be the series you put in.
 		</p>
-		<Button class="mt-3" size="sm" variant="outline" href={resolve('/life')}>Go to Life</Button>
+		<!-- `?tab=you` is load-bearing: Life's sub-tabs default to `pendi`, so a bare
+		     /life lands on the AI chat. The person reading this is mid-consent with
+		     no trackers yet, and the button promising them the manual form must not
+		     deliver them to the assistant instead. -->
+		<Button class="mt-3" size="sm" variant="outline" href={resolve('/life?tab=you')}>
+			Go to Trackers
+		</Button>
 	</div>
 {/if}

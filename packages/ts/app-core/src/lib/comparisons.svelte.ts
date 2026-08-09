@@ -43,9 +43,29 @@ class ComparisonsStore {
 	/** Keyed `id|from|to`, mirroring tracker-state's series cache. */
 	#series = new SvelteMap<string, ComparisonSeriesResponse | null>();
 	#seriesInflight = new Set<string>();
+	/** Windows whose refetch was asked for WHILE one was already in flight. The
+	 *  running fetch re-runs for these when it lands, because the request came
+	 *  from a live event — a log we would otherwise never draw. */
+	#seriesDirty = new Set<string>();
+	/**
+	 * Per-comparison generation, bumped whenever what we hold for it is thrown
+	 * away (`#forget`, `#invalidateSeries`). Every request captures it before it
+	 * goes out and re-checks it after, so a response that was already in flight
+	 * cannot write back state the user has since moved past — the mechanism that
+	 * stops a left comparison from being resurrected by its own pending sync.
+	 */
+	#generation = new Map<string, number>();
 	#started = false;
 	#unsubs: Array<() => void> = [];
 	#syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+	#gen(id: string): number {
+		return this.#generation.get(id) ?? 0;
+	}
+
+	#bumpGen(id: string): void {
+		this.#generation.set(id, this.#gen(id) + 1);
+	}
 
 	/** Open the live wiring (idempotent, app-lifetime — several pages call it). */
 	start(): void {
@@ -83,13 +103,18 @@ class ComparisonsStore {
 		if (this.#cache.has(id)) return this.#cache.get(id);
 		if (!this.#inflight.has(id)) {
 			this.#inflight.add(id);
+			const gen = this.#gen(id);
 			void (async () => {
 				try {
-					this.#cache.set(id, await api.getTrackerComparison(id));
+					const c = await api.getTrackerComparison(id);
+					// Same resurrection guard as everywhere else: a read that was already
+					// in flight when the user stepped out must not put the row back.
+					if (gen === this.#gen(id)) this.#cache.set(id, c);
 				} catch (err) {
 					// Leave a transient failure uncached so a later read retries; only a
 					// mode with no server at all is a settled "there is nothing here".
-					if (err instanceof ServerRequiredError) this.#cache.set(id, null);
+					if (err instanceof ServerRequiredError && gen === this.#gen(id))
+						this.#cache.set(id, null);
 				} finally {
 					this.#inflight.delete(id);
 				}
@@ -109,25 +134,42 @@ class ComparisonsStore {
 	}
 
 	async #fetchSeries(key: string): Promise<void> {
-		if (this.#seriesInflight.has(key)) return;
+		// A refetch asked for while one is in flight must be QUEUED, never dropped.
+		// Dropping it loses the log that asked for it: the running request resolves
+		// with pre-event data and nothing re-triggers, so in a circle where several
+		// people log within a second the "live" chart silently misses the tail of
+		// every burst until the next unrelated event.
+		if (this.#seriesInflight.has(key)) {
+			this.#seriesDirty.add(key);
+			return;
+		}
 		this.#seriesInflight.add(key);
 		const [id, from, to] = key.split('|');
+		const gen = this.#gen(id);
 		try {
 			const tz = new Date().getTimezoneOffset();
 			const res = await api.getTrackerComparisonSeries(id, from, to, tz);
+			// Dropped or invalidated while this was in flight — this answer is about
+			// a state the user has already left behind.
+			if (gen !== this.#gen(id)) return;
 			this.#series.set(key, res);
 			// The response embeds the comparison, so a live chart keeps the member
 			// list and the shared goal current for free — no second request.
-			this.#absorb(res.comparison);
+			this.#absorb(res.comparison, gen);
 		} catch (err) {
-			if (err instanceof ServerRequiredError) this.#series.set(key, null);
+			if (err instanceof ServerRequiredError && gen === this.#gen(id)) this.#series.set(key, null);
 		} finally {
 			this.#seriesInflight.delete(key);
+			if (this.#seriesDirty.delete(key)) void this.#fetchSeries(key);
 		}
 	}
 
-	/** Put a freshly-read comparison into both caches. */
-	#absorb(c: TrackerComparison): void {
+	/** Put a freshly-read comparison into both caches. `gen` is the generation
+	 *  captured BEFORE the request that produced it; pass it for anything that
+	 *  travelled over the network, and omit it only for a value the caller just
+	 *  produced synchronously from a user's own action. */
+	#absorb(c: TrackerComparison, gen?: number): void {
+		if (gen !== undefined && gen !== this.#gen(c.id)) return;
 		this.#cache.set(c.id, c);
 		if (this.#list === undefined) return;
 		this.#list = this.#list.some((x) => x.id === c.id)
@@ -135,12 +177,26 @@ class ComparisonsStore {
 			: [...this.#list, c];
 	}
 
-	/** Forget a comparison the viewer is no longer part of. */
+	/** Forget a comparison the viewer is no longer part of.
+	 *
+	 *  Bumping the generation is the load-bearing half. Without it a `#sync`
+	 *  already scheduled by a live event resolves a moment after the user taps
+	 *  "Stop watching" — the server has not processed the leave yet, so it hands
+	 *  back the row, `#absorb` re-adds it, and a comparison the user just left
+	 *  sits in their friend and circle sections for the rest of the session with
+	 *  nothing left to correct it, because they no longer receive its events. */
 	#forget(id: string): void {
+		this.#bumpGen(id);
+		clearTimeout(this.#syncTimers.get(id));
+		this.#syncTimers.delete(id);
 		this.#cache.set(id, null);
 		if (this.#list !== undefined) this.#list = this.#list.filter((c) => c.id !== id);
 		for (const key of [...this.#series.keys()]) {
 			if (key.startsWith(`${id}|`)) this.#series.delete(key);
+		}
+		// Nothing to re-run for a comparison we are no longer in.
+		for (const key of [...this.#seriesDirty]) {
+			if (key.startsWith(`${id}|`)) this.#seriesDirty.delete(key);
 		}
 	}
 
@@ -162,8 +218,9 @@ class ComparisonsStore {
 	}
 
 	async #sync(id: string): Promise<void> {
+		const gen = this.#gen(id);
 		try {
-			this.#absorb(await api.getTrackerComparison(id));
+			this.#absorb(await api.getTrackerComparison(id), gen);
 		} catch {
 			// Either we were removed from it (or it was deleted), or the request
 			// blipped. The list is authoritative about what we are still in, so ask
@@ -253,7 +310,12 @@ class ComparisonsStore {
 		return c;
 	}
 
+	/** Drop every cached window for a comparison whose shape just changed (a new
+	 *  unit, a moved or removed goal, a member bound). The generation bump is what
+	 *  stops a request that was already in flight from landing afterwards and
+	 *  quietly back-filling the stale answer we just threw away. */
 	#invalidateSeries(id: string): void {
+		this.#bumpGen(id);
 		for (const key of [...this.#series.keys()]) {
 			if (key.startsWith(`${id}|`)) this.#series.delete(key);
 		}
