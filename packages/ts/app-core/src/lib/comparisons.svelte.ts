@@ -1,0 +1,356 @@
+// Tracker comparisons: one named metric two friends — or a circle — agreed to
+// watch side by side. Every participant binds ONE of their own trackers, so the
+// only series that leaves an account is the one its owner picked.
+//
+// Same idiom as tracker-state.svelte.ts: a SvelteMap cache (anything reading in
+// a `$derived` re-renders the instant a refetch lands) + a lazily-loaded list.
+// Writes are NOT optimistic — every mutation here is a consent act (accepting,
+// binding, leaving) whose real answer is the server's row, and guessing at one
+// would show somebody as "in" before they were. The exception is `leave`, which
+// drops the row locally first because the page navigates away from it.
+//
+// `comparison.changed` is what makes an open chart live. The event is coarse by
+// design (see RealtimeEvent) — membership, settings and "someone logged" all
+// arrive as the same id — so the response is the same either way: refetch every
+// cached window for that comparison, then reconcile the entity itself.
+//
+// The pure readings over a comparison (whose row is whose, who is in, which
+// comparisons belong to a relationship, what color a line takes) live next door
+// in comparison-view.ts, where this package's plugin-free vitest can reach them.
+import { SvelteMap } from 'svelte/reactivity';
+import type {
+	BindComparisonTrackerRequest,
+	ComparisonSeriesResponse,
+	CreateComparisonRequest,
+	InviteToComparisonRequest,
+	TrackerComparison,
+	UpdateComparisonRequest
+} from '@pendi/types';
+import { api, ServerRequiredError } from './api.js';
+import { reconcileList } from './comparison-view.js';
+import { connectLive, onLive } from './live.js';
+
+/** How long a burst of live events is allowed to coalesce before the entity is
+ *  re-read. The SERIES refetch is not debounced — that one is the live graph. */
+const SYNC_DEBOUNCE_MS = 400;
+
+// ── The store ────────────────────────────────────────────────────────────────
+
+class ComparisonsStore {
+	#list = $state<TrackerComparison[] | undefined>(undefined);
+	/** Started-once marker for the lazy first read; the dedupe itself lives on
+	 *  `#listRefreshing`, which both paths now share. */
+	#listStarted = false;
+	#cache = new SvelteMap<string, TrackerComparison | null>();
+	#inflight = new Set<string>();
+	/** Keyed `id|from|to`, mirroring tracker-state's series cache. */
+	#series = new SvelteMap<string, ComparisonSeriesResponse | null>();
+	#seriesInflight = new Set<string>();
+	/** Windows whose refetch was asked for WHILE one was already in flight. The
+	 *  running fetch re-runs for these when it lands, because the request came
+	 *  from a live event — a log we would otherwise never draw. */
+	#seriesDirty = new Set<string>();
+	/**
+	 * Per-comparison generation, bumped whenever what we hold for it is thrown
+	 * away (`#forget`, `#invalidateSeries`). Every request captures it before it
+	 * goes out and re-checks it after, so a response that was already in flight
+	 * cannot write back state the user has since moved past — the mechanism that
+	 * stops a left comparison from being resurrected by its own pending sync.
+	 */
+	#generation = new Map<string, number>();
+	#listRefreshing = false;
+	#listRefreshDirty = false;
+	#started = false;
+	#unsubs: Array<() => void> = [];
+	#syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+	#gen(id: string): number {
+		return this.#generation.get(id) ?? 0;
+	}
+
+	#bumpGen(id: string): void {
+		this.#generation.set(id, this.#gen(id) + 1);
+	}
+
+	/** Open the live wiring (idempotent, app-lifetime — several pages call it). */
+	start(): void {
+		if (this.#started) return;
+		this.#started = true;
+		connectLive();
+		this.#unsubs.push(onLive('comparison.changed', (ev) => this.#onChanged(ev.comparisonId)));
+	}
+
+	/** The comparisons the viewer takes part in, pending ones included.
+	 *  `undefined` while the first load is in flight. Reactive. */
+	list(): TrackerComparison[] | undefined {
+		// The first load IS a refresh — same request, same guard, same dedupe. They
+		// used to be separate paths with a flag each, neither checking the other, so
+		// on a cold store the two could overlap; and if the first-load read then
+		// FAILED after a refresh had already succeeded, its catch wiped a good list
+		// to empty. One path cannot race itself.
+		if (this.#list === undefined && !this.#listStarted) {
+			this.#listStarted = true;
+			void this.refreshList();
+		}
+		return this.#list;
+	}
+
+	/** One comparison — `undefined` while resolving, `null` when it is gone (or
+	 *  the viewer is no longer in it). Safe inside a `$derived`. */
+	get(id: string): TrackerComparison | null | undefined {
+		if (this.#cache.has(id)) return this.#cache.get(id);
+		if (!this.#inflight.has(id)) {
+			this.#inflight.add(id);
+			const gen = this.#gen(id);
+			void (async () => {
+				try {
+					const c = await api.getTrackerComparison(id);
+					// Same resurrection guard as everywhere else: a read that was already
+					// in flight when the user stepped out must not put the row back.
+					if (gen === this.#gen(id)) this.#cache.set(id, c);
+				} catch (err) {
+					// Leave a transient failure uncached so a later read retries; only a
+					// mode with no server at all is a settled "there is nothing here".
+					if (err instanceof ServerRequiredError && gen === this.#gen(id))
+						this.#cache.set(id, null);
+				} finally {
+					this.#inflight.delete(id);
+				}
+			})();
+		}
+		return this.#cache.get(id);
+	}
+
+	/** The chart payload for [from,to] — reactive, cached and deduped, so a card
+	 *  and the full view over the same window share one fetch. `undefined` while
+	 *  loading. Safe inside a `$derived`. */
+	series(id: string, from: string, to: string): ComparisonSeriesResponse | null | undefined {
+		const key = `${id}|${from}|${to}`;
+		if (this.#series.has(key)) return this.#series.get(key);
+		if (!this.#seriesInflight.has(key)) void this.#fetchSeries(key);
+		return this.#series.get(key);
+	}
+
+	async #fetchSeries(key: string): Promise<void> {
+		// A refetch asked for while one is in flight must be QUEUED, never dropped.
+		// Dropping it loses the log that asked for it: the running request resolves
+		// with pre-event data and nothing re-triggers, so in a circle where several
+		// people log within a second the "live" chart silently misses the tail of
+		// every burst until the next unrelated event.
+		if (this.#seriesInflight.has(key)) {
+			this.#seriesDirty.add(key);
+			return;
+		}
+		this.#seriesInflight.add(key);
+		const [id, from, to] = key.split('|');
+		const gen = this.#gen(id);
+		try {
+			const tz = new Date().getTimezoneOffset();
+			const res = await api.getTrackerComparisonSeries(id, from, to, tz);
+			// Dropped or invalidated while this was in flight — this answer is about
+			// a state the user has already left behind.
+			if (gen !== this.#gen(id)) return;
+			this.#series.set(key, res);
+			// The response embeds the comparison, so a live chart keeps the member
+			// list and the shared goal current for free — no second request.
+			this.#absorb(res.comparison, gen);
+		} catch (err) {
+			if (err instanceof ServerRequiredError && gen === this.#gen(id)) this.#series.set(key, null);
+		} finally {
+			this.#seriesInflight.delete(key);
+			if (this.#seriesDirty.delete(key)) void this.#fetchSeries(key);
+		}
+	}
+
+	/** Put a freshly-read comparison into both caches. `gen` is the generation
+	 *  captured BEFORE the request that produced it; pass it for anything that
+	 *  travelled over the network, and omit it only for a value the caller just
+	 *  produced synchronously from a user's own action. */
+	#absorb(c: TrackerComparison, gen?: number): void {
+		if (gen !== undefined && gen !== this.#gen(c.id)) return;
+		// No `gen` means the caller just produced this from the user's own action,
+		// so it supersedes anything already in flight — including a whole-list read
+		// that predates it and would otherwise delete a just-created comparison.
+		if (gen === undefined) this.#bumpGen(c.id);
+		this.#cache.set(c.id, c);
+		if (this.#list === undefined) return;
+		this.#list = this.#list.some((x) => x.id === c.id)
+			? this.#list.map((x) => (x.id === c.id ? c : x))
+			: [...this.#list, c];
+	}
+
+	/** Forget a comparison the viewer is no longer part of.
+	 *
+	 *  Bumping the generation is the load-bearing half. Without it a `#sync`
+	 *  already scheduled by a live event resolves a moment after the user taps
+	 *  "Stop watching" — the server has not processed the leave yet, so it hands
+	 *  back the row, `#absorb` re-adds it, and a comparison the user just left
+	 *  sits in their friend and circle sections for the rest of the session with
+	 *  nothing left to correct it, because they no longer receive its events. */
+	#forget(id: string): void {
+		this.#bumpGen(id);
+		clearTimeout(this.#syncTimers.get(id));
+		this.#syncTimers.delete(id);
+		this.#cache.set(id, null);
+		if (this.#list !== undefined) this.#list = this.#list.filter((c) => c.id !== id);
+		for (const key of [...this.#series.keys()]) {
+			if (key.startsWith(`${id}|`)) this.#series.delete(key);
+		}
+		// Nothing to re-run for a comparison we are no longer in.
+		for (const key of [...this.#seriesDirty]) {
+			if (key.startsWith(`${id}|`)) this.#seriesDirty.delete(key);
+		}
+	}
+
+	#onChanged(id: string): void {
+		// The graph first: every window anyone currently has open refetches now,
+		// undebounced, because that IS the live update someone is watching.
+		for (const key of [...this.#series.keys()]) {
+			if (key.startsWith(`${id}|`)) void this.#fetchSeries(key);
+		}
+		// Then reconcile the entity itself, coalescing a burst.
+		clearTimeout(this.#syncTimers.get(id));
+		this.#syncTimers.set(
+			id,
+			setTimeout(() => {
+				this.#syncTimers.delete(id);
+				void this.#sync(id);
+			}, SYNC_DEBOUNCE_MS)
+		);
+	}
+
+	async #sync(id: string): Promise<void> {
+		const gen = this.#gen(id);
+		try {
+			this.#absorb(await api.getTrackerComparison(id), gen);
+		} catch {
+			// Either we were removed from it (or it was deleted), or the request
+			// blipped. The list is authoritative about what we are still in, so ask
+			// it rather than guessing which of the two happened.
+			await this.refreshList();
+		}
+	}
+
+	/**
+	 * Fold a freshly-read list into the caches. `snapshot` is the generation map
+	 * captured BEFORE the read went out, so `reconcileList` can tell which rows
+	 * the user changed while it was in flight — the guard a whole-list write does
+	 * not get for free, and the one path through which a declined offer used to
+	 * come back (see reconcileList's own doc).
+	 */
+	#primeList(rows: TrackerComparison[], snapshot: Map<string, number>): void {
+		const moved = (id: string) => (snapshot.get(id) ?? 0) !== this.#gen(id);
+		const { list, prime, forget } = reconcileList(rows, this.#cache, moved);
+		// Prime before forgetting: `#forget` bumps generations, which would change
+		// `moved`'s answers underneath a decision already made.
+		for (const c of prime) this.#cache.set(c.id, c);
+		for (const id of forget) this.#forget(id);
+		this.#list = list;
+	}
+
+	/** Re-read the list from the server (also re-primes every entity cache).
+	 *  Deduped like the series fetch: overlapping reads could otherwise land out
+	 *  of order and let a staler list overwrite a fresher one. */
+	async refreshList(): Promise<void> {
+		if (this.#listRefreshing) {
+			this.#listRefreshDirty = true;
+			return;
+		}
+		this.#listRefreshing = true;
+		const snapshot = new Map(this.#generation);
+		try {
+			this.#primeList(await api.listTrackerComparisons(), snapshot);
+		} catch {
+			// No comparison backend in this mode (or a blip). Fill in the calm empty
+			// list ONLY when nothing has ever landed — a failure must never wipe a
+			// list some earlier read already delivered.
+			if (this.#list === undefined) this.#list = [];
+		} finally {
+			this.#listRefreshing = false;
+			if (this.#listRefreshDirty) {
+				this.#listRefreshDirty = false;
+				void this.refreshList();
+			}
+		}
+	}
+
+	// ── Mutations ──────────────────────────────────────────────────────────────
+
+	async create(input: CreateComparisonRequest): Promise<TrackerComparison> {
+		const c = await api.createTrackerComparison(input);
+		this.#absorb(c);
+		return c;
+	}
+
+	async update(id: string, patch: UpdateComparisonRequest): Promise<TrackerComparison> {
+		const c = await api.updateTrackerComparison(id, patch);
+		this.#absorb(c);
+		// The shared goal draws a line across the chart and the unit labels its
+		// axis, so every open window has to be re-read, not just the entity.
+		this.#invalidateSeries(id);
+		return c;
+	}
+
+	async remove(id: string): Promise<void> {
+		await api.deleteTrackerComparison(id);
+		this.#forget(id);
+	}
+
+	/** Accept an offer by naming which of YOUR trackers counts here — the two are
+	 *  one act, because an acceptance without a series is not consent to
+	 *  anything. */
+	async accept(id: string, input: BindComparisonTrackerRequest): Promise<TrackerComparison> {
+		const c = await api.acceptTrackerComparison(id, input);
+		this.#absorb(c);
+		this.#invalidateSeries(id);
+		return c;
+	}
+
+	async decline(id: string): Promise<void> {
+		await api.declineTrackerComparison(id);
+		this.#forget(id);
+	}
+
+	async leave(id: string): Promise<void> {
+		// Dropped locally first: the page that calls this navigates away from a
+		// comparison the viewer is no longer in, and a row that lingers behind the
+		// transition reads as "that didn't work".
+		this.#forget(id);
+		try {
+			await api.leaveTrackerComparison(id);
+		} catch {
+			// Put it back rather than pretend — a failed leave that looks like a
+			// success is the one outcome nobody can act on.
+			await this.refreshList();
+			throw new Error('leave failed');
+		}
+	}
+
+	/** Swap which of your trackers is bound. Same shape as accepting, because it
+	 *  is the same statement made twice. */
+	async bind(id: string, input: BindComparisonTrackerRequest): Promise<TrackerComparison> {
+		const c = await api.bindTrackerComparisonTracker(id, input);
+		this.#absorb(c);
+		this.#invalidateSeries(id);
+		return c;
+	}
+
+	async invite(id: string, input: InviteToComparisonRequest): Promise<TrackerComparison> {
+		const c = await api.inviteToTrackerComparison(id, input);
+		this.#absorb(c);
+		return c;
+	}
+
+	/** Drop every cached window for a comparison whose shape just changed (a new
+	 *  unit, a moved or removed goal, a member bound). The generation bump is what
+	 *  stops a request that was already in flight from landing afterwards and
+	 *  quietly back-filling the stale answer we just threw away. */
+	#invalidateSeries(id: string): void {
+		this.#bumpGen(id);
+		for (const key of [...this.#series.keys()]) {
+			if (key.startsWith(`${id}|`)) this.#series.delete(key);
+		}
+	}
+}
+
+export const comparisons = new ComparisonsStore();

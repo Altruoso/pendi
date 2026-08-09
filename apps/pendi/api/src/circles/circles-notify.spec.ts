@@ -96,6 +96,8 @@ describe('CirclesService plan-together + invite audiences', () => {
             new Map(ids.map((id) => [id, { id, name: 'Sam' }])),
         ),
       } as never, // userResolver
+      { listByAudienceId: jest.fn(async () => []) } as never, // trackerComparisons
+      { removeAllForComparison: jest.fn() } as never, // comparisonMembers
       undefined, // mail
       undefined, // realtime
       notifications as never,

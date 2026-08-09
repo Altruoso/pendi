@@ -7626,9 +7626,34 @@ export type ComparisonScope = z.infer<typeof ComparisonScope>;
 export const ComparisonMemberStatus = z.enum(["pending", "accepted"]);
 export type ComparisonMemberStatus = z.infer<typeof ComparisonMemberStatus>;
 
-/** The owner is whoever started the comparison — they alone rename it, move
- *  its goal line, or delete it. Everyone else is a member, and a member's
- *  power over their OWN row (bind, rebind, leave) is total. */
+/**
+ * Whether the VIEWER may act on the comparison — rename it, move or clear its
+ * goal line, invite, delete. Everyone's power over their OWN row (bind, rebind,
+ * leave) is total regardless, and needs no role.
+ *
+ * **`owner` here is STEWARDSHIP, not authorship, and the two are not the same
+ * person forever.** Who STARTED the comparison is {@link
+ * TrackerComparison.owner}, which is historical and never reassigned.
+ * Stewardship is DERIVED on every read: normally the creator, but once they
+ * stop being a live member (they left the circle, or the friendship lapsed) it
+ * falls to the earliest-joined live accepted member, ties broken by user id.
+ * Deriving rather than persisting keeps it reversible — a creator who rejoins is
+ * steward again — and stops a comparison outliving its creator as a fixture
+ * nobody can rename or delete.
+ *
+ * **The server projects `owner` ONLY onto the requesting user's own member row**,
+ * and only when that user is the current steward; every other row says `member`.
+ * So searching the member list for "the one whose role is owner" finds either
+ * you or nobody, and "may I act?" is exactly: does MY OWN row say `owner`.
+ *
+ * That confinement is a privacy decision. If the flag rode on whichever member
+ * is steward, a viewer who is accepted and live and can see no steward anywhere
+ * would learn one exists and is hidden from them — and only a block hides a live
+ * accepted member. Confined to the viewer's own row, its absence says the same
+ * thing to everybody: you are not the steward. The cost is that no surface can
+ * render "Sam looks after this", which a product that refuses to rank its
+ * members can afford.
+ */
 export const ComparisonRole = z.enum(["owner", "member"]);
 export type ComparisonRole = z.infer<typeof ComparisonRole>;
 
@@ -7636,12 +7661,22 @@ export type ComparisonRole = z.infer<typeof ComparisonRole>;
  * One participant, as the VIEWER is allowed to see them.
  *
  * This is a per-viewer projection, not the stored row: the server fills it in
- * differently depending on who is asking, and the one field that differs is
- * `trackerId`.
+ * differently depending on who is asking, and TWO fields differ — `trackerId`
+ * and `role`. Both are confined to the viewer's own row, for reasons stated on
+ * each; neither can be read as a fact about anybody else.
+ *
+ * WHICH ROWS are here is per-viewer too. A member the viewer may not see —
+ * because a block stands between them, or because that member's own consent has
+ * lapsed — is absent entirely, and nobody is told which of the two it was.
  */
 export const ComparisonMember = z.object({
   user: PublicUser,
   status: ComparisonMemberStatus,
+  /**
+   * Whether the VIEWER may act — see {@link ComparisonRole}. `owner` appears
+   * **only on the viewer's own row**, and only when they are the current
+   * steward, so this is never a fact about the person this row describes.
+   */
   role: ComparisonRole,
   /** When they were invited (pending) or accepted — the row's own age. */
   joinedAt: z.iso.datetime(),
@@ -7687,8 +7722,22 @@ export const TrackerComparison = z.object({
    * is comparing; that one is the number they compare against.
    */
   audienceId: z.string().optional(),
-  /** User id of whoever created it. Compare against the signed-in user rather
-   *  than reading a role off a member row when deciding what to render. */
+  /**
+   * User id of whoever CREATED it. Historical, never reassigned, and constant
+   * whoever is asking — which is exactly why it is safe to ship to everyone,
+   * and why it supports no inference about who is currently present.
+   *
+   * **It is NOT who may act, so never gate an affordance on
+   * `owner === signedInUser`.** Who may rename, retarget, invite or delete is
+   * the current STEWARD, and the only thing that answers that is the viewer's
+   * own member row: `role === 'owner'` (see {@link ComparisonRole}). Reading
+   * this field instead strips Edit, Invite and Delete from the very person the
+   * server would let use them, the moment a creator walks away — and grants them
+   * to a departed creator the server will 403.
+   *
+   * Nor is it ATTRIBUTION: "started by" or "invited you" off this field can
+   * credit somebody who left long ago. Name people from the member rows.
+   */
   owner: z.string(),
   name: z.string().min(1).max(80),
   /** "glasses", "visits", "min" — labels the axis. Matches `Tracker.unit`'s
@@ -7722,7 +7771,12 @@ export type TrackerComparison = z.infer<typeof TrackerComparison>;
  * the rule is written down instead of typed:
  *
  *  - `scope: "circle"` → `audienceId` is a circle id, and the caller must be a
- *    member of it. Every accepted member of that circle is invited.
+ *    member of it. Every accepted member of that circle is invited EXCEPT
+ *    anyone on either side of a block with the caller: suppressing the push
+ *    alone would still land the invitation ROW, leaving a blocked person a
+ *    pending arrangement about the blocker's daily numbers. The skip is
+ *    symmetric and silent — an id that does not qualify is never reported, so
+ *    nothing here answers "do these two people have a block".
  *  - `scope: "friend"` → `audienceId` is the invited person's user id, and they
  *    must be an ACCEPTED friend. Only they are invited.
  *
@@ -7745,7 +7799,14 @@ export const CreateComparisonRequest = z.object({
 export type CreateComparisonRequest = z.infer<typeof CreateComparisonRequest>;
 
 /**
- * Edit the shared metric — owner only, enforced server-side.
+ * Edit the shared metric — the current STEWARD only, enforced server-side.
+ *
+ * Not "the owner": stewardship is derived and can have moved off the creator
+ * (see {@link ComparisonRole}), so gating on {@link TrackerComparison.owner} is
+ * wrong in both directions — a creator who left the circle cannot edit, and an
+ * heir who never created it can. A client decides whether to offer this form
+ * from its OWN member row's `role`, which is computed from the same steward the
+ * server enforces, so an affordance can never disagree with the server.
  *
  * Picked from {@link CreateComparisonRequest} rather than re-declared, so the
  * two can never disagree about what a name or a target is. `scope`,
@@ -7808,14 +7869,21 @@ export type InviteToComparisonRequest = z.infer<
 /**
  * One member's numbers over the requested window.
  *
- * Only ACCEPTED members appear here. A pending invitee has consented to
- * nothing yet, and someone who accepted but has not bound a tracker has no
- * series to send.
+ * Only ACCEPTED members appear here, and only those the REQUESTING VIEWER may
+ * see. A pending invitee has consented to nothing yet; someone who accepted but
+ * has not bound a tracker has no series to send; and a member whose consent has
+ * lapsed, or who is on either side of a block with the viewer, is absent
+ * entirely — which is the point of the block, not a gap to explain away.
  *
- * A member who has bound a tracker but logged NOTHING in the window still
- * appears, with empty `counts`, `typical: 0` and `total: 0` — they are part of
- * the comparison, and leaving them out would read as having left it. What they
- * are never part of is a verdict: absence is not a low score (see `aboveAxis`).
+ * Among the members that survive that filter, one who has bound a tracker but
+ * logged NOTHING in the window still appears, with empty `counts`, `typical: 0`
+ * and `total: 0` — they are part of the comparison, and leaving them out would
+ * read as having left it. What they are never part of is a verdict: absence is
+ * not a low score (see `aboveAxis`).
+ *
+ * So this array is PER-VIEWER, exactly as {@link ComparisonBand} is. Two people
+ * looking at the same comparison over the same window can honestly receive
+ * different member sets, and neither is stale.
  */
 export const ComparisonMemberSeries = z.object({
   userId: z.string(),
@@ -7859,11 +7927,20 @@ export type ComparisonMemberSeries = z.infer<typeof ComparisonMemberSeries>;
 
 /**
  * The shape of the chart itself, computed by `robustBand` in ./robust-stats.ts
- * over the per-(member, day) CLOUD of positive values — every accepted member's
- * every logged day in the window, in one flat sample. Stated because it is not
- * the only readable choice: banding the members' typicals instead draws a
- * materially different chart, and three surfaces guessing separately would draw
- * three of them.
+ * over the per-(member, day) CLOUD of positive values — every logged day in the
+ * window belonging to the members of {@link ComparisonMemberSeries}, in one flat
+ * sample. Stated because it is not the only readable choice: banding the
+ * members' typicals instead draws a materially different chart, and three
+ * surfaces guessing separately would draw three of them.
+ *
+ * **The cloud is exactly the series the viewer receives, so THE BAND IS
+ * PER-VIEWER.** Members hidden from the requesting viewer contribute nothing to
+ * it — a block has to stop the numbers, and letting a blocked person's days
+ * scale the axis would leak them through the axis. Two people can therefore see
+ * different centres, different band edges and a different `axisMax` for the same
+ * comparison and window, and both are correct. Nothing may cache a band per
+ * (comparison, window) as though it were canonical, or hand one viewer's band to
+ * another; a cache key that omits the viewer is a leak.
  *
  * Days with no log are ABSENT from that cloud (and a stored 0 means un-logged,
  * so it is filtered out too — `robust-stats.ts` cannot tell absence from zero

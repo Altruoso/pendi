@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import {
   Tracker,
   TrackerData,
@@ -17,6 +17,7 @@ import {
   ActivityCounterRepository,
 } from '@pendi/data';
 import { TrackerDeriveService } from './tracker-derive.service';
+import { ComparisonFanoutService } from '../tracker-comparisons/comparison-fanout.service';
 
 /**
  * User-defined trackers (a named metric + its dated series in one `data` blob),
@@ -33,11 +34,25 @@ export class TrackerService {
     private readonly groups: TrackerGroupRepository,
     private readonly counters: ActivityCounterRepository,
     private readonly derive: TrackerDeriveService,
+    @Optional() private readonly comparisons?: ComparisonFanoutService,
   ) {}
+
+  /**
+   * Every comparison this tracker feeds hears that its numbers moved.
+   *
+   * Called after each write that changes what a member's series says, and never
+   * awaited: the fan-out is a courtesy to other people's charts, and the log
+   * itself must land whether or not it succeeds. {@link
+   * ComparisonFanoutService.trackerChanged} swallows its own failures for the
+   * same reason.
+   */
+  private announce(userId: string, trackerId: string): void {
+    this.comparisons?.trackerChanged(userId, trackerId);
+  }
 
   /** Record an explicit ambient mark (commitment attended / amenity used) into the
    *  capture table. Day defaults to today; delta defaults to +1. */
-  mark(
+  async mark(
     userId: string,
     system: string,
     ref: string,
@@ -45,7 +60,29 @@ export class TrackerService {
     delta: number | undefined,
   ): Promise<void> {
     const d = day ?? new Date().toISOString().slice(0, 10);
-    return this.counters.record(userId, system, ref, d, delta ?? 1);
+    await this.counters.record(userId, system, ref, d, delta ?? 1);
+    // A mark names a SYSTEM, not a tracker: it lands in the capture table, and
+    // whichever of this user's derived trackers read that system change with
+    // it. So the fan-out asks which of their trackers those are. Off the write
+    // path entirely — the mark is already saved by the time this runs.
+    void this.announceMarkedSystem(userId, system).catch(() => undefined);
+  }
+
+  private async announceMarkedSystem(
+    userId: string,
+    system: string,
+  ): Promise<void> {
+    if (!this.comparisons) return;
+    // Ask the cheap question first: almost nobody is in a comparison, and
+    // listing somebody's whole tracker shelf to discover that is a bad trade on
+    // a path that runs every time a mark lands.
+    if (!(await this.comparisons.participates(userId))) return;
+    for (const tracker of await this.trackers.listByUser(userId)) {
+      const spec = trackerWithSignal(tracker).signal;
+      if (tracker.source === 'derived' && spec?.system === system) {
+        this.announce(userId, tracker.id);
+      }
+    }
   }
 
   async list(userId: string): Promise<Tracker[]> {
@@ -98,11 +135,19 @@ export class TrackerService {
     if (data) {
       current = (await this.trackers.setData(userId, id, data, now)) ?? current;
     }
+    // A new series is the obvious case; a new SIGNAL is the quiet one — a
+    // derived tracker's days are computed from its spec, so re-pointing the
+    // spec rewrites every day of it at once.
+    if (data || signal !== undefined) this.announce(userId, id);
     return trackerWithSignal(current);
   }
 
-  remove(userId: string, id: string): Promise<void> {
-    return this.trackers.remove(userId, id);
+  async remove(userId: string, id: string): Promise<void> {
+    await this.trackers.remove(userId, id);
+    // The series a comparison was reading has just gone. Members stay bound
+    // (their row still says they picked something) and simply have nothing to
+    // show, so the chart has to be refetched to stop drawing what is gone.
+    this.announce(userId, id);
   }
 
   /** External ingestion (the `external` source). */
@@ -126,6 +171,7 @@ export class TrackerService {
       new Date().toISOString(),
     );
     if (!updated) throw new NotFoundException('Tracker not found');
+    this.announce(userId, id);
     return trackerWithSignal(updated);
   }
 

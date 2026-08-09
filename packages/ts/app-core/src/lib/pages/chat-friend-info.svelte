@@ -22,6 +22,7 @@
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import AvailabilityGantt from '$lib/components/circles/availability-gantt.svelte';
+	import ComparisonsSection from '$lib/components/comparisons/comparisons-section.svelte';
 	import OpenHoursNote from '$lib/components/circles/open-hours-note.svelte';
 	import BackButton from '$lib/components/back-button.svelte';
 	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
@@ -282,6 +283,21 @@
 				<Button size="sm" variant="outline" class="gap-1.5" onclick={openPlan}>
 					<CalendarHeart class="size-4" /> Plan time together
 				</Button>
+			</section>
+
+			<Separator class="my-6" />
+
+			<!-- Metrics the two of you agreed to watch side by side. Each of you puts
+			     in ONE tracker of your own, so nothing else of either list is
+			     visible here. -->
+			<section class="space-y-3">
+				<h2 class="text-sm font-medium">Watching together</h2>
+				<ComparisonsSection
+					scope="friend"
+					audienceId={id}
+					audienceLabel={firstName(friend.user.name)}
+					currentUserId={auth.user.id}
+				/>
 			</section>
 		{/if}
 
