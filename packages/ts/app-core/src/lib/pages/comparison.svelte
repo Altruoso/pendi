@@ -1,21 +1,35 @@
 <script lang="ts">
-	// One comparison, with room: the chart at a size you can actually read, a
-	// window control, and everyone in it with their real numbers.
+	// One comparison, with room — and it is two questions, not one.
+	//
+	//  - **Today** is "how are we all doing right now": a face, a name, and how
+	//    far along each person is against the shared goal, or simply what they
+	//    have logged when there is no goal.
+	//  - **Looking back** is the chart at a size you can actually read, a window
+	//    control, and everyone's real numbers over it.
+	//
+	// Both are on this page, stacked, and the segmented control that chooses
+	// between them lives on the compact CARD instead — a card has room for one of
+	// them well, a page has room for both, and hiding half of a page behind a
+	// control is chrome for its own sake.
 	//
 	// The one rule this page exists to keep: nobody is ranked. Members render in
 	// the order the server sent them — never sorted by total — and a person who
 	// logs more than the others is described exactly that way, once, with their
 	// number, and never with a badge. The wire carries `aboveAxis` and carries no
-	// low-side flag on purpose; nothing here invents one.
+	// low-side flag on purpose; nothing here invents one. A WATCHER is described
+	// as watching along, never as a participant with nothing in — they are doing
+	// something generous, and the surface says so.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import type {
-		Circle,
-		ComparisonMemberSeries,
-		PublicUser,
-		UpdateComparisonRequest
+	import {
+		isComparisonWatcher,
+		type Circle,
+		type ComparisonMemberKind,
+		type ComparisonMemberSeries,
+		type PublicUser,
+		type UpdateComparisonRequest
 	} from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
@@ -27,16 +41,25 @@
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import EmojiPicker from '@pendi/ui/emoji-picker';
 	import ComparisonChart from '@pendi/ui/comparison-chart';
-	import { LogOut, Pencil, Trash2, UserPlus, Repeat } from '@lucide/svelte';
+	import { LogOut, Pencil, Trash2, UserPlus, Repeat, Plus } from '@lucide/svelte';
 	import { parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
-	import { isOwnedBy, seriesColors, viewerRow } from '$lib/comparison-view.js';
+	import {
+		invitedAs,
+		isOwnedBy,
+		isPendingFor,
+		isWatchingOnly,
+		seriesColors,
+		viewerRow
+	} from '$lib/comparison-view.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import BackButton from '$lib/components/back-button.svelte';
 	import BindTrackerModal from '$lib/components/comparisons/bind-tracker-modal.svelte';
+	import ComparisonToday from '$lib/components/comparisons/comparison-today.svelte';
+	import { memberAvatars } from '$lib/components/comparisons/member-avatars.svelte.js';
 
 	let { id }: { id: string } = $props();
 
@@ -53,15 +76,23 @@
 
 	const currentUserId = $derived(auth.user?.id ?? '');
 	const comparison = $derived(view === 'ready' ? comparisons.get(id) : undefined);
-	const res = $derived(
-		view === 'ready' && comparison ? comparisons.series(id, from, to) : undefined
-	);
 
 	// Stewardship, not authorship: `isOwnedBy` reads the viewer's own member row,
 	// because `comparison.owner` is the historical creator and may name somebody who
 	// has since left. Named for what it gates so it cannot drift back.
 	const canManage = $derived(!!comparison && isOwnedBy(comparison, currentUserId));
 	const mine = $derived(comparison ? viewerRow(comparison, currentUserId) : undefined);
+	const pending = $derived(!!comparison && isPendingFor(comparison, currentUserId));
+	/** In, and reading without contributing — the one state binding a tracker is
+	 *  an upgrade from. A participant who has not bound one is mid-join instead. */
+	const watchingOnly = $derived(!!comparison && isWatchingOnly(comparison, currentUserId));
+	/** The server refuses the chart to anyone who has not answered yet, so a
+	 *  pending viewer is offered the answer rather than two spinners. */
+	const joined = $derived(!!comparison && mine?.status === 'accepted');
+
+	const res = $derived(
+		view === 'ready' && comparison && joined ? comparisons.series(id, from, to) : undefined
+	);
 
 	const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
 	const nameOf = (u: PublicUser) => (u.id === currentUserId ? 'You' : firstName(u.name));
@@ -79,11 +110,17 @@
 			: {}
 	);
 
+	// Faces for the chart's own labels, resolved once each. Absence is ordinary —
+	// somebody with no photo, and somebody the viewer may not resolve, both come
+	// back empty and both simply draw without one.
+	const avatars = memberAvatars(() => comparison?.members.map((m) => m.user) ?? []);
+
 	const chartSeries = $derived(
 		(res?.series ?? []).map((s) => ({
 			userId: s.userId,
 			label: labelFor(s.userId),
 			color: colors[s.userId],
+			avatarUrl: avatars[s.userId] ?? null,
 			counts: s.counts,
 			typical: s.typical,
 			total: s.total,
@@ -161,11 +198,18 @@
 	let inviting = $state(false);
 	let candidates = $state<PublicUser[] | undefined>(undefined);
 	let chosen = $state<string[]>([]);
+	/** What the people being invited join as. One kind per invitation, because an
+	 *  invitation is one act; invite twice to add some of each. */
+	let inviteKind = $state('in');
+	const inviteAs = $derived<ComparisonMemberKind>(
+		inviteKind === 'watch' ? 'watcher' : 'participant'
+	);
 
 	async function openInvite() {
 		if (!comparison?.audienceId) return;
 		inviteOpen = true;
 		chosen = [];
+		inviteKind = 'in';
 		candidates = undefined;
 		const circle = await api.getCircle(comparison.audienceId).catch((): Circle | null => null);
 		const already = new Set(comparison.members.map((m) => m.user.id));
@@ -176,7 +220,7 @@
 		if (!chosen.length) return;
 		inviting = true;
 		try {
-			await comparisons.invite(id, { userIds: chosen });
+			await comparisons.invite(id, { userIds: chosen, inviteAs });
 			toast.success(chosen.length === 1 ? 'Offer sent.' : `${chosen.length} offers sent.`);
 			inviteOpen = false;
 		} catch {
@@ -186,18 +230,56 @@
 		}
 	}
 
+	// ── Answering an offer, when this page is where you met it ─────────────────
+	//
+	// Which form to render is decided BEFORE it renders, from the kind on the
+	// viewer's own pending row: somebody invited to watch has nothing of theirs
+	// to name, and a tracker picker is a question they cannot answer.
+	let acceptOpen = $state(false);
+	let accepting = $state(false);
+	const offeredAs = $derived(comparison ? invitedAs(comparison, currentUserId) : 'participant');
+
+	async function acceptWith(trackerId?: string) {
+		accepting = true;
+		try {
+			await comparisons.accept(id, trackerId ? { trackerId } : {});
+			acceptOpen = false;
+			toast.success(trackerId ? "You're in 🧡" : "You're watching along 🧡");
+		} catch {
+			toast.error("Couldn't respond just now.");
+		} finally {
+			accepting = false;
+		}
+	}
+
+	async function declineIt() {
+		try {
+			await comparisons.decline(id);
+			void goto(resolve('/social'), { replaceState: true });
+		} catch {
+			toast.error("Couldn't respond just now.");
+		}
+	}
+
 	// ── Everyone: change your own series, or step out ──────────────────────────
 	let rebindOpen = $state(false);
 	let rebinding = $state(false);
 	let leaveOpen = $state(false);
 	let deleteOpen = $state(false);
 
+	/** Binding is one act with two moments: swapping the tracker you already put
+	 *  in, and — for a watcher — putting one in for the first time, which makes
+	 *  them a participant from that instant with no promotion step. */
 	async function rebind(trackerId: string) {
+		// Captured BEFORE the await: the store absorbs the answer, so by the time
+		// this resolves the viewer is already a participant and the state that
+		// decides which sentence to say has moved on.
+		const wasWatching = watchingOnly;
 		rebinding = true;
 		try {
 			await comparisons.bind(id, { trackerId });
 			rebindOpen = false;
-			toast.success('Tracker set.');
+			toast.success(wasWatching ? "You're comparing alongside them now 🧡" : 'Tracker set.');
 		} catch {
 			toast.error("Couldn't change that just now.");
 		} finally {
@@ -249,111 +331,178 @@
 			<Button class="mt-2" variant="outline" href={resolve('/social')}>Back to Social</Button>
 		</div>
 	{:else if comparison}
-		<section class="space-y-3">
-			{#if comparison.target !== undefined}
-				<p class="text-sm text-muted-foreground">
-					A shared goal of {withUnit(comparison.target)} a day.
+		{#if comparison.target !== undefined}
+			<p class="text-sm text-muted-foreground">
+				A shared goal of {withUnit(comparison.target)} a day.
+			</p>
+		{/if}
+
+		{#if pending}
+			<!-- You met this one before answering it. Which form appears is decided by
+			     what you were invited AS, read off your own pending row — putting a
+			     tracker picker in front of somebody invited to watch asks a question
+			     they have no answer to, and the server would refuse it anyway. -->
+			<section class="mt-4 space-y-2.5 rounded-xl border p-4">
+				<p class="text-sm font-medium">
+					{offeredAs === 'watcher'
+						? 'An invitation to follow along'
+						: 'An invitation to watch this together'}
 				</p>
-			{/if}
+				<p class="text-xs text-muted-foreground">
+					{offeredAs === 'watcher'
+						? "You'd see how this is going and put nothing in."
+						: "Pick one of your trackers and you're in."}
+				</p>
+				<div class="flex flex-wrap gap-2">
+					{#if offeredAs === 'watcher'}
+						<Button size="sm" disabled={accepting} onclick={() => void acceptWith()}>
+							{accepting ? 'One moment…' : 'Start watching'}
+						</Button>
+					{:else}
+						<Button size="sm" onclick={() => (acceptOpen = true)}>Pick a tracker</Button>
+					{/if}
+					<Button size="sm" variant="ghost" onclick={() => void declineIt()}>Not now</Button>
+				</div>
+			</section>
+		{:else}
+			<!-- Today: everyone, right now. In the order the server sent them, never
+			     sorted by value, and every bar against the same shared goal. -->
+			<section class="mt-4 space-y-2.5">
+				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Today</h2>
+				<ComparisonToday {comparison} {currentUserId}>
+					{#snippet mineAction()}
+						{#if watchingOnly}
+							<!-- The one direction that moves. There is deliberately no control
+							     for the reverse: everybody else agreed to an arrangement with a
+							     known set of people contributing, and quietly stopping while
+							     carrying on reading changes that for all of them. Leaving is
+							     the honest exit, and it is right below. -->
+							<Button size="sm" variant="ghost" class="gap-1.5" onclick={() => (rebindOpen = true)}>
+								<Plus class="size-3.5" /> Put one in too
+							</Button>
+						{:else}
+							<Button
+								size="sm"
+								variant="ghost"
+								class="gap-1.5 text-muted-foreground"
+								onclick={() => (rebindOpen = true)}
+							>
+								<Repeat class="size-3.5" />
+								{mine?.hasBound ? 'Change' : 'Pick one'}
+							</Button>
+						{/if}
+					{/snippet}
+				</ComparisonToday>
+			</section>
 
-			<SegmentedControl
-				bind:value={days}
-				items={[
-					{ value: '7', label: '7 days' },
-					{ value: '30', label: '30 days' },
-					{ value: '90', label: '90 days' }
-				]}
-				size="sm"
-				aria-label="How far back to look"
-			/>
+			<!-- Looking back: the chart, with room to read a trend, and the numbers
+			     underneath it that a chart cannot print. -->
+			<section class="mt-7 space-y-3">
+				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+					Looking back
+				</h2>
 
-			{#if res === undefined}
-				<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
-			{:else if res}
-				<ComparisonChart
-					series={chartSeries}
-					band={res.band}
-					outlierPoints={res.outlierPoints}
-					from={res.from}
-					to={res.to}
-					unit={comparison.unit}
-					target={comparison.target}
-					ariaLabel={`${comparison.name} per day for everyone watching, last ${windowDays} days`}
-					class="h-56"
+				<SegmentedControl
+					bind:value={days}
+					items={[
+						{ value: '7', label: '7 days' },
+						{ value: '30', label: '30 days' },
+						{ value: '90', label: '90 days' }
+					]}
+					size="sm"
+					aria-label="How far back to look"
 				/>
-			{/if}
-		</section>
 
-		<!-- Everyone in it, in the order the server sent them. Never sorted. -->
-		<section class="mt-6 space-y-2">
-			<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Watching</h2>
-			<div class="space-y-1.5">
-				{#each comparison.members as m (m.user.id)}
-					<div class="flex items-center gap-3 rounded-lg border p-2.5">
-						<AvatarChip user={m.user} class="size-8" />
-						<div class="min-w-0 flex-1">
-							<p class="flex items-center gap-1.5 truncate text-sm font-medium">
+				{#if res === undefined}
+					<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
+				{:else if res}
+					<ComparisonChart
+						series={chartSeries}
+						band={res.band}
+						outlierPoints={res.outlierPoints}
+						from={res.from}
+						to={res.to}
+						unit={comparison.unit}
+						target={comparison.target}
+						ariaLabel={`${comparison.name} per day for everyone watching, last ${windowDays} days`}
+						class="h-56"
+					/>
+				{/if}
+
+				<!-- Everyone in it, in the order the server sent them. Never sorted. -->
+				<ul class="space-y-1.5">
+					{#each comparison.members as m (m.user.id)}
+						{@const watching = isComparisonWatcher(m.kind)}
+						<li class="flex items-baseline gap-2 text-xs">
+							{#if m.status === 'accepted' && !watching}
 								<span
-									class="size-2 shrink-0 rounded-full"
+									class="size-2 shrink-0 translate-y-px rounded-full"
 									style="background: {colors[m.user.id]}"
 									aria-hidden="true"
 								></span>
-								<span class="truncate">{nameOf(m.user)}</span>
-							</p>
-							<p class="truncate text-xs text-muted-foreground">
+							{:else}
+								<span class="size-2 shrink-0" aria-hidden="true"></span>
+							{/if}
+							<span class="shrink-0 text-sm font-medium">{nameOf(m.user)}</span>
+							<span class="min-w-0 flex-1 truncate text-muted-foreground">
 								{#if m.status === 'pending'}
 									Not in yet
+								{:else if watching}
+									Watching along
 								{:else if !m.hasBound}
-									Hasn't picked a tracker yet
+									No tracker in yet
 								{:else if res === undefined}
 									&nbsp;
 								{:else}
 									{memberLine(m.user.id)}
 								{/if}
-							</p>
-						</div>
-						{#if m.user.id === currentUserId && m.status === 'accepted'}
-							<Button
-								size="sm"
-								variant="ghost"
-								class="shrink-0 gap-1.5 text-muted-foreground"
-								onclick={() => (rebindOpen = true)}
-							>
-								<Repeat class="size-3.5" /> Change
-							</Button>
-						{/if}
-					</div>
-				{/each}
-			</div>
-		</section>
+							</span>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
 
-		<section class="mt-6 flex flex-col items-start gap-1">
-			{#if canManage}
-				<Button variant="ghost" class="gap-1.5" onclick={openEdit}>
-					<Pencil class="size-4" /> Edit what you're watching
-				</Button>
-				{#if comparison.scope === 'circle'}
-					<Button variant="ghost" class="gap-1.5" onclick={openInvite}>
-						<UserPlus class="size-4" /> Invite more of the circle
+		<!-- A component renders only when it has something to do: a viewer who has
+		     not answered yet manages nothing and has nothing to step out of, so this
+		     is not an empty toolbar under their invitation. -->
+		{#if canManage || (mine && joined && comparison.owner !== currentUserId)}
+			<section class="mt-7 flex flex-col items-start gap-1">
+				{#if canManage}
+					<Button variant="ghost" class="gap-1.5" onclick={openEdit}>
+						<Pencil class="size-4" /> Edit what you're watching
+					</Button>
+					{#if comparison.scope === 'circle'}
+						<Button variant="ghost" class="gap-1.5" onclick={openInvite}>
+							<UserPlus class="size-4" /> Invite more of the circle
+						</Button>
+					{/if}
+					<Button
+						variant="ghost"
+						class="gap-1.5 text-destructive"
+						onclick={() => (deleteOpen = true)}
+					>
+						<Trash2 class="size-4" /> End this for everyone
 					</Button>
 				{/if}
-				<Button
-					variant="ghost"
-					class="gap-1.5 text-destructive"
-					onclick={() => (deleteOpen = true)}
-				>
-					<Trash2 class="size-4" /> End this for everyone
-				</Button>
-			{:else if mine}
-				<Button
-					variant="ghost"
-					class="gap-1.5 text-muted-foreground"
-					onclick={() => (leaveOpen = true)}
-				>
-					<LogOut class="size-4" /> Stop watching this
-				</Button>
-			{/if}
-		</section>
+				<!-- Leaving is always one tap away, and it never asks why — including for
+				     an HEIR steward, who can edit this one but never asked to look after
+				     it. `owner` is legitimate here and nowhere else on this page: the
+				     server refuses the exit to the CREATOR alone (they delete instead),
+				     and that field is exactly who the creator is. Management stays gated
+				     on the viewer's own role, which is stewardship and a different fact. -->
+				{#if mine && joined && comparison.owner !== currentUserId}
+					<Button
+						variant="ghost"
+						class="gap-1.5 text-muted-foreground"
+						onclick={() => (leaveOpen = true)}
+					>
+						<LogOut class="size-4" />
+						{watchingOnly ? 'Stop watching this' : 'Step out of this'}
+					</Button>
+				{/if}
+			</section>
+		{/if}
 	{/if}
 </main>
 
@@ -424,10 +573,32 @@
 	<ResponsiveModal
 		bind:open={inviteOpen}
 		title="Invite more of the circle"
-		description="They each pick one of their own trackers to put in."
+		description="Everyone you name here joins the same way — invite again to add some of each."
 		class="sm:max-w-md"
 	>
 		<div class="space-y-3">
+			<div class="space-y-1.5">
+				<p class="text-xs font-medium">How they join</p>
+				<SegmentedControl
+					bind:value={inviteKind}
+					onValueChange={(v) => {
+						// No third arrangement, so an empty value falls back to the default
+						// rather than leaving the row unlit and the form silently meaning it.
+						if (!v) inviteKind = 'in';
+					}}
+					items={[
+						{ value: 'in', label: 'They put one in' },
+						{ value: 'watch', label: 'They just watch' }
+					]}
+					size="sm"
+					aria-label="How they join"
+				/>
+				<p class="text-xs text-muted-foreground">
+					{inviteAs === 'watcher'
+						? 'They see how this is going and put nothing in. They can put a tracker in later if they want to.'
+						: 'They each pick one of their own trackers to put in.'}
+				</p>
+			</div>
 			{#if candidates === undefined}
 				<div class="h-12 animate-pulse rounded-lg bg-muted"></div>
 			{:else if candidates.length}
@@ -462,22 +633,42 @@
 		</div>
 	</ResponsiveModal>
 
+	<!-- One modal for both moments, because binding is one act: swapping the
+	     tracker you already put in, and putting one in for the first time. -->
 	<BindTrackerModal
 		bind:open={rebindOpen}
-		title={`Your tracker for “${comparison.name}”`}
-		description="Only this tracker's daily numbers are shared. Change it whenever you like."
+		title={watchingOnly
+			? `Put a tracker into “${comparison.name}”`
+			: `Your tracker for “${comparison.name}”`}
+		description={watchingOnly
+			? "You'll be comparing alongside them from now on. Only this tracker's daily numbers are shared."
+			: "Only this tracker's daily numbers are shared. Change it whenever you like."}
 		initialTrackerId={mine?.trackerId}
+		confirmLabel={watchingOnly ? "I'm in" : 'Save'}
 		busy={rebinding}
 		onPick={rebind}
+	/>
+
+	<!-- Answering an offer that was to take part. A watcher's answer has no
+	     tracker in it and is the button on the page itself. -->
+	<BindTrackerModal
+		bind:open={acceptOpen}
+		title={`Join “${comparison.name}”`}
+		description="Only this tracker's daily numbers are shared. You can change it later, or step out any time."
+		confirmLabel="I'm in"
+		busy={accepting}
+		onPick={(trackerId) => void acceptWith(trackerId)}
 	/>
 
 	<!-- Stepping out is always right here, and it never asks why. -->
 	<ConfirmDialog
 		bind:open={leaveOpen}
-		title={`Stop watching ${comparison.name}?`}
-		description="Your days stop being shared here. Someone can offer it again any time."
-		confirmLabel="Stop watching"
-		cancelLabel="Keep watching"
+		title={watchingOnly ? `Stop watching ${comparison.name}?` : `Step out of ${comparison.name}?`}
+		description={watchingOnly
+			? "You'll stop seeing this one. Someone can offer it again any time."
+			: 'Your days stop being shared here. Someone can offer it again any time.'}
+		confirmLabel={watchingOnly ? 'Stop watching' : 'Step out'}
+		cancelLabel="Stay"
 		onConfirm={() => void leave()}
 	/>
 

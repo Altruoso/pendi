@@ -8,7 +8,14 @@
  * modules, so a helper that lives beside `$state` cannot be imported by a test
  * at all. Splitting them is what makes these testable — see comparisons.test.ts.
  */
-import type { ComparisonMember, TrackerComparison } from '@pendi/types';
+import {
+	isComparisonParticipant,
+	isComparisonWatcher,
+	type ComparisonMember,
+	type ComparisonMemberKind,
+	type PublicUser,
+	type TrackerComparison
+} from '@pendi/types';
 import { COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 
 /**
@@ -33,6 +40,54 @@ export function viewerRow(c: TrackerComparison, userId: string): ComparisonMembe
 /** The viewer has been offered this comparison and has not answered yet. */
 export function isPendingFor(c: TrackerComparison, userId: string): boolean {
 	return viewerRow(c, userId)?.status === 'pending';
+}
+
+/**
+ * What the viewer was invited AS — the thing an accept form has to know BEFORE
+ * it renders, because the two kinds accept differently: a participant names one
+ * of their own trackers, a watcher names nothing.
+ *
+ * It reads the viewer's own member row, which a PENDING row already carries:
+ * the invitation records what was offered before it is answered. Somebody with
+ * no row at all was never offered anything, and reads as `participant` — the
+ * same answer an absent `kind` gives, and the same one every comparison meant
+ * before watchers existed.
+ *
+ * Sending a `trackerId` anyway is the UPGRADE and is always the invitee's to
+ * make; what this must never do is put a tracker picker in front of somebody
+ * whose invitation the server will refuse it for.
+ */
+export function invitedAs(c: TrackerComparison, userId: string): ComparisonMemberKind {
+	return isComparisonWatcher(viewerRow(c, userId)?.kind) ? 'watcher' : 'participant';
+}
+
+/**
+ * The viewer is IN this comparison and reading it without contributing — the
+ * one state from which binding a tracker is an upgrade rather than a swap.
+ *
+ * Not the same question as "has the viewer bound anything": an accepted
+ * PARTICIPANT who has not picked a tracker yet also has none, and the two want
+ * opposite surfaces (one is mid-join and owes the comparison a series, the
+ * other owes it nothing and never did). See {@link needsATracker}.
+ */
+export function isWatchingOnly(c: TrackerComparison, userId: string): boolean {
+	const me = viewerRow(c, userId);
+	return !!me && me.status === 'accepted' && isComparisonWatcher(me.kind);
+}
+
+/**
+ * The viewer accepted as a participant and still has to say which of their
+ * trackers counts — the "finish joining" state.
+ *
+ * **The `kind` check is the whole point, and `!hasBound` alone is the bug it
+ * exists to prevent.** A watcher's `hasBound` is false forever and means
+ * nothing (see ComparisonMember.hasBound): reading it bare shows a person who
+ * agreed to watch a "pick a tracker" prompt they never asked for, on every
+ * surface, permanently.
+ */
+export function needsATracker(c: TrackerComparison, userId: string): boolean {
+	const me = viewerRow(c, userId);
+	return !!me && me.status === 'accepted' && isComparisonParticipant(me.kind) && !me.hasBound;
 }
 
 /**
@@ -89,8 +144,9 @@ export function withWhomLabel(c: TrackerComparison, currentUserId: string): stri
 	}`;
 }
 
-/** Members who are in. Never sorted — the server's order is the only order,
- *  because any sort we chose here would be a ranking. */
+/** Members who are in — watchers included, because a watcher who accepted is
+ *  in. Never sorted: the server's order is the only order, because any sort we
+ *  chose here would be a ranking. */
 export function joinedMembers(c: TrackerComparison): ComparisonMember[] {
 	return c.members.filter((m) => m.status === 'accepted');
 }
@@ -215,4 +271,91 @@ export function seriesColors(memberIds: string[], currentUserId: string): Record
 		else out[id] = COMPARISON_PALETTE[1 + (i++ % (COMPARISON_PALETTE.length - 1))];
 	}
 	return out;
+}
+
+/**
+ * How far past the shared goal a bar is allowed to draw before it stops
+ * growing: the goal sits at 1/1.25 = 80% of the track, leaving a fifth of it
+ * for the stretch beyond.
+ *
+ * A FIXED headroom, deliberately, and not the group's largest value. Scaling
+ * the row to whoever logged most makes the fullest bar mean "top today", which
+ * is the leaderboard this feature refuses to be — and it redraws everybody
+ * else's morning every time one person logs. Fixed, the bar answers one
+ * question only: how far along am I against the number we agreed on.
+ */
+const GOAL_HEADROOM = 1.25;
+
+/** One meter row's geometry, all four numbers as percentages of the track. */
+export interface GoalBar {
+	/** The solid fill, up to the goal. */
+	fillPct: number;
+	/** The stretch past the goal, drawn hollow — never red, never a verdict. */
+	overPct: number;
+	/** Where the goal tick sits. Constant, so every row's goal lines up. */
+	targetPct: number;
+	/** The value ran past the drawable track and is cut off at the end, so the
+	 *  reading beside the bar is the only place the real number appears. */
+	clamped: boolean;
+}
+
+/**
+ * A member's day against the shared daily goal, as bar geometry.
+ *
+ * Modelled on `needs-bars`: in-band fills solid, the stretch past it renders
+ * hollow. Past the goal is an observation, not a medal and not an alarm — and
+ * the clamp is the chart's own rule brought down to one row, so one enormous
+ * morning cannot rescale everybody else's into the floor.
+ *
+ * Returns `null` when there is nothing to draw a bar AGAINST — no goal, or a
+ * goal of zero. Zero is a real thing to have agreed on (`target: 0` is a goal
+ * of zero, distinct from having none), but every possible day is past it and a
+ * bar drawn toward it would say only that; the plain count says more. Callers
+ * fall back to the count, which is what a comparison with no goal shows anyway.
+ */
+export function goalBar(value: number, target: number | undefined): GoalBar | null {
+	if (target === undefined || !Number.isFinite(target) || target <= 0) return null;
+	const scale = target * GOAL_HEADROOM;
+	const pct = (v: number) => Math.max(0, Math.min(100, (v / scale) * 100));
+	const v = Number.isFinite(value) ? Math.max(0, value) : 0;
+	const targetPct = pct(target);
+	return {
+		fillPct: pct(Math.min(v, target)),
+		overPct: v > target ? pct(v) - targetPct : 0,
+		targetPct,
+		clamped: v > scale
+	};
+}
+
+/**
+ * Who went from watching to contributing between two reads of the same
+ * comparison — the people whose line the viewer's chart is about to gain.
+ *
+ * **This exists so that never happens silently.** A watcher upgrades by binding
+ * a tracker, which is theirs to do and needs nobody's fresh yes: someone
+ * offering more of themselves inside an audience you already chose is not a
+ * harm. But a chart that quietly grows a line and refits its band is a change
+ * to what the viewer is looking at, and it should read as a moment somebody had
+ * rather than as a picture that reshaped itself.
+ *
+ * Narrow on purpose: an ACCEPTED watcher becoming an ACCEPTED participant, and
+ * never the viewer themselves — they just did it and already know. A pending
+ * invitee accepting is a different event with its own arrival, and a member
+ * this read simply did not carry is not news about anybody.
+ */
+export function newlyComparing(
+	prev: TrackerComparison | null | undefined,
+	next: TrackerComparison,
+	currentUserId: string
+): PublicUser[] {
+	if (!prev) return [];
+	const before = new Map(prev.members.map((m) => [m.user.id, m]));
+	return next.members
+		.filter((m) => {
+			if (m.user.id === currentUserId) return false;
+			if (m.status !== 'accepted' || !isComparisonParticipant(m.kind)) return false;
+			const was = before.get(m.user.id);
+			return !!was && was.status === 'accepted' && isComparisonWatcher(was.kind);
+		})
+		.map((m) => m.user);
 }

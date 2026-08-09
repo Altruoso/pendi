@@ -9,13 +9,25 @@
 	// Picking a tracker PREFILLS the shared metric's name, unit and emoji — a
 	// convenience, never a commitment: every prefilled field stays editable, and
 	// once you have touched one it is yours and nothing overwrites it.
+	//
+	// Sharing is not a trade. "Who puts a tracker in" decides what the people
+	// being invited join AS: participants who put one in too, or watchers who see
+	// how yours is going and put nothing in. The creator is always a participant
+	// either way — `trackerId` below stays required — so one of these can never
+	// exist with nobody having agreed to be seen.
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { Circle, ComparisonScope, TrackerComparison } from '@pendi/types';
+	import type {
+		Circle,
+		ComparisonMemberKind,
+		ComparisonScope,
+		TrackerComparison
+	} from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
+	import SegmentedControl from '@pendi/ui/segmented-control';
 	import EmojiPicker from '@pendi/ui/emoji-picker';
 	import * as Select from '@pendi/ui/select';
 	import { api } from '$lib/api.js';
@@ -51,6 +63,10 @@
 	let emoji = $state<string | undefined>(undefined);
 	let goal = $state<number | null>(null);
 	let saving = $state(false);
+	/** What the invitees join as. Together is the default because it is what most
+	 *  people mean by this, not because one-way is a lesser arrangement. */
+	let sharing = $state('both');
+	const inviteAs = $derived<ComparisonMemberKind>(sharing === 'mine' ? 'watcher' : 'participant');
 	// Once a field has been edited by hand it belongs to the user; a later
 	// tracker change stops writing over it.
 	let touched = $state({ name: false, unit: false, emoji: false });
@@ -96,6 +112,7 @@
 			emoji = undefined;
 			goal = null;
 			choice = '';
+			sharing = 'both';
 			touched = { name: false, unit: false, emoji: false };
 			void loadAudiences();
 		});
@@ -126,6 +143,23 @@
 		!!picked && !!name.trim() && !!resolvedScope && !!resolvedAudienceId && !saving
 	);
 
+	/** "Both of us" reads wrong for a circle and "Everyone" reads wrong for one
+	 *  friend, so the label follows the audience. The MEANING is identical. */
+	const togetherLabel = $derived(resolvedScope === 'circle' ? 'Everyone' : 'Both of us');
+	const sharingNote = $derived(
+		inviteAs === 'watcher'
+			? chosenLabel
+				? `${chosenLabel} sees how yours is going and puts nothing in — someone to keep you honest.`
+				: 'They see how yours is going and put nothing in — someone to keep you honest.'
+			: resolvedScope === 'circle'
+				? chosenLabel
+					? `Everyone in ${chosenLabel} puts in one tracker of their own.`
+					: 'Everyone puts in one tracker of their own.'
+				: chosenLabel
+					? `You and ${chosenLabel} each put in one tracker of your own.`
+					: 'You each put in one tracker of your own.'
+	);
+
 	async function submit() {
 		if (!picked || !resolvedScope || !resolvedAudienceId) return;
 		saving = true;
@@ -139,7 +173,11 @@
 				// Absent means the group is simply watching, with nothing to fall
 				// short of. A typed 0 is a goal of zero and is kept as one.
 				target: goal === null || !Number.isFinite(goal) ? undefined : Math.max(0, goal),
-				trackerId: picked
+				trackerId: picked,
+				// Sent explicitly, both ways: the user answered this question on the
+				// form, so the wire says what they said rather than leaning on the
+				// absent case meaning the same thing.
+				inviteAs
 			});
 			toast.success(chosenLabel ? `Offer sent to ${chosenLabel}.` : 'Offer sent.');
 			open = false;
@@ -155,9 +193,7 @@
 <ResponsiveModal
 	bind:open
 	title="Watch a tracker together"
-	description={audienceFixed && audienceLabel
-		? `You and ${audienceLabel} each put in one tracker of your own.`
-		: 'You each put in one tracker of your own.'}
+	description="One thing you both keep an eye on, side by side."
 	class="sm:max-w-md"
 >
 	<div class="space-y-4">
@@ -191,6 +227,26 @@
 			<p class="text-xs text-muted-foreground">
 				Only this one's daily numbers are shared — the rest of your trackers stay yours.
 			</p>
+		</div>
+
+		<div class="space-y-1.5">
+			<p class="text-xs font-medium">Who puts a tracker in</p>
+			<SegmentedControl
+				bind:value={sharing}
+				onValueChange={(v) => {
+					// The control allows deselecting; there is no third arrangement, so
+					// an empty value falls back to the default rather than leaving the
+					// row with nothing lit and the form silently meaning "together".
+					if (!v) sharing = 'both';
+				}}
+				items={[
+					{ value: 'both', label: togetherLabel },
+					{ value: 'mine', label: 'Just me' }
+				]}
+				size="sm"
+				aria-label="Who puts a tracker in"
+			/>
+			<p class="text-xs text-muted-foreground">{sharingNote}</p>
 		</div>
 
 		<div class="space-y-1.5">

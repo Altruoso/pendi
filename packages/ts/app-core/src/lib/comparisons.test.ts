@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import type { ComparisonMemberStatus, PublicUser, TrackerComparison } from '@pendi/types';
+import type {
+	ComparisonMemberKind,
+	ComparisonMemberStatus,
+	PublicUser,
+	TrackerComparison
+} from '@pendi/types';
 // Imported through the package entry point, not by relative path, so this test
 // exercises the same resolution the app does — an export map that stopped
 // publishing the palette would fail here rather than at somebody's build.
 import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 import {
 	COMPARISON_PALETTE,
+	goalBar,
 	inCircle,
+	invitedAs,
 	isOwnedBy,
 	isPendingFor,
+	isWatchingOnly,
 	joinedMembers,
+	needsATracker,
+	newlyComparing,
 	notInYet,
 	pendingFor,
 	reconcileList,
@@ -26,9 +36,19 @@ const user = (id: string): PublicUser => ({
 	email: `${id}@example.com`
 });
 
-/** `[userId, status]`, plus the tracker id on rows that have bound one — which,
- *  per ComparisonMember, is only ever populated on the VIEWER's own row. */
-type MemberSpec = [string, ComparisonMemberStatus] | [string, ComparisonMemberStatus, string];
+/**
+ * `[userId, status]`, plus the tracker id on rows that have bound one — which,
+ * per ComparisonMember, is only ever populated on the VIEWER's own row — and
+ * the member's KIND.
+ *
+ * `kind` is spelled out rather than left off because the wire field is
+ * `.default("participant")`, so a row without one does not type-check: omitting
+ * it is a compile error instead of a fixture that silently disagrees with every
+ * payload the app receives. It stays optional HERE, where the factory supplies
+ * the same default the schema does, so the many rows this file writes that are
+ * simply participants read as they always did.
+ */
+type MemberSpec = [string, ComparisonMemberStatus, string?, ComparisonMemberKind?];
 
 /**
  * `steward` is the user the SERVER would be answering — the wire projects
@@ -49,12 +69,17 @@ function comparison(
 		createdAt: '2026-08-01T00:00:00.000Z',
 		owner: 'me',
 		...over,
-		members: members.map(([id, status, trackerId]) => ({
+		members: members.map(([id, status, trackerId, kind]) => ({
 			user: user(id),
 			status,
+			kind: kind ?? 'participant',
 			role: id === steward ? ('owner' as const) : ('member' as const),
 			joinedAt: '2026-08-01T00:00:00.000Z',
 			trackerId,
+			// A watcher bound nothing because there was never anything for them to
+			// bind, so this is false for them for a different reason than it is for a
+			// participant who has not picked one yet. Same value, different meaning —
+			// which is exactly why `kind` has to be read first.
 			hasBound: !!trackerId
 		}))
 	};
@@ -163,6 +188,200 @@ describe('joinedMembers / notInYet', () => {
 		// "Ada isn't in yet", and the two must never collapse into one.
 		expect(joinedMembers(c).find((m) => m.user.id === 'ada')?.hasBound).toBe(false);
 		expect(notInYet(c).map((m) => m.user.id)).not.toContain('ada');
+	});
+
+	it('counts a WATCHER as in — they accepted, and that is what being in is', () => {
+		// A watcher contributes no series, which is a fact about the numbers and
+		// not about their membership. Filtering them out of "who is in" would drop
+		// them off every roster in the app.
+		const withWatcher = comparison({}, [
+			['me', 'accepted', 't1'],
+			['ada', 'accepted', undefined, 'watcher']
+		]);
+		expect(joinedMembers(withWatcher).map((m) => m.user.id)).toEqual(['me', 'ada']);
+		expect(notInYet(withWatcher)).toEqual([]);
+	});
+});
+
+describe('invitedAs / isWatchingOnly / needsATracker', () => {
+	it('reads what the PENDING row was offered, before it is answered', () => {
+		// The invitation records the kind, so an accept form knows which of the two
+		// shapes to render instead of building one that can only be refused.
+		const offer = comparison({}, [
+			['me', 'pending', undefined, 'watcher'],
+			['sam', 'accepted', 't1']
+		]);
+		expect(invitedAs(offer, 'me')).toBe('watcher');
+		expect(invitedAs(offer, 'sam')).toBe('participant');
+	});
+
+	it('answers participant for somebody with no row at all', () => {
+		// They were never offered anything, and "participant" is what an absent
+		// kind means everywhere else — failing toward the ordinary arrangement.
+		const c = comparison({}, [['sam', 'accepted', 't1']]);
+		expect(invitedAs(c, 'nobody')).toBe('participant');
+	});
+
+	it('THE WATCHER TRAP: an unbound watcher is never asked to pick a tracker', () => {
+		// `!hasBound` alone is true for a watcher forever — they bound nothing
+		// because there was never anything for them to bind — so reading it bare
+		// puts a "pick a tracker" prompt in front of somebody who asked for none,
+		// on every surface, permanently. This is the whole reason both predicates
+		// consult `kind` first.
+		const c = comparison({}, [
+			['me', 'accepted', undefined, 'watcher'],
+			['sam', 'accepted', 't1']
+		]);
+		expect(viewerRow(c, 'me')?.hasBound).toBe(false);
+		expect(needsATracker(c, 'me')).toBe(false);
+		expect(isWatchingOnly(c, 'me')).toBe(true);
+	});
+
+	it('still asks a PARTICIPANT who has not picked one', () => {
+		const c = comparison({}, [['me', 'accepted']]);
+		expect(needsATracker(c, 'me')).toBe(true);
+		expect(isWatchingOnly(c, 'me')).toBe(false);
+	});
+
+	it('asks nothing of somebody who has not answered the invitation yet', () => {
+		// Mid-join is a different state from not-in-yet: a pending row owes the
+		// comparison an answer, not a tracker.
+		const c = comparison({}, [['me', 'pending']]);
+		expect(needsATracker(c, 'me')).toBe(false);
+		expect(isWatchingOnly(c, 'me')).toBe(false);
+	});
+
+	it('treats a legacy row with no kind as a participant', () => {
+		// Every member that existed before watchers did is one, so a row whose kind
+		// never got written must not read as somebody who agreed only to watch.
+		const c = comparison({}, [['me', 'accepted']]);
+		const legacy = {
+			...c,
+			members: c.members.map((m) => {
+				const row: Record<string, unknown> = { ...m };
+				delete row.kind;
+				return row;
+			})
+		} as unknown as TrackerComparison;
+		expect(invitedAs(legacy, 'me')).toBe('participant');
+		expect(isWatchingOnly(legacy, 'me')).toBe(false);
+		expect(needsATracker(legacy, 'me')).toBe(true);
+	});
+});
+
+describe('goalBar', () => {
+	it('has nothing to draw against without a goal', () => {
+		expect(goalBar(3, undefined)).toBeNull();
+	});
+
+	it('has nothing to draw against a goal of zero, either', () => {
+		// `target: 0` is a real statement — a goal of zero, distinct from having
+		// none — but every possible day is past it, so a bar toward it would say
+		// only that. The plain count says more, and is what the caller falls back
+		// to. Zero is NOT treated as "no goal was set": both simply have no bar.
+		expect(goalBar(0, 0)).toBeNull();
+		expect(goalBar(5, 0)).toBeNull();
+	});
+
+	it('puts the goal at the same place on every row', () => {
+		// The fixed headroom is what makes the rows comparable to the GOAL without
+		// making them a ranking of each other: nobody's number moves anybody's tick.
+		const a = goalBar(1, 8);
+		const b = goalBar(40, 8);
+		expect(a?.targetPct).toBe(b?.targetPct);
+		expect(a?.targetPct).toBeCloseTo(80, 6);
+	});
+
+	it('fills to the goal and no further, then goes hollow', () => {
+		const half = goalBar(4, 8);
+		expect(half?.fillPct).toBeCloseTo(40, 6);
+		expect(half?.overPct).toBe(0);
+
+		const exact = goalBar(8, 8);
+		expect(exact?.fillPct).toBeCloseTo(80, 6);
+		expect(exact?.overPct).toBe(0);
+
+		const over = goalBar(9, 8);
+		// The solid part STOPS at the goal; the extra is the hollow stretch.
+		expect(over?.fillPct).toBeCloseTo(80, 6);
+		expect(over?.overPct).toBeCloseTo(10, 6);
+		expect(over?.clamped).toBe(false);
+	});
+
+	it('clamps an enormous morning instead of rescaling the row', () => {
+		// The chart's own rule, brought down to one row: one huge value must not
+		// squash everybody else's ordinary one into the floor. The number beside
+		// the bar is where the real value is always readable.
+		const huge = goalBar(400, 8);
+		expect(huge?.clamped).toBe(true);
+		expect((huge?.fillPct ?? 0) + (huge?.overPct ?? 0)).toBeCloseTo(100, 6);
+	});
+
+	it('never draws below empty', () => {
+		expect(goalBar(0, 8)?.fillPct).toBe(0);
+		expect(goalBar(-5, 8)?.fillPct).toBe(0);
+		expect(goalBar(-5, 8)?.overPct).toBe(0);
+	});
+});
+
+describe('newlyComparing', () => {
+	const watching = () =>
+		comparison({}, [
+			['me', 'accepted', 't1'],
+			['ada', 'accepted', undefined, 'watcher']
+		]);
+	const comparingNow = () =>
+		comparison({}, [
+			['me', 'accepted', 't1'],
+			['ada', 'accepted']
+		]);
+
+	it('names whoever went from watching to contributing', () => {
+		expect(newlyComparing(watching(), comparingNow(), 'me').map((u) => u.id)).toEqual(['ada']);
+	});
+
+	it('says nothing on a first read, when there is no BEFORE', () => {
+		// Everybody would look new, and a page opening would announce the whole
+		// member list as though it had just happened.
+		expect(newlyComparing(undefined, comparingNow(), 'me')).toEqual([]);
+		expect(newlyComparing(null, comparingNow(), 'me')).toEqual([]);
+	});
+
+	it('never announces the viewer to themselves', () => {
+		const before = comparison({}, [['me', 'accepted', undefined, 'watcher']]);
+		const after = comparison({}, [['me', 'accepted', 't9']]);
+		expect(newlyComparing(before, after, 'me')).toEqual([]);
+	});
+
+	it('is not an accept notice — a pending invitee joining is a different event', () => {
+		const before = comparison({}, [
+			['me', 'accepted', 't1'],
+			['ada', 'pending']
+		]);
+		expect(newlyComparing(before, comparingNow(), 'me')).toEqual([]);
+	});
+
+	it('says nothing about somebody the earlier read did not carry', () => {
+		// A member list that grew is news about membership, not about anyone
+		// changing their mind.
+		const before = comparison({}, [['me', 'accepted', 't1']]);
+		expect(newlyComparing(before, comparingNow(), 'me')).toEqual([]);
+	});
+
+	it('stays quiet while a watcher is still watching', () => {
+		expect(newlyComparing(watching(), watching(), 'me')).toEqual([]);
+	});
+
+	it('does not fire for a participant who merely swapped their tracker', () => {
+		const before = comparison({}, [
+			['me', 'accepted', 't1'],
+			['ada', 'accepted', 't2']
+		]);
+		const after = comparison({}, [
+			['me', 'accepted', 't1'],
+			['ada', 'accepted', 't3']
+		]);
+		expect(newlyComparing(before, after, 'me')).toEqual([]);
 	});
 });
 

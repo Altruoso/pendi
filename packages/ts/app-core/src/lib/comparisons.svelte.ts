@@ -1,6 +1,7 @@
 // Tracker comparisons: one named metric two friends — or a circle — agreed to
 // watch side by side. Every participant binds ONE of their own trackers, so the
-// only series that leaves an account is the one its owner picked.
+// only series that leaves an account is the one its owner picked; a watcher
+// binds nothing and only reads, which is how sharing stops having to be a trade.
 //
 // Same idiom as tracker-state.svelte.ts: a SvelteMap cache (anything reading in
 // a `$derived` re-renders the instant a refetch lands) + a lazily-loaded list.
@@ -18,7 +19,9 @@
 // comparisons belong to a relationship, what color a line takes) live next door
 // in comparison-view.ts, where this package's plugin-free vitest can reach them.
 import { SvelteMap } from 'svelte/reactivity';
+import { toast } from 'svelte-sonner';
 import type {
+	AcceptComparisonRequest,
 	BindComparisonTrackerRequest,
 	ComparisonSeriesResponse,
 	CreateComparisonRequest,
@@ -27,7 +30,8 @@ import type {
 	UpdateComparisonRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
-import { reconcileList } from './comparison-view.js';
+import { auth } from './auth.svelte.js';
+import { newlyComparing, reconcileList } from './comparison-view.js';
 import { connectLive, onLive } from './live.js';
 
 /** How long a burst of live events is allowed to coalesce before the entity is
@@ -172,6 +176,7 @@ class ComparisonsStore {
 		// so it supersedes anything already in flight — including a whole-list read
 		// that predates it and would otherwise delete a just-created comparison.
 		if (gen === undefined) this.#bumpGen(c.id);
+		this.#announceUpgrades(c);
 		this.#cache.set(c.id, c);
 		if (this.#list === undefined) return;
 		this.#list = this.#list.some((x) => x.id === c.id)
@@ -232,6 +237,30 @@ class ComparisonsStore {
 	}
 
 	/**
+	 * Say out loud that somebody who was watching is now comparing alongside the
+	 * viewer, BEFORE the row that proves it replaces the one that does not.
+	 *
+	 * The upgrade is theirs to make and takes no fresh yes from anybody — see
+	 * `newlyComparing` for why that is right — but it adds a line to an open
+	 * chart and refits its band, and a picture that reshapes itself with nothing
+	 * said is the one way this feature could feel like something happening TO the
+	 * viewer. So it becomes a moment instead: one warm line, per person, once.
+	 *
+	 * It lives on the store rather than on a page because that is where both
+	 * halves of the comparison exist at the same instant, and because the moment
+	 * belongs to whoever is signed in, not to whoever happens to have the chart
+	 * open — the live event arrives wherever they are.
+	 */
+	#announceUpgrades(next: TrackerComparison): void {
+		const me = auth.user?.id;
+		if (!me) return;
+		for (const u of newlyComparing(this.#cache.get(next.id), next, me)) {
+			const first = u.name.trim().split(/\s+/)[0] || u.name;
+			toast(`${first} is comparing alongside you now.`);
+		}
+	}
+
+	/**
 	 * Fold a freshly-read list into the caches. `snapshot` is the generation map
 	 * captured BEFORE the read went out, so `reconcileList` can tell which rows
 	 * the user changed while it was in flight — the guard a whole-list write does
@@ -243,7 +272,14 @@ class ComparisonsStore {
 		const { list, prime, forget } = reconcileList(rows, this.#cache, moved);
 		// Prime before forgetting: `#forget` bumps generations, which would change
 		// `moved`'s answers underneath a decision already made.
-		for (const c of prime) this.#cache.set(c.id, c);
+		for (const c of prime) {
+			// A whole-list read carries upgrades too, and it is the path a live event
+			// falls back to whenever the entity re-read 403s — so the moment has to be
+			// noticed here as well, or the one case where the news arrives by list
+			// refresh is the one case nobody is told about.
+			this.#announceUpgrades(c);
+			this.#cache.set(c.id, c);
+		}
 		for (const id of forget) this.#forget(id);
 		this.#list = list;
 	}
@@ -296,10 +332,21 @@ class ComparisonsStore {
 		this.#forget(id);
 	}
 
-	/** Accept an offer by naming which of YOUR trackers counts here — the two are
-	 *  one act, because an acceptance without a series is not consent to
-	 *  anything. */
-	async accept(id: string, input: BindComparisonTrackerRequest): Promise<TrackerComparison> {
+	/**
+	 * Accept an offer.
+	 *
+	 * Which body to send is decided by what you were INVITED as, which your own
+	 * member row already carries before you answer (`invitedAs`): a participant
+	 * names one of their own trackers in the same act, because an acceptance with
+	 * no series is not consent to anything; a watcher sends `{}`, because there
+	 * is nothing of theirs to name and saying yes to receiving somebody's days IS
+	 * the whole of their consent.
+	 *
+	 * Sending a tracker when you were invited to watch is the upgrade, and it is
+	 * always yours to make. Omitting one when you were invited to take part is
+	 * refused by the server rather than quietly turning you into a watcher.
+	 */
+	async accept(id: string, input: AcceptComparisonRequest): Promise<TrackerComparison> {
 		const c = await api.acceptTrackerComparison(id, input);
 		this.#absorb(c);
 		this.#invalidateSeries(id);
@@ -326,8 +373,10 @@ class ComparisonsStore {
 		}
 	}
 
-	/** Swap which of your trackers is bound. Same shape as accepting, because it
-	 *  is the same statement made twice. */
+	/** Say which of your trackers counts here — swapping the one you already put
+	 *  in, or, if you were only watching, putting one in for the first time and
+	 *  becoming a participant in the same act. There is no way back the other
+	 *  way; someone who is done leaves. */
 	async bind(id: string, input: BindComparisonTrackerRequest): Promise<TrackerComparison> {
 		const c = await api.bindTrackerComparisonTracker(id, input);
 		this.#absorb(c);
