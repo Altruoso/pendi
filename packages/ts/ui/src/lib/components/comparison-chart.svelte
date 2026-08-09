@@ -52,6 +52,8 @@
 		dayTicks,
 		describeChart,
 		enumerateDays,
+		fitChrome,
+		fitsFaces,
 		initials,
 		paletteColor,
 		placeAvatars,
@@ -203,9 +205,18 @@
 	const RAIL_PITCH = 20;
 	const RAIL_FACE = 16;
 
+	/**
+	 * The plot box, measured. Needed BEFORE LayerCake, not from inside it: the
+	 * rails and the marker numbers are drawn in the top PADDING, so their room
+	 * comes out of the plot's own height, and asking for more than the box holds
+	 * makes LayerCake hand `yScale` a negative range and quietly invert the axis
+	 * into the padding. Measuring here is what lets `fitChrome` refuse.
+	 */
+	let boxHeight = $state(0);
+
 	const railBand = $derived(routed.offScale.length * RAIL_PITCH);
 	const markerBand = $derived(markerRows * 13);
-	const padTop = $derived(10 + markerBand + railBand);
+	const chrome = $derived(fitChrome({ boxHeight, railBand, markerBand }));
 
 	/** Each member's line, in the pieces the plot draws separately: solid where
 	 *  their days ran consecutively, faint bridges over the days they did not
@@ -320,7 +331,7 @@
 		     the caller's say over that height (tailwind-merge lets their `h-*`
 		     beat the default), so an empty comparison and a drawn one occupy the
 		     same box on whichever surface asked. -->
-		<div class={cn('relative h-56 w-full', className)}>
+		<div class={cn('relative h-56 w-full', className)} bind:clientHeight={boxHeight}>
 			<LayerCake
 				data={frame}
 				x="x"
@@ -329,7 +340,7 @@
 				{xDomain}
 				yScale={scaleLinear()}
 				yDomain={[0, axisMax]}
-				padding={{ top: padTop, right: 34, bottom: 17, left: 0 }}
+				padding={{ top: chrome.padTop, right: 34, bottom: chrome.padBottom, left: 0 }}
 				let:xScale
 				let:yScale
 				let:width
@@ -338,12 +349,19 @@
 				<!-- Sized and placed once, here, because both layers need the answer:
 				     the SVG draws the leader line back to the point a crowded face was
 				     moved off, and the HTML layer draws the face itself. `height` is
-				     the plot after padding, which is exactly the room a face has. -->
+				     the plot after padding, which is exactly the room a face has, and
+				     `placeAvatars` is given the box so no face can leave it. -->
 				{@const faceSize = avatarDiameter(height, faceAnchors.length)}
 				{@const faces = placeAvatars(
 					faceAnchors.map((a) => ({ userId: a.userId, x: xScale(a.x), y: yScale(a.y) })),
-					{ width, size: faceSize }
+					{ width, height, size: faceSize }
 				)}
+				<!-- Whether a rail can carry a face is a question about the PLOT's
+				     height alone. It must not follow `faceSize`, which is 0 whenever
+				     nothing is anchored in the plot — a comparison where everyone is
+				     off-scale, or one where the reader toggled the on-axis members
+				     away, would otherwise strip the faces off the only rails left. -->
+				{@const railFaces = chrome.bands && fitsFaces(height)}
 				<Svg label={description}>
 					<!-- The group's ordinary range: a soft home, not a target and not a
 					     pass/fail line. Neutral on purpose — the band belongs to
@@ -484,12 +502,18 @@
 								stroke-linecap="round"
 								stroke-linejoin="round"
 							/>
-							<text
-								x={mx}
-								y={-(6 + placed.row * 13)}
-								text-anchor="middle"
-								class="fill-muted-foreground text-[9px] tabular-nums">{fmt(m.value)}</text
-							>
+							<!-- The number lives in the top padding, so it is only drawn
+							     where `fitChrome` found the room. The chevron always is: it
+							     sits at the plot's own ceiling, and the value stays in the
+							     tooltip and the description either way. -->
+							{#if chrome.bands}
+								<text
+									x={mx}
+									y={-(6 + placed.row * 13)}
+									text-anchor="middle"
+									class="fill-muted-foreground text-[9px] tabular-nums">{fmt(m.value)}</text
+								>
+							{/if}
 						</g>
 					{/each}
 
@@ -501,13 +525,19 @@
 					     their individual daily values are dropped by `routeOutliers`. What
 					     survives is their typical and their total, said on the rail
 					     itself, which is the trade the rail is making rather than
-					     something it avoids. The rail carries their face too, at its left
-					     end, so an off-scale member is found the same way as everybody
-					     else — by looking for them. -->
-					{#each routed.offScale as off, i (off.userId)}
+					     something it avoids. Where the plot is tall enough for faces at
+					     all the rail carries theirs, at its left end, so an off-scale
+					     member is found the same way as everybody else — by looking for
+					     them.
+
+					     The whole band lives in the top padding, so a box with no room
+					     for it draws no rails; the strip under the chart still flags
+					     every off-scale member, and their number is still in the
+					     tooltip and the description. -->
+					{#each chrome.bands ? routed.offScale : [] as off, i (off.userId)}
 						{@const member = series.find((s) => s.userId === off.userId)}
 						{@const railY = -(markerBand + 8 + i * RAIL_PITCH)}
-						{@const textX = faceSize > 0 ? RAIL_FACE + 8 : 2}
+						{@const textX = railFaces ? RAIL_FACE + 8 : 2}
 						<g>
 							<title>
 								{member?.label} logs more than this chart shows — typically {fmt(off.typical)}{u} a day
@@ -571,34 +601,34 @@
 					     is already in the chart's description and in the strip below, and
 					     a screen reader does not need the picture of it twice. -->
 					<div class="pointer-events-none absolute inset-0" aria-hidden="true">
-						{#if faceSize > 0}
-							{#each faces as face (face.userId)}
-								{@const member = series.find((s) => s.userId === face.userId)}
-								{#if member}
-									<div
-										class="pointer-events-auto absolute"
-										style="left:{face.cx}px;top:{face.cy}px;transform:translate(-50%,-50%)"
-										title={summaryOf(member)}
-									>
-										{@render memberFace(member, faceSize)}
-									</div>
-								{/if}
-							{/each}
+						<!-- `faces` is already empty when there is no room, so this needs no
+						     gate of its own — the size decides it. -->
+						{#each faces as face (face.userId)}
+							{@const member = series.find((s) => s.userId === face.userId)}
+							{#if member}
+								<div
+									class="pointer-events-auto absolute"
+									style="left:{face.cx}px;top:{face.cy}px;transform:translate(-50%,-50%)"
+									title={summaryOf(member)}
+								>
+									{@render memberFace(member, faceSize)}
+								</div>
+							{/if}
+						{/each}
 
-							{#each routed.offScale as off, i (off.userId)}
-								{@const member = series.find((s) => s.userId === off.userId)}
-								{@const railY = -(markerBand + 8 + i * RAIL_PITCH)}
-								{#if member}
-									<div
-										class="pointer-events-auto absolute"
-										style="left:{RAIL_FACE / 2}px;top:{railY}px;transform:translate(-50%,-50%)"
-										title={summaryOf(member)}
-									>
-										{@render memberFace(member, RAIL_FACE)}
-									</div>
-								{/if}
-							{/each}
-						{/if}
+						{#each railFaces ? routed.offScale : [] as off, i (off.userId)}
+							{@const member = series.find((s) => s.userId === off.userId)}
+							{@const railY = -(markerBand + 8 + i * RAIL_PITCH)}
+							{#if member}
+								<div
+									class="pointer-events-auto absolute"
+									style="left:{RAIL_FACE / 2}px;top:{railY}px;transform:translate(-50%,-50%)"
+									title={summaryOf(member)}
+								>
+									{@render memberFace(member, RAIL_FACE)}
+								</div>
+							{/if}
+						{/each}
 					</div>
 				</Html>
 			</LayerCake>
@@ -656,9 +686,19 @@
 		</ul>
 
 		{#if series.length === 1}
-			<!-- One person bound so far. Warm, and about what happens next. -->
+			<!-- One line in the chart. Says who is drawn without claiming who is
+			     HERE, and without promising anyone else will bind.
+
+			     It used to read "Just you so far — the rest fills in as everyone
+			     picks a tracker", which was wrong twice over. A watcher reading a
+			     one-participant comparison is not the person named in the strip, so
+			     "you" addressed the wrong reader; and watchers never will pick a
+			     tracker, so "the rest fills in" promised something the design does
+			     not do. One participant and several watchers is a whole comparison,
+			     not a half-built one, and this line must not tell anybody they are
+			     waiting. -->
 			<p class="text-muted-foreground text-[11px]">
-				Just you so far — the rest fills in as everyone picks a tracker.
+				One tracker in this chart — anyone else who picks one joins it here.
 			</p>
 		{/if}
 	{/if}

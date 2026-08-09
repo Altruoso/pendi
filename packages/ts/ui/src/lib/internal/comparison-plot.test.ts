@@ -5,10 +5,13 @@ import {
 	AVATAR_MAX_SIZE,
 	AVATAR_MIN_SIZE,
 	COMPARISON_PALETTE,
+	PLOT_MIN_HEIGHT,
 	avatarDiameter,
 	dayTicks,
 	describeChart,
 	enumerateDays,
+	fitChrome,
+	fitsFaces,
 	initials,
 	paletteColor,
 	placeAvatars,
@@ -339,11 +342,14 @@ describe('stackLabels · the two-axis form the faces use', () => {
 		y: number;
 	}
 	const rise = { yOf: (f: Face) => f.y, step: 20, minRise: 20 };
+	// `p.y` and never `yOf(item) + rowOffset(row)`: the two-axis form answers
+	// where the label LANDED, which is not always a whole number of rungs off the
+	// anchor, and re-deriving it is how a bounded label escapes anyway.
 	const place = (faces: Face[]) =>
 		stackLabels(faces, (f) => f.x, 20, rise).map((p) => ({
 			id: p.item.id,
 			x: p.item.x,
-			y: p.item.y + rowOffset(p.row, 20)
+			y: p.y ?? p.item.y
 		}));
 
 	const noOverlap = (placed: { x: number; y: number }[]) => {
@@ -414,6 +420,55 @@ describe('stackLabels · the two-axis form the faces use', () => {
 		noOverlap(placed);
 	});
 
+	it('keeps every label inside bounds, alternating or not', () => {
+		// Alternating decides the ORDER rungs are tried in, not where they land.
+		// Unbounded, this exact fixture puts the third label at y = -28, entirely
+		// off the top of the plot — which is what shipped, and what `bounds` is
+		// for. The bounded run has to hold all three inside [0, 200].
+		const faces = [
+			{ id: 'a', x: 300, y: 4 },
+			{ id: 'b', x: 300, y: 8 },
+			{ id: 'c', x: 300, y: 12 }
+		];
+		const loose = stackLabels(faces, (f) => f.x, 20, rise).map((p) => p.y ?? 0);
+		expect(Math.min(...loose)).toBeLessThan(0);
+
+		const held = stackLabels(faces, (f) => f.x, 20, {
+			...rise,
+			bounds: { min: 0, max: 200 }
+		}).map((p) => p.y ?? 0);
+		for (const y of held) {
+			expect(y).toBeGreaterThanOrEqual(0);
+			expect(y).toBeLessThanOrEqual(200);
+		}
+		noOverlap(held.map((y, i) => ({ x: faces[i].x, y })));
+	});
+
+	it('prefers a crowded label to an escaped one when the box is too small', () => {
+		// Four labels, one 20px lane. Containment is the invariant that must not
+		// bend; separation is the one that gives.
+		const faces = Array.from({ length: 4 }, (_, i) => ({ id: `m${i}`, x: 300, y: 10 }));
+		const held = stackLabels(faces, (f) => f.x, 20, {
+			...rise,
+			bounds: { min: 0, max: 20 }
+		});
+		for (const p of held) {
+			expect(p.y ?? 0).toBeGreaterThanOrEqual(0);
+			expect(p.y ?? 0).toBeLessThanOrEqual(20);
+		}
+	});
+
+	it('reports where a label LANDED, not where its row would put it', () => {
+		// A row pulled back inside bounds no longer equals anchor + rowOffset, so
+		// `y` is the value to draw at and re-deriving it reintroduces the escape.
+		const [placed] = stackLabels([{ id: 'a', x: 0, y: -50 }], (f) => f.x, 20, {
+			...rise,
+			bounds: { min: 0, max: 100 }
+		});
+		expect(placed.y).toBe(0);
+		expect(placed.row).toBe(0);
+	});
+
 	it('is deterministic, so a re-render never reshuffles the faces', () => {
 		const faces = [
 			{ id: 'a', x: 300, y: 100 },
@@ -429,10 +484,27 @@ describe('stackLabels · the two-axis form the faces use', () => {
 	});
 });
 
+describe('fitsFaces', () => {
+	it('answers on the plot height alone, whoever is anchored in it', () => {
+		// Deliberately independent of the member count: the off-scale rails carry
+		// faces too, and gating them on the in-plot anchor count strips the faces
+		// off the rails of a comparison where everybody is off-scale.
+		expect(fitsFaces(37)).toBe(false);
+		expect(fitsFaces(190)).toBe(true);
+		expect(fitsFaces(Number.NaN)).toBe(false);
+	});
+
+	it('agrees with avatarDiameter about where the floor is', () => {
+		for (const h of [0, 37, 71, 72, 100, 190]) {
+			if (!fitsFaces(h)) expect(avatarDiameter(h, 2)).toBe(0);
+		}
+	});
+});
+
 describe('avatarDiameter', () => {
 	it('draws no face at all in a card-sized plot', () => {
-		// The h-16 card leaves about 37px of plot. A 16px face there is a smudge,
-		// and a smudge identifies nobody — the strip below carries the faces.
+		// The h-16 card leaves about 37px of plot, which is under the floor a face
+		// stops reading at — the strip below carries the faces instead.
 		expect(avatarDiameter(37, 2)).toBe(0);
 		expect(avatarDiameter(0, 2)).toBe(0);
 	});
@@ -451,15 +523,18 @@ describe('avatarDiameter', () => {
 	});
 
 	it('leaves room for the WORST case — everybody landing on the same spot', () => {
-		// The ladder needs `count - 1` rungs when every member's most recent day
-		// is the same day at the same value. If the plot cannot absorb that, the
-		// answer has to be 0 rather than a face pushed off the top.
-		for (const height of [72, 100, 150, 190, 240, 400]) {
-			for (let count = 1; count <= 12; count++) {
+		// `count + 1` faces wide, not `count`. The legal window for a CENTRE is
+		// `height - size` tall, and a ladder climbing from an arbitrary anchor
+		// inside it loses up to two rungs to the two floors — so a span of exactly
+		// `count - 1` rungs leaves an off-centre anchor one rung short, and the
+		// last face has nowhere legal to stand.
+		for (let height = 72; height <= 400; height++) {
+			for (let count = 1; count <= 24; count++) {
 				const size = avatarDiameter(height, count);
 				if (size === 0) continue;
 				expect(size).toBeGreaterThanOrEqual(AVATAR_MIN_SIZE);
-				expect((count - 1) * (size + AVATAR_GAP)).toBeLessThanOrEqual(height);
+				expect(size).toBeLessThanOrEqual(AVATAR_MAX_SIZE);
+				expect((count + 1) * size + count * AVATAR_GAP).toBeLessThanOrEqual(height);
 			}
 		}
 	});
@@ -475,29 +550,84 @@ describe('avatarDiameter', () => {
 describe('placeAvatars', () => {
 	const size = 24;
 	const width = 400;
-	const noOverlap = (faces: { cx: number; cy: number }[]) => {
+	const height = 200;
+	const box = { width, height, size };
+
+	const noOverlap = (faces: { cx: number; cy: number }[], s = size) => {
 		for (let i = 0; i < faces.length; i++)
 			for (let j = i + 1; j < faces.length; j++)
 				expect(
-					Math.abs(faces[i].cx - faces[j].cx) >= size || Math.abs(faces[i].cy - faces[j].cy) >= size
+					Math.abs(faces[i].cx - faces[j].cx) >= s || Math.abs(faces[i].cy - faces[j].cy) >= s
 				).toBe(true);
 	};
+	/** Every pixel of every face inside the plot. The invariant that must not bend. */
+	const inside = (faces: { cx: number; cy: number }[], s = size, h = height) => {
+		for (const f of faces) {
+			expect(f.cy - s / 2).toBeGreaterThanOrEqual(0);
+			expect(f.cy + s / 2).toBeLessThanOrEqual(h);
+			expect(f.cx - s / 2).toBeGreaterThanOrEqual(0);
+			expect(f.cx + s / 2).toBeLessThanOrEqual(width);
+		}
+	};
+
+	// The sweep the three property tests below share. Anchors are clamped into
+	// [0, h] because that is the only thing `yScale` can hand back, and negative
+	// spreads matter as much as positive ones — the order members arrive in is
+	// the server's, not sorted by value.
+	const HEIGHTS = [72, 90, 100, 120, 155, 190, 197, 224, 260, 400];
+	const COUNTS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+	const SPREADS = [0, 1, 2, 3, 5, 7, 11, 19, 40, -3, -9];
+	const anchorsFor = (h: number) => [
+		0,
+		1,
+		3,
+		5,
+		h / 4,
+		h / 3,
+		h / 2,
+		(2 * h) / 3,
+		h - 5,
+		h - 3,
+		h - 1,
+		h
+	];
+	const cluster = (count: number, anchorY: number, spread: number, h: number) =>
+		Array.from({ length: count }, (_, i) => ({
+			userId: `m${i}`,
+			x: 300,
+			y: Math.min(Math.max(anchorY + i * spread, 0), h)
+		}));
 
 	it('sits a face on its own line end and says so', () => {
-		const [face] = placeAvatars([{ userId: 'a', x: 120, y: 80 }], { width, size });
+		const [face] = placeAvatars([{ userId: 'a', x: 120, y: 80 }], box);
 		expect(face).toEqual({ userId: 'a', cx: 120, cy: 80, ax: 120, ay: 80, nudged: false });
 	});
 
 	it('keeps the rightmost face clear of the axis numbers in the gutter', () => {
-		const [face] = placeAvatars([{ userId: 'a', x: width, y: 80 }], { width, size });
+		const [face] = placeAvatars([{ userId: 'a', x: width, y: 80 }], box);
 		expect(face.cx).toBe(width - size / 2);
 		// The point it belongs to is still the real one, so the plot can draw back to it.
 		expect(face.ax).toBe(width);
 	});
 
 	it('pulls a face in off the left edge too', () => {
-		const [face] = placeAvatars([{ userId: 'a', x: 0, y: 80 }], { width, size });
+		const [face] = placeAvatars([{ userId: 'a', x: 0, y: 80 }], box);
 		expect(face.cx).toBe(size / 2);
+	});
+
+	it('pulls a face down off the ceiling and up off the floor', () => {
+		// A member whose last day sat exactly on the axis top, and one whose last
+		// day was zero-ish: half a face would hang outside the plot either way.
+		const faces = placeAvatars(
+			[
+				{ userId: 'top', x: 60, y: 0 },
+				{ userId: 'bottom', x: 200, y: height }
+			],
+			box
+		);
+		inside(faces);
+		expect(faces[0].cy).toBe(size / 2);
+		expect(faces[1].cy).toBe(height - size / 2);
 	});
 
 	it('clamps BEFORE stacking, so being dragged in off the edge cannot cause an overlap', () => {
@@ -508,20 +638,117 @@ describe('placeAvatars', () => {
 				{ userId: 'a', x: width, y: 80 },
 				{ userId: 'b', x: width - 26, y: 84 }
 			],
-			{ width, size }
+			box
 		);
 		noOverlap(faces);
+		inside(faces);
+	});
+
+	it('never lets a crowded cluster at an edge walk out of the plot', () => {
+		// The shipped bug. Three friends who each logged a little and last logged
+		// on the same day put their anchors within a few pixels of the floor; the
+		// unbounded ladder placed the second face ~34px BELOW the plot, over the
+		// day rail and into the name strip. Same at the ceiling.
+		for (const anchors of [
+			[190, 193, 196],
+			[4, 7, 10]
+		]) {
+			const faces = placeAvatars(
+				anchors.map((y, i) => ({ userId: `m${i}`, x: 340, y })),
+				{ width, height: 197, size: 26 }
+			);
+			inside(faces, 26, 197);
+			noOverlap(faces, 26);
+		}
 	});
 
 	it('separates a whole circle whose most recent days all land together', () => {
+		// Size comes from `avatarDiameter`, so this is the real contract between
+		// the two and not an invented pairing that happens to work.
+		const s = avatarDiameter(190, 9);
+		expect(s).toBeGreaterThan(0);
 		const anchors = Array.from({ length: 9 }, (_, i) => ({ userId: `m${i}`, x: 380, y: 100 }));
-		const faces = placeAvatars(anchors, { width, size: 20 });
-		for (let i = 0; i < faces.length; i++)
-			for (let j = i + 1; j < faces.length; j++)
-				expect(
-					Math.abs(faces[i].cx - faces[j].cx) >= 20 || Math.abs(faces[i].cy - faces[j].cy) >= 20
-				).toBe(true);
+		const faces = placeAvatars(anchors, { width, height: 190, size: s });
+		noOverlap(faces, s);
+		inside(faces, s, 190);
 		expect(faces.filter((f) => f.nudged)).toHaveLength(8);
+	});
+
+	it('never puts a face outside the plot, for any layout a real chart produces', () => {
+		// A sweep rather than a fixture, because the escape only showed up for
+		// clusters of three or more near an edge — exactly the shape a hand-picked
+		// case misses, and exactly the shape that shipped. Anchors are clamped to
+		// [0, h] because that is what `yScale` can produce; sizes come from
+		// `avatarDiameter`, so a regression in either function shows up here.
+		//
+		// This is the invariant that does not bend. A face outside the plot paints
+		// over the day rail, the strip, or whatever the page put above the chart,
+		// because both LayerCake layers are `overflow: visible`.
+		let checked = 0;
+		for (const h of HEIGHTS) {
+			for (const count of COUNTS) {
+				const s = avatarDiameter(h, count);
+				if (s === 0) continue;
+				for (const anchorY of anchorsFor(h)) {
+					for (const spread of SPREADS) {
+						const faces = placeAvatars(cluster(count, anchorY, spread, h), {
+							width,
+							height: h,
+							size: s
+						});
+						inside(faces, s, h);
+						checked += faces.length;
+					}
+				}
+			}
+		}
+		// Guards the sweep itself: a typo in the generator that skipped every case
+		// would otherwise pass in silence.
+		expect(checked).toBeGreaterThan(10000);
+	});
+
+	it('separates every face whenever the crowd is a crowd rather than a full plot', () => {
+		// The case the sizing is FOR: members whose most recent days land within a
+		// face-height of each other. Every one of them gets its own clear space.
+		for (const h of HEIGHTS) {
+			for (const count of COUNTS) {
+				const s = avatarDiameter(h, count);
+				if (s === 0) continue;
+				for (const anchorY of anchorsFor(h)) {
+					for (const spread of SPREADS) {
+						if (Math.abs(spread) * (count - 1) > s) continue;
+						noOverlap(
+							placeAvatars(cluster(count, anchorY, spread, h), { width, height: h, size: s }),
+							s
+						);
+					}
+				}
+			}
+		}
+	});
+
+	it('spreads rather than stacks when the plot is genuinely full', () => {
+		// Members pinned at their own well-spaced anchors can leave a straggler
+		// with nowhere fully clear — seven people who all logged today, two of
+		// them at the very top of the axis. Containment still holds, and the
+		// straggler takes the roomiest spot it can reach instead of landing on
+		// somebody: no two faces ever share a pixel.
+		for (const h of HEIGHTS) {
+			for (const count of COUNTS) {
+				const s = avatarDiameter(h, count);
+				if (s === 0) continue;
+				for (const anchorY of anchorsFor(h)) {
+					for (const spread of SPREADS) {
+						const faces = placeAvatars(cluster(count, anchorY, spread, h), {
+							width,
+							height: h,
+							size: s
+						});
+						expect(new Set(faces.map((f) => f.cy)).size).toBe(faces.length);
+					}
+				}
+			}
+		}
 	});
 
 	it('flags a nudged face and keeps the point it came from', () => {
@@ -530,11 +757,19 @@ describe('placeAvatars', () => {
 				{ userId: 'a', x: 200, y: 100 },
 				{ userId: 'b', x: 200, y: 104 }
 			],
-			{ width, size }
+			box
 		);
 		expect(faces[0].nudged).toBe(false);
 		expect(faces[1].nudged).toBe(true);
 		expect(faces[1]).toMatchObject({ ax: 200, ay: 104 });
+	});
+
+	it('calls a face nudged when containment moved it, not only when a row did', () => {
+		// Row 0 pulled inside the box is still a face that is not on its own point,
+		// so the leader line back to the day has to be drawn.
+		const [face] = placeAvatars([{ userId: 'a', x: 200, y: 0 }], box);
+		expect(face.nudged).toBe(true);
+		expect(face.ay).toBe(0);
 	});
 
 	it('answers in the order it was given, never reordered by value', () => {
@@ -542,11 +777,75 @@ describe('placeAvatars', () => {
 			{ userId: 'quiet', x: 300, y: 180 },
 			{ userId: 'busy', x: 300, y: 10 }
 		];
-		expect(placeAvatars(anchors, { width, size }).map((f) => f.userId)).toEqual(['quiet', 'busy']);
+		expect(placeAvatars(anchors, box).map((f) => f.userId)).toEqual(['quiet', 'busy']);
 	});
 
 	it('draws nothing when the plot has no room for a face', () => {
-		expect(placeAvatars([{ userId: 'a', x: 10, y: 10 }], { width, size: 0 })).toEqual([]);
+		expect(placeAvatars([{ userId: 'a', x: 10, y: 10 }], { width, height, size: 0 })).toEqual([]);
+	});
+});
+
+describe('fitChrome · the guard that keeps the plot off a negative height', () => {
+	const card = 64; // h-16, the comparison card
+	const full = 224; // h-56, the full view
+
+	it('gives the full view everything it asks for', () => {
+		const fit = fitChrome({ boxHeight: full, railBand: 40, markerBand: 26 });
+		expect(fit).toEqual({ padTop: 76, padBottom: 17, bands: true });
+		expect(full - fit.padTop - fit.padBottom).toBeGreaterThanOrEqual(PLOT_MIN_HEIGHT);
+	});
+
+	it('refuses two off-scale rails on a card instead of inverting the axis', () => {
+		// The shipped failure: padTop 50 on a 64px box left the plot -3px tall,
+		// and LayerCake hands `yScale` that range rather than clamping it.
+		const fit = fitChrome({ boxHeight: card, railBand: 40, markerBand: 0 });
+		expect(fit.bands).toBe(false);
+		expect(card - fit.padTop - fit.padBottom).toBeGreaterThanOrEqual(0);
+	});
+
+	it('refuses one rail and two marker rows on a card, which also went negative', () => {
+		const fit = fitChrome({ boxHeight: card, railBand: 20, markerBand: 26 });
+		expect(fit.bands).toBe(false);
+		expect(card - fit.padTop - fit.padBottom).toBeGreaterThanOrEqual(0);
+	});
+
+	it('still gives a card its bands when they genuinely fit', () => {
+		expect(fitChrome({ boxHeight: card, railBand: 0, markerBand: 0 })).toMatchObject({
+			padTop: 10,
+			bands: true
+		});
+	});
+
+	it('is all-or-nothing, never a partial band', () => {
+		// Three rails drawn out of five would say two members are on the axis when
+		// they are not, which is worse than drawing none.
+		const fit = fitChrome({ boxHeight: 90, railBand: 100, markerBand: 0 });
+		expect(fit.bands).toBe(false);
+		expect(fit.padTop).toBeLessThanOrEqual(10);
+	});
+
+	it('asks for everything before the box has been measured', () => {
+		// LayerCake draws nothing at zero height anyway, and the next frame corrects.
+		expect(fitChrome({ boxHeight: 0, railBand: 40, markerBand: 13 })).toEqual({
+			padTop: 63,
+			padBottom: 17,
+			bands: true
+		});
+	});
+
+	it('never returns a negative plot height, for any box at all', () => {
+		for (let boxHeight = 0; boxHeight <= 300; boxHeight++) {
+			for (const railBand of [0, 20, 40, 100]) {
+				for (const markerBand of [0, 13, 39]) {
+					const fit = fitChrome({ boxHeight, railBand, markerBand });
+					expect(fit.padTop).toBeGreaterThanOrEqual(0);
+					expect(fit.padBottom).toBeGreaterThanOrEqual(0);
+					if (boxHeight > 0) {
+						expect(boxHeight - fit.padTop - fit.padBottom).toBeGreaterThanOrEqual(0);
+					}
+				}
+			}
+		}
 	});
 });
 
@@ -746,9 +1045,12 @@ describe('describeChart · the text alternative', () => {
 			dayCount: 30
 		});
 		expect(hiddenAll).toBe(
-			'Everyone in this comparison is hidden right now — pick a name to show them again.'
+			'Every line in this chart is hidden right now — pick a name to show them again.'
 		);
 		expect(hiddenAll).not.toContain('logged');
+		// And never a claim about the comparison's membership: a watcher is in it,
+		// contributes no series, and was never hideable in the first place.
+		expect(hiddenAll).not.toContain('Everyone in this comparison');
 	});
 
 	it('tells the two empty cases apart on memberCount alone', () => {

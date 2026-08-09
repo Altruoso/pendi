@@ -163,6 +163,21 @@
 	};
 	const fatFingerOutliers: ComparisonOutlierPoint[] = [{ userId: 'u2', day: dayAt(17), value: 60 }];
 
+	// TWO off-scale members. `axisMax` is a percentile, so two heavy loggers both
+	// clearing it is ordinary — and two rails want 40px of a 4rem card's 64,
+	// which with the day rail underneath leaves the plot NEGATIVE. `fitChrome`
+	// is what refuses.
+	const bexCounts = month(18, [1, -1, 2, 0, -2, 1, 3, -1, 0, 2]);
+	const twoRails = [
+		...twoFriends,
+		person('u6', 'Ade', adeCounts, 20, true, portrait('#f7e0bf', '#7a5230')),
+		person('u7', 'Bex', bexCounts, 18, true)
+	];
+	const twoRailsOutliers: ComparisonOutlierPoint[] = [
+		...Object.entries(adeCounts).map(([day, value]) => ({ userId: 'u6', day, value })),
+		...Object.entries(bexCounts).map(([day, value]) => ({ userId: 'u7', day, value }))
+	];
+
 	// Nobody logs daily. You log every other day, Sam roughly twice a week, Ril
 	// twice in the whole month — and every one of those used to render as loose
 	// dots with no line at all, because a run of one day has no path to draw.
@@ -318,6 +333,31 @@
 		     room for a legible face on a line, so the faces live only in the strip
 		     underneath — which is a decision the chart makes from the height it
 		     was given, not a second component. -->
+		<div class="w-full max-w-sm rounded-xl border p-3">
+			<ComparisonChart {...args} />
+		</div>
+	{/snippet}
+</Story>
+
+<Story
+	name="Two rails on a card"
+	args={{
+		series: twoRails,
+		band: adeBand,
+		outlierPoints: twoRailsOutliers,
+		class: 'h-16',
+		ariaLabel: 'Glasses of water across four friends, last 14 days'
+	}}
+>
+	{#snippet template(args)}
+		<!-- Two off-scale members on a 4rem card. Both rails want 40px of the 64
+		     the card has, and with the day rail underneath that leaves the plot a
+		     NEGATIVE height — LayerCake does not clamp it, it just hands the scale
+		     an inverted range and draws a chart nobody can read. The chart gives
+		     the room back to the plot instead and drops the rails; the strip below
+		     still says who is above the chart, and their numbers are still in
+		     their tooltips. Compare with "Someone who logs more", where the full
+		     view has room for the rail and draws it. -->
 		<div class="w-full max-w-sm rounded-xl border p-3">
 			<ComparisonChart {...args} />
 		</div>
