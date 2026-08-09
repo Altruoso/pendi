@@ -304,6 +304,14 @@ function build(seed: Seed = {}) {
 /** Wait out the fire-and-forget `void this.push…` on the send paths. */
 const settle = () => new Promise((r) => setImmediate(r));
 
+/** Series rows by member, for the assertions that are about WHOSE numbers came
+ *  back rather than about the order they arrived in. The shipped order is
+ *  joinedAt then user id, and `joinedAt` is a real clock — two rows written
+ *  inside one millisecond tie and fall back to the id, so position is not
+ *  something a test may hold still. */
+const byUser = <T extends { userId: string }>(rows: readonly T[]): T[] =>
+  [...rows].sort((a, b) => a.userId.localeCompare(b.userId));
+
 /** The refusal a call produced, as a comparable string — for the cases where
  *  what matters is that two different situations answer IDENTICALLY. */
 async function refusal(call: Promise<unknown>): Promise<string> {
@@ -1588,7 +1596,13 @@ describe('TrackerComparisonsService', () => {
     await without.svc.accept(FRIEND, b.id, { trackerId: 't-friend' } as never);
     const plain = await without.svc.series(OWNER, b.id, ...window, 0);
 
-    expect(charted.series).toEqual(plain.series);
+    // Compared by member rather than by position. Series order is joinedAt then
+    // user id, and the two worlds reach the same state through a different
+    // number of writes — so when two of them land inside one millisecond the
+    // tie breaks on the id and the rows come back in the other order. That is
+    // the documented tiebreak doing its job, not the watcher doing anything;
+    // what is under test is the numbers.
+    expect(byUser(charted.series)).toEqual(byUser(plain.series));
     expect(charted.band).toEqual(plain.band);
     expect(charted.outlierPoints).toEqual(plain.outlierPoints);
     // …and the watcher is in the comparison all the same. They are in the
@@ -1632,6 +1646,71 @@ describe('TrackerComparisonsService', () => {
       0,
     );
     expect(chart.series.map((s) => s.userId)).toEqual([OWNER]);
+  });
+
+  it('reads a row written before watchers existed as a participant', async () => {
+    // The back-compat case the predicate exists for, and the one no write path
+    // can produce any more: every stored row that predates the `kind` column
+    // belongs to somebody who was contributing, and a reader comparing
+    // `kind === 'participant'` would drop every one of them out of the chart
+    // they have been logging into — with nothing for a type checker to see,
+    // because the column is optional on the row and absent parses fine.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 3 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 5 } },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    // Age the rows back to before the column existed.
+    for (const user of [OWNER, FRIEND]) {
+      const row = w.members.get(memberKey(cmp.id, user));
+      delete (row as { kind?: unknown }).kind;
+    }
+
+    const seen = await w.svc.get(OWNER, cmp.id);
+    expect(seen.members.map((m) => m.kind)).toEqual([
+      'participant',
+      'participant',
+    ]);
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    expect(chart.series.map((s) => s.userId).sort()).toEqual(
+      [OWNER, FRIEND].sort(),
+    );
+  });
+
+  it('refuses an empty accept on an invitation that predates watchers', async () => {
+    // The rows most exposed to this change: invitations already outstanding
+    // when it ships. They carry no `kind`, and absent means participant —
+    // somebody asked them to compare. Reading that absence as anything else
+    // would convert every one of them into a watcher the moment they tapped
+    // accept, which is the exact conversion this feature must never make
+    // silently. That it is refused HERE and not by the schema is the point:
+    // shape cannot see what a person was invited as.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    const pending = w.members.get(memberKey(cmp.id, FRIEND));
+    delete (pending as { kind?: unknown }).kind;
+
+    await expect(
+      w.svc.accept(FRIEND, cmp.id, {} as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(w.members.get(memberKey(cmp.id, FRIEND))?.status).toBe('pending');
+
+    // And the door that always was theirs still opens onto the right kind.
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    expect(w.members.get(memberKey(cmp.id, FRIEND))?.kind).toBe('participant');
   });
 
   it('shows everybody their real kind, unlike trackerId and role', async () => {
