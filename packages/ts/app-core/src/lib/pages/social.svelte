@@ -33,7 +33,7 @@
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
-	import { pendingFor, withWhomLabel } from '$lib/comparison-view.js';
+	import { invitedAs, pendingFor, withWhomLabel } from '$lib/comparison-view.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import ConversationRow from '$lib/components/chat/conversation-row.svelte';
@@ -208,12 +208,19 @@
 		}
 	}
 
-	// A comparison offer is answered by naming which of YOUR trackers goes in —
-	// that choice IS the consent, so accepting opens the picker rather than being
-	// a bare yes. Declining needs nothing and asks nothing.
+	// How a comparison offer is answered depends on what it OFFERED, and the row
+	// has to know that before it renders a control. Invited to take part, the
+	// choice of which of your trackers goes in IS the consent, so accepting opens
+	// the picker rather than being a bare yes. Invited to WATCH, there is nothing
+	// of yours to name and saying yes to receiving somebody's days is the whole of
+	// it — so the button itself is the answer. Declining needs nothing either way,
+	// and asks nothing.
 	let acceptTarget = $state<TrackerComparison | null>(null);
 	let acceptOpen = $state(false);
 	let acceptBusy = $state(false);
+	/** Ids being answered right now, so one row's button can settle without
+	 *  disabling every other offer in the inbox. */
+	let watchBusy = $state<string[]>([]);
 
 	async function acceptComparison(trackerId: string) {
 		if (!acceptTarget) return;
@@ -226,6 +233,20 @@
 			toast.error("Couldn't respond just now.");
 		} finally {
 			acceptBusy = false;
+		}
+	}
+
+	async function watchComparison(c: TrackerComparison) {
+		watchBusy = [...watchBusy, c.id];
+		try {
+			// No tracker: `AcceptComparisonRequest` says an absent one means joining
+			// as a watcher, which is exactly what this offer was.
+			await comparisons.accept(c.id, {});
+			toast.success("You're watching along 🧡");
+		} catch {
+			toast.error("Couldn't respond just now.");
+		} finally {
+			watchBusy = watchBusy.filter((x) => x !== c.id);
 		}
 	}
 
@@ -466,6 +487,7 @@
 						     face for the same reason (and matches the meetup row above,
 						     which is also not about one person). -->
 						{@const withWhom = withWhomLabel(c, auth.user?.id ?? '')}
+						{@const asWatcher = invitedAs(c, auth.user?.id ?? '') === 'watcher'}
 						<div class="flex items-center gap-3 rounded-xl border p-3">
 							<BarChart3 class="size-5 shrink-0 text-primary" />
 							<div class="min-w-0 flex-1">
@@ -473,21 +495,44 @@
 									{c.emoji ? `${c.emoji} ` : ''}{c.name}
 								</p>
 								<p class="truncate text-xs text-muted-foreground">
-									{withWhom
-										? `Watch this together with ${withWhom}`
-										: 'An invitation to watch this together'}
+									{#if asWatcher}
+										<!-- Verb-free around the label on purpose. `withWhomLabel`
+										     returns a LIST for a circle ("Ada and Sam", "Ada, Sam and
+										     2 others"), so any sentence that conjugates against it
+										     reads "Ada and Sam is doing" the moment a circle
+										     comparison has two accepted members. "how it's going for"
+										     agrees with one name and with five. -->
+										{withWhom
+											? `Follow along with how it's going for ${withWhom}`
+											: 'An invitation to follow along'}
+									{:else}
+										{withWhom
+											? `Watch this together with ${withWhom}`
+											: 'An invitation to watch this together'}
+									{/if}
 								</p>
 							</div>
-							<Button
-								size="sm"
-								class="gap-1 whitespace-nowrap"
-								onclick={() => {
-									acceptTarget = c;
-									acceptOpen = true;
-								}}
-							>
-								<Check class="size-3.5" /> Pick a tracker
-							</Button>
+							{#if asWatcher}
+								<Button
+									size="sm"
+									class="gap-1 whitespace-nowrap"
+									disabled={watchBusy.includes(c.id)}
+									onclick={() => void watchComparison(c)}
+								>
+									<Check class="size-3.5" /> Start watching
+								</Button>
+							{:else}
+								<Button
+									size="sm"
+									class="gap-1 whitespace-nowrap"
+									onclick={() => {
+										acceptTarget = c;
+										acceptOpen = true;
+									}}
+								>
+									<Check class="size-3.5" /> Pick a tracker
+								</Button>
+							{/if}
 							<Button
 								size="sm"
 								variant="ghost"

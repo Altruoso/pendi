@@ -3,6 +3,9 @@
 	// of a section whose heading each host page writes in its own grammar, so
 	// this component never imposes typography on a page it is a guest on.
 	//
+	// Sharing does not have to be a trade: the create form offers "both of us put
+	// one in" and "just let them see mine", so the copy here promises neither.
+	//
 	// It renders the cards and the one way in. When there are none it is just the
 	// invitation: no empty toolbar, no "0 comparisons".
 	import { onMount } from 'svelte';
@@ -53,8 +56,8 @@
 		{#if !mine.length}
 			<p class="text-xs text-muted-foreground">
 				{scope === 'friend'
-					? `Pick something you both keep an eye on — you each put in one tracker of your own.`
-					: `Pick something the circle keeps an eye on — everyone puts in one tracker of their own.`}
+					? `Pick something you both keep an eye on — or just let them see how yours is going.`
+					: `Pick something the circle keeps an eye on — or just let them see how yours is going.`}
 			</p>
 		{/if}
 		<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (startOpen = true)}>

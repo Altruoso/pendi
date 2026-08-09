@@ -1,6 +1,7 @@
 /**
  * The geometry behind `comparison-chart.svelte` — day bucketing, path
- * segmentation, off-scale routing, label placement and palette assignment.
+ * segmentation and bridging, off-scale routing, label and face placement, and
+ * palette assignment.
  *
  * Pure and dependency-light on purpose: the component owns pixels and the
  * design tokens, this module owns every decision that has a right answer. It
@@ -107,8 +108,12 @@ export interface PlotPoint {
  * cannot tell absence from zero either, which is why the API filters to
  * positive values before banding.
  *
- * Each run is returned separately so the caller draws one `<path>` per run and
- * a lone day still gets a dot rather than vanishing for want of a second point.
+ * This is the SOLID half of a member's line, and on its own it is not enough to
+ * draw one — see {@link toTrack}, the only caller a renderer should have. A run
+ * needs two consecutive logged days to be a line at all, so somebody who logs
+ * Mon/Wed/Fri produces three one-point runs and nothing joins them. Runs say
+ * where the line is CONTINUOUS; `toTrack` adds the bridges over everything
+ * else.
  */
 export function toSegments(
 	counts: Record<string, number>,
@@ -135,6 +140,69 @@ export function toSegments(
 	}
 	if (run.length) segments.push(run);
 	return segments;
+}
+
+/** A hop from one logged day to the next over at least one un-logged day. */
+export interface PlotBridge {
+	from: PlotPoint;
+	to: PlotPoint;
+	/** Un-logged days in between — 1 for a single skipped day. Never 0. */
+	gapDays: number;
+}
+
+/** One member's whole line, in the pieces a renderer draws separately. */
+export interface PlotTrack {
+	/** Every logged day, ascending. Each one gets its own dot. */
+	points: PlotPoint[];
+	/** Stretches of CONSECUTIVE logged days — drawn solid. */
+	runs: PlotPoint[][];
+	/** The joins over the un-logged days — drawn faint and dashed. */
+	bridges: PlotBridge[];
+	/** Their most recent logged day, or null when they logged nothing. Where
+	 *  their face goes. */
+	last: PlotPoint | null;
+}
+
+/**
+ * A member's logged days as ONE followable line, with absence still visible.
+ *
+ * The bug this exists to end: {@link toSegments} alone renders a person who
+ * logs Mon/Wed/Fri as three separate one-point runs, and a one-point run is a
+ * bare dot with no path. Sparse logging is most real logging, so the chart was
+ * a scatter of disconnected dots for almost everybody — you could not follow a
+ * person through it at all.
+ *
+ * Connecting the dots and drawing the line down to zero across the gap are NOT
+ * the same fix, and only the first one is honest. An absent day is un-logged,
+ * never a measured zero (`ComparisonMemberSeries.counts`), so nothing here ever
+ * invents a value for it. What it adds is a **bridge**: a join between the two
+ * days that were logged, carrying how many days it skipped so the renderer can
+ * draw it as visibly less than a measurement — fainter and dashed — while still
+ * letting the eye walk from one end of a person's month to the other. The dots
+ * in `points` are the measurements; the solid `runs` are days that really did
+ * follow one another; the `bridges` are the reader's own inference, drawn as
+ * such.
+ *
+ * Degenerate by design at both extremes: log every day and there are no
+ * bridges, just one solid run; log twice in a month and there are no runs at
+ * all, just two dots and the long faint bridge between them.
+ */
+export function toTrack(
+	counts: Record<string, number>,
+	days: string[],
+	axisMax: number
+): PlotTrack {
+	const runs = toSegments(counts, days, axisMax);
+	const bridges: PlotBridge[] = [];
+	for (let i = 1; i < runs.length; i++) {
+		const from = runs[i - 1][runs[i - 1].length - 1];
+		const to = runs[i][0];
+		// Consecutive runs are separated by at least one un-logged day, by
+		// construction — `toSegments` only breaks a run where a day was absent.
+		bridges.push({ from, to, gapDays: to.x - from.x - 1 });
+	}
+	const points = runs.flat();
+	return { points, runs, bridges, last: points.length ? points[points.length - 1] : null };
 }
 
 /** A member reduced to the one fact the off-scale rail draws. */
@@ -194,34 +262,422 @@ export function routeOutliers(
 /** A marker's label, and which stacked row keeps it off its neighbours. */
 export interface PlacedLabel<T> {
 	item: T;
-	/** 0 is the row nearest the axis; each step is one label-height further up. */
+	/**
+	 * Flat form: 0 is the row nearest the axis, each step one label-height up,
+	 * and the caller multiplies it out.
+	 *
+	 * {@link StackRise} form: 0 if the label sits on its own anchor and 1 if
+	 * anything moved it — NOT a rung index. The rise form settles on positions a
+	 * ladder alone cannot reach, so no integer could describe where it ended up,
+	 * and {@link PlacedLabel.y} is the only answer to that question.
+	 */
 	row: number;
+	/**
+	 * Where the label actually landed on the rise axis.
+	 *
+	 * Set ONLY by the {@link StackRise} form, and the value to draw at. Deriving
+	 * a position from `row` instead reproduces exactly the escape `bounds` exists
+	 * to prevent, and for the rise form there is nothing to derive it from.
+	 */
+	y?: number;
 }
 
 /**
- * Stack labels into rows so two markers close together never overprint.
+ * Rung `row` of the ladder the {@link StackRise} form tries first, in pixels
+ * off the anchor.
  *
- * Greedy and left-to-right: each label takes the lowest row whose last
- * occupant ended at least `minGap` away in x. Deterministic — equal x values
- * keep their input order — so a re-render never reshuffles the rows under the
- * reader.
+ * Rungs ALTERNATE — 0 stays put, 1 goes up, 2 goes down, 3 goes twice up, and
+ * so on. A one-directional ladder is fine for the day markers, which hang off
+ * the ceiling and have the whole chart below them, but a face pinned to a line
+ * running along the top of the plot has no room above it and plenty below.
+ * Alternating offers both, so a crowded cluster spreads around its anchors
+ * rather than marching off whichever edge it started nearest.
+ *
+ * **Alternating is not containment**, and reading it as such is how faces ended
+ * up outside the plot: this decides which positions are OFFERED and in what
+ * order, never which one is taken or where it lands. {@link StackRise.bounds}
+ * is what keeps a label inside its box.
+ *
+ * The flat form does not use this at all — there, `row` is a row index the
+ * caller multiplies out by its own label height.
+ */
+export function rowOffset(row: number, step: number): number {
+	if (row <= 0) return 0;
+	return (row % 2 === 1 ? -1 : 1) * Math.ceil(row / 2) * step;
+}
+
+/**
+ * The second axis, when one label-height of clearance in x is not the whole
+ * question. See {@link stackLabels}.
+ */
+export interface StackRise<T> {
+	/** The label's natural y, in the same pixels as `step`. */
+	yOf: (item: T) => number;
+	/** What one row is worth vertically. */
+	step: number;
+	/** How close two PLACED labels may sit vertically before they overprint. */
+	minRise: number;
+	/**
+	 * The box the labels may not leave, on the rise axis.
+	 *
+	 * A rung outside it is skipped rather than taken, and when NOTHING inside the
+	 * box is free the label is pulled back to the nearest edge and allowed to sit
+	 * closer to a neighbour than it would like. That order of preference is
+	 * deliberate: a crowded face is still a face on the chart, while a face that
+	 * left the plot paints over the day rail, the name strip, or whatever the
+	 * page put above the chart — and both LayerCake layers are `overflow:
+	 * visible`, so it really does paint there.
+	 *
+	 * Omitted means unbounded, which is right for the flat day-marker case and
+	 * wrong for anything anchored inside a box.
+	 */
+	bounds?: { min: number; max: number };
+}
+
+/**
+ * Stack labels into rows so two of them close together never overprint.
+ *
+ * Greedy and left-to-right, deterministic: equal x values keep their input
+ * order, so a re-render never reshuffles the rows under the reader.
+ *
+ * **Two shapes, one algorithm.** Without `rise` this is the flat case — labels
+ * that all sit at the same height (the day markers along the ceiling), where
+ * "too close" is only ever a question about x, and each label takes the lowest
+ * row whose last occupant ended at least `minGap` away. With `rise` it is the
+ * two-dimensional case — faces pinned to their own line's last point, which
+ * carry a y of their own — and two labels contend only when they are close in
+ * BOTH axes. Members drawn far apart vertically therefore stay on row 0 and on
+ * their own point, which is the whole reason the second axis is worth having.
+ *
+ * The 2-D form checks PLACED positions, not anchors, and that distinction is
+ * load-bearing: three faces at the same x and 14px apart would each clear their
+ * neighbour by anchor, and the third would land straight on top of the second
+ * once the second had been lifted. So every candidate row is tested against
+ * where the already-placed labels actually ended up.
+ *
+ * It also honours {@link StackRise.bounds}, and a caller drawing into a box must
+ * pass them. Without them the ladder happily walks a label off the top or the
+ * bottom of the plot — three anchors near an edge is enough — and no amount of
+ * arithmetic about the ladder's SPAN prevents that, because the span says how
+ * far apart the rungs are and nothing at all about where they sit.
  */
 export function stackLabels<T>(
 	items: readonly T[],
 	xOf: (item: T) => number,
-	minGap: number
+	minGap: number,
+	rise?: StackRise<T>
 ): PlacedLabel<T>[] {
 	const ordered = items.map((item, i) => ({ item, i, x: xOf(item) }));
 	ordered.sort((a, b) => a.x - b.x || a.i - b.i);
-	const rowEnds: number[] = [];
 	const placed: PlacedLabel<T>[] = [];
+
+	if (!rise) {
+		const rowEnds: number[] = [];
+		for (const entry of ordered) {
+			let row = rowEnds.findIndex((end) => entry.x - end >= minGap);
+			if (row === -1) row = rowEnds.length;
+			rowEnds[row] = entry.x;
+			placed.push({ item: entry.item, row });
+		}
+		return placed;
+	}
+
+	const lo = rise.bounds?.min ?? Number.NEGATIVE_INFINITY;
+	const hi = rise.bounds?.max ?? Number.POSITIVE_INFINITY;
+	// Pixels, not exact reals: a candidate placed at exactly `minRise` from its
+	// neighbour must read as clear, and float subtraction does not always agree.
+	const EPS = 1e-9;
+	const taken: { x: number; y: number }[] = [];
 	for (const entry of ordered) {
-		let row = rowEnds.findIndex((end) => entry.x - end >= minGap);
-		if (row === -1) row = rowEnds.length;
-		rowEnds[row] = entry.x;
-		placed.push({ item: entry.item, row });
+		// The ladder climbs from the anchor pulled INSIDE the box, not from the
+		// raw anchor. A member whose last day sat exactly on the axis top has an
+		// anchor half a face above the legal range: climbing from there makes rung
+		// 0 illegal and throws the face a whole rung away from its own line, when
+		// the honest answer is the pixel at the edge.
+		const base = Math.min(Math.max(rise.yOf(entry.item), lo), hi);
+		const near = taken.filter((t) => Math.abs(t.x - entry.x) < minGap);
+		const free = (at: number) =>
+			at >= lo - EPS &&
+			at <= hi + EPS &&
+			near.every((t) => Math.abs(t.y - at) >= rise.minRise - EPS);
+
+		// Every position worth considering, nearest to this label's own anchor
+		// first. Two families, and BOTH are needed:
+		//
+		//  - the ladder, whole `step`s off the anchor, which keeps a crowded
+		//    cluster evenly spaced and on one lattice;
+		//  - the edges of the box, and one `minRise` either side of somebody
+		//    already placed — the only places a gap can begin.
+		//
+		// The ladder alone is not enough and cannot be made enough. Each label
+		// climbs a lattice pinned to its OWN anchor, so two labels a few pixels
+		// apart climb lattices a few pixels out of phase: a label can exhaust
+		// every rung while legal room sits between two of them, and the rung it
+		// settles for can be so far out that it strands the label after it. The
+		// second family is what makes {@link avatarDiameter}'s sizing guarantee
+		// real — a window of `count * minRise` always leaves a gap, and this is
+		// where the gaps are.
+		const cap = 2 * ordered.length + 1;
+		const candidates: number[] = [];
+		// Only when there IS an edge. An unbounded caller would otherwise sort a
+		// list containing ±Infinity, and `Infinity - Infinity` is NaN, which makes
+		// the comparator incoherent and the whole order arbitrary.
+		if (Number.isFinite(lo)) candidates.push(lo);
+		if (Number.isFinite(hi)) candidates.push(hi);
+		for (let k = 0; k < cap; k++) candidates.push(base + rowOffset(k, rise.step));
+		for (const t of near) candidates.push(t.y - rise.minRise, t.y + rise.minRise);
+		// Nearest wins; a tie goes to the smaller y, so a label with room on both
+		// sides always rises, and a re-render never reshuffles.
+		candidates.sort((a, b) => Math.abs(a - base) - Math.abs(b - base) || a - b);
+
+		let y = base;
+		let settled = false;
+		for (const at of candidates) {
+			if (!free(at)) continue;
+			y = at;
+			settled = true;
+			break;
+		}
+
+		// Nothing clears everybody. That happens on a genuinely full plot — every
+		// member's last day on one day, values spread just wider than a label so
+		// each of them pins its own position and the leftovers have nowhere legal
+		// — and containment still is not negotiable, so the label stays in the box
+		// and takes the roomiest spot it can reach. Better a pair sitting closer
+		// than they would like than two labels on the same pixel, which is what
+		// falling back to the anchor produced.
+		if (!settled) {
+			const clearance = (at: number) =>
+				near.reduce((least, t) => Math.min(least, Math.abs(t.y - at)), Number.POSITIVE_INFINITY);
+			const inBox = candidates.filter((at) => at >= lo - EPS && at <= hi + EPS);
+			for (const at of inBox) if (clearance(at) > clearance(y)) y = at;
+			y = Math.min(Math.max(y, lo), hi);
+		}
+
+		taken.push({ x: entry.x, y });
+		placed.push({ item: entry.item, row: y === base ? 0 : 1, y });
 	}
 	return placed;
+}
+
+/** Room a plot must keep for itself, however much chrome wants the space. */
+export const PLOT_MIN_HEIGHT = 24;
+
+/**
+ * How much of the chart's top chrome a box this tall can actually host.
+ *
+ * The off-scale rails and the day-marker numbers live in the plot's TOP PADDING,
+ * so each one takes its room out of the plot rather than out of the page. Ask
+ * for more than the box has and LayerCake does not clamp — it hands `yScale` a
+ * range like `[-3, 0]`, which inverts the axis into the padding band and draws
+ * a chart nobody can read. Two off-scale members on a 4rem card is enough to get
+ * there, and `axisMax` is a percentile, so two heavy loggers both clearing it is
+ * an ordinary Tuesday.
+ *
+ * So the bands are all-or-nothing and the plot wins. Partial bands would be
+ * worse than none: drawing three of five rails says two members are on the axis
+ * when they are not. When they are dropped, the strip under the chart still
+ * flags every off-scale member and each unusual day still gets its chevron at
+ * the ceiling — what is lost is the printed number, which is in both tooltips
+ * and in the chart's description.
+ *
+ * `boxHeight` of 0 means "not measured yet", and asks for everything: the first
+ * frame is not where this bites, and LayerCake draws nothing at zero height
+ * anyway. Every other answer satisfies `boxHeight - padTop - padBottom >= 0`.
+ */
+export function fitChrome(input: {
+	/** Measured height of the plot container, or 0 before the first measure. */
+	boxHeight: number;
+	/** Room the off-scale rails want. */
+	railBand: number;
+	/** Room the day-marker numbers want. */
+	markerBand: number;
+	/** Padding above the plot before any band. */
+	basePad?: number;
+	/** Room the day rail wants underneath. */
+	padBottom?: number;
+	/** What the plot refuses to shrink below. */
+	minPlot?: number;
+}): { padTop: number; padBottom: number; bands: boolean } {
+	const {
+		boxHeight,
+		railBand,
+		markerBand,
+		basePad = 10,
+		padBottom = 17,
+		minPlot = PLOT_MIN_HEIGHT
+	} = input;
+	const want = basePad + railBand + markerBand;
+	if (!Number.isFinite(boxHeight) || boxHeight <= 0)
+		return { padTop: want, padBottom, bands: true };
+	const bottom = Math.min(padBottom, boxHeight);
+	const forTop = boxHeight - bottom;
+	if (want + minPlot <= forTop) return { padTop: want, padBottom: bottom, bands: true };
+	return {
+		padTop: Math.max(0, Math.min(basePad, forTop - minPlot)),
+		padBottom: bottom,
+		bands: false
+	};
+}
+
+/** How big a face may be, and how little room is worth drawing one in. */
+export const AVATAR_MIN_SIZE = 16;
+export const AVATAR_MAX_SIZE = 26;
+/** Below this plot height the faces move to the strip under the chart. */
+export const AVATAR_MIN_PLOT_HEIGHT = 72;
+/** Breathing room between two faces, and between a face and the axis numbers. */
+export const AVATAR_GAP = 2;
+
+/**
+ * Whether a plot this tall can host faces at all.
+ *
+ * Deliberately independent of how many members are anchored IN the plot, because
+ * the two questions are not the same one. The off-scale rails carry faces too,
+ * and they live in the top padding rather than among the line ends — so gating
+ * them on the in-plot anchor count means a comparison where everybody is
+ * off-scale (or where the reader has toggled the on-axis members away) silently
+ * strips the faces off the rails of the very people still being drawn.
+ */
+export function fitsFaces(plotHeight: number): boolean {
+	return Number.isFinite(plotHeight) && plotHeight >= AVATAR_MIN_PLOT_HEIGHT;
+}
+
+/**
+ * The face diameter this plot can host for `count` line ends, or 0 for none.
+ *
+ * Sized from the room available rather than fixed, because the same component
+ * draws a 4rem card preview and a 14rem full view. Two limits pick the number:
+ * a face never takes more than a third of the plot's height, and the plot must
+ * be able to absorb the WORST case of {@link stackLabels}' ladder — every
+ * member's most recent day landing on the same spot.
+ *
+ * That second limit is `count + 1` faces wide, not `count`, and the extra one is
+ * not padding. The legal window for a face CENTRE is `plotHeight - size` tall,
+ * and a ladder climbing from an anchor somewhere inside it reaches
+ * `⌊(hi−anchor)/pitch⌋ + ⌊(anchor−lo)/pitch⌋ + 1` rungs — the two floors throw
+ * away up to two rungs between them whenever the anchor does not sit on the
+ * lattice. Asking only for `count − 1` rungs of span therefore leaves an
+ * off-centre anchor one rung short, which is how nine faces at one value ended
+ * up with the ninth having nowhere legal to go. One rung of slack makes the
+ * count hold for every anchor position.
+ *
+ * Where the answer would be smaller than {@link AVATAR_MIN_SIZE} — a card-sized
+ * plot, or a circle far larger than the chart is tall — it is 0 instead, and the
+ * faces live only in the strip below. That is a real answer and not a failure:
+ * shrink a face past that floor and it stops reading as a face. The floor itself
+ * is a size the component draws happily; the rails use exactly it.
+ */
+export function avatarDiameter(plotHeight: number, count: number): number {
+	if (!fitsFaces(plotHeight)) return 0;
+	if (!Number.isInteger(count) || count <= 0) return 0;
+	// (count+1)·size + count·gap <= plotHeight, solved for size.
+	const ladderFit = Math.floor((plotHeight - AVATAR_GAP * count) / (count + 1));
+	const size = Math.min(AVATAR_MAX_SIZE, Math.floor(plotHeight / 3), ladderFit);
+	return size >= AVATAR_MIN_SIZE ? size : 0;
+}
+
+/** Where a member's face wants to go: the pixel their line ends on. */
+export interface AvatarAnchor {
+	userId: string;
+	x: number;
+	y: number;
+}
+
+/** Where it actually goes once its neighbours have had their say. */
+export interface PlacedAvatar {
+	userId: string;
+	/** Centre of the face. */
+	cx: number;
+	cy: number;
+	/** The point it belongs to — the other end of the leader line. */
+	ax: number;
+	ay: number;
+	/** True when crowding moved it off its own point, so the renderer draws the
+	 *  leader that says which line it came from. */
+	nudged: boolean;
+}
+
+/**
+ * Place member faces at the ends of their lines without letting them overprint.
+ *
+ * Anchored on each member's most recent logged day, so a face sits where that
+ * person's line actually stops rather than in a column at the edge — somebody
+ * who last logged on the 6th is found on the 6th. Crowding is resolved through
+ * {@link stackLabels}' two-dimensional form, the same helper the day markers
+ * use, so there is one overlap rule in this file and not two.
+ *
+ * `cx` is pulled inside the plot by half a face so the rightmost member never
+ * covers the axis numbers in the gutter, and that pull happens BEFORE the
+ * stacking rather than after — two members two-thirds of a face apart in x need
+ * no lift, but if one of them is then dragged in off the edge they end up
+ * overlapping anyway. Stacking on where the face really lands is the only
+ * version that holds.
+ *
+ * `cy` is bounded the same way, through {@link StackRise.bounds}, and that is
+ * not optional decoration. The ladder alternates, which spreads a cluster in
+ * both directions but does not keep it anywhere: three members who last logged
+ * on the same day at nearly the same value, near either edge, walk the third
+ * face clean out of the plot and over the day rail or the strip. Bounding the
+ * rungs is what stops it; the ladder's span never could.
+ *
+ * Input order is restored on the way out; the chart never reorders members, not
+ * even the ones it is only drawing.
+ *
+ * Two invariants, and what the tests check: every face lies wholly inside the
+ * plot box, and no two faces are within `size` of each other in both axes at
+ * once. Where the box is too small to have both, containment wins.
+ */
+export function placeAvatars(
+	anchors: readonly AvatarAnchor[],
+	opts: { width: number; height: number; size: number }
+): PlacedAvatar[] {
+	const { width, height, size } = opts;
+	if (size <= 0) return [];
+	const pitch = size + AVATAR_GAP;
+	const half = size / 2;
+	const right = Math.max(half, width - half);
+	const bottom = Math.max(half, height - half);
+	const drawn = anchors.map((a) => ({ ...a, cx: Math.min(Math.max(a.x, half), right) }));
+	const placed = stackLabels(drawn, (a) => a.cx, pitch, {
+		yOf: (a) => a.y,
+		step: pitch,
+		minRise: pitch,
+		bounds: { min: half, max: bottom }
+	});
+	const cyOf = new Map(placed.map((p) => [p.item.userId, p.y ?? p.item.y] as const));
+	return drawn.map((a) => {
+		const cy = cyOf.get(a.userId) ?? a.y;
+		return {
+			userId: a.userId,
+			cx: a.cx,
+			cy,
+			ax: a.x,
+			ay: a.y,
+			nudged: cy !== a.y
+		};
+	});
+}
+
+/**
+ * Up to two uppercase initials, for a member with no photo.
+ *
+ * Not an import: `initialsFromName` in `@pendi/app-core` is the same idea, but
+ * that package depends on this one and the arrow cannot point back. Deliberately
+ * the same shape as the copy in `AvatarChip`, down to the friendly face when
+ * there is nothing to derive — a nameless member still gets a legible glyph
+ * rather than an empty circle.
+ */
+export function initials(name: string | null | undefined): string {
+	return (
+		(name ?? '')
+			.trim()
+			.split(/\s+/)
+			.map((s) => [...s][0])
+			.filter(Boolean)
+			.slice(0, 2)
+			.join('')
+			.toUpperCase() || '🙂'
+	);
 }
 
 /**
@@ -245,19 +701,29 @@ export function dayTicks(dayCount: number, maxTicks = 4): number[] {
  * An off-scale member is described as logging more, with their real number,
  * which is the whole of what the data says about them.
  *
- * **`members` is who is VISIBLE; `memberCount` is how many are in the
- * comparison at all.** The two differ exactly when the reader has toggled
- * somebody off, and the empty case has to tell those apart: a chart whose
- * members are all hidden must not tell a screen-reader user that nobody has
- * logged anything, while the visible overlay says they are merely tucked away.
- * Two modalities disagreeing about what is true is worse than either message
- * alone.
+ * **`members` is who is VISIBLE; `memberCount` is how many series the chart was
+ * given.** The two differ exactly when the reader has toggled somebody off, and
+ * the empty case has to tell those apart: a chart whose members are all hidden
+ * must not tell a screen-reader user that nobody has logged anything, while the
+ * visible overlay says they are merely tucked away. Two modalities disagreeing
+ * about what is true is worse than either message alone.
+ *
+ * Neither number is the size of the comparison. A member may join to WATCH
+ * (`ComparisonMemberKind`), binding no tracker and contributing no series, so
+ * nothing here may be phrased as a count of who is in it — hence "nobody has
+ * picked a tracker" rather than "nobody has joined" for the empty case.
  */
 export function describeChart(input: {
 	/** The members actually drawn right now. */
 	members: readonly { label: string; typical: number; total: number; aboveAxis: boolean }[];
-	/** Everyone in the comparison, hidden included. Omitted means nobody is
-	 *  hidden, so it defaults to the visible count. */
+	/**
+	 * How many series the chart was GIVEN, hidden included — NOT the size of the
+	 * comparison, which also counts watchers who appear in no series at all.
+	 * Passing the roster count here re-breaks the empty case: it would call a
+	 * comparison of one participant and four watchers "five hidden".
+	 *
+	 * Omitted means nobody is hidden, so it defaults to the visible count.
+	 */
 	memberCount?: number;
 	band: { low: number; high: number };
 	unit?: string;
@@ -269,8 +735,8 @@ export function describeChart(input: {
 	const days = `${dayCount} day${dayCount === 1 ? '' : 's'}`;
 	if (!members.length) {
 		return (memberCount ?? members.length) > 0
-			? 'Everyone in this comparison is hidden right now — pick a name to show them again.'
-			: 'Nobody has joined this comparison yet.';
+			? 'Every line in this chart is hidden right now — pick a name to show them again.'
+			: 'Nobody has picked a tracker for this comparison yet.';
 	}
 
 	const parts = members.map((m) => {

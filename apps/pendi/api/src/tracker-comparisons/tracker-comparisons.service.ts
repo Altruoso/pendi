@@ -6,10 +6,13 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  isComparisonParticipant,
   median,
   robustBand,
+  type AcceptComparisonRequest,
   type BindComparisonTrackerRequest,
   type ComparisonMember,
+  type ComparisonMemberKind,
   type ComparisonMemberSeries,
   type ComparisonOutlierPoint,
   type ComparisonRole,
@@ -88,9 +91,10 @@ async function gatherCapped<T, R>(
  * Everything here is an answer to one question: who currently consents to being
  * in this picture. Three separate gates, and none of them is redundant:
  *
- *  1. **You bind only your OWN tracker.** Checked on create, on accept and on
- *     every rebind. This is the gate that, if it leaked, would turn a shared
- *     metric into a way to read a stranger's private series by id.
+ *  1. **You bind only your OWN tracker.** Checked on create, on every accept
+ *     that carries one, and on every rebind. This is the gate that, if it
+ *     leaked, would turn a shared metric into a way to read a stranger's
+ *     private series by id.
  *  2. **You read only a comparison you are a member of**, and you read its
  *     SERIES only once you have accepted.
  *  3. **Membership is not consent — the relationship is.** Every read
@@ -102,6 +106,16 @@ async function gatherCapped<T, R>(
  *     including everything logged in between, which is a consent gap this
  *     layer cannot close alone. See {@link liveMemberIds}: a UI surface owes a
  *     resumption its own visible moment.
+ *
+ * A fourth rule sits beside those three rather than inside them, because it
+ * decides what is IN the picture rather than who may look at it: every member
+ * is a participant or a watcher ({@link ComparisonMemberKind}). Both arrive by
+ * the same door — somebody offered, and they accepted — so nobody is watched
+ * who did not offer and nobody watches who did not accept. Only one direction
+ * moves, watcher → participant, and only by that person binding a tracker of
+ * their own ({@link bind}); there is no downgrade, so nobody is left logging
+ * for an audience that quietly stopped contributing. The kinds change who
+ * appears in {@link series} and nothing at all about who may read it.
  *
  * Deliberately NOT here: an LLM tool. AI.md requires a manual path for every
  * capability and never requires a tool on top; a comparison invite is a
@@ -161,6 +175,12 @@ export class TrackerComparisonsService {
    * enforced — the shared schema deliberately ships no `.refine()` (a
    * refinement would make the derived `.pick()`/`.partial()` shapes throw at
    * import), so the rule is code rather than a type.
+   *
+   * `inviteAs` says what the people being INVITED join as, one kind for the
+   * whole invitation. It does not apply to the CREATOR, who is always a
+   * participant — `trackerId` is required and binding it is half of what
+   * starting a comparison means, which is what stops one ever existing with
+   * nobody having agreed to be seen.
    */
   async create(
     userId: string,
@@ -195,21 +215,28 @@ export class TrackerComparisonsService {
       tracker: req.trackerId,
       status: 'accepted',
       role: 'owner',
+      // Always, and not from `inviteAs`: see the method doc.
+      kind: 'participant',
       joinedAt: at,
     });
+    const inviteAs: ComparisonMemberKind = req.inviteAs ?? 'participant';
     for (const invitee of invitees) {
       await this.members.add({
         comparison: row.id,
         user: invitee,
         status: 'pending',
         role: 'member',
+        // Recorded on the PENDING row, so what was offered is settled before it
+        // is answered — a form reads it to decide whether to ask for a tracker,
+        // rather than building one that can only be refused.
+        kind: inviteAs,
         joinedAt: at,
       });
     }
 
     const memberRows = await this.members.listByComparison(row.id);
     await this.fanout.changed(row, memberRows, { actor: userId });
-    void this.pushInvited(userId, row, invitees);
+    void this.pushInvited(userId, row, invitees, inviteAs);
     return this.reload(row, userId);
   }
 
@@ -283,6 +310,11 @@ export class TrackerComparisonsService {
    * per-id error would answer "does this account exist" and "are these two
    * people friends" for anybody who wanted to ask, which is the same reason a
    * friend request to an unknown address reports success.
+   *
+   * `inviteAs` covers everybody named in one call, because an invitation is one
+   * act; invite twice to add some of each. It only ever lands on a NEW row —
+   * somebody already in the comparison is skipped above, so this can never
+   * restate what an existing member is.
    */
   async invite(
     userId: string,
@@ -294,6 +326,7 @@ export class TrackerComparisonsService {
     const already = new Set(ctx.memberRows.map((m) => m.user));
 
     const at = nowIso();
+    const inviteAs: ComparisonMemberKind = req.inviteAs ?? 'participant';
     const added: string[] = [];
     // Same rule as starting one: a blocked pair is not drawn into a shared
     // arrangement about anybody's daily numbers. Skipped in silence with every
@@ -316,6 +349,7 @@ export class TrackerComparisonsService {
         user: target,
         status: 'pending',
         role: 'member',
+        kind: inviteAs,
         joinedAt: at,
       });
       added.push(target);
@@ -324,37 +358,97 @@ export class TrackerComparisonsService {
     const memberRows = await this.members.listByComparison(id);
     if (added.length) {
       await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
-      void this.pushInvited(userId, ctx.comparison, added);
+      void this.pushInvited(userId, ctx.comparison, added, inviteAs);
     }
     return this.reload(ctx.comparison, userId);
   }
 
   // ── Being in one ───────────────────────────────────────────────────────────
 
-  /** Accept an invitation, binding one of your own trackers in the same act —
-   *  there is no accepted member with nothing to compare. Accepting again is a
-   *  rebind, so a double tap settles rather than erroring. */
+  /**
+   * Accept an invitation.
+   *
+   * What the body carries decides which kind of member you become, and the
+   * pairing against what you were INVITED as is checked HERE rather than by a
+   * `.refine()` on {@link AcceptComparisonRequest} — a refinement makes that
+   * schema's derived `.omit()`/`.partial()` shapes throw at module evaluation,
+   * which takes the API down at import and is invisible to `tsc` (see AI.md).
+   * The whole table:
+   *
+   *  - **A tracker, whoever you are** — you join as a participant and that
+   *    series of yours is the one that counts here. Somebody invited to WATCH
+   *    who sends one has made the upgrade, which is theirs to make and needs no
+   *    promotion step ({@link ComparisonMemberRepository.acceptWithTracker}
+   *    writes the tracker and the kind in one statement, so no window exists in
+   *    which a bound tracker and a watching kind are both true).
+   *  - **No tracker, invited to watch** — you join as a watcher: you will see
+   *    the participants' days and contribute none of your own.
+   *  - **No tracker, invited to participate** — refused. An empty body must
+   *    never quietly convert somebody into a watcher; the arrangement the
+   *    inviter offered does not change because a field was missing.
+   *
+   * That last row also closes the DOWNGRADE, since an already-accepted
+   * participant is a participant by this test: asking to stop contributing
+   * while carrying on reading changes the arrangement everybody else agreed to,
+   * and the honest exit is {@link leave}. See {@link ComparisonMemberKind}.
+   *
+   * Accepting again settles rather than erroring — with a tracker it is a
+   * rebind, and a watcher who taps twice is already watching.
+   */
   async accept(
     userId: string,
     id: string,
-    req: BindComparisonTrackerRequest,
+    req: AcceptComparisonRequest,
   ): Promise<TrackerComparison> {
     const ctx = await this.loadForMember(userId, id);
-    await this.requireOwnTracker(userId, req.trackerId);
-    if (ctx.me.status === 'accepted') {
-      return this.bind(userId, id, req);
+    // What they are becoming, which is what the steward is told about below.
+    // Read off the BODY, not off the invitation: sending a tracker is the
+    // upgrade, and it is the only thing that moves anybody's kind.
+    const joinedAs: ComparisonMemberKind =
+      req.trackerId === undefined ? 'watcher' : 'participant';
+
+    if (req.trackerId !== undefined) {
+      await this.requireOwnTracker(userId, req.trackerId);
+      if (ctx.me.status === 'accepted') {
+        return this.bind(userId, id, { trackerId: req.trackerId });
+      }
+      await this.members.acceptWithTracker(id, userId, req.trackerId, nowIso());
+    } else {
+      if (isComparisonParticipant(ctx.me.kind)) {
+        throw new BadRequestException(
+          ctx.me.status === 'accepted'
+            ? 'You are already comparing here. If you would rather stop, you can leave it.'
+            : 'Pick one of your own trackers to compare alongside everyone.',
+        );
+      }
+      if (ctx.me.status === 'accepted') {
+        // Already watching, and nothing in the body asks for anything else.
+        return this.reload(ctx.comparison, userId);
+      }
+      await this.members.acceptWithoutTracker(id, userId, nowIso());
     }
-    await this.members.acceptWithTracker(id, userId, req.trackerId, nowIso());
 
     const memberRows = await this.members.listByComparison(id);
     await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
-    void this.pushJoined(userId, ctx.comparison, ctx.steward);
+    void this.pushJoined(userId, ctx.comparison, ctx.steward, joinedAs);
     return this.reload(ctx.comparison, userId);
   }
 
-  /** Swap which of your own trackers feeds this comparison. Ownership is
-   *  re-checked here and not just on accept: the bind is the ONLY thing that
-   *  decides whose series other people see. */
+  /**
+   * Swap which of your own trackers feeds this comparison — and, if you were
+   * only watching, become a participant in the same act.
+   *
+   * Ownership is re-checked here and not just on accept: the bind is the ONLY
+   * thing that decides whose series other people see.
+   *
+   * There is deliberately no inverse, and no shape that could express one —
+   * {@link BindComparisonTrackerRequest}'s `trackerId` is required, so
+   * "unbind" cannot be spelt. A participant who is done leaves
+   * ({@link leave}); they do not stay on reading while everybody else goes on
+   * logging for them. A participant whose tracker was DELETED has not
+   * downgraded either: their row still says participant and their series is
+   * simply empty, which {@link readSeries} treats as the truth it is.
+   */
   async bind(
     userId: string,
     id: string,
@@ -409,12 +503,20 @@ export class TrackerComparisonsService {
    * Everyone's numbers over one window, plus the band the chart draws itself
    * around.
    *
-   * Only ACCEPTED members with a bound tracker whom THIS viewer may see are
-   * read — live consent, minus anyone on either side of a block with them, so
-   * two people who blocked each other in a shared circle get charts that leave
-   * the other out. A member who has bound something and logged nothing still
-   * appears, with empty counts — they are in the comparison, and leaving them
-   * out would read as having left it.
+   * Only ACCEPTED PARTICIPANTS with a bound tracker whom THIS viewer may see
+   * are read — live consent, minus anyone on either side of a block with them,
+   * so two people who blocked each other in a shared circle get charts that
+   * leave the other out. A participant who has bound something and logged
+   * nothing still appears, with empty counts — they are in the comparison, and
+   * leaving them out would read as having left it.
+   *
+   * A WATCHER is absent from every part of this: no entry here, nothing in the
+   * cloud the band is fitted to, no outlier point. They bound nothing, so they
+   * have no days, and their absence is what they accepted rather than a gap to
+   * explain. One participant and any number of watchers is a whole answer, not
+   * a half-loaded one. `members` on the comparison below still carries them,
+   * because anybody whose days are in the chart is owed the knowledge of who
+   * receives them.
    *
    * Nothing non-positive ever reaches the statistics. A stored 0 means
    * un-logged, not "did none of this", and `robust-stats.ts` cannot tell the
@@ -446,7 +548,16 @@ export class TrackerComparisonsService {
 
     const participants = ctx.memberRows
       .filter(
-        (m) => m.status === 'accepted' && m.tracker && ctx.visible.has(m.user),
+        (m) =>
+          m.status === 'accepted' &&
+          // Through the predicate, never `kind === 'participant'`: the column
+          // is absent on every row written before watchers existed, and all of
+          // those are participants. Comparing the field would drop them from
+          // the very chart they have been logging into, with nothing for a type
+          // checker to notice.
+          isComparisonParticipant(m.kind) &&
+          m.tracker &&
+          ctx.visible.has(m.user),
       )
       .sort(
         (a, b) =>
@@ -729,6 +840,15 @@ export class TrackerComparisonsService {
    * tracker id addresses a record in their private tracker list, so everyone
    * else's row carries `hasBound` and nothing more.
    *
+   * `kind` is expressly NOT confined that way, and must not be. Anybody whose
+   * days are in this chart is owed the knowledge of who receives them, and a
+   * watcher the participants cannot pick out is the exact shape this feature
+   * exists to avoid — so every member the viewer may see at all carries their
+   * real kind. It is normalised through {@link isComparisonParticipant} on the
+   * way out, because the stored column is absent on every row that predates
+   * watchers and the wire field has no absent case for two clients to read
+   * differently.
+   *
    * And the two fields that say who may ACT are split, because putting the
    * current steward in `owner` leaked the thing `visible` exists to hide.
    *
@@ -777,6 +897,9 @@ export class TrackerComparisonsService {
           {
             user,
             status: m.status,
+            kind: (isComparisonParticipant(m.kind)
+              ? 'participant'
+              : 'watcher') as ComparisonMemberKind,
             role: (m.user === viewerId && m.user === steward
               ? 'owner'
               : 'member') as ComparisonRole,
@@ -827,11 +950,18 @@ export class TrackerComparisonsService {
    *
    * Best-effort by contract: a push that cannot be sent never fails the
    * invitation that prompted it.
+   *
+   * `invitedAs` is what everybody on this list was offered — one kind per
+   * invitation, so one body. It has to be read: telling somebody invited to
+   * WATCH to pick a tracker invents a task they do not have and misdescribes
+   * what they are being asked for, which is the one thing an invitation must
+   * get right.
    */
   private async pushInvited(
     actorId: string,
     row: TrackerComparisonRow,
     recipientIds: readonly string[],
+    invitedAs: ComparisonMemberKind,
   ): Promise<void> {
     if (!this.notifications || !recipientIds.length) return;
     try {
@@ -845,7 +975,9 @@ export class TrackerComparisonsService {
         recipients,
         {
           title: `${who} would like to watch ${row.name} together`,
-          body: 'Pick one of your own trackers whenever you are ready.',
+          body: isComparisonParticipant(invitedAs)
+            ? 'Pick one of your own trackers whenever you are ready.'
+            : 'Nothing of yours to log — you would just be seeing how it goes.',
           data: {
             // NOTE: `PushNotificationData.kind` has no comparison value — the
             // foundation added the CATEGORY but not the deep-link kind, and
@@ -873,6 +1005,11 @@ export class TrackerComparisonsService {
    * thing it is about. Nothing else notifies: a friend logging a glass of water
    * is a live chart update, not a buzz.
    *
+   * `joinedAs` is what they became, so the notice describes what actually
+   * happened: a participant's days start appearing, and a watcher's do not.
+   * Promising a steward a line on the chart that is never going to arrive is
+   * both false and a small unkindness to the person who only offered to watch.
+   *
    * The block filter here is load-bearing for the same reason as
    * {@link pushInvited}'s — the notifications layer does not know the social
    * graph.
@@ -881,6 +1018,7 @@ export class TrackerComparisonsService {
     actorId: string,
     row: TrackerComparisonRow,
     steward: string,
+    joinedAs: ComparisonMemberKind,
   ): Promise<void> {
     if (!this.notifications || steward === actorId) return;
     try {
@@ -891,7 +1029,9 @@ export class TrackerComparisonsService {
         [steward],
         {
           title: `${who} joined ${row.name}`,
-          body: 'Their days show up alongside yours now.',
+          body: isComparisonParticipant(joinedAs)
+            ? 'Their days show up alongside yours now.'
+            : 'They are following along now.',
           data: {
             // Same frozen-enum note as the invite above.
             kind: 'planTogether',
@@ -940,6 +1080,18 @@ export class TrackerComparisonsService {
  * When nobody is live, the creator is returned — no living person matches it,
  * so nothing is administerable, which is the honest answer for a comparison
  * with nobody left in it. The circle cascade and the account purge collect it.
+ *
+ * **A WATCHER is as eligible as anybody, and the filter below deliberately does
+ * not mention `kind`.** Stewardship and kind are independent axes (see
+ * `ComparisonRole`): one is who may rename, retarget, invite and delete, the
+ * other is who is in the numbers, and stewardship grants no access to anybody's
+ * days — `kind` alone gates those. Skipping watchers would mean a comparison
+ * whose only live members are watchers has no reachable steward and can never
+ * be renamed or deleted, which is precisely the unadministerable fixture this
+ * function exists to prevent. That arrangement is not exotic: one person
+ * logging with everybody else keeping them honest is what `inviteAs: "watcher"`
+ * is FOR, and it becomes watchers-only the moment the one participant's
+ * friendship lapses.
  *
  * This is the rule `ComparisonRole` and `UpdateComparisonRequest` publish to
  * clients, and the one `TrackerComparisonRepository.patch` names as its caller;
