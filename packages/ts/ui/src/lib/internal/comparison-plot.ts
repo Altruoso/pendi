@@ -26,23 +26,48 @@ import type { ComparisonOutlierPoint } from '@pendi/types';
 /**
  * Member colours, assigned by position and never by value.
  *
- * Fixed order, drawn from the theme's chart/kind tokens so every entry follows
- * `data-theme` and `data-accent` without the chart knowing which is active.
- * The hues are spread deliberately — 55°, 235°, 150°, 300°, 20°, 110° — so no
- * two adjacent slots collide for a red/green-blind reader. `--chart-4` is
- * skipped: it resolves to `--kind-break` at ~55°, the same hue as `--chart-1`'s
- * clementine, and two slots of one hue is a legend nobody can read.
+ * **Every entry is accent-INDEPENDENT, and that is the constraint that picked
+ * them.** `--chart-1` resolves to `var(--primary)`, which follows `data-accent`
+ * — a free user choice — so a palette containing it has no fixed hue at all.
+ * The collisions are exact, not theoretical: four of the seven accents share a
+ * hue angle with a `--kind-*` token, Sky with `--kind-work` at 235°, Sage with
+ * `--kind-movement` at 150°, Lavender with `--kind-rest` at 300° and Clementine
+ * with `--kind-break` at 55°. On the light families Sky is `oklch(0.62 0.11
+ * 235)` and so is `--kind-work` — the same three numbers, so the two lines are
+ * one colour. On the dark families they separate only by lightness (Sky has no
+ * dark override, so it keeps 0.62 against `--kind-work`'s 0.7 at the same
+ * hue), which is a weaker distinction than any other pair in this palette. A
+ * Sky user comparing with a single friend is the most ordinary configuration
+ * this feature has, and it is the one that breaks. So the accent tokens stay
+ * out, and the `--kind-*` family plus `--leisure` and `--mind` supply eight
+ * fixed hues instead — all defined in every theme block, so the palette still
+ * follows `data-theme` while owing nothing to `data-accent`.
  *
- * Identity is never colour ALONE here — the legend names every member and the
- * off-scale rail carries its own label — which is what keeps the wrap past six
- * honest rather than misleading.
+ * Hues in slot order: 235°, 55°, 150°, 330°, 195°, 20°, 300°, 110°. Two
+ * properties actually hold, and neither is "no two ever collide":
+ *
+ *  - **Consecutive slots are at least 80° apart**, so each member added is far
+ *    from the one before them.
+ *  - **The first four are at least 85° apart pairwise** — which covers the
+ *    common comparison. Past that the spread necessarily tightens: eight hues
+ *    over a 360° wheel average 45°, and by the eighth slot the closest pair
+ *    (`--leisure` 330° and `--kind-rest` 300°) is about 30° apart, separated
+ *    further by lightness and chroma but not by hue alone.
+ *
+ * **Past the eighth member the colours repeat.** That is survivable only
+ * because colour is never the sole carrier of identity here: the legend names
+ * every member beside their swatch, and an off-scale rail carries its own
+ * label. A reader who cannot tell two lines apart can always still read who is
+ * who.
  */
 export const COMPARISON_PALETTE = [
-	'var(--chart-1)',
-	'var(--chart-3)',
-	'var(--chart-2)',
-	'var(--chart-5)',
+	'var(--kind-work)',
+	'var(--kind-break)',
+	'var(--kind-movement)',
+	'var(--leisure)',
+	'var(--mind)',
 	'var(--kind-connection)',
+	'var(--kind-rest)',
 	'var(--kind-personal)'
 ] as const;
 
@@ -245,18 +270,34 @@ export function dayTicks(dayCount: number, maxTicks = 4): number[] {
  * order given, never sorted by value, and nobody is called ahead or behind.
  * An off-scale member is described as logging more, with their real number,
  * which is the whole of what the data says about them.
+ *
+ * **`members` is who is VISIBLE; `memberCount` is how many are in the
+ * comparison at all.** The two differ exactly when the reader has toggled
+ * somebody off, and the empty case has to tell those apart: a chart whose
+ * members are all hidden must not tell a screen-reader user that nobody has
+ * logged anything, while the visible overlay says they are merely tucked away.
+ * Two modalities disagreeing about what is true is worse than either message
+ * alone.
  */
 export function describeChart(input: {
+	/** The members actually drawn right now. */
 	members: readonly { label: string; typical: number; total: number; aboveAxis: boolean }[];
+	/** Everyone in the comparison, hidden included. Omitted means nobody is
+	 *  hidden, so it defaults to the visible count. */
+	memberCount?: number;
 	band: { low: number; high: number };
 	unit?: string;
 	target?: number;
 	dayCount: number;
 }): string {
-	const { members, band, unit, target, dayCount } = input;
+	const { members, memberCount, band, unit, target, dayCount } = input;
 	const u = unit ? ` ${unit}` : '';
 	const days = `${dayCount} day${dayCount === 1 ? '' : 's'}`;
-	if (!members.length) return `No one has logged anything yet over these ${days}.`;
+	if (!members.length) {
+		return (memberCount ?? members.length) > 0
+			? 'Everyone in this comparison is hidden right now — pick a name to show them again.'
+			: 'Nobody has joined this comparison yet.';
+	}
 
 	const parts = members.map((m) => {
 		const typical = m.typical > 0 ? `typically ${m.typical}${u} a day` : 'nothing logged yet';

@@ -155,9 +155,12 @@
 	const u = $derived(unit ? ` ${unit}` : '');
 	const fmt = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
+	// `memberCount` is what lets the empty case tell "all toggled off" apart from
+	// "nobody here", so the accessible name never contradicts the visible overlay.
 	const description = $derived(
 		describeChart({
 			members: visible,
+			memberCount: series.length,
 			band: { low: band.low, high: band.high },
 			unit,
 			target,
@@ -178,11 +181,14 @@
 <div class={cn('flex flex-col gap-3', className)} role="group" aria-label={ariaLabel}>
 	{#if series.length === 0}
 		<!-- Nobody has bound a tracker yet. The common first state of a brand-new
-		     comparison, and not a failure — so it says what happens next. -->
+		     comparison, and not a failure — so it says what happens next. Picking
+		     a tracker is the whole condition: a member who has bound one but
+		     logged nothing still arrives in `series`, so this must not promise
+		     that a day has to be logged first. -->
 		<div
 			class="border-border/70 text-muted-foreground flex h-56 w-full items-center justify-center rounded-xl border border-dashed px-6 text-center text-sm"
 		>
-			Nothing here yet — as soon as someone picks a tracker and logs a day, it shows up.
+			Nothing here yet — as soon as someone picks a tracker, they show up.
 		</div>
 	{:else}
 		<!-- The plot owns its height; the legend grows underneath it. -->
@@ -311,7 +317,10 @@
 					     drawn once, carrying their real number. Their per-day series is
 					     deliberately not plotted — it cannot go on this axis without
 					     rescaling everyone else, which is the thing this chart exists to
-					     avoid, and the legend still carries every number they have. -->
+					     avoid. This IS a summary: their day-to-day shape is not drawn and
+					     their individual daily values are dropped by `routeOutliers`. What
+					     survives is their typical and their total, in the legend, which is
+					     the trade the rail is making rather than something it avoids. -->
 					{#each routed.offScale as off, i (off.userId)}
 						{@const member = series.find((s) => s.userId === off.userId)}
 						{@const railY = -(markerBand + 8 + i * 16)}

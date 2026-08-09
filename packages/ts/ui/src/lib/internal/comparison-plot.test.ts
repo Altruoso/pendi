@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
 	COMPARISON_PALETTE,
@@ -256,13 +257,43 @@ describe('paletteColor', () => {
 		expect(paletteColor(-1)).toBe(COMPARISON_PALETTE[COMPARISON_PALETTE.length - 1]);
 	});
 
-	it('gives six distinct colours before it repeats', () => {
+	it('gives eight distinct colours before it repeats', () => {
 		const first = Array.from({ length: COMPARISON_PALETTE.length }, (_, i) => paletteColor(i));
 		expect(new Set(first).size).toBe(COMPARISON_PALETTE.length);
+		expect(COMPARISON_PALETTE).toHaveLength(8);
 	});
 
-	it('skips --chart-4, whose hue collides with --chart-1', () => {
-		expect(COMPARISON_PALETTE).not.toContain('var(--chart-4)');
+	it('contains NO accent-dependent token', () => {
+		// --chart-1 is var(--primary), which follows data-accent. With it in the
+		// palette a Sky-accent user gets a line identical to --kind-work's on the
+		// light families — both are oklch(0.62 0.11 235) — so two friends
+		// comparing a metric would be drawn in one colour. Sage/150,
+		// Lavender/300 and Clementine/55 share a hue angle with other slots the
+		// same way. The accent is a free user choice; the palette must not
+		// depend on it.
+		expect(COMPARISON_PALETTE).not.toContain('var(--chart-1)');
+		expect(COMPARISON_PALETTE).not.toContain('var(--primary)');
+		for (const color of COMPARISON_PALETTE) {
+			// --chart-N is an alias layer whose first slot is the accent; the
+			// palette names its tokens directly so no indirection can reintroduce it.
+			expect(color).not.toMatch(/--chart-\d/);
+			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)\)$/);
+		}
+	});
+
+	it('names only tokens the design system actually defines, in every theme', () => {
+		// A typo (--kind-leisure for --leisure) resolves to nothing and paints an
+		// invisible line, which no type or lint check would catch. Each token must
+		// also be defined in EVERY theme block, or the palette silently loses a
+		// member on dusk/dark rather than on the theme it was written against.
+		const css = readFileSync('src/lib/app.css', 'utf8');
+		const blocks = css.match(/^\t--kind-work: oklch/gm)?.length ?? 0;
+		expect(blocks).toBeGreaterThan(0);
+		for (const color of COMPARISON_PALETTE) {
+			const token = color.slice('var('.length, -1);
+			const defined = css.match(new RegExp(`^\\t${token}: oklch`, 'gm'))?.length ?? 0;
+			expect(defined, `${token} should be defined in all ${blocks} theme blocks`).toBe(blocks);
+		}
 	});
 });
 
@@ -330,9 +361,37 @@ describe('describeChart · the text alternative', () => {
 		expect(describeChart({ members, band, dayCount: 7 })).not.toContain('shared goal');
 	});
 
-	it('reads warmly when nobody is in it yet', () => {
+	it('reads warmly when nobody has joined yet', () => {
 		expect(describeChart({ members: [], band: { low: 0, high: 0 }, dayCount: 30 })).toBe(
-			'No one has logged anything yet over these 30 days.'
+			'Nobody has joined this comparison yet.'
 		);
+	});
+
+	it('does NOT claim nobody logged when the reader has merely hidden everyone', () => {
+		// The live path into the empty branch is the all-hidden state: the
+		// component renders its own empty-state div when `series` is empty, so it
+		// only ever calls this with members: [] once somebody toggled them off.
+		// A sighted reader sees "Everyone's tucked away"; the accessible name
+		// must not tell a screen-reader user the opposite.
+		const hiddenAll = describeChart({
+			members: [],
+			memberCount: 2,
+			band: { low: 8, high: 14 },
+			unit: 'glasses',
+			dayCount: 30
+		});
+		expect(hiddenAll).toBe(
+			'Everyone in this comparison is hidden right now — pick a name to show them again.'
+		);
+		expect(hiddenAll).not.toContain('logged');
+	});
+
+	it('tells the two empty cases apart on memberCount alone', () => {
+		const args = { members: [], band: { low: 0, high: 0 }, dayCount: 30 } as const;
+		expect(describeChart({ ...args, memberCount: 0 })).not.toBe(
+			describeChart({ ...args, memberCount: 1 })
+		);
+		// Omitted means nobody is hidden, so it must read as the no-members case.
+		expect(describeChart(args)).toBe(describeChart({ ...args, memberCount: 0 }));
 	});
 });
