@@ -315,7 +315,7 @@
 		<BackButton fallback="/social" label="Back" hierarchical class="size-9 min-h-9 min-w-9" />
 		<h1 class="flex min-w-0 items-center gap-2 font-display text-lg font-semibold tracking-tight">
 			<span class="shrink-0">{comparison?.emoji ?? '📊'}</span>
-			<span class="truncate">{comparison?.name ?? 'Watching together'}</span>
+			<span class="truncate">{comparison?.name ?? 'Tracking together'}</span>
 		</h1>
 	</header>
 
@@ -380,7 +380,11 @@
 							     for the reverse: everybody else agreed to an arrangement with a
 							     known set of people contributing, and quietly stopping while
 							     carrying on reading changes that for all of them. Leaving is
-							     the honest exit, and it is right below. -->
+							     the honest exit, and it is right below.
+							     The compact CARD carries this same offer, because that is where
+							     most people meet a comparison and this should never be a tap
+							     deeper than the thing it changes. Same words, same modal copy,
+							     same toast — keep the two in step. -->
 							<Button size="sm" variant="ghost" class="gap-1.5" onclick={() => (rebindOpen = true)}>
 								<Plus class="size-3.5" /> Put one in too
 							</Button>
