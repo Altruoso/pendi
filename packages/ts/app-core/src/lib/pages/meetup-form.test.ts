@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 import { ProposeMeetupRequest } from '@pendi/types';
+import { tooLong } from '../form-copy.js';
 import { MeetupForm, meetupRequestOf, type MeetupFormData } from './meetup-form.js';
 
 /** A form that would send, so each case changes exactly one thing. */
@@ -66,10 +67,18 @@ describe('meetupRequestOf', () => {
 		);
 	});
 
-	it('says a title is too long in words', () => {
-		expect(refusal({ title: 'a'.repeat(121) }, 'title')).toBe(
-			'A shorter name, please — 120 characters at most.'
-		);
+	it('says a title is too long in the words every other long name gets', () => {
+		// Neither the sentence nor the number is written here. The sentence is the
+		// shared one — the point of the assertion is that this surface does NOT
+		// have wording of its own — and the ceiling is read off the request, so a
+		// title bound that moves on the wire moves this case with it instead of
+		// leaving a green test asserting a stale number.
+		const max = ProposeMeetupRequest.shape.title.maxLength ?? 0;
+		expect(max).toBeGreaterThan(0);
+		expect(refusal({ title: 'a'.repeat(max + 1) }, 'title')).toBe(tooLong('name', max));
+		// `null` is `refusal`'s "the whole form was accepted", so this pins the
+		// boundary itself: the ceiling is inclusive, not off by one.
+		expect(refusal({ title: 'a'.repeat(max) }, 'title')).toBeNull();
 	});
 
 	it('does not read a fraction as an empty field', () => {

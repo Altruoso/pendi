@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { formIssues, issuesFrom, type CopyMap } from './form-copy.js';
+import { capped, cappedCopy, formIssues, issuesFrom, tooLong, type CopyMap } from './form-copy.js';
 
 const Wire = z.object({
 	title: z.string().min(1).max(10),
@@ -97,5 +97,52 @@ describe('issuesFrom', () => {
 		expect(parsed.success ? [] : issuesFrom(parsed.error.issues, { title: '' }, COPY)).toEqual([
 			{ path: ['title'], message: 'Give it a name.' }
 		]);
+	});
+});
+
+/**
+ * The two routes a sentence takes to the screen, held to ONE sentence.
+ *
+ * This is the case that would have caught what actually happened: the forms
+ * that compose their own schema reached for `capped`, the forms that validate
+ * the wire shape directly had nothing to reach for and wrote their own — so one
+ * kind of field ended up with two sentences and two hand-typed ceilings. The
+ * assertion below is not that either wording is right; it is that a person
+ * meets the same words either way.
+ */
+describe('one sentence, whichever route it takes', () => {
+	const wire = z.string().min(1).max(80);
+
+	it('says the same thing through the schema and through the copy map', () => {
+		const throughSchema = capped(z.string().trim(), wire, 'name').safeParse('a'.repeat(81));
+		expect(throughSchema.success).toBe(false);
+		const schemaSaid = throughSchema.success ? null : throughSchema.error.issues[0]?.message;
+
+		const Shape = z.object({ name: wire });
+		const copySaid = formIssues(
+			Shape,
+			{ name: 'a'.repeat(81) },
+			cappedCopy('name', wire, 'name')
+		)[0]?.message;
+
+		expect(schemaSaid).toBe(copySaid);
+		expect(copySaid).toBe(tooLong('name', 80));
+	});
+
+	it('reads the ceiling off the wire rather than being told one', () => {
+		// The number in the sentence is the schema's, so a bound that moves takes
+		// the copy with it — the failure mode this replaces was a literal "80" in
+		// a form and an 80 in the request that were free to stop matching.
+		expect(cappedCopy('name', z.string().max(3), 'name')['name:too_big']).toBe(tooLong('name', 3));
+	});
+
+	it('offers no sentence for a refusal that cannot happen', () => {
+		// No `.max()` on the wire means no `too_big` issue will ever be raised, so
+		// an entry for one would be copy for a rule nothing enforces.
+		expect(cappedCopy('name', z.string(), 'name')).toEqual({});
+		// And the schema route leaves the field exactly as it found it.
+		expect(capped(z.string().trim(), z.string(), 'name').safeParse('a'.repeat(500)).success).toBe(
+			true
+		);
 	});
 });

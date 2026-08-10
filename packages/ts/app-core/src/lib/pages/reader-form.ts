@@ -18,7 +18,7 @@
  */
 import { z } from 'zod';
 import { CreateReaderFolderRequest, SubscribeFeedRequest } from '@pendi/types';
-import { issuesFrom, type CopyMap, type FormResult } from '../form-copy.js';
+import { cappedCopy, issuesFrom, type CopyMap, type FormResult } from '../form-copy.js';
 
 // ── Subscribe to a feed ──────────────────────────────────────────────────────
 
@@ -63,9 +63,15 @@ export const SubscribeForm = SubscribeFields.superRefine((d, ctx) => {
 const FolderFields = z.object({ name: z.string().default('') });
 export type FolderFormData = z.infer<typeof FolderFields>;
 
+/**
+ * The ceiling is `cappedCopy`'s, not a sentence of this file's: a folder's name
+ * is the same kind of field as a comparison's or an exam's, so it gets the same
+ * words — and the 80 in them is read off `CreateReaderFolderRequest` rather than
+ * written here, which is the only version of this that cannot go stale.
+ */
 const FOLDER_COPY: CopyMap = {
 	'name:too_small': 'Give the folder a name.',
-	'name:too_big': 'A shorter name, please — 80 characters at most.'
+	...cappedCopy('name', CreateReaderFolderRequest.shape.name, 'name')
 };
 
 /** The folder name to save, or why it was refused. The schema trims before it

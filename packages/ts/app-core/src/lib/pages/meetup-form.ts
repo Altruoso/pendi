@@ -17,7 +17,7 @@
  */
 import { z } from 'zod';
 import { ProposeMeetupRequest } from '@pendi/types';
-import { issuesFrom, type CopyMap, type FormResult } from '../form-copy.js';
+import { cappedCopy, issuesFrom, type CopyMap, type FormResult } from '../form-copy.js';
 
 /**
  * The modal's fields, named exactly after the request's own fields so an issue
@@ -43,10 +43,18 @@ export type MeetupFormData = z.infer<typeof MeetupFields>;
  * rules that live in `ProposeMeetupRequest`: delete a rule there and its
  * sentence here goes silent, which is why the two cannot drift into disagreeing
  * about what is allowed.
+ *
+ * The title's ceiling comes from `cappedCopy` rather than a sentence of its
+ * own: it is the same "that is a little long" every other user-typed name in
+ * this package gets, and the number in it is READ off `ProposeMeetupRequest`
+ * instead of typed here, where it would sit unchanged the day the request's
+ * ceiling moves. The duration's two bounds keep sentences of their own because the
+ * number IS the words there ("Twelve hours") — a generic bound message could
+ * not say that, and the field is a count of minutes rather than a length.
  */
 const COPY: CopyMap = {
 	'title:too_small': 'Say what the two of you will do.',
-	'title:too_big': 'A shorter name, please — 120 characters at most.',
+	...cappedCopy('title', ProposeMeetupRequest.shape.title, 'name'),
 	'date:invalid_format': 'Pick a day for it.',
 	'start:invalid_format': 'A start time, like 17:00.',
 	'durationMin:too_small': 'Give it at least 15 minutes.',

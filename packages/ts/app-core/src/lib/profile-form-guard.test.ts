@@ -27,7 +27,7 @@ import {
 	listCap,
 	unsavedNotice
 } from './profile-form-guard.js';
-import { tooLong } from './text-bounds.js';
+import { tooLong } from './form-copy.js';
 
 /**
  * The Life tab edits ONE profile superform and saves the profile as ONE row, so

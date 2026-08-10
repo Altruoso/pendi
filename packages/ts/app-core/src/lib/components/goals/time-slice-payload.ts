@@ -11,7 +11,7 @@
 import { z } from 'zod';
 import { TimeSliceTarget } from '@pendi/types';
 import type { NatureTag, TimeSliceContainer, Weekday } from '@pendi/types';
-import { capped } from '../../text-bounds.js';
+import { capped } from '../../form-copy.js';
 
 /**
  * The ceiling on an `open` split's name, read off the arm that carries it.

@@ -26,7 +26,7 @@ import { DayBreak, Essentials, Understanding, UnderstandingNote } from '@pendi/t
 // Relative, not `$lib/…`: this package's vitest resolves that alias for Svelte
 // files only, so a plain module reaching for it here compiles and then fails at
 // test time.
-import { capped, tooLong } from './text-bounds.js';
+import { capped, tooLong } from './form-copy.js';
 
 /** The shape of the Zod pieces we introspect, without importing Zod's internals. */
 type SchemaLike = {

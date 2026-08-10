@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CreateComparisonRequest, InviteToComparisonRequest } from '@pendi/types';
-import { capped } from './text-bounds.js';
+import { capped } from './form-copy.js';
 
 /**
  * What the comparison forms validate against — starting one, editing the shared
@@ -20,7 +20,7 @@ import { capped } from './text-bounds.js';
  * Free text, taken as typed or pasted and then TOLD whether it fits.
  *
  * `capped` (and the reasoning behind having no `maxlength` on the input at all)
- * lives in `text-bounds.ts`, shared with the exam form and the committed-time
+ * lives in `form-copy.ts`, shared with the exam form and the committed-time
  * form, which state the same sentence about the same kind of field.
  *
  * Three stages, and the order is the whole of it:

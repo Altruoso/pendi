@@ -12,7 +12,7 @@
 import { z } from 'zod';
 import { CreateExamPlanRequest } from '@pendi/types';
 import type { ExamCoaching, ExamSlot, Weekday } from '@pendi/types';
-import { capped } from '../../text-bounds.js';
+import { capped } from '../../form-copy.js';
 
 /**
  * What the exam is called.

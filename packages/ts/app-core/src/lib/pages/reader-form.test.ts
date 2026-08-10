@@ -10,6 +10,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+import { CreateReaderFolderRequest } from '@pendi/types';
+import { tooLong } from '../form-copy.js';
 import { FolderForm, folderRequestOf, SubscribeForm, subscribeRequestOf } from './reader-form.js';
 
 const ADDRESS = 'Pendi needs a full web address, like https://example.com/feed.xml.';
@@ -91,12 +93,17 @@ describe('folderRequestOf', () => {
 		}
 	});
 
-	it('says a name is too long in words', () => {
-		const checked = folderRequestOf({ name: 'a'.repeat(81) });
-		expect(checked.ok ? null : checked.issues[0]?.message).toBe(
-			'A shorter name, please — 80 characters at most.'
-		);
-		expect(folderRequestOf({ name: 'a'.repeat(80) }).ok).toBe(true);
+	it('says a name is too long in the words every other long name gets', () => {
+		// Neither the sentence nor the number is written here: a folder's name is
+		// the same kind of field as a comparison's or an exam's, so it must get the
+		// same sentence, and the ceiling comes off the request rather than out of
+		// this file — otherwise a bound that moves on the wire leaves a green test
+		// asserting a number nothing enforces any more.
+		const max = CreateReaderFolderRequest.shape.name.maxLength ?? 0;
+		expect(max).toBeGreaterThan(0);
+		const checked = folderRequestOf({ name: 'a'.repeat(max + 1) });
+		expect(checked.ok ? null : checked.issues[0]?.message).toBe(tooLong('name', max));
+		expect(folderRequestOf({ name: 'a'.repeat(max) }).ok).toBe(true);
 	});
 });
 

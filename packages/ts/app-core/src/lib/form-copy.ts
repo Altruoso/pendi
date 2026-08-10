@@ -20,9 +20,36 @@
  * fine in zod's own words keep them. It is for the fields where one specific
  * sentence beats any general one.
  *
+ * ── Two ways in, deliberately one module ────────────────────────────────────
+ *
+ * A sentence reaches a person by one of two routes, and this file owns both:
+ *
+ *  • AFTER the parse — {@link formIssues} / {@link issuesFrom} re-voice the
+ *    issues a wire schema raised, keyed by {@link CopyMap}. Used where the form
+ *    validates the wire shape as-is (the meetup, reader and cadence surfaces).
+ *  • INSIDE the schema — {@link capped} builds a field that carries its own
+ *    sentence, so `safeParse` returns the good wording with no lookup at all.
+ *    Used where the form composes its own schema and pipes into the wire's
+ *    (the comparison, exam, committed-time and Life-tab surfaces).
+ *
+ * They were written apart, by surfaces that never met, and it cost exactly what
+ * splitting a voice across two files costs: the same refusal ended up with two
+ * sentences, and the route that had no `capped` to reach for typed its ceiling
+ * into the copy by hand — "120 characters at most" beside "80 characters at
+ * most", neither of them read off the schema that enforces it. {@link tooLong}
+ * is the one sentence now, and {@link cappedCopy} is how the after-the-parse
+ * route gets it with the number still read off the wire.
+ *
+ * So: one module, whichever route a field takes. Somebody asking "how do we
+ * word a refusal" finds every answer in one place, which is the whole reason
+ * the two halves are not two files.
+ *
  * Pure and dependency-light on purpose (no `$lib`, no Svelte): `vitest.config.ts`
- * runs without SvelteKit's resolution, so the callers import it relatively.
+ * runs without SvelteKit's resolution, so the callers import it relatively. The
+ * issue half stays structurally typed (see {@link Issue}) even though the schema
+ * half must name `z.ZodString` — a helper that BUILDS a schema has no way not to.
  */
+import { z } from 'zod';
 
 /** One refusal, addressed to the form field that produced it. */
 export type FormIssue = { path: (string | number)[]; message: string };
@@ -117,3 +144,68 @@ export function formIssues(
 	if (parsed.success || !parsed.error) return [];
 	return issuesFrom(parsed.error.issues, candidate, copy, remap);
 }
+
+// ── Sentences written INTO the schema ────────────────────────────────────────
+// The other route in. A field built by `capped` needs no `CopyMap` entry,
+// because the wording travels on the check itself.
+
+/**
+ * How a length ceiling on a free-text field is SAID to a person — in one place,
+ * for every form that has one, whichever route it takes to the screen.
+ *
+ * There is deliberately no `maxlength` on the inputs these bound. A hard stop is
+ * not feedback: while typing, the character that never appears is an absence —
+ * nothing on screen, nothing announced — and on a paste it is silent truncation,
+ * the machine keeping the characters that fit and discarding the rest without a
+ * word. Accepting the whole paste and saying it is a little long leaves the
+ * words intact and lets the PERSON choose which of them matter, which is what
+ * "surface, never silently repair" means for a text box.
+ *
+ * Shared rather than per-form because six forms arrived at this same sentence
+ * independently — a comparison's name and unit, an exam's name, the name on a
+ * split of committed time, a Life-tab note, a break's label — and then two more
+ * (a meetup's title, a reader folder's name) arrived at a DIFFERENT one with the
+ * number typed in by hand. One sentence in one place is the difference between
+ * softening the wording once and finding the other seven next year.
+ */
+export const tooLong = (thing: string, max: number) =>
+	`That ${thing} is a little long — ${max} characters or fewer.`;
+
+/**
+ * A ceiling only where the wire declares one, and never a number typed twice.
+ *
+ * `maxLength` is `null` on a string with no `.max()`, and the number is written
+ * neither here nor at any call site — it is READ off the request schema — so a
+ * field cannot come to disagree with the server that enforces it. A request that
+ * one day drops its ceiling drops this field's with it rather than leaving a
+ * stale number behind, and one that CHANGES its ceiling changes the sentence
+ * with it.
+ *
+ * `thing` is the word the sentence uses for the field ("name", "unit"), so the
+ * message names what is too long rather than making the reader work out which
+ * box it came from.
+ */
+export const capped = (s: z.ZodString, wire: z.ZodString, thing: string) => {
+	const max = wire.maxLength;
+	return max === null ? s : s.max(max, tooLong(thing, max));
+};
+
+/**
+ * {@link capped}'s sentence for a form that validates the wire shape directly —
+ * the `too_big` entry of a {@link CopyMap}, with the ceiling still read off the
+ * schema rather than typed into the copy.
+ *
+ * The two routes cannot state a length limit differently once both go through
+ * here, and neither can hold a stale number: a form that spreads this in says
+ * what the wire says, or says nothing. Spreading an EMPTY object where the wire
+ * declares no ceiling is the honest answer — no `.max()` means no `too_big`
+ * issue to voice, so an entry for one would be copy for a refusal that cannot
+ * happen.
+ *
+ * `field` is the FORM's path for the input (the same key a hand-written entry
+ * would use); `thing` is the word the sentence calls it.
+ */
+export const cappedCopy = (field: string, wire: z.ZodString, thing: string): CopyMap => {
+	const max = wire.maxLength;
+	return max === null ? {} : { [`${field}:too_big`]: tooLong(thing, max) };
+};
