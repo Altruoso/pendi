@@ -2,14 +2,18 @@
 	// One comparison, with room — and it is two questions, not one.
 	//
 	//  - **Today** is "how are we all doing right now": a face, a name, and how
-	//    far along each person is — measured against the shared goal when the
-	//    group agreed on one a day can be measured against, and against the
-	//    group's ordinary day otherwise. A logged day draws a bar either way;
-	//    what changes is only what it is a fraction OF. A day with nothing logged
-	//    draws none, because absence is absence and not a zero. The qualifier
-	//    matters: a goal of ZERO is a real agreement and still falls to the
-	//    ordinary day, since no bar can be a fraction of nothing — so the thing
-	//    to read the row from is `todayReference`'s answer, never `target`.
+	//    far along each person is — measured against their OWN criterion, which
+	//    is the goal on their own tracker where they set one, the group's shared
+	//    default where it honestly applies, and an ordinary day among the people
+	//    counting in their unit otherwise. So "8 of 12 cups" sits above "3 of 8
+	//    litres" and both are true. A logged day draws a bar in every case; what
+	//    changes is only what it is a fraction OF, and the fixed headroom keeps
+	//    every reference at the same place on the track so the column still lines
+	//    up. A day with nothing logged draws none, because absence is absence and
+	//    not a zero. The qualifier matters: a goal of ZERO is a real thing to have
+	//    set and still falls to the ordinary day, since no bar can be a fraction
+	//    of nothing — so the thing to read the row from is `todayReference`'s
+	//    answer, never `target` and never `unit`.
 	//  - **Looking back** is the chart at a size you can actually read, a window
 	//    control, and everyone's real numbers over it.
 	//
@@ -46,7 +50,7 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import EmojiPicker from '@pendi/ui/emoji-picker';
-	import ComparisonChart from '@pendi/ui/comparison-chart';
+	import ComparisonChart, { type ComparisonChartSeries } from '@pendi/ui/comparison-chart';
 	import { LogOut, Pencil, Trash2, UserPlus, Repeat, Plus } from '@lucide/svelte';
 	import { parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
@@ -57,6 +61,7 @@
 		isOwnedBy,
 		isPendingFor,
 		isWatchingOnly,
+		memberUnit,
 		seriesColors,
 		viewerRow
 	} from '$lib/comparison-view.js';
@@ -125,32 +130,57 @@
 	// back empty and both simply draw without one.
 	const avatars = memberAvatars(() => comparison?.members.map((m) => m.user) ?? []);
 
+	// `unit` and `goal` are this member's own completion criterion, resolved
+	// server-side and passed through untouched — the chart needs both to draw a
+	// fraction-mode axis where 8 of 12 cups sits at the height 3 of 8 litres does.
+	// Passed as the pair they are: a goal without its unit is a number nobody can
+	// read, and splitting them here is how one person's twelve ends up labelled
+	// with somebody else's litres.
+	//
+	// The RETURN TYPE is annotated, and it has to be on the callback rather than on
+	// `chartSeries`. Left inferred, this object is only structurally assignable to
+	// the prop, so a field the chart renamed, dropped or re-typed would be silently
+	// discarded here with nothing at all to see — fraction mode would simply stop
+	// engaging and every line would quietly fall back to raw values. Annotating the
+	// variable does NOT close that: `$derived` infers its own generic first, which
+	// costs the literal the freshness excess-property checking needs. Annotating the
+	// callback's return keeps the literal fresh against `ComparisonChartSeries`, so
+	// a rename on the chart side becomes a compiler error here instead of a chart
+	// that quietly stops normalising.
 	const chartSeries = $derived(
-		(res?.series ?? []).map((s) => ({
-			userId: s.userId,
-			label: labelFor(s.userId),
-			color: colors[s.userId],
-			avatarUrl: avatars[s.userId] ?? null,
-			counts: s.counts,
-			typical: s.typical,
-			total: s.total,
-			aboveAxis: s.aboveAxis
-		}))
+		(res?.series ?? []).map(
+			(s): ComparisonChartSeries => ({
+				userId: s.userId,
+				label: labelFor(s.userId),
+				color: colors[s.userId],
+				avatarUrl: avatars[s.userId] ?? null,
+				counts: s.counts,
+				typical: s.typical,
+				total: s.total,
+				aboveAxis: s.aboveAxis,
+				unit: s.unit,
+				goal: s.goal
+			})
+		)
 	);
 
 	const seriesFor = (userId: string): ComparisonMemberSeries | undefined =>
 		res?.series.find((s) => s.userId === userId);
 
-	const withUnit = (n: number) => `${n}${comparison?.unit ? ` ${comparison.unit}` : ''}`;
+	const withUnit = (n: number, unit: string | undefined) => `${n}${unit ? ` ${unit}` : ''}`;
 
-	/** One member's numbers, said plainly. `typical` is the median of their
-	 *  POSITIVE days, so a 0 there means "nothing to say" and must never be
-	 *  printed as "0 on an ordinary day". */
+	/** One member's numbers, said plainly and IN THEIR OWN UNIT. `typical` is the
+	 *  median of their POSITIVE days, so a 0 there means "nothing to say" and must
+	 *  never be printed as "0 on an ordinary day". The unit is `memberUnit`'s
+	 *  answer rather than the comparison's label, for the same reason the Today
+	 *  rows use it: three litres printed as three cups is a false sentence in the
+	 *  product's own voice, and these are the same numbers said a longer way. */
 	function memberLine(userId: string): string {
 		const s = seriesFor(userId);
 		if (!s) return '';
 		if (s.total === 0) return `Nothing logged these ${windowDays} days.`;
-		return `${withUnit(s.typical)} on an ordinary day · ${withUnit(s.total)} in ${windowDays} days`;
+		const unit = memberUnit(s, comparison?.unit);
+		return `${withUnit(s.typical, unit)} on an ordinary day · ${withUnit(s.total, unit)} in ${windowDays} days`;
 	}
 
 	onMount(async () => {
@@ -342,8 +372,13 @@
 		</div>
 	{:else if comparison}
 		{#if comparison.target !== undefined}
+			<!-- The SHARED metric, so the shared unit is the right label here — this
+			     is the one number that belongs to the comparison rather than to a
+			     person. It is a default, and the sentence says so: anybody whose own
+			     tracker sets a goal is measured against theirs, in their own unit. -->
 			<p class="text-sm text-muted-foreground">
-				A shared goal of {withUnit(comparison.target)} a day.
+				A shared goal of {withUnit(comparison.target, comparison.unit)} a day — where somebody's own tracker
+				sets one, theirs counts.
 			</p>
 		{/if}
 
@@ -376,13 +411,16 @@
 			</section>
 		{:else}
 			<!-- Today: everyone, right now. In the order the server sent them, never
-			     sorted by value, and every bar against the SAME denominator — the
-			     shared goal when the group agreed on one a day can be measured
-			     against, the group's ordinary day otherwise (a goal of zero included,
-			     because every day already clears it). One denominator for everybody
-			     is the part that matters: scaling each row to its own person, or to
-			     whoever logged most, is how a row stops meaning "how far along" and
-			     starts meaning "who is ahead". -->
+			     sorted by value, and every bar against its own person's criterion —
+			     their resolved goal, or an ordinary day among the people counting in
+			     their unit (a goal of zero falls through to that, because every day
+			     already clears it). The denominators are personal because they have
+			     to be: one imposed number would print somebody's litres against the
+			     group's twelve cups. What keeps this a scale and not a ranking is the
+			     shared GEOMETRY — a fixed headroom puts every reference at the same
+			     place on every track, so the row still means "how far through your
+			     own day are you" and never "who is ahead". Scaling a row to whoever
+			     logged most is the thing that would flip it. -->
 			<section class="mt-4 space-y-2.5">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Today</h2>
 				<ComparisonToday {comparison} {currentUserId}>
@@ -580,9 +618,16 @@
 					/>
 				</div>
 			</div>
+			<!-- What clearing this actually removes is the DEFAULT, and this form must
+			     not promise more. A member measured against a goal on their own
+			     tracker keeps it and keeps their "8 of 12" — a goal somebody set for
+			     themselves is not a thing another member gets to delete — so in a
+			     group where everyone has one, clearing this changes nothing anybody
+			     can see. "Removes the goal line" was the sentence to avoid. -->
 			<div class="flex items-center justify-between gap-2">
 				<p class="text-xs text-muted-foreground">
-					Empty means the group is simply tracking, with nothing to fall short of.
+					A default for anyone whose own tracker sets no goal — where somebody has one, theirs
+					counts. Empty means the group is simply tracking.
 				</p>
 				{#if editGoal !== null}
 					<Button
@@ -591,7 +636,7 @@
 						class="shrink-0 text-muted-foreground"
 						onclick={() => (editGoal = null)}
 					>
-						Remove goal
+						Clear the default
 					</Button>
 				{/if}
 			</div>
@@ -671,15 +716,20 @@
 	</ResponsiveModal>
 
 	<!-- One modal for both moments, because binding is one act: swapping the
-	     tracker you already put in, and putting one in for the first time. -->
+	     tracker you already put in, and putting one in for the first time.
+	     What binding SHARES is said by the picker, once, under the list — see
+	     tracker-pick-list.svelte. These describe the moment only; the sentence
+	     that used to live here ("only this tracker's daily numbers are shared")
+	     stopped being true when a tracker's unit and target started travelling
+	     with them. -->
 	<BindTrackerModal
 		bind:open={rebindOpen}
 		title={watchingOnly
 			? `Put a tracker into “${comparison.name}”`
 			: `Your tracker for “${comparison.name}”`}
 		description={watchingOnly
-			? "You'll be comparing alongside them from now on. Only this tracker's daily numbers are shared."
-			: "Only this tracker's daily numbers are shared. Change it whenever you like."}
+			? "You'll be comparing alongside them from now on."
+			: 'Change it whenever you like.'}
 		initialTrackerId={mine?.trackerId}
 		confirmLabel={watchingOnly ? "I'm in" : 'Save'}
 		busy={rebinding}
@@ -691,7 +741,7 @@
 	<BindTrackerModal
 		bind:open={acceptOpen}
 		title={`Join “${comparison.name}”`}
-		description="Only this tracker's daily numbers are shared. You can change it later, or step out any time."
+		description="You can change it later, or step out any time."
 		confirmLabel="I'm in"
 		busy={accepting}
 		onPick={(trackerId) => void acceptWith(trackerId)}

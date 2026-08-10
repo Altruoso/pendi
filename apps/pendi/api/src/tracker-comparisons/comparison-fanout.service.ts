@@ -137,8 +137,19 @@ export class ComparisonFanoutService {
   }
 
   /**
-   * A tracker's numbers moved — nudge every accepted member of every comparison
-   * it feeds, the person who logged included.
+   * A tracker moved — nudge every accepted member of every comparison it feeds,
+   * the person who caused it included.
+   *
+   * **Not only its NUMBERS, and the difference is worth being exact about,
+   * because the obvious optimisation here is wrong.** `TrackerService` also
+   * calls this for a bare META edit to a tracker's `unit` or `target`: those two
+   * resolve their owner's completion criterion in every comparison the tracker
+   * is bound to (`memberCriterion` in @pendi/types), so moving a goal moves the
+   * denominator everybody else's chart draws that person against, and can take
+   * the whole chart between its two axes without a single day changing. Reading
+   * this method as "announce ⇒ some count changed" invites the one change that
+   * would break it — skipping the fan-out when the series looks the same — and
+   * that would sever exactly the delivery a goal edit depends on.
    *
    * Fire-and-forget BY CONTRACT: this runs on the log write path, where the
    * only thing that matters is that the log is saved. It never awaits into the
@@ -171,8 +182,9 @@ export class ComparisonFanoutService {
       if (!live.has(userId)) continue;
       // And nobody on either side of a block with them hears it. This is the
       // same filter the READ path applies, for the same reason and against the
-      // same data — the nudge is about one person's day, and a block has to
-      // stop that reaching the other person by every route it has.
+      // same data — the nudge is about one person's days, or about what their
+      // days are now measured against, and a block has to stop either of those
+      // reaching the other person by every route it has.
       const reachable = await this.visibleIds(userId, live);
       // The logger hears this too, and that is not redundant with their own
       // write. Their client holds an optimistic count for the TRACKER, but a

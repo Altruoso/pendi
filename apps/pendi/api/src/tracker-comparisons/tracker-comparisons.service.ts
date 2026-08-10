@@ -6,8 +6,10 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  fractionBand,
   isComparisonParticipant,
   median,
+  memberCriterion,
   robustBand,
   type AcceptComparisonRequest,
   type BindComparisonTrackerRequest,
@@ -522,6 +524,49 @@ export class TrackerComparisonsService {
    * un-logged, not "did none of this", and `robust-stats.ts` cannot tell the
    * two apart: feed it the zeros and it brands whoever simply has not logged
    * yet as the odd one out, and drags the whole band toward the floor.
+   *
+   * **Every member carries their OWN completion criterion, and the chart has
+   * two axes because of it.** `memberCriterion` resolves each participant's
+   * `unit` and `goal` from the tracker they bound, falling back to the
+   * comparison's shared pair where their own tracker names none — never
+   * re-derived here, and never re-derived by a client. When there is at least
+   * one DRAWABLE participant and every one of them has a goal, the cloud is
+   * normalised by each contributor's own goal and the band comes back stamped
+   * `fraction`, so eight of twelve cups and three of eight litres are the same
+   * height and neither was converted into the other. Otherwise it is `value`,
+   * exactly as it always was: somebody who has set no goal is not dropped from
+   * the picture so the rest can have a tidier axis.
+   *
+   * "Drawable" excludes a participant whose bound tracker no longer EXISTS.
+   * They have an empty series forever, so holding the whole group in value mode
+   * on their behalf would be deciding a chart's shape on a record that is gone.
+   * A goal-less participant whose tracker is LIVE does hold it, even with
+   * nothing logged: the axis has to be able to accommodate any day they might
+   * log, which is why the test is on the tracker and not on the days. The
+   * consequence is worth stating, because it is the property that keeps a chart
+   * from lurching under people: the axis can change on a membership, a binding
+   * or a goal — never on somebody logging.
+   *
+   * **There is a fourth mover, and it is the one nobody chose: a tracker read
+   * that FAILS.** It takes that member's criterion out of this one response, so
+   * an axis anchored on them falls back to `value` until the read succeeds
+   * again. Stability across that is not claimed and is not available — see the
+   * gate itself, which says what the choice does buy.
+   *
+   * **With NOBODY drawable the stamp is `value`, and that is a truth claim
+   * rather than a safety one.** A comparison whose every bound tracker has been
+   * deleted has no goals anywhere — nothing was divided by anything, so calling
+   * the result fractions of each contributor's own day would describe a
+   * computation that did not happen, and the 1.0 finished-day line a renderer
+   * draws from it would refer to nobody. `ComparisonAxis` names value mode the
+   * fallback for exactly "no goal to be a fraction of"; no goals at all is the
+   * furthest case of it, not an exception to it.
+   *
+   * **And the axis is PER-VIEWER, exactly as the band is**, for exactly the
+   * same reason: the participant set is. A block hides a goal-less member from
+   * one viewer and not another, so the two honestly receive different axes for
+   * the same comparison and window. Nothing may cache one viewer's band — or
+   * now, one viewer's axis — as though it were canonical.
    */
   async series(
     userId: string,
@@ -565,40 +610,98 @@ export class TrackerComparisonsService {
       )
       .slice(0, SERIES_MEMBER_CAP);
 
-    const counts = await gatherCapped(SERIES_FANOUT, participants, (m) =>
+    const readings = await gatherCapped(SERIES_FANOUT, participants, (m) =>
       this.readSeries(m.user, m.tracker as string, from, to, tzOffsetMin),
     );
 
-    // The band is fitted to the per-(member, day) CLOUD, not to the members'
-    // typicals: one enormous day must not rescale everyone's ordinary one into
-    // the floor of the chart, and banding the summaries instead would draw a
-    // materially different picture.
-    const cloud: number[] = [];
     const series: ComparisonMemberSeries[] = participants.map((m, i) => {
-      const days = counts[i];
-      const values = Object.values(days);
-      cloud.push(...values);
+      const found = readings[i];
+      const values = Object.values(found.counts);
+      // `memberCriterion` is the whole rule and this is its only call site: a
+      // second derivation anywhere — here, in a client, in a row renderer —
+      // would be a second answer to "what is this person's day".
+      //
+      // It is not asked at all about a tracker that could not be READ. Its
+      // deleted-tracker rule hands out the shared default, which is the right
+      // answer for a tracker that is genuinely gone and a guess dressed as an
+      // answer for one that is simply unreachable this second — their real
+      // target may be sitting on it. Absent is the honest wire for that.
+      const criterion: { unit?: string; goal?: number } =
+        found.tracker === 'unreadable'
+          ? {}
+          : memberCriterion(
+              found.tracker === 'deleted' ? null : found.tracker,
+              ctx.comparison,
+            );
       return {
         userId: m.user,
-        counts: days,
+        counts: found.counts,
         typical: median(values),
         total: values.reduce((sum, v) => sum + v, 0),
         // Filled in below: it is a comparison against the band, which does not
         // exist until every member has been read.
         aboveAxis: false,
+        ...(criterion.unit !== undefined ? { unit: criterion.unit } : {}),
+        ...(criterion.goal !== undefined ? { goal: criterion.goal } : {}),
       };
     });
 
-    const band = robustBand(cloud, {
-      ...(ctx.comparison.target !== undefined
-        ? { target: ctx.comparison.target }
-        : {}),
-    });
+    // WHICH AXIS — see the method doc. All-or-nothing, and value mode is the
+    // fallback: one member without a goal of their own takes the whole chart
+    // back to raw numbers rather than being left out of it.
+    //
+    // Only a member whose tracker is GONE sits outside this vote. A tracker
+    // that could not be READ leaves its owner in it with nothing to offer,
+    // which is a vote for value mode.
+    //
+    // **That does not hold the axis still across a failed read, and no policy
+    // available here would.** A member who was anchoring fraction mode stops
+    // anchoring it while their tracker is unreachable, so the axis drops for
+    // that response and returns on the next. What the choice buys is the
+    // DIRECTION of the flip, not its absence: refusing to resolve a criterion
+    // can only ever fall back to the mode that claims nothing, and can never
+    // manufacture fraction mode on a guess. Calling the failure a deletion
+    // would do exactly that wherever a shared target stands ready to fill the
+    // gap — the member leaves the vote, the chart stays in fractions, and their
+    // row prints a goal nobody set. It fails toward the axis that claims less.
+    const drawable = series.filter((_, i) => readings[i].tracker !== 'deleted');
+    const fraction =
+      drawable.length > 0 && drawable.every((s) => s.goal !== undefined);
+
+    // The band is fitted to the per-(member, day) CLOUD, not to the members'
+    // typicals: one enormous day must not rescale everyone's ordinary one into
+    // the floor of the chart, and banding the summaries instead would draw a
+    // materially different picture. In fraction mode each member's days are
+    // divided by their OWN goal on the way in, so the cloud is multiples of a
+    // finished day rather than a heap of incommensurable numbers.
+    const cloud: number[] = [];
+    for (const s of series) {
+      const scale = axisScale(s, fraction);
+      if (scale === undefined) continue;
+      for (const value of Object.values(s.counts)) cloud.push(value / scale);
+    }
+    const band = fraction
+      ? fractionBand(cloud)
+      : robustBand(cloud, {
+          ...(ctx.comparison.target !== undefined
+            ? { target: ctx.comparison.target }
+            : {}),
+        });
+
     const outlierPoints: ComparisonOutlierPoint[] = [];
     for (const s of series) {
-      s.aboveAxis = s.typical > band.axisMax;
+      const scale = axisScale(s, fraction);
+      // `typical / goal`, and deliberately NOT a second median over normalised
+      // values: the two agree only up to floating-point rounding, so a verdict
+      // landing within an ULP of `axisMax` could flip between them. The wire
+      // `typical` divided by the wire `goal` is the authoritative one — see
+      // `fractionBand` in @pendi/types.
+      s.aboveAxis = scale !== undefined && s.typical / scale > band.axisMax;
       for (const [day, value] of Object.entries(s.counts)) {
-        if (value > band.axisMax) {
+        if (scale !== undefined && value / scale > band.axisMax) {
+          // The verdict is taken on the band's axis; the number is the RAW one
+          // this person logged, in their own unit, in both modes. What they
+          // read is what they did, never a fraction of it.
           outlierPoints.push({ userId: s.userId, day, value });
         }
       }
@@ -624,7 +727,22 @@ export class TrackerComparisonsService {
   }
 
   /**
-   * One member's positive days in the window.
+   * One member's positive days in the window, and the tracker they came from.
+   *
+   * **The tracker comes back WITH the days because two decisions need it and
+   * neither is worth a second read.** Its `unit` and `target` resolve this
+   * member's completion criterion ({@link memberCriterion}), and whether it is
+   * there at all decides whether they are DRAWABLE — a member whose tracker is
+   * gone has an empty series forever and does not get to hold the whole chart
+   * in value mode.
+   *
+   * **A tracker that is MISSING and a read that FAILED are different answers,
+   * and this is the method that has to tell them apart.** The repository
+   * returns `null` for a row that is not there without throwing, so a throw is
+   * infrastructure and nothing else. Both leave the member with nothing to
+   * show — that much was always true and is not an error — but only the first
+   * is knowledge about them. See {@link MemberReading}, and {@link series} for
+   * what the axis does with each.
    *
    * `derived` trackers go through {@link TrackerService.series}, which is what
    * makes a comparison built on rhythms, media or messages work at all —
@@ -637,13 +755,12 @@ export class TrackerComparisonsService {
     from: string,
     to: string,
     tzOffsetMin: number,
-  ): Promise<Record<string, number>> {
+  ): Promise<MemberReading> {
     const tracker = await this.trackers
       .get(userId, trackerId)
-      .catch(() => null);
-    // A tracker that has since been deleted leaves the member in the comparison
-    // with nothing to show, which is the truth and is not an error.
-    if (!tracker) return {};
+      .then((t) => t ?? ('deleted' as const))
+      .catch(() => 'unreadable' as const);
+    if (typeof tracker === 'string') return { tracker, counts: {} };
     const raw =
       tracker.source === 'derived'
         ? await this.trackerService
@@ -659,7 +776,7 @@ export class TrackerComparisonsService {
       if (value <= 0) continue;
       out[day] = value;
     }
-    return out;
+    return { tracker, counts: out };
   }
 
   // ── Consent ────────────────────────────────────────────────────────────────
@@ -1110,6 +1227,56 @@ export function stewardOf(
         a.joinedAt.localeCompare(b.joinedAt) || a.user.localeCompare(b.user),
     )[0];
   return heir?.user ?? comparison.owner;
+}
+
+/**
+ * What one participant's bound tracker yielded: their positive days in the
+ * window, and the tracker itself — or which of the two ways it was not there.
+ *
+ * The tracker is kept rather than reduced to a criterion on the spot because
+ * two separate questions are asked of it, and only one of them is the
+ * criterion: {@link memberCriterion} reads its `unit` and `target`, and the
+ * axis gate reads whether it is there. Collapsing it early would leave the gate
+ * unable to tell "no goal, tracker gone" from "no goal, tracker right here",
+ * which are opposite answers about whether this member holds the chart in value
+ * mode.
+ *
+ * **`'deleted'` and `'unreadable'` are separate values because the axis treats
+ * them as opposites, and one of them is not a fact about the member at all.**
+ *
+ *  - `'deleted'` — the tracker is not there. A settled state, and the member is
+ *    out of the axis vote: an empty series forever must not hold a group in
+ *    value mode.
+ *  - `'unreadable'` — the READ failed. That is a fact about a database, and it
+ *    says nothing about whether this person has a goal; their tracker may be
+ *    sitting there with one on it. Treating it as `'deleted'` would let one
+ *    transient error drop them from the vote and reinterpret the whole chart's
+ *    geometry for that response, silently and only that once. So they stay in
+ *    the vote with no criterion resolved, which fails toward the axis that
+ *    claims less.
+ */
+interface MemberReading {
+  tracker: { unit?: string; target?: number } | 'deleted' | 'unreadable';
+  counts: Record<string, number>;
+}
+
+/**
+ * What a member's raw numbers are divided by to land on the band's own axis:
+ * their OWN goal in fraction mode, 1 in value mode — one place, so the cloud,
+ * `aboveAxis` and the outlier points can never disagree about where a value
+ * sits.
+ *
+ * `undefined` means this member cannot be placed on the axis at all. It is
+ * reachable only in fraction mode and only for a member with no goal, which the
+ * gate allows for exactly one kind of member: one whose bound tracker is gone.
+ * Their series is empty, so there is never anything to place — but the answer
+ * has to be defined rather than a division by `undefined`.
+ */
+function axisScale(
+  s: Pick<ComparisonMemberSeries, 'goal'>,
+  fraction: boolean,
+): number | undefined {
+  return fraction ? s.goal : 1;
 }
 
 /** A comparison loaded for one person, with both audiences resolved. `live` is

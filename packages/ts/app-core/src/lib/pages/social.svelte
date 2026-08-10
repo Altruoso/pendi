@@ -630,12 +630,14 @@
 </Dialog.Root>
 
 <!-- Answering a comparison offer: the picker IS the acceptance, so there is no
-     separate yes to press. -->
+     separate yes to press — which makes it a consent surface, and the picker
+     says what saying yes shares (its daily numbers, its unit and its goal, never
+     its name) under the list itself, on every door into contributing. -->
 {#if acceptTarget}
 	<BindTrackerModal
 		bind:open={acceptOpen}
 		title={`Join “${acceptTarget.name}”`}
-		description="Only this tracker's daily numbers are shared. You can change it later, or step out any time."
+		description="You can change it later, or step out any time."
 		confirmLabel="I'm in"
 		busy={acceptBusy}
 		onPick={acceptComparison}

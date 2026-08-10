@@ -195,13 +195,16 @@ const DEFAULT_MIN_SPAN = 1;
  * and a line giving different answers to one question on the same screen is the
  * failure this prevents by construction rather than by vigilance.
  *
- * They share the NUMBER, not the whole geometry, and the difference is exactly
- * the table above. A row's reference tick is fixed at 1/1.25 = 80% of its
- * track, always, because a row is scaled to its own reference and to nothing
- * else. A chart's goal line STARTS at that same 80% and descends from there as
- * the axis grows past this floor to cover ordinary values. So the two agree in
- * the floor case and separate when a group routinely overshoots — which is the
- * axis doing its job, not a misalignment to be repaired by pinning either one.
+ * **One shared NUMBER, deliberately not one shared geometry**, and the two
+ * surfaces read it differently on purpose. A row's track is its own reference
+ * times this scale, so its tick is pinned at `v / (v · 1.25)` — 80% of every
+ * row, whatever that row's denominator is, which is what lets a column of
+ * PERSONAL denominators still line up. The chart's axis is a FLOOR of this
+ * scale that grows past it to cover whatever the band judges ordinary, so its
+ * goal line STARTS at that same 80% and descends by the table above. The two
+ * agree in the floor case and separate when a group routinely overshoots —
+ * which is the axis doing its job, not a misalignment to be repaired. Same
+ * headroom, one fixed and one a floor; do not "fix" either into the other.
  */
 export const GOAL_HEADROOM_SCALE = 1.25;
 

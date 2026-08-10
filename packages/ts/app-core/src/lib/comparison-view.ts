@@ -9,9 +9,11 @@
  * at all. Splitting them is what makes these testable — see comparisons.test.ts.
  */
 import {
+	GOAL_HEADROOM_SCALE,
 	isComparisonParticipant,
 	isComparisonWatcher,
 	median,
+	sameUnit,
 	type ComparisonMember,
 	type ComparisonMemberKind,
 	type ComparisonMemberSeries,
@@ -305,42 +307,149 @@ export function todayWindowStart(to: string): string {
 }
 
 /**
- * How far past the reference a bar is allowed to draw before it stops growing:
- * the reference sits at 1/1.25 = 80% of the track, leaving a fifth of it for
- * the stretch beyond.
+ * What ONE row is drawn against — see {@link todayReference}, which is the only
+ * thing that builds one.
  *
- * A FIXED headroom, deliberately, and not the group's largest value. Scaling
- * the row to whoever logged most makes the fullest bar mean "top today", which
- * is the leaderboard this feature refuses to be — and it redraws everybody
- * else's morning every time one person logs. Fixed, the bar answers one
- * question only: how far along is this day against the reference.
+ * Per member, not per comparison. Two rows of the same comparison can honestly
+ * be drawn against different numbers in different units, because a completion
+ * criterion has to be true in the unit its owner counts in: "8 of 12 cups" and
+ * "3 of 8 litres" are both real days and neither is the other.
+ *
+ * What stays identical down the column is the GEOMETRY — the headroom is fixed,
+ * so the reference lands at the same place on every track (see
+ * {@link todayBar}). Personal denominators, one shape: the column still answers
+ * "how far through your own day are you" and still refuses to answer "who is
+ * ahead".
  */
-const BAR_HEADROOM = 1.25;
-
-/** What every row of one comparison is drawn against — see
- *  {@link todayReference}, which is the only thing that builds one. */
 export interface TodayReference {
-	/** The number the rows are scaled to. Always finite and above zero. */
+	/** The number this row is scaled to. Always finite and above zero. */
 	value: number;
 	/**
 	 * Where it came from, because the two are drawn differently: a `goal` is a
-	 * line the group agreed to and gets a tick on the track, while `typical` is
-	 * the group's own ordinary day, which nobody agreed to and so marks nothing —
-	 * it only decides where solid becomes hollow.
+	 * criterion its owner set (or the group's shared default resolved onto them)
+	 * and gets a tick on the track, while `typical` is an ordinary day, which
+	 * nobody agreed to and so marks nothing — it only decides where solid becomes
+	 * hollow.
 	 */
 	kind: 'goal' | 'typical';
+	/**
+	 * The unit this row speaks — the member's own, falling back to the
+	 * comparison's shared label. Absent when neither names one, and the numbers
+	 * are then simply numbers.
+	 *
+	 * It rides on the reference rather than being looked up beside it because
+	 * unit and goal are a PAIR (see `memberCriterion` in `@pendi/types`): 12 is
+	 * not a goal, 12 cups is. Carrying them together is what makes it
+	 * unrepresentable for a row to print one person's twelve against another
+	 * person's litres.
+	 */
+	unit?: string;
 }
 
 /**
- * The one number every row of a comparison is scaled to today.
+ * The fields a row's criterion is resolved from — a slice of one member's
+ * series, so a caller can hand this the response it already has.
  *
- * **A shared goal wins whenever there is one.** It is the thing the group
- * actually agreed to look at, so a bar against it answers "how far along am I"
- * with nobody else's morning in the answer.
+ * `unit` and `goal` are the SERVER's answer (`memberCriterion` in
+ * `@pendi/types`), already resolved against that member's own bound tracker and
+ * the comparison's shared default. Nothing here re-derives that precedence:
+ * one rule, computed once, so no two clients can disagree about whose twelve a
+ * row is counting against.
+ */
+export type TodayCriterionRow = Pick<
+	ComparisonMemberSeries,
+	'userId' | 'typical' | 'unit' | 'goal'
+>;
+
+/**
+ * A unit label that actually names something — the member's own, falling back
+ * to the comparison's shared one, and nothing at all when neither names one.
  *
- * **With no goal the reference is the group's own ordinary day** — the median of
- * the members' `typical` values, each of which is itself the median of that
- * person's positive days in the window.
+ * **Whitespace names nothing**, which mirrors `sameUnit` in `@pendi/types`
+ * exactly: a blank label there is ABSENT and therefore compatible with
+ * everything, so treating it as a label here would let a row print a space
+ * where its unit goes while the compatibility test had already decided it had
+ * none. A plain `??` gets this wrong — an empty-string unit is not nullish, so
+ * it would shadow the shared label with nothing.
+ *
+ * **The shared fallback is back-compat, not a guess.** A payload the server
+ * resolved per member already carries the shared unit wherever the member's own
+ * tracker named none, so this branch cannot fire on one: absent there means
+ * genuinely nobody named a unit. It fires only for a response written BEFORE
+ * criteria were resolved per member, where falling back reproduces exactly what
+ * every row of this surface used to print. `ComparisonMemberSeries.unit` warns
+ * a reader off guessing "the shared one" on the server's behalf, and this does
+ * not — it is the pre-criterion reading of an old payload, kept so a cached
+ * response does not silently lose its labels.
+ */
+export function memberUnit(
+	row: Pick<ComparisonMemberSeries, 'unit'> | undefined,
+	sharedUnit: string | undefined
+): string | undefined {
+	const named = (u: string | undefined) => (u !== undefined && u.trim().length > 0 ? u : undefined);
+	return named(row?.unit) ?? named(sharedUnit);
+}
+
+/**
+ * The number ONE row is scaled to today, and the unit it says that number in.
+ *
+ * **The member's own resolved goal wins whenever they have one.** It is the
+ * criterion their day is actually a fraction of — their own tracker's target,
+ * or the group's shared default where that honestly applies — and the server
+ * settled which (`memberCriterion` in `@pendi/types`). Nothing here re-derives
+ * that precedence: a client that recomputed it from `comparison.target` would
+ * be a second opinion about whose twelve a row counts against, and the row
+ * reads "8 of 12 cups" beside somebody else's "3 of 8 litres" precisely because
+ * there is only one.
+ *
+ * **With no goal the reference is an ordinary day among that member's
+ * UNIT-MATES** — the median of the `typical` values of the rows whose unit is
+ * compatible with this one (`sameUnit`), this member included, one vote per
+ * person.
+ *
+ * The electorate is per-unit because the units now genuinely differ. An
+ * all-members median over a comparison where three people count cups and one
+ * counts litres is a number in no unit at all, and it was silently cross-unit
+ * before criteria were resolved per person — it simply did not show, because
+ * one shared label was printed over everybody. Scoping it keeps the fallback
+ * meaning what it says: an ordinary day, stated in the unit this row speaks.
+ *
+ * **Compatibility is not transitivity, and that is deliberate.** A member who
+ * names no unit is compatible with everybody (`sameUnit` treats absent as
+ * compatible), so the cups row and the litres row can each count them and
+ * neither counts the other. Each row asks its own question and gets its own
+ * honest answer; there is no partition to be consistent with, and inventing one
+ * would mean deciding on somebody's behalf which camp their blank label joined.
+ *
+ * **A member who is the only speaker of their unit gets their own typical**,
+ * which falls out of the electorate rather than being a special case: they are
+ * in it, and they are the only positive vote in it. The same sentence covers
+ * the one-participant comparison it always did.
+ *
+ * **A member whose bound tracker was DELETED arrives with empty counts, a
+ * `typical` of 0, and no criterion of their own — the shared default, where one
+ * is set — and that is an ordinary quiet row.** `memberCriterion`'s rule 4 is
+ * the whole of it: having nothing of their own, they fall through with vacuous
+ * compatibility and get whatever the comparison's own `unit` and `target`
+ * resolve to, which is exactly what every member got before criteria were
+ * resolved per person. So "deleted" does NOT imply "no goal", and nothing may
+ * detect one by the other: in a comparison that sets a shared target, such a
+ * member arrives WITH a goal, and code written to the opposite reading is wrong
+ * against the type one import away.
+ *
+ * Both branches land in the same place here, and neither needs one. With no
+ * goal, the ordinary-day path takes over and a `typical` of 0 is filtered out of
+ * every electorate including their own. With the shared default, the goal is
+ * returned as any other goal is. Either way there is no value today, so the
+ * caller never asks for a bar at all — nothing divides by an absent goal and
+ * nothing prints "of undefined", and the row reads "Nothing yet", the same words
+ * it would show at 7am, because the person is still a member in good standing
+ * and their row must not read as an error or as a setup they failed to finish.
+ *
+ * The chart's mode gate is a separate question with a separate answer: it leaves
+ * such a member out of its "does everybody have a goal" vote, so the band can be
+ * in fraction mode while this row's `goal` is absent. That is the server's
+ * answer and not a gap to paper over.
  *
  * That is the same robust PHILOSOPHY `robustBand` draws the chart with — a
  * median, never a mean and never a maximum — over a deliberately DIFFERENT
@@ -375,35 +484,54 @@ export interface TodayReference {
  *    everybody's bar, so they are left out — the same filter `robust-stats.ts`
  *    asks of every caller.
  *
- * Returns undefined when there is nothing to draw against: no goal, and nobody
- * with any history. That case is narrower than it sounds, because the window
- * ENDS today — anyone with a value today has a positive day inside it and so a
- * positive `typical`. "No reference" and "somebody logged today" cannot both be
- * true, so a comparison with no reference is one where every row already reads
- * "Nothing yet" and no bar was ever going to be drawn.
+ * Returns undefined when there is nothing to draw against: no goal of this
+ * member's own, and nobody counting in their unit with any history. That case is
+ * narrower than it sounds, because the window ENDS today — anyone with a value
+ * today has a positive day inside it and so a positive `typical`, and they are
+ * always in their own electorate. "No reference" and "this member logged today"
+ * cannot both be true, so a row with no reference is one that already reads
+ * "Nothing yet" and was never going to draw a bar.
  *
- * A goal of zero is a real thing to have agreed on (`target: 0`, distinct from
- * having none — a reduction or abstinence group agrees on exactly that, and both
- * forms will send it) but every possible day is already past it, so it can scale
- * nothing and the group's ordinary day is used instead. A day still gets the bar
- * it earned rather than being stranded by a goal nobody can fall short of.
+ * A goal of zero is a real thing to have set (`target: 0`, distinct from having
+ * none — a reduction or abstinence goal is exactly that, and both forms will
+ * send it) but every possible day is already past it, so it can scale nothing.
+ * The server resolves it to NO goal for that member, and the ordinary day is
+ * used instead; the `> 0` test here is the same stance kept locally, so a
+ * payload that carried a zero through anyway cannot strand a day that had
+ * something to show.
  *
- * **Which makes the returned `kind`, not the `target` that went in, the thing a
- * row says its words from.** Branch the reading beside the bar on the target and
- * a zero-goal row prints "3 of 0 cigarettes" above a bar measured against
- * something else and a screen-reader label describing a third thing again. One
- * reference in, three channels agreeing out.
+ * **Which makes the returned reference — `kind`, `value` and `unit` — the thing
+ * a row says its words from, never `comparison.target` or `comparison.unit`.**
+ * Branch the reading beside the bar on the shared target and a zero-goal row
+ * prints "3 of 0 cigarettes" above a bar measured against something else and a
+ * screen-reader label describing a third thing again; label it with the shared
+ * unit and somebody's 3 litres is announced as 3 cups. One reference in, three
+ * channels agreeing out.
  */
 export function todayReference(
-	target: number | undefined,
-	series: readonly Pick<ComparisonMemberSeries, 'typical'>[] | undefined
+	row: TodayCriterionRow | undefined,
+	series: readonly TodayCriterionRow[] | undefined,
+	sharedUnit?: string
 ): TodayReference | undefined {
-	if (target !== undefined && Number.isFinite(target) && target > 0) {
-		return { value: target, kind: 'goal' };
+	if (!row) return undefined;
+	const unit = memberUnit(row, sharedUnit);
+
+	const goal = row.goal;
+	if (goal !== undefined && Number.isFinite(goal) && goal > 0) {
+		return { value: goal, kind: 'goal', unit };
 	}
-	const typicals = (series ?? []).map((s) => s.typical).filter((t) => Number.isFinite(t) && t > 0);
+
+	// This member's unit-mates, this member first and exactly once — a row is
+	// normally found INSIDE `series`, and dropping the duplicate is what keeps
+	// "one vote per person" true rather than merely usual. Nobody is admitted
+	// twice and nobody is left out of their own electorate.
+	const electorate = [row, ...(series ?? []).filter((s) => s.userId !== row.userId)];
+	const typicals = electorate
+		.filter((s) => sameUnit(memberUnit(s, sharedUnit), unit))
+		.map((s) => s.typical)
+		.filter((t) => Number.isFinite(t) && t > 0);
 	if (typicals.length === 0) return undefined;
-	return { value: median(typicals), kind: 'typical' };
+	return { value: median(typicals), kind: 'typical', unit };
 }
 
 /** One meter row's geometry — three percentages of the track, plus what the
@@ -414,7 +542,15 @@ export interface TodayBar {
 	/** The stretch past the reference, drawn hollow — never red, never a
 	 *  verdict. */
 	overPct: number;
-	/** Where the reference sits. The same on every row, so they line up. */
+	/**
+	 * Where the reference sits.
+	 *
+	 * The same on every row, so they line up — and it stays that way now that
+	 * every row has a reference of its OWN, because the headroom is a fixed
+	 * multiple: `v / (v · 1.25)` is 80% whatever `v` is. Personal denominators,
+	 * one geometry, which is exactly the property that lets the column be read
+	 * down without inviting anybody to read across it.
+	 */
 	referencePct: number;
 	/** The value ran past the drawable track and is cut off at the end, so the
 	 *  reading beside the bar is the only place the real number appears. */
@@ -425,12 +561,25 @@ export interface TodayBar {
 }
 
 /**
- * A member's day against that reference, as bar geometry.
+ * A member's day against their own reference, as bar geometry.
  *
  * Modelled on `needs-bars`: in-band fills solid, the stretch past it renders
  * hollow. Past the reference is an observation, not a medal and not an alarm —
  * and the clamp is the chart's own rule brought down to one row, so one enormous
  * morning cannot rescale everybody else's into the floor.
+ *
+ * **The headroom is `GOAL_HEADROOM_SCALE`, the chart's own constant, imported
+ * rather than restated.** The reference sits at 1/1.25 = 80% of the track,
+ * leaving a fifth of it for the stretch beyond — and the chart's goal line sits
+ * at exactly the same fraction in its floor case. A meter row and a chart line
+ * that disagreed about where "my whole day" sits would be two answers to one
+ * question on the same screen, and two literals is how that starts.
+ *
+ * It is a FIXED headroom, deliberately, and not the group's largest value.
+ * Scaling the row to whoever logged most makes the fullest bar mean "top today",
+ * which is the leaderboard this feature refuses to be — and it redraws everybody
+ * else's morning every time one person logs. Fixed, the bar answers one question
+ * only: how far along is this day against its own reference.
  *
  * Returns `null` only when there is no reference to draw against. A member who
  * logged nothing has no bar either, but that is not this function's call to
@@ -439,7 +588,7 @@ export interface TodayBar {
  */
 export function todayBar(value: number, reference: TodayReference | undefined): TodayBar | null {
 	if (!reference || !Number.isFinite(reference.value) || reference.value <= 0) return null;
-	const scale = reference.value * BAR_HEADROOM;
+	const scale = reference.value * GOAL_HEADROOM_SCALE;
 	const pct = (v: number) => Math.max(0, Math.min(100, (v / scale) * 100));
 	const v = Number.isFinite(value) ? Math.max(0, value) : 0;
 	const referencePct = pct(reference.value);
@@ -450,6 +599,39 @@ export function todayBar(value: number, reference: TodayReference | undefined): 
 		clamped: v > scale,
 		kind: reference.kind
 	};
+}
+
+/**
+ * The viewer's own trackers that are bound to at least one comparison, counted
+ * by how many — the answer to "does editing this tracker change what somebody
+ * else sees".
+ *
+ * **It exists because binding widened what a tracker shares, and the private
+ * tracker form did not hear about it.** A bound tracker sends its daily numbers,
+ * its UNIT and its TARGET to everyone in the comparison, resolved into that
+ * member's completion criterion, so a row there reads "8 of 12 cups". Those two
+ * fields are editable from Life › You › Trackers, a surface with no comparison
+ * anywhere in it — which means somebody can change what a group sees while
+ * looking at a form that says nothing about a group (see `Tracker.target` in
+ * `@pendi/types`, which says so in as many words).
+ *
+ * Read off the viewer's OWN member rows, because `trackerId` is projected onto
+ * those and no others (see {@link ComparisonMember}) — it is not a lookup that
+ * could accidentally report somebody else's binding, because the wire never
+ * carries one. A comparison the viewer is only watching, or has not answered,
+ * contributes nothing: they bound nothing in it.
+ */
+export function boundTrackerCounts(
+	list: readonly TrackerComparison[] | undefined,
+	userId: string
+): Map<string, number> {
+	const out = new Map<string, number>();
+	for (const c of list ?? []) {
+		const id = viewerRow(c, userId)?.trackerId;
+		if (!id) continue;
+		out.set(id, (out.get(id) ?? 0) + 1);
+	}
+	return out;
 }
 
 /**

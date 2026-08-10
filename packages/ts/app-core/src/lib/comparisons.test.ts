@@ -7,12 +7,16 @@ import type {
 } from '@pendi/types';
 // The server's own median, so the fixtures below compute a member's `typical`
 // with the same arithmetic the API does rather than with numbers picked to pass.
-import { median } from '@pendi/types';
+// `GOAL_HEADROOM_SCALE` is the chart's headroom, imported for the same reason:
+// the bar geometry is pinned to the shared constant rather than to a literal
+// that happens to equal it today.
+import { GOAL_HEADROOM_SCALE, median } from '@pendi/types';
 // Imported through the package entry point, not by relative path, so this test
 // exercises the same resolution the app does — an export map that stopped
 // publishing the palette would fail here rather than at somebody's build.
 import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 import {
+	boundTrackerCounts,
 	COMPARISON_PALETTE,
 	contributingIds,
 	inCircle,
@@ -21,6 +25,7 @@ import {
 	isPendingFor,
 	isWatchingOnly,
 	joinedMembers,
+	memberUnit,
 	needsATracker,
 	newlyComparing,
 	notInYet,
@@ -33,7 +38,8 @@ import {
 	TODAY_WINDOW_DAYS,
 	viewerRow,
 	withFriend,
-	withWhomLabel
+	withWhomLabel,
+	type TodayCriterionRow
 } from './comparison-view.js';
 
 // A two-word name so first-name extraction is actually exercised: "sam" → "Sam Lee".
@@ -281,11 +287,31 @@ describe('invitedAs / isWatchingOnly / needsATracker', () => {
  * `typical` is the median of their POSITIVE days in the window (a comparison's
  * `counts` never carry a non-positive day — the service drops them, because an
  * un-logged day is absence, not a measured zero).
+ *
+ * `criterion` is the pair the SERVER resolved for this member — their own
+ * tracker's unit and target, or the comparison's shared default where that
+ * honestly applied (`memberCriterion` in `@pendi/types`). It is spread in
+ * whole, never split, because a goal without its unit is a number nobody can
+ * read.
  */
-const memberSeries = (counts: Record<string, number>) => ({
+const memberSeries = (
+	userId: string,
+	counts: Record<string, number>,
+	criterion: { unit?: string; goal?: number } = {}
+) => ({
+	userId,
 	counts,
-	typical: median(Object.values(counts))
+	typical: median(Object.values(counts)),
+	...criterion
 });
+
+/** A member's criterion row with a `typical` stated directly — for the cases
+ *  that are about the reference rather than about a window of days. */
+const row = (
+	userId: string,
+	typical: number,
+	criterion: { unit?: string; goal?: number } = {}
+): TodayCriterionRow => ({ userId, typical, ...criterion });
 
 /** The last day of the window these rows read, which is always today. */
 const TODAY = '2026-08-09';
@@ -301,78 +327,253 @@ describe('todayWindowStart', () => {
 	});
 });
 
+describe('memberUnit', () => {
+	it("is the member's own label, and the comparison's only when they name none", () => {
+		expect(memberUnit({ unit: 'litres' }, 'cups')).toBe('litres');
+		expect(memberUnit({ unit: undefined }, 'cups')).toBe('cups');
+		expect(memberUnit({ unit: undefined }, undefined)).toBeUndefined();
+	});
+
+	it('treats whitespace as naming nothing, on either side', () => {
+		// The same reading `sameUnit` takes, and they have to agree: a blank label
+		// is ABSENT there and therefore compatible with everything, so handing it
+		// out as a label here would print a space where a unit goes on a row whose
+		// compatibility test had already decided it had none. `??` alone gets this
+		// wrong — '' is not nullish, so it would shadow the shared label.
+		expect(memberUnit({ unit: '   ' }, 'cups')).toBe('cups');
+		expect(memberUnit({ unit: '' }, 'cups')).toBe('cups');
+		expect(memberUnit({ unit: '  ' }, '  ')).toBeUndefined();
+	});
+
+	it('never normalises the label it keeps', () => {
+		// Case-insensitivity belongs to the COMPARISON of two units, not to the
+		// label a person typed — "Cups" stays theirs.
+		expect(memberUnit({ unit: 'Cups' }, 'cups')).toBe('Cups');
+	});
+
+	it('reads a row that has no criterion at all', () => {
+		// A response written before criteria were resolved per member carries
+		// neither field, and every row of it should read exactly as it used to:
+		// the comparison's shared label over everybody.
+		expect(memberUnit(undefined, 'cups')).toBe('cups');
+	});
+});
+
 describe('todayReference', () => {
-	it('is the shared goal whenever the group agreed on one', () => {
-		// The goal outranks everything the members happen to have logged: it is the
-		// number they chose to look at, so nobody else's morning is in the answer.
-		expect(todayReference(8, [{ typical: 2 }, { typical: 30 }])).toEqual({
-			value: 8,
-			kind: 'goal'
+	it("is this member's own resolved goal whenever the server gave them one", () => {
+		// The goal outranks everything anybody happens to have logged: it is what
+		// their day is actually a fraction of, so nobody else's morning is in the
+		// answer.
+		const me = row('me', 2, { unit: 'cups', goal: 12 });
+		expect(todayReference(me, [me, row('sam', 30, { unit: 'cups', goal: 12 })])).toEqual({
+			value: 12,
+			kind: 'goal',
+			unit: 'cups'
 		});
 	});
 
-	it("is the group's own ordinary day when they agreed on none", () => {
-		expect(todayReference(undefined, [{ typical: 4 }, { typical: 6 }, { typical: 8 }])).toEqual({
-			value: 6,
-			kind: 'typical'
+	it('lets two people be measured against different goals in different units', () => {
+		// The whole point of the change: "8 of 12 cups" beside "3 of 8 litres",
+		// both true, neither converted into the other.
+		const me = row('me', 8, { unit: 'cups', goal: 12 });
+		const sam = row('sam', 3, { unit: 'litres', goal: 8 });
+		const series = [me, sam];
+		expect(todayReference(me, series, 'cups')).toEqual({
+			value: 12,
+			kind: 'goal',
+			unit: 'cups'
 		});
+		expect(todayReference(sam, series, 'cups')).toEqual({
+			value: 8,
+			kind: 'goal',
+			unit: 'litres'
+		});
+	});
+
+	it("never re-derives the shared target's precedence — it takes the server's answer", () => {
+		// There is deliberately no shared-target parameter: `memberCriterion` on
+		// the server already decided whether the comparison's default reaches this
+		// member, and a client that decided again would be a second opinion about
+		// whose twelve a row counts against. A row the server gave no goal has
+		// none, whatever the comparison's own target says.
+		const me = row('me', 6, { unit: 'cups' });
+		expect(todayReference(me, [me], 'cups')).toEqual({
+			value: 6,
+			kind: 'typical',
+			unit: 'cups'
+		});
+	});
+
+	it('falls back to an ordinary day among the people counting in the same unit', () => {
+		// The electorate is per-unit because the units genuinely differ now. A
+		// median taken across cups and litres together is a number in no unit at
+		// all — it simply did not show while one shared label was printed over
+		// everybody.
+		const cups = [
+			row('a', 4, { unit: 'cups' }),
+			row('b', 6, { unit: 'cups' }),
+			row('c', 8, { unit: 'cups' })
+		];
+		const litres = [row('d', 100, { unit: 'litres' }), row('e', 200, { unit: 'litres' })];
+		const series = [...cups, ...litres];
+		expect(todayReference(cups[1], series)).toEqual({ value: 6, kind: 'typical', unit: 'cups' });
+		expect(todayReference(litres[0], series)).toEqual({
+			value: 150,
+			kind: 'typical',
+			unit: 'litres'
+		});
+		// And the cross-unit median nobody should ever see: over all five typicals
+		// it would be 8, which is neither an ordinary cup day nor an ordinary
+		// litre day.
+		expect(median([4, 6, 8, 100, 200])).toBe(8);
+	});
+
+	it('is one person’s own ordinary day when they are the only one counting that way', () => {
+		// Falls out of the electorate rather than being a special case: they are in
+		// it, and they are the only positive vote in it.
+		const me = row('me', 5, { unit: 'litres' });
+		const series = [me, row('a', 40, { unit: 'cups' }), row('b', 60, { unit: 'cups' })];
+		expect(todayReference(me, series)).toEqual({ value: 5, kind: 'typical', unit: 'litres' });
+	});
+
+	it('lets a member who names no unit be counted by everybody, and count everybody', () => {
+		// `sameUnit` treats an absent label as compatible, and compatibility is not
+		// transitivity — deliberately. Each row asks its own question; there is no
+		// partition to be consistent with, and inventing one would mean deciding
+		// on somebody's behalf which camp their blank label joined.
+		const blank = row('blank', 10);
+		const cup = row('cup', 4, { unit: 'cups' });
+		const litre = row('litre', 100, { unit: 'litres' });
+		const series = [blank, cup, litre];
+		// The cups row counts itself and the blank one, and not the litres one.
+		expect(todayReference(cup, series)?.value).toBe(median([4, 10]));
+		expect(todayReference(litre, series)?.value).toBe(median([100, 10]));
+		// The blank row counts everybody, because it contradicts nobody.
+		expect(todayReference(blank, series)?.value).toBe(median([10, 4, 100]));
+		expect(todayReference(blank, series)?.unit).toBeUndefined();
+	});
+
+	it('counts each person once, even when the row is also inside the series', () => {
+		// "One vote per person" is the sample that makes this a scale and not a
+		// ranking, and the caller finds the row INSIDE the response — so the
+		// duplicate has to be dropped rather than merely be unusual.
+		const me = row('me', 10, { unit: 'cups' });
+		const series = [me, row('a', 2, { unit: 'cups' }), row('b', 2, { unit: 'cups' })];
+		// Three votes: median(10, 2, 2) = 2. Counting `me` twice would give
+		// median(10, 10, 2, 2) = 6 and quietly scale everybody to the loudest row.
+		expect(todayReference(me, series)?.value).toBe(2);
 	});
 
 	it('leaves out the people who logged nothing, rather than counting them as zero', () => {
 		// `typical: 0` means "nothing to say", not "an ordinary day of zero".
 		// Counting those would drag the reference toward the floor and quietly
 		// stretch everybody else's bar — absence read as a low score.
-		expect(todayReference(undefined, [{ typical: 6 }, { typical: 0 }, { typical: 0 }])).toEqual({
-			value: 6,
-			kind: 'typical'
-		});
+		const me = row('me', 6, { unit: 'cups' });
+		const series = [me, row('a', 0, { unit: 'cups' }), row('b', 0, { unit: 'cups' })];
+		expect(todayReference(me, series)).toEqual({ value: 6, kind: 'typical', unit: 'cups' });
 	});
 
 	it("is never the group's maximum — one enormous logger cannot move it", () => {
 		// The property that keeps this from being a leaderboard. Scaling to the
 		// largest value would put the reference at 200 and draw everybody else's
 		// six as the floor of the row; the median does not move at all.
-		const ordinary = [{ typical: 6 }, { typical: 6 }, { typical: 6 }];
-		expect(todayReference(undefined, ordinary)?.value).toBe(6);
-		expect(todayReference(undefined, [...ordinary, { typical: 200 }])?.value).toBe(6);
+		const me = row('me', 6, { unit: 'cups' });
+		const ordinary = [me, row('a', 6, { unit: 'cups' }), row('b', 6, { unit: 'cups' })];
+		expect(todayReference(me, ordinary)?.value).toBe(6);
+		expect(todayReference(me, [...ordinary, row('c', 200, { unit: 'cups' })])?.value).toBe(6);
 	});
 
-	it("is one person's own ordinary day when they are the only one logging", () => {
-		// One participant and any number of watchers is a first-class arrangement,
-		// and the group's ordinary day is that person's — which is the same
-		// statement, not a special case.
-		expect(todayReference(undefined, [{ typical: 5 }, { typical: 0 }])).toEqual({
-			value: 5,
-			kind: 'typical'
-		});
+	it('has nothing to offer a row whose unit-mates have all logged nothing', () => {
+		const me = row('me', 0, { unit: 'cups' });
+		expect(todayReference(me, [me, row('a', 0, { unit: 'cups' })])).toBeUndefined();
+		// Somebody counting differently is no help: their ordinary day is not this
+		// row's ordinary day, and borrowing it would be the cross-unit median in
+		// its worst form.
+		expect(todayReference(me, [me, row('a', 40, { unit: 'litres' })])).toBeUndefined();
+		expect(todayReference(me, [])).toBeUndefined();
+		// Before the response lands there is nothing to read either, and a member
+		// with no series row at all has nothing to be a reference for.
+		expect(todayReference(me, undefined)).toBeUndefined();
+		expect(todayReference(undefined, [me])).toBeUndefined();
 	});
 
-	it('has nothing to offer a comparison where nobody has logged anything yet', () => {
-		expect(todayReference(undefined, [{ typical: 0 }, { typical: 0 }])).toBeUndefined();
-		expect(todayReference(undefined, [])).toBeUndefined();
-		// Before the response lands there is nothing to read either.
-		expect(todayReference(undefined, undefined)).toBeUndefined();
-	});
-
-	it('falls back to the ordinary day for a goal of zero', () => {
-		// `target: 0` is a real statement — a goal of zero, distinct from having
-		// none, and exactly what a reduction or abstinence group agrees on — but
-		// every possible day is already past it, so it can scale nothing. The day
-		// still gets the bar it earned.
+	it('falls back to the ordinary day for a goal that cannot be a denominator', () => {
+		// A target of ZERO is a real statement — distinct from having none, and
+		// exactly what a reduction or abstinence goal is — but every possible day
+		// is already past it, so it can scale nothing. The server resolves it to
+		// no goal; this is the same stance kept locally, so a payload that carried
+		// one through anyway cannot strand a day that had something to show.
 		//
 		// The `kind` is the load-bearing half of the answer: the row reads its
 		// WORDS off it too, so "3 of 0 cigarettes" over a bar drawn against
 		// something else is unreachable rather than merely unlikely.
-		expect(todayReference(0, [{ typical: 6 }])).toEqual({ value: 6, kind: 'typical' });
-		expect(todayReference(0, [{ typical: 0 }])).toBeUndefined();
+		const zero = row('me', 6, { unit: 'cups', goal: 0 });
+		expect(todayReference(zero, [zero])).toEqual({ value: 6, kind: 'typical', unit: 'cups' });
+		const nothing = row('me', 0, { unit: 'cups', goal: 0 });
+		expect(todayReference(nothing, [nothing])).toBeUndefined();
+		// And a stored number that is not one at all is refused the same way.
+		const nan = row('me', 6, { unit: 'cups', goal: Number.NaN });
+		expect(todayReference(nan, [nan])?.kind).toBe('typical');
+		const negative = row('me', 6, { unit: 'cups', goal: -3 });
+		expect(todayReference(negative, [negative])?.kind).toBe('typical');
 	});
 
-	it('exists whenever anybody has a value today, so a logged day always gets a bar', () => {
+	it('reads a member whose bound tracker was deleted as an ordinary quiet row', () => {
+		// Having nothing of their own, they fall through `memberCriterion`'s rule 4
+		// with vacuous compatibility and take the comparison's own unit and target.
+		// So the wire gives them empty counts, `typical: 0`, and the shared default
+		// — which means a deleted tracker does NOT imply an absent goal, and BOTH
+		// branches are exercised here rather than only the tidy one.
+		const sam = memberSeries('sam', { [TODAY]: 8, '2026-08-08': 8 }, { unit: 'cups', goal: 12 });
+
+		// Branch 1 — a comparison that sets no shared target. No goal to be a
+		// denominator, so nothing can read "of undefined".
+		const goneNoDefault = memberSeries('gone', {}, { unit: 'cups' });
+		const noDefault = [goneNoDefault, sam];
+		expect(goneNoDefault.counts[TODAY]).toBeUndefined();
+		const bare = todayReference(goneNoDefault, noDefault, 'cups');
+		expect(bare?.kind).toBe('typical');
+		expect(bare?.unit).toBe('cups');
+
+		// Branch 2 — a comparison that DOES set one, so the shared default reaches
+		// them and they arrive with a goal like anybody else. Detecting a deleted
+		// tracker by an absent goal would be wrong here, which is why this case is
+		// written down rather than assumed away.
+		const goneWithDefault = memberSeries('gone', {}, { unit: 'cups', goal: 10 });
+		const withDefault = [goneWithDefault, sam];
+		const defaulted = todayReference(goneWithDefault, withDefault, 'cups');
+		expect(defaulted).toEqual({ value: 10, kind: 'goal', unit: 'cups' });
+
+		// Either way the answer is finite and positive or absent — never a NaN that
+		// would draw a bar of the wrong length in silence — and either way there is
+		// no value today, so the caller asks for no bar at all and the row reads
+		// "Nothing yet" rather than "0 of 10 cups".
+		for (const ref of [bare, defaulted]) {
+			if (ref) expect(Number.isFinite(ref.value) && ref.value > 0).toBe(true);
+		}
+		expect(goneWithDefault.counts[TODAY]).toBeUndefined();
+
+		// And in neither branch are they a zero in anybody else's arithmetic: Sam is
+		// measured against Sam's own twelve, exactly as if the deleted row were not
+		// in the room.
+		const samAlone = todayReference(sam, [sam], 'cups');
+		expect(samAlone).toEqual({ value: 12, kind: 'goal', unit: 'cups' });
+		expect(todayReference(sam, noDefault, 'cups')).toEqual(samAlone);
+		expect(todayReference(sam, withDefault, 'cups')).toEqual(samAlone);
+
+		// Alone with nobody else counting in cups and no default to fall back on,
+		// they have no reference at all — the same state as "nobody has logged
+		// anything yet", where the row already reads "Nothing yet".
+		expect(todayReference(goneNoDefault, [goneNoDefault], 'cups')).toBeUndefined();
+	});
+
+	it('exists whenever this member has a value today, so a logged day always gets a bar', () => {
 		// The invariant the whole design rests on: the window ENDS today, so a
 		// value today IS a positive day inside it and therefore a positive
-		// `typical`. "Nobody has any history" and "somebody logged today" cannot
-		// both be true, which is why the no-reference case never strands a row that
-		// had something to show.
+		// `typical` — and a member is always in their own electorate, so the
+		// invariant survived the electorate becoming per-unit. "Nobody in my unit
+		// has any history" and "I logged today" cannot both be true, which is why
+		// the no-reference case never strands a row that had something to show.
 		const windows: Record<string, number>[][] = [
 			[{}, {}],
 			[{ [TODAY]: 4 }, {}],
@@ -380,10 +581,14 @@ describe('todayReference', () => {
 			[{ '2026-08-01': 3, [TODAY]: 4 }, { [TODAY]: 9 }]
 		];
 		const logged = windows.map((w) => {
-			const series = w.map(memberSeries);
-			const anyToday = series.some((s) => s.counts[TODAY] !== undefined);
-			if (anyToday) expect(todayReference(undefined, series)).toBeDefined();
-			return anyToday;
+			// Deliberately mixed units, so each member's electorate is only ever
+			// themselves — the narrowest the scoping can make it.
+			const series = w.map((counts, i) =>
+				memberSeries(`m${i}`, counts, { unit: i === 0 ? 'cups' : 'litres' })
+			);
+			const withToday = series.filter((s) => s.counts[TODAY] !== undefined);
+			for (const s of withToday) expect(todayReference(s, series)).toBeDefined();
+			return withToday.length > 0;
 		});
 		// Both branches are actually exercised — otherwise the loop above proves
 		// nothing.
@@ -391,13 +596,18 @@ describe('todayReference', () => {
 		expect(logged).toContain(false);
 		// And the one case with no history at all has no reference AND nothing to
 		// draw: every row of it reads "Nothing yet".
-		expect(todayReference(undefined, windows[0].map(memberSeries))).toBeUndefined();
+		const empty = windows[0].map((counts, i) => memberSeries(`m${i}`, counts));
+		for (const s of empty) expect(todayReference(s, empty)).toBeUndefined();
 	});
 });
 
 describe('todayBar', () => {
-	const goal = { value: 8, kind: 'goal' } as const;
-	const typical = { value: 6, kind: 'typical' } as const;
+	const goal = { value: 8, kind: 'goal', unit: 'cups' } as const;
+	const typical = { value: 6, kind: 'typical', unit: 'cups' } as const;
+	/** Where a reference sits on the track, given the shared headroom. Written as
+	 *  the formula rather than as 80 so this test is pinned to the CONSTANT and
+	 *  not to a number that happens to match it today. */
+	const REFERENCE_PCT = 100 / GOAL_HEADROOM_SCALE;
 
 	it('has nothing to draw without a reference', () => {
 		expect(todayBar(3, undefined)).toBeNull();
@@ -405,15 +615,44 @@ describe('todayBar', () => {
 		expect(todayBar(3, { value: 0, kind: 'typical' })).toBeNull();
 	});
 
-	it('puts the reference at the same place on every row', () => {
-		// The fixed headroom is what makes the rows comparable to the REFERENCE
-		// without making them a ranking of each other: nobody's number moves
-		// anybody else's geometry.
+	it("draws its headroom from the chart's own constant, not a second literal", () => {
+		// A meter row and a chart line that disagreed about where "my whole day"
+		// sits would be two answers to one question on the same screen, and two
+		// literals is how that starts. `GOAL_HEADROOM_SCALE` is the one number.
+		expect(GOAL_HEADROOM_SCALE).toBe(1.25);
+		expect(REFERENCE_PCT).toBeCloseTo(80, 6);
+		expect(todayBar(1, goal)?.referencePct).toBeCloseTo(REFERENCE_PCT, 6);
+		// The clamp is that same headroom: a day at exactly 1.25× the reference is
+		// the last one drawn to scale.
+		expect(todayBar(8 * GOAL_HEADROOM_SCALE, goal)?.clamped).toBe(false);
+		expect(todayBar(8 * GOAL_HEADROOM_SCALE + 0.01, goal)?.clamped).toBe(true);
+	});
+
+	it('puts the reference at the same place on every row, whatever it is drawn against', () => {
+		// The fixed headroom is what makes the rows comparable to their OWN
+		// references without making them a ranking of each other: nobody's number
+		// moves anybody else's geometry, and now nobody's GOAL does either.
 		const a = todayBar(1, goal);
 		const b = todayBar(40, goal);
 		expect(a?.referencePct).toBe(b?.referencePct);
-		expect(a?.referencePct).toBeCloseTo(80, 6);
-		expect(todayBar(1, typical)?.referencePct).toBeCloseTo(80, 6);
+		expect(a?.referencePct).toBeCloseTo(REFERENCE_PCT, 6);
+		expect(todayBar(1, typical)?.referencePct).toBeCloseTo(REFERENCE_PCT, 6);
+	});
+
+	it('lines two people up even when their days are different sizes in different units', () => {
+		// The headline case: 8 of 12 cups above 3 of 8 litres. The two references
+		// land in the same place, so the column can be read down; the two fills
+		// differ because they say how far through each person's OWN day they are,
+		// which is the only thing a row was ever claiming.
+		const cups = todayBar(8, { value: 12, kind: 'goal', unit: 'cups' });
+		const litres = todayBar(3, { value: 8, kind: 'goal', unit: 'litres' });
+		expect(cups?.referencePct).toBeCloseTo(litres?.referencePct ?? 0, 6);
+		expect(cups?.fillPct).toBeCloseTo((8 / 12) * REFERENCE_PCT, 6);
+		expect(litres?.fillPct).toBeCloseTo((3 / 8) * REFERENCE_PCT, 6);
+		// And neither is full, so neither is "winning" — they are two thirds and
+		// three eighths of two different days.
+		expect(cups?.clamped).toBe(false);
+		expect(litres?.clamped).toBe(false);
 	});
 
 	it('fills to the reference and no further, then goes hollow', () => {
@@ -422,12 +661,12 @@ describe('todayBar', () => {
 		expect(half?.overPct).toBe(0);
 
 		const exact = todayBar(8, goal);
-		expect(exact?.fillPct).toBeCloseTo(80, 6);
+		expect(exact?.fillPct).toBeCloseTo(REFERENCE_PCT, 6);
 		expect(exact?.overPct).toBe(0);
 
 		const over = todayBar(9, goal);
 		// The solid part STOPS at the reference; the extra is the hollow stretch.
-		expect(over?.fillPct).toBeCloseTo(80, 6);
+		expect(over?.fillPct).toBeCloseTo(REFERENCE_PCT, 6);
 		expect(over?.overPct).toBeCloseTo(10, 6);
 		expect(over?.clamped).toBe(false);
 	});
@@ -435,9 +674,9 @@ describe('todayBar', () => {
 	it('draws a day past the ordinary one exactly as it draws a day past a goal', () => {
 		// Same geometry, because past-the-reference is an observation either way.
 		// The only difference is `kind`, which is what tells the row whether there
-		// is a line anybody agreed to and can be marked.
+		// is a line its owner actually set and can be marked.
 		const past = todayBar(9, { value: 6, kind: 'typical' });
-		expect(past?.fillPct).toBeCloseTo(80, 6);
+		expect(past?.fillPct).toBeCloseTo(REFERENCE_PCT, 6);
 		expect(past?.overPct).toBeCloseTo(20, 6);
 		expect(past?.kind).toBe('typical');
 		expect(todayBar(9, { value: 6, kind: 'goal' })?.kind).toBe('goal');
@@ -461,11 +700,15 @@ describe('todayBar', () => {
 	it('draws everybody the same when everybody logged the same', () => {
 		// Nobody is full, nobody is at the floor, and no row is privileged — which
 		// is what "how is today going" looks like when the answer is "the usual".
-		const ref = todayReference(undefined, [{ typical: 6 }, { typical: 6 }, { typical: 6 }]);
-		const bars = [6, 6, 6].map((v) => todayBar(v, ref));
+		const series = [
+			row('a', 6, { unit: 'cups' }),
+			row('b', 6, { unit: 'cups' }),
+			row('c', 6, { unit: 'cups' })
+		];
+		const bars = series.map((s) => todayBar(6, todayReference(s, series)));
 		expect(bars[0]).toEqual(bars[1]);
 		expect(bars[1]).toEqual(bars[2]);
-		expect(bars[0]?.fillPct).toBeCloseTo(80, 6);
+		expect(bars[0]?.fillPct).toBeCloseTo(REFERENCE_PCT, 6);
 		expect(bars[0]?.overPct).toBe(0);
 		expect(bars[0]?.clamped).toBe(false);
 	});
@@ -475,7 +718,8 @@ describe('todayBar', () => {
 		// little more: with the group's maximum as the reference the higher bar
 		// would be full every single day by construction. Against the middle it is
 		// simply a little longer.
-		const ref = todayReference(undefined, [{ typical: 6 }, { typical: 7 }]);
+		const series = [row('a', 6, { unit: 'cups' }), row('b', 7, { unit: 'cups' })];
+		const ref = todayReference(series[1], series);
 		expect(ref?.value).toBe(6.5);
 		const higher = todayBar(7, ref);
 		expect(higher?.clamped).toBe(false);
@@ -484,16 +728,74 @@ describe('todayBar', () => {
 	});
 
 	it("lets one person be far above without touching anybody else's row", () => {
-		const ordinary = [{ typical: 6 }, { typical: 6 }, { typical: 6 }];
-		const withHeavy = todayReference(undefined, [...ordinary, { typical: 20 }]);
+		const ordinary = [
+			row('a', 6, { unit: 'cups' }),
+			row('b', 6, { unit: 'cups' }),
+			row('c', 6, { unit: 'cups' })
+		];
+		const withHeavy = [...ordinary, row('d', 20, { unit: 'cups' })];
 		// The three ordinary days draw identically whether or not the twenty is in
 		// the room — the reference did not move to meet it.
-		expect(todayBar(6, withHeavy)).toEqual(todayBar(6, todayReference(undefined, ordinary)));
-		const heavy = todayBar(20, withHeavy);
+		expect(todayBar(6, todayReference(ordinary[0], withHeavy))).toEqual(
+			todayBar(6, todayReference(ordinary[0], ordinary))
+		);
+		const heavy = todayBar(20, todayReference(withHeavy[3], withHeavy));
 		expect(heavy?.clamped).toBe(true);
 		// Clamped and hollow-tipped, never a badge: the reading beside the bar is
 		// where the real twenty is said.
 		expect(heavy?.overPct).toBeGreaterThan(0);
+	});
+
+	it("cannot be moved by somebody else's goal", () => {
+		// The composition that matters once goals are personal: a member with no
+		// goal of their own is drawn against an ordinary day, and a unit-mate
+		// setting or changing a goal is not part of that number at all. Nobody
+		// rescales anybody by aiming higher.
+		const me = row('me', 6, { unit: 'cups' });
+		const modest = [me, row('sam', 6, { unit: 'cups', goal: 8 })];
+		const ambitious = [me, row('sam', 6, { unit: 'cups', goal: 800 })];
+		expect(todayBar(6, todayReference(me, modest))).toEqual(
+			todayBar(6, todayReference(me, ambitious))
+		);
+	});
+});
+
+describe('boundTrackerCounts', () => {
+	it('counts the viewer’s own bindings, and only theirs', () => {
+		// `trackerId` is projected onto the viewer's own row and nobody else's, so
+		// this cannot report somebody else's binding — the wire never carries one.
+		// Sam's row in the second comparison has one here only to prove the point.
+		const list = [
+			comparison({ id: 'c1' }, [
+				['me', 'accepted', 't1'],
+				['sam', 'accepted']
+			]),
+			comparison({ id: 'c2' }, [
+				['me', 'accepted', 't1'],
+				['sam', 'accepted', 't9']
+			]),
+			comparison({ id: 'c3' }, [['me', 'accepted', 't2']])
+		];
+		const counts = boundTrackerCounts(list, 'me');
+		expect(counts.get('t1')).toBe(2);
+		expect(counts.get('t2')).toBe(1);
+		expect(counts.get('t9')).toBeUndefined();
+	});
+
+	it('says nothing about a tracker the viewer has not put in anywhere', () => {
+		// A watcher bound nothing, a pending invitee has agreed to nothing, and a
+		// participant who has not picked yet has nothing to report — none of the
+		// three should make a private tracker read as shared.
+		const list = [
+			comparison({ id: 'c1' }, [['me', 'accepted', undefined, 'watcher']]),
+			comparison({ id: 'c2' }, [['me', 'pending']]),
+			comparison({ id: 'c3' }, [['me', 'accepted']])
+		];
+		expect(boundTrackerCounts(list, 'me').size).toBe(0);
+		// Before the list lands there is nothing to say either — and silence is the
+		// right answer, because claiming "not shared" would be a promise this
+		// cannot keep yet.
+		expect(boundTrackerCounts(undefined, 'me').size).toBe(0);
 	});
 });
 

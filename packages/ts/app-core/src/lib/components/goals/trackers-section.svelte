@@ -19,6 +19,9 @@
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { api } from '$lib/api.js';
 	import { runtime } from '$lib/runtime.js';
+	import { auth } from '$lib/auth.svelte.js';
+	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { boundTrackerCounts } from '$lib/comparison-view.js';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import StartComparisonModal from '$lib/components/comparisons/start-comparison-modal.svelte';
 
@@ -135,6 +138,28 @@
 	const canShare = $derived(runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted');
 	let shareOpen = $state(false);
 	let shareTrackerId = $state<string | undefined>(undefined);
+
+	/**
+	 * Which of these trackers are already in a comparison, and in how many.
+	 *
+	 * This listing is where a tracker's UNIT and daily GOAL are edited, and both
+	 * of those now travel to everybody in any comparison the tracker is bound to —
+	 * they resolve that member's completion criterion, so a row over there reads
+	 * "8 of 12 cups" (see `Tracker.target` in `@pendi/types`). Editing a number
+	 * here is therefore sometimes editing what a group sees, and a surface with no
+	 * comparison anywhere in it will surprise somebody with that. The row says so
+	 * beside the tracker it is true of.
+	 *
+	 * Read only where comparisons can exist at all: a single-device profile has no
+	 * friends, circles or comparisons, and asking for a list would be a request
+	 * made to answer a question nobody can have. Same gate as `canShare` above,
+	 * for the same reason.
+	 */
+	const sharedIn = $derived(
+		canShare
+			? boundTrackerCounts(comparisons.list(), auth.user?.id ?? '')
+			: new Map<string, number>()
+	);
 </script>
 
 <LifeSection
@@ -165,6 +190,7 @@
 			{#each trackers as t (t.id)}
 				{@const counts = rowSeries(t)}
 				{@const expanded = expandedId === t.id}
+				{@const shared = sharedIn.get(t.id) ?? 0}
 				<div class="rounded-xl border">
 					<div class="flex items-center gap-1 p-3">
 						<!-- The row itself is the expand affordance: tap for the fuller trend.
@@ -180,6 +206,18 @@
 							<div class="min-w-0 flex-1">
 								<p class="truncate text-sm font-medium">{t.name}</p>
 								<p class="truncate text-xs text-muted-foreground">{sourceLabel(t)}</p>
+								{#if shared > 0}
+									<!-- Said in the same words the tracker picker uses when somebody
+									     first agrees to it, because it is the same fact met later:
+									     the numbers, the unit and the goal cross, and the name never
+									     does. Stated plainly and without alarm — this is an
+									     arrangement they chose, not a leak — and it is here so that
+									     changing the goal below is never a surprise to a group. -->
+									<p class="text-xs text-muted-foreground">
+										In {shared === 1 ? 'a comparison' : `${shared} comparisons`}: its daily numbers,
+										unit and goal are shared — never its name.
+									</p>
+								{/if}
 								<div class="mt-1.5 max-w-[12rem]">
 									<TrackerMini
 										counts={counts ?? {}}
