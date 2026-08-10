@@ -547,6 +547,12 @@ export class TrackerComparisonsService {
    * from lurching under people: the axis can change on a membership, a binding
    * or a goal — never on somebody logging.
    *
+   * **There is a fourth mover, and it is the one nobody chose: a tracker read
+   * that FAILS.** It takes that member's criterion out of this one response, so
+   * an axis anchored on them falls back to `value` until the read succeeds
+   * again. Stability across that is not claimed and is not available — see the
+   * gate itself, which says what the choice does buy.
+   *
    * **With NOBODY drawable the stamp is `value`, and that is a truth claim
    * rather than a safety one.** A comparison whose every bound tracker has been
    * deleted has no goals anywhere — nothing was divided by anything, so calling
@@ -645,11 +651,19 @@ export class TrackerComparisonsService {
     // back to raw numbers rather than being left out of it.
     //
     // Only a member whose tracker is GONE sits outside this vote. A tracker
-    // that could not be READ leaves its owner in it with nothing to offer —
-    // which is a vote for value mode, and deliberately so: a transient database
-    // hiccup on one member's read must not reinterpret the whole axis for one
-    // response and put it back on the next. A misdrawn line recovers; a chart
-    // that silently changed what its heights MEAN does not announce itself.
+    // that could not be READ leaves its owner in it with nothing to offer,
+    // which is a vote for value mode.
+    //
+    // **That does not hold the axis still across a failed read, and no policy
+    // available here would.** A member who was anchoring fraction mode stops
+    // anchoring it while their tracker is unreachable, so the axis drops for
+    // that response and returns on the next. What the choice buys is the
+    // DIRECTION of the flip, not its absence: refusing to resolve a criterion
+    // can only ever fall back to the mode that claims nothing, and can never
+    // manufacture fraction mode on a guess. Calling the failure a deletion
+    // would do exactly that wherever a shared target stands ready to fill the
+    // gap — the member leaves the vote, the chart stays in fractions, and their
+    // row prints a goal nobody set. It fails toward the axis that claims less.
     const drawable = series.filter((_, i) => readings[i].tracker !== 'deleted');
     const fraction =
       drawable.length > 0 && drawable.every((s) => s.goal !== undefined);

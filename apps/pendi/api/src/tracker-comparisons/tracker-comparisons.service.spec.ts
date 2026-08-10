@@ -1649,14 +1649,19 @@ describe('TrackerComparisonsService', () => {
     expect(chart.outlierPoints).toEqual([]);
   });
 
-  it('does not let a failed tracker read reinterpret the whole chart', async () => {
+  it('fails a broken tracker read toward the axis that claims less', async () => {
     // A read that THREW is a fact about a database, not about whether this
     // person has a goal — their tracker may be sitting there with one on it.
-    // Counting it as a deletion would drop them from the axis vote, so one
-    // transient error would change what every height on the chart MEANS for
-    // that response and change it back on the next, with nothing to show for
-    // it. A misdrawn line recovers; a silently reinterpreted axis does not
-    // announce itself.
+    //
+    // The axis moves either way, and this test walks the movement rather than
+    // denying it: fractions, a broken read, values, and back. What is under
+    // test is the DIRECTION. Resolving no criterion can only fall back to the
+    // mode that claims nothing. The rejected policy — call the failure a
+    // deletion — goes the other way in exactly this fixture: it takes the
+    // member out of the vote, holds the chart in fractions, and prints their
+    // row as "of 10 cups" from the shared pair, against somebody whose real
+    // goal is 8 litres. That is the lie in the product's own voice that
+    // `memberCriterion` refuses, arrived at by a different door.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
