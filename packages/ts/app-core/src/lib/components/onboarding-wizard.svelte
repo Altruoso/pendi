@@ -23,6 +23,13 @@
 	import GoalsEditor from './settings/goals-editor.svelte';
 	import { prefs } from '$lib/prefs.svelte.js';
 	import { consentNow, hasPendingConsent, setPendingConsent } from '$lib/consent.js';
+	import {
+		ACT1_FIELDS,
+		ACT1_STEPS,
+		finishStop,
+		subFor,
+		type WizardStop
+	} from './onboarding-wizard-nav.js';
 
 	// The shared profile wizard — the three narrative acts (who you are → what you
 	// do → what you have to do it) plus a closing "first look": a real sample day
@@ -110,32 +117,10 @@
 		]
 	];
 
-	// Act 1 broken into micro-steps — ONE topic per screen, so the user scans
-	// and adjusts instead of parsing a form. Show, don't tell (DESIGN.md): a
-	// context line exists only where it helps the user ACT — an instruction or
-	// an expectation — never to narrate what Pendi does with the answer. Clock
-	// format is no question at all: it defaults from the locale (prefs) and
-	// rides the rhythm screen as a small toggle, right where times are visible.
-	const ACT1_SUBS: {
-		title: string;
-		context?: string;
-		fields: (typeof ACT1_FIELDS)[number][];
-	}[] = [
-		{ title: 'What should we call you?', fields: ['name'] },
-		{
-			title: 'When does your day usually run?',
-			context: 'Drag the handles. Roughly right is exactly right.',
-			fields: ['wake', 'sleep']
-		},
-		{ title: 'A little about you', fields: ['dob', 'sex'] },
-		{ title: 'Where are you?', fields: ['location.label'] },
-		{
-			title: 'A bit more, if you like',
-			context: 'All optional. Skip ahead any time.',
-			fields: []
-		}
-	];
-	const SUB_COUNT = ACT1_SUBS.length;
+	// Act 1's micro-steps — one topic per screen — live in onboarding-wizard-nav
+	// with the routing that reads them, so the screen that RENDERS a field and
+	// the router that sends a person to it can never name two different places.
+	const SUB_COUNT = ACT1_STEPS.length;
 
 	// 1..actCount; the LAST act is the sample-day preview (with a recap fallback).
 	let act = $state(initialAct);
@@ -171,22 +156,22 @@
 
 	let formEl = $state<HTMLFormElement>();
 
-	// Act 1 ("Who you are") holds the only required, non-defaulted fields.
-	const ACT1_FIELDS = ['name', 'dob', 'sex', 'wake', 'sleep', 'location.label'] as const;
-	/** The 1-based micro-step that owns a field (never a magic index). */
-	const subFor = (field: (typeof ACT1_FIELDS)[number]): number =>
-		ACT1_SUBS.findIndex((s) => s.fields.includes(field)) + 1;
+	// Why the final act refused to submit (see `finish`). Cleared by the next step
+	// the person takes, so it never outlives the thing it is about.
+	let finishError = $state('');
+
 	async function next() {
+		finishError = '';
 		if (act === 1) {
 			// Validate just THIS micro-step's fields — one question, one answer,
 			// one gentle error at a time.
 			// `dob` is optional in the schema (legacy profiles lack it); require it
 			// explicitly here so an empty picker can't slip through.
-			if (ACT1_SUBS[sub - 1].fields.includes('dob') && !$formData.dob) {
+			if (ACT1_STEPS[sub - 1].gates.includes('dob') && !$formData.dob) {
 				$errors.dob = ['Please enter your date of birth.'];
 				return;
 			}
-			const subResults = await Promise.all(ACT1_SUBS[sub - 1].fields.map((f) => validate(f)));
+			const subResults = await Promise.all(ACT1_STEPS[sub - 1].gates.map((f) => validate(f)));
 			if (subResults.some((errs) => errs && errs.length)) return;
 			if (sub < SUB_COUNT) {
 				sub += 1;
@@ -245,6 +230,7 @@
 	const blockTime = (iso: string): string => fmtTime(iso.slice(11, 16));
 
 	function back() {
+		finishError = '';
 		if (act === 1) {
 			sub = Math.max(sub - 1, 1);
 			return;
@@ -260,10 +246,43 @@
 		act = Math.max(act - 1, 1);
 	}
 
+	/** True only across the check — a second click must not start a second one. */
+	let checking = $state(false);
 	// The final act submits the profile (unless the shell routed Finish elsewhere
 	// via `onFinish`). requestSubmit (not submit) so use:enhance intercepts and
 	// the SPA onUpdate save in the shell runs; a native submit() would bypass both.
-	function finish() {
+	//
+	// It validates BEFORE submitting, for the reason both shells that own their
+	// own finish do (web's `finalize`, native's `finalizeNative`): both shells'
+	// SPA `onUpdate` returns on an invalid form, and this act renders no fields, so a
+	// submit that fails validation here paints its errors onto inputs that are not
+	// mounted and shows the person a button that did nothing. So the refusal is
+	// said in one sentence and the person is put on the screen that owns the
+	// offending field — the same answer, now on the wizard's own path instead of
+	// only on the two that a shell supplies.
+	async function finish() {
+		if (checking || $submitting) return;
+		finishError = '';
+		checking = true;
+		let stop: WizardStop | null = null;
+		try {
+			// `update: true` paints every error, including on fields the person never
+			// touched, so the screen they land on says what is wrong.
+			const result = await form.validateForm({ update: true });
+			if (!result.valid) stop = finishStop(result.errors, actCount);
+		} finally {
+			checking = false;
+		}
+		if (stop) {
+			shaping = false;
+			clearTimeout(shapingTimer);
+			act = stop.act;
+			sub = stop.sub;
+			// The same sentence both shells say, so a refused save reads the same
+			// wherever the flow runs.
+			finishError = 'A detail needs another look before we can save.';
+			return;
+		}
 		formEl?.requestSubmit();
 	}
 
@@ -330,18 +349,18 @@
 			<!-- One question per screen: the micro-step's question IS the headline,
 			     with a single line of context and quiet dots for the sub-position. -->
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
-				{ACT1_SUBS[sub - 1].title}
+				{ACT1_STEPS[sub - 1].title}
 			</h1>
 			{#if sub === SUB_COUNT && needsInlineConsent}
 				<p class="text-muted-foreground">
 					Almost done. One quick agreement below; everything else is optional.
 				</p>
-			{:else if ACT1_SUBS[sub - 1].context}
-				<p class="text-muted-foreground">{ACT1_SUBS[sub - 1].context}</p>
+			{:else if ACT1_STEPS[sub - 1].context}
+				<p class="text-muted-foreground">{ACT1_STEPS[sub - 1].context}</p>
 			{/if}
 			<div class="flex items-center gap-1.5 pt-1">
 				<span class="sr-only" aria-live="polite">Part {sub} of {SUB_COUNT}</span>
-				{#each ACT1_SUBS as s, i (s.title)}
+				{#each ACT1_STEPS as s, i (s.title)}
 					<span
 						aria-hidden="true"
 						class="size-1.5 rounded-full transition-colors {i < sub ? 'bg-primary' : 'bg-muted'}"
@@ -531,8 +550,13 @@
 		{/if}
 	{/if}
 
-	{#if saveError}
-		<p class="text-sm text-destructive">{saveError}</p>
+	<!-- This act's refusal to submit at all, or the shell's failure to save what
+	     was submitted — the newer one, which is always the refusal, since it is
+	     cleared before any submit can reach the shell. `alert` because the
+	     refusal usually arrives with a change of screen, and a line that scrolls
+	     into view unannounced is most of the silence this replaced. -->
+	{#if finishError || saveError}
+		<p class="text-sm text-destructive" role="alert">{finishError || saveError}</p>
 	{/if}
 
 	<div class="flex items-center justify-between border-t pt-5">
