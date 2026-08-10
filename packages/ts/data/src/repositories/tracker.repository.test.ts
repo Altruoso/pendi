@@ -111,3 +111,42 @@ describe("TrackerRepository.patch — the daily goal's three branches", () => {
     expect(merged(calls)).toMatchObject({ name: "Hydration", target: null });
   });
 });
+
+/**
+ * The second clearable meta field, and the same three branches.
+ *
+ * A unit is not a caption. `sameUnit` matches a comparison member's series
+ * against the group's, so a word left standing after the person emptied the box
+ * — or after they switched the tracker onto an ambient signal that carries no
+ * unit of its own — changes who is measured how, not just what a label reads.
+ */
+describe("TrackerRepository.patch — the unit's three branches", () => {
+  it("leaves the stored unit alone when it is not mentioned", async () => {
+    const { r, calls } = repo([[], [row({ unit: "episodes" })]]);
+    const out = await r.patch("u1", "t1", { name: "Shows" });
+    expect(merged(calls)).not.toHaveProperty("unit");
+    expect(out?.unit).toBe("episodes");
+  });
+
+  it("sends an explicit null when the unit is cleared", async () => {
+    const { r, calls } = repo([[], [row()]]);
+    await r.patch("u1", "t1", { unit: null });
+    expect(merged(calls)).toHaveProperty("unit");
+    expect(merged(calls)?.unit).toBeNull();
+  });
+
+  it("reads a nulled unit back as absent, not as null", async () => {
+    const { r } = repo([[], [row({ unit: null })]]);
+    const out = await r.patch("u1", "t1", { unit: null });
+    expect(out).not.toBeNull();
+    expect(out?.unit).toBeUndefined();
+    expect(out?.name).toBe("Water");
+  });
+
+  it("replaces the unit with a new word", async () => {
+    const { r, calls } = repo([[], [row({ unit: "glasses" })]]);
+    const out = await r.patch("u1", "t1", { unit: "glasses" });
+    expect(merged(calls)?.unit).toBe("glasses");
+    expect(out?.unit).toBe("glasses");
+  });
+});

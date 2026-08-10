@@ -30,13 +30,40 @@ export interface TodoDependents {
 }
 
 /**
- * A todo patch, plus the one field that must be able to say "cleared".
- * `remindAt` is re-declared rather than intersected: an intersection would
- * narrow `string | null` back to `string`, which is the whole bug.
+ * The fields an edit can REMOVE, not merely leave alone — the exact set
+ * `UpdateTodoRequest` makes nullable, and the reason both halves have to agree:
+ * a `null` the request accepts and this type narrows away never reaches the
+ * MERGE, so the clear is lost one layer below the one that promised it.
+ *
+ * `priority` is deliberately absent: an absent priority IS `DEFAULT_PRIORITY`,
+ * so there is no removed state to reach. `subtasks` too — an empty list already
+ * says "none left".
  */
-export type TodoPatch = Omit<Partial<Omit<Todo, "id">>, "remindAt"> & {
-  /** `null` = the user cleared the time (drop the cue); absent = unchanged. */
-  remindAt?: string | null;
+type TodoClearable =
+  | "remindAt"
+  | "deadline"
+  | "notBefore"
+  | "notes"
+  | "estimatedMin"
+  | "goalLabel"
+  | "firstStep"
+  | "ifThen"
+  | "appeal";
+
+/**
+ * A todo patch, plus the fields that must be able to say "cleared".
+ *
+ * Those are re-declared (via `Omit` + a mapped type) rather than intersected:
+ * an intersection would narrow `string | null` back to `string`, which is the
+ * whole bug. `null` MERGEs as a stored NULL and `plain()` strips NULLs at read,
+ * so a cleared field parses as absent again — the house mechanism documented on
+ * `cohesion.repository.ts`.
+ */
+export type TodoPatch = Omit<Partial<Omit<Todo, "id">>, TodoClearable> & {
+  /** `null` = the user took the value off; absent = they didn't touch it.
+   *  For `remindAt` the clear also drops the linked reminder — see
+   *  {@link TodoRepository.syncReminder}. */
+  [K in TodoClearable]?: Todo[K] | null;
 };
 
 export class TodoRepository extends BaseRepository {

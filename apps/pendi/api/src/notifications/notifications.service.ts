@@ -116,15 +116,18 @@ export class NotificationsService {
   /**
    * MERGE, never blind replace. The stored blob is content-replaced downstream,
    * so a client that PUTs a partial payload would silently reset every key it
-   * omitted — and because zod fills the gaps with defaults, an omitted
-   * `circleMessages` would come back as `true`. That is exactly how a user who
-   * muted messages before the split gets permanently un-muted, with
-   * `resolveNotificationPrefs` powerless to help afterwards (the resurrected
-   * `true` is now an explicit answer, not an absence).
+   * omitted. That is how a user who muted messages before the `circleMessages`
+   * split gets permanently un-muted, with `resolveNotificationPrefs` powerless
+   * to help afterwards — the resurrected `true` is now an explicit answer, not
+   * an absence.
    *
    * Reading the stored blob first and layering only the keys the caller
    * actually sent means no client, present or future, can clobber a category
-   * it never mentioned.
+   * it never mentioned. **Which keys the caller "actually sent" is decided at
+   * the door, by `UpdateNotificationPrefsRequest`** — the merge here can only
+   * be as honest as the shape that feeds it, and a `NotificationPrefs.partial()`
+   * hands this method all twelve keys at their defaults however partial the
+   * body was. The boolean filter below is a second belt, not the rule.
    */
   async setPrefs(
     userId: string,

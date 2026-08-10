@@ -107,10 +107,18 @@ function classDurationMin(start: string, end: string): number {
   return Math.min(480, Math.max(15, e - s));
 }
 
-/** Next occurrence of one of `months` (1–12), as YYYY-MM-01. */
-function nextWindowStart(months: number[]): string | null {
+/**
+ * Next occurrence of one of `months` (1–12), as YYYY-MM-01.
+ *
+ * `nowIso` comes from `ports.now()`, never `new Date()`. The clock is a port on
+ * this planner precisely so its output is a function of its inputs — reading
+ * the wall clock here made "which November" depend on the day the code ran, so
+ * a test could pass in August and fail in November while nothing about the
+ * planner had changed.
+ */
+function nextWindowStart(months: number[], nowIso: string): string | null {
   if (!months.length) return null;
-  const now = new Date();
+  const now = new Date(nowIso);
   for (let add = 0; add < 18; add++) {
     const d = new Date(
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + add, 1),
@@ -318,24 +326,51 @@ export function createExamPlanner(
     await ports.examPlans.save(userId, plan);
 
     // 4. The confirm-your-slot reminder, ahead of the (typical or known) window.
-    const anchor = req.examDate ?? nextWindowStart(typicalMonths);
-    if (anchor) {
-      const due = new Date(
-        Date.parse(`${anchor}T09:00:00Z`) - confirmLeadWeeks * 7 * 86400000,
-      );
-      await ports.reminders.createFor(userId, {
-        message: `${title}: admit cards should be out — confirm your slot & venue so practice can lock onto the real sitting time.`,
-        dueAt: (due.getTime() > Date.now()
-          ? due
-          : new Date(Date.now() + 60_000)
-        ).toISOString(),
-        email: true,
-        status: "pending",
-        entityRef: { kind: "exam", id: plan.id },
-        createdAt: ports.now(),
-      });
-    }
+    await issueConfirmSlotNudge(userId, plan.id, title, {
+      anchor: req.examDate ?? nextWindowStart(typicalMonths, ports.now()),
+      confirmLeadWeeks,
+    });
     return plan;
+  }
+
+  /**
+   * The "admit cards should be out — confirm your slot" nudge.
+   *
+   * A function rather than two copies because {@link update} has to re-issue it:
+   * a plan whose date is removed goes back to tentative, and a tentative plan
+   * that cannot be told to confirm its slot is worse off than every other
+   * tentative plan — it is the state the nudge exists FOR. Anchored on the known
+   * date when there is one and the preset's typical sitting month otherwise;
+   * with neither (a custom exam, no date) there is no honest instant to pick and
+   * nothing is written, which is exactly what a freshly created custom plan gets.
+   *
+   * "Already past" is measured against `ports.now()`, not `Date.now()`. Both
+   * anchors this planner can produce sit weeks before a sitting, so on the real
+   * clock they lapse into the past as that sitting approaches and every nudge
+   * collapses onto the same "a minute from now" — which is right for a user and
+   * indistinguishable for a test, and it made two re-anchored nudges compare
+   * equal for the six weeks before any given exam.
+   */
+  async function issueConfirmSlotNudge(
+    userId: string,
+    planId: string,
+    title: string,
+    opts: { anchor: string | null; confirmLeadWeeks: number },
+  ): Promise<void> {
+    if (!opts.anchor) return;
+    const now = Date.parse(ports.now());
+    const due = new Date(
+      Date.parse(`${opts.anchor}T09:00:00Z`) -
+        opts.confirmLeadWeeks * 7 * 86400000,
+    );
+    await ports.reminders.createFor(userId, {
+      message: `${title}: admit cards should be out — confirm your slot & venue so practice can lock onto the real sitting time.`,
+      dueAt: (due.getTime() > now ? due : new Date(now + 60_000)).toISOString(),
+      email: true,
+      status: "pending",
+      entityRef: { kind: "exam", id: planId },
+      createdAt: ports.now(),
+    });
   }
 
   /** Patch a plan — label, date, sitting window, cadence, length: all of it
@@ -349,6 +384,19 @@ export function createExamPlanner(
     const plans = await ports.examPlans.listByUser(userId);
     const plan = plans.find((p) => p.id === planId);
     if (!plan) throw new Error("No such exam plan");
+    // `examDate: null` REMOVES the date; omitting leaves the stored one; a date
+    // replaces it. The same three states `coaching` and `days` already had, and
+    // for the same reason: `??` alone folds "I took the date off" into "I
+    // didn't mention it", so a date typed by mistake came back every time the
+    // dialog was reopened.
+    const clearingDate = req.examDate === null;
+    const examDate = clearingDate ? undefined : (req.examDate ?? plan.examDate);
+    // A confirmation is a PAIR — this day, that slot — so removing the day
+    // leaves no confirmation to keep. The plan returns to `tentative` and
+    // practice goes back to rotating across its candidate windows, which is
+    // exactly the state every plan starts in and the honest one for an exam
+    // whose date nobody knows.
+    const status = clearingDate ? "tentative" : plan.status;
     // `coaching: null` drops it; omitting leaves the existing one; an object
     // replaces it.
     const coaching =
@@ -397,25 +445,58 @@ export function createExamPlanner(
         await persistStandingBlocks(userId, profile, upserts, removeUids);
       }
       // Re-aim the rotation schedule (windows / cadence / length) and the
-      // target date; a confirmed plan keeps its locked window.
+      // target date; a confirmed plan keeps its locked window. `status`, not
+      // `plan.status`: a cleared date has just un-confirmed the plan, so the
+      // locked window goes with it and practice rotates again.
       await ports.pursuits
         .update(userId, plan.pursuitId, {
           exam: examScheduleFrom(
             config,
-            plan.status === "confirmed" ? plan.slot : undefined,
+            status === "confirmed" ? plan.slot : undefined,
           ),
-          ...(req.examDate ? { targetDate: req.examDate } : {}),
+          // `!== undefined` rather than truthiness: `null` is the clear, and
+          // `UpdatePursuitRequest.targetDate` is nullable for the same reason
+          // this field is — a countdown to a date nobody knows is a countdown
+          // to nothing.
+          ...(req.examDate !== undefined ? { targetDate: req.examDate } : {}),
         })
         .catch(() => undefined);
     }
 
-    const updated: ExamPlan = {
-      ...plan,
-      label,
-      examDate: req.examDate ?? plan.examDate,
-      config,
-    };
+    const updated: ExamPlan = { ...plan, label, status, config };
+    if (examDate === undefined) delete updated.examDate;
+    else updated.examDate = examDate;
+    // The slot is the other half of the confirmation that just went.
+    if (clearingDate) delete updated.slot;
     await ports.examPlans.save(userId, updated);
+    // Every reminder a CONFIRMED plan carries was anchored to the date that has
+    // just been removed — including the eve-of-exam note, which would otherwise
+    // arrive announcing that a sitting with no date is tomorrow. A tentative
+    // plan's "admit cards should be out, confirm your slot" note keeps standing:
+    // without a date it is more true, not less.
+    //
+    // But the sweep is indiscriminate — `confirm` never removed the slot nudge,
+    // so it takes that one too. Re-issue it, or a formerly-confirmed plan lands
+    // in tentative as the ONLY tentative plan with nothing left to ask it to
+    // confirm a slot, which is precisely the nudge its new state exists for.
+    // Re-anchored on the preset's typical month, exactly as a plan created
+    // without a date is.
+    if (clearingDate && plan.status === "confirmed") {
+      await ports.reminders.removeByEntity(userId, "exam", plan.id);
+      const preset = presets.find((p) => p.id === plan.examId);
+      await issueConfirmSlotNudge(
+        userId,
+        plan.id,
+        label.replace(/ prep$/i, ""),
+        {
+          anchor: nextWindowStart(
+            preset?.exam?.typicalMonths ?? [],
+            ports.now(),
+          ),
+          confirmLeadWeeks: preset?.exam?.confirmLeadWeeks ?? 6,
+        },
+      );
+    }
     return updated;
   }
 
@@ -462,11 +543,15 @@ export function createExamPlanner(
     };
     await ports.examPlans.save(userId, confirmed);
 
-    // A gentle eve-of-exam note.
+    // A gentle eve-of-exam note — skipped when the eve has already passed,
+    // measured against `ports.now()` for the same reason the nudge above is:
+    // this is the last wall-clock read in the planner, and it would have made
+    // "does confirming write an eve note?" an answer that changes by itself on
+    // the day before the exam in the fixture.
     const dayBefore = new Date(
       Date.parse(`${req.examDate}T13:00:00Z`) - 86400000,
     );
-    if (dayBefore.getTime() > Date.now()) {
+    if (dayBefore.getTime() > Date.parse(ports.now())) {
       await ports.reminders.createFor(userId, {
         message: `${plan.label.replace(/ prep$/i, "")} is tomorrow${slot ? ` (${slot.label}, ${slot.start})` : ""}. Pack tonight, sleep well — trust the training.`,
         dueAt: dayBefore.toISOString(),

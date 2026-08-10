@@ -131,6 +131,7 @@ import {
   InAppNotification,
   MediaConfig,
   NotificationPrefs,
+  type UpdateNotificationPrefsRequest,
   NotificationQuietHours,
   NotificationQuietHoursState,
   SupportConfig,
@@ -782,8 +783,11 @@ export class PendiClient {
     return NotificationPrefs.parse(await this.json(`/notifications/prefs`));
   }
 
+  /** A PATCH in PUT's clothing: send only the categories you are changing and
+   *  the rest keep their stored answers. Typed as the patch shape rather than
+   *  the whole blob so that door is real — a full object still satisfies it. */
   async setNotificationPrefs(
-    prefs: NotificationPrefs,
+    prefs: UpdateNotificationPrefsRequest,
   ): Promise<NotificationPrefs> {
     return NotificationPrefs.parse(
       await this.put(`/notifications/prefs`, prefs),

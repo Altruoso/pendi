@@ -17,6 +17,7 @@ import {
   type NotificationQuietHoursState,
   RegisterDeviceRequest,
   UnregisterDeviceRequest,
+  UpdateNotificationPrefsRequest,
   type VapidKeyResponse,
 } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
@@ -59,10 +60,15 @@ export class NotificationsController {
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<NotificationPrefs> {
-    // PARTIAL parse: a full parse fills every absent key with its schema
-    // default, which would hand `setPrefs` a complete blob and defeat the merge
-    // that stops a partial payload clobbering categories it never mentioned.
-    const parsed = NotificationPrefs.partial().safeParse(body);
+    // `UpdateNotificationPrefsRequest`, NOT `NotificationPrefs.partial()`. The
+    // comment that used to sit here said the partial was what stopped a payload
+    // clobbering the categories it never mentioned, and it was wrong in the one
+    // way a comment can be worse than nothing: `.partial()` makes a key
+    // optional but leaves its `.default()` firing, so a body naming one
+    // category arrived here as all twelve at their defaults and `setPrefs`
+    // layered the lot over what was stored. The patch shape is what makes an
+    // absent key absent.
+    const parsed = UpdateNotificationPrefsRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.notifications.setPrefs(userId, parsed.data);
   }

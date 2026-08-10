@@ -87,7 +87,10 @@ export {
   AvailabilityMarksRepository,
   type AvailabilityMarkRow,
 } from "./repositories/availability-marks.repository";
-export { PursuitRepository } from "./repositories/pursuits.repository";
+export {
+  PursuitRepository,
+  type PursuitPatch,
+} from "./repositories/pursuits.repository";
 export {
   ProjectRepository,
   ProjectStepRepository,
@@ -99,7 +102,10 @@ export {
   ProjectCadenceRepository,
   ProgressEventRepository,
 } from "./repositories/cohesion.repository";
-export { RhythmRepository } from "./repositories/rhythms.repository";
+export {
+  RhythmRepository,
+  type RhythmPatch,
+} from "./repositories/rhythms.repository";
 export { CycleLogRepository } from "./repositories/cycle-log.repository";
 export { JournalRepository } from "./repositories/journal.repository";
 export {

@@ -31,7 +31,7 @@ import {
   FINISH_PUSH_PRIORITY,
   PURSUIT_TUNING,
 } from '@pendi/engine';
-import { PursuitRepository } from './pursuits.repository';
+import { PursuitRepository, type PursuitPatch } from './pursuits.repository';
 import { TrackedMediaRepository } from '../media/media.repository';
 import { HltbProvider } from '../media/providers/hltb.provider';
 import { MediaService } from '../media/media.service';
@@ -181,7 +181,10 @@ export class PursuitsService {
   ): Promise<Pursuit> {
     const existing = await this.pursuits.get(userId, id);
     if (!existing) throw new NotFoundException('No such pursuit');
-    const data: Partial<Omit<Pursuit, 'id'>> = { ...patch };
+    // `PursuitPatch`, not `Partial<Pursuit>`: a `null` on `targetDate`,
+    // `linkedGoalLabel` or `appeal` is a real value here (the person took it
+    // off) and must survive to the MERGE, which stores it as the clear.
+    const data: PursuitPatch = { ...patch };
     // While a custom cover overrides the display, the wire `imageUrl` is a
     // derived (presigned) url — an edit round-tripping the form must not
     // overwrite the stored provider art with it. Covers change only through

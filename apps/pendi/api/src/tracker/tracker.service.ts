@@ -124,11 +124,15 @@ export class TrackerService {
    * with the right SurrealDB verb so a switched group/source or a dropped day
    * really disappears.
    *
-   * `target` is the one meta field that can be CLEARED: absent leaves the
-   * stored goal, an explicit `null` removes it, a number replaces it. The null
-   * travels straight through to the MERGE, which stores it, and the read strips
-   * it again — see {@link TrackerRepository.patch}. `0` is not the eraser; it is
-   * a goal of zero and is stored as one.
+   * `target` and `unit` are the two meta fields that can be CLEARED: absent
+   * leaves the stored value, an explicit `null` removes it, a value replaces
+   * it. The null travels straight through to the MERGE, which stores it, and
+   * the read strips it again — see {@link TrackerRepository.patch}. `0` is not
+   * the eraser for `target`; it is a goal of zero and is stored as one.
+   *
+   * Both clears are LOUD, and the announce below treats them as such — a unit
+   * is what {@link sameUnit} matches a comparison member against, so removing
+   * it changes who is measured how, not just what a label reads.
    */
   async update(
     userId: string,

@@ -2581,6 +2581,43 @@ export const ExamSlot = z.object({
 export type ExamSlot = z.infer<typeof ExamSlot>;
 
 /**
+ * A sitting window as a WRITE accepts it — the same slot, with a label that has
+ * to say something.
+ *
+ * The name is not decoration: {@link ConfirmExamPlanRequest.slotLabel} picks the
+ * real sitting BY it, so an unnamed window is one nobody can confirm, and it
+ * renders as a blank chip in the dialog.
+ *
+ * **Three doors write a window, and all three go through this schema now.** The
+ * two request DTOs below, and — because the chat path reaches `ExamsService`
+ * with no runtime parse between it and storage — the `plan_exam_prep` and
+ * `update_exam_plan` tools, which each restated the slot and are now built from
+ * this. `plan_exam_prep` was the worst of them: its copy carried
+ * `label: z.string().default("")`, so it did not merely admit an empty name, it
+ * MANUFACTURED one for any window the model left unnamed.
+ *
+ * A fourth door is compile-time-typed only — the standalone runtime's
+ * `local-exams.ts` hands `CreateExamPlanRequest` straight to the planner — and
+ * it is safe today because the exam dialog's `windowsPayload` derives a label
+ * from each window's start hour. That is an app-core helper holding a schema's
+ * line: if the auto-label ever goes, this bound is not what was keeping that
+ * door shut.
+ *
+ * **The bound lives here and NOT on {@link ExamSlot} itself, deliberately.**
+ * `ExamSlot` is what every stored `ExamPlan.config.slots` and `PursuitExam`
+ * parses through, and a `""` was reachable for as long as those tools restated
+ * the shape. Tightening the entity would stop those rows parsing — and
+ * `ExamPlanRepository.listByUser` drops what will not parse
+ * (`safeParse(...).flatMap(p => p.success ? [p.data] : [])`), so the fix for a
+ * vanishing exam would itself vanish exams. Additive at the door, unchanged for
+ * anything already written.
+ */
+export const ExamSlotInput = ExamSlot.extend({
+  label: ExamSlot.shape.label.min(1),
+});
+export type ExamSlotInput = z.infer<typeof ExamSlotInput>;
+
+/**
  * Exam scheduling carried ON the obligation pursuit, so the deterministic
  * engine can place practice from the pursuit list alone — exam plans are
  * server-only, but pursuits reach the engine on every path (server AND
@@ -2704,8 +2741,26 @@ export const CreatePursuitRequest = z.object({
 });
 export type CreatePursuitRequest = z.infer<typeof CreatePursuitRequest>;
 
+/**
+ * Patch a pursuit. A merge, so an absent key leaves the stored value — and the
+ * three fields the editor lets somebody EMPTY are nullable for that reason
+ * (see {@link UpdateTodoRequest} for the family rule).
+ *
+ * `mediaId` and `imageUrl` are pointedly NOT here: a cover is changed and
+ * removed through the cover endpoints, which own the link to the library item,
+ * and the wire `imageUrl` on an edit is a derived presigned url that must never
+ * be written back over the stored art.
+ */
 export const UpdatePursuitRequest = CreatePursuitRequest.partial().extend({
   status: PursuitStatus.optional(),
+  /** A finish line someone set and then decided not to keep. Also how an exam
+   *  plan re-aims its pursuit when its own date is cleared. */
+  targetDate: CreatePursuitRequest.shape.targetDate.nullable(),
+  /** `null` unlinks — the pursuit stops preferring the goal's block, exactly as
+   *  {@link UpdateProjectRequest.linkedGoalLabel} does for a project. The
+   *  editor's picker already offers "None"; before this it did nothing. */
+  linkedGoalLabel: CreatePursuitRequest.shape.linkedGoalLabel.nullable(),
+  appeal: CreatePursuitRequest.shape.appeal.nullable(),
 });
 export type UpdatePursuitRequest = z.infer<typeof UpdatePursuitRequest>;
 
@@ -2833,7 +2888,40 @@ export const CreateRhythmRequest = Rhythm.omit({
 });
 export type CreateRhythmRequest = z.infer<typeof CreateRhythmRequest>;
 
-export const UpdateRhythmRequest = CreateRhythmRequest.partial();
+/**
+ * Patch a rhythm. A merge, so an absent key leaves the stored value — and the
+ * three fields the editor lets somebody EMPTY are nullable for that reason
+ * (see {@link UpdateTodoRequest} for the family rule).
+ *
+ * `cadenceDays` matters most: absent is not "no cadence", it is "use the gentle
+ * per-category default", so removing a number you regret is how you get the
+ * default back. `tags` stays merely optional because an empty list already says
+ * "none", and `amenityLabel` because nothing sets it by hand — it is the seed's
+ * own dedup key.
+ */
+export const UpdateRhythmRequest = CreateRhythmRequest.partial().extend({
+  /** `null` un-logs it back to "never done yet" — the correction for a tick
+   *  that was somebody else's day, or a date typed wrong. */
+  lastDoneAt: CreateRhythmRequest.shape.lastDoneAt.nullable(),
+  /** `null` drops the explicit ideal gap and restores the category default. */
+  cadenceDays: CreateRhythmRequest.shape.cadenceDays.nullable(),
+  notes: CreateRhythmRequest.shape.notes.nullable(),
+  // ── Defaults stripped, deliberately ──────────────────────────────────────
+  // `.partial()` makes a key optional; it does NOT stop the `.default()`
+  // underneath from firing, so `UpdateRhythmRequest.parse({ notes: 'x' })`
+  // used to come back carrying `category: 'other'`, `tags: []` AND
+  // `archived: false` — three decisions nobody made, spread straight into a
+  // MERGE by `RhythmsService.update`. Renaming a rhythm would drop its
+  // category and its tags and un-archive it.
+  //
+  // The chat tool has always been right about this ("never clobber an existing
+  // category/cadence with a default" — `track-rhythm.llm.tool.ts` builds its
+  // patch key-by-key), which left the HTTP door the weaker of the two. Absent
+  // means unchanged on both now.
+  category: RhythmCategory.optional(),
+  tags: Rhythm.shape.tags.unwrap().optional(),
+  archived: z.boolean().optional(),
+});
 export type UpdateRhythmRequest = z.infer<typeof UpdateRhythmRequest>;
 
 /** One "pick it up?" suggestion. Mirrors PursuitSuggestion. `rhythmId` is
@@ -5453,6 +5541,34 @@ export const CreateTodoRequest = z.object({
 });
 export type CreateTodoRequest = z.infer<typeof CreateTodoRequest>;
 
+/**
+ * Patch a to-do. The write is a MERGE, so **an absent key leaves the stored
+ * value alone** — which is why every field a person can EMPTY is nullable here
+ * rather than merely optional.
+ *
+ * `.optional()` alone cannot tell "I didn't touch this" from "I took this
+ * off": both travel as an absent key, and the stored value outlives the
+ * gesture that removed it. Each nullable field below had (or would have had)
+ * that bug in the product: the reminder that kept firing after its time was
+ * emptied, the "Unlink" item on a to-do's hobby menu that linked it right back,
+ * the deadline and the not-before gate the chat could clear and the form could
+ * not.
+ *
+ * **Absent leaves it; `null` REMOVES it; a value replaces it.** Nullability is
+ * layered onto the create side's OWN field schemas, so a limit can never drift
+ * between the two doors.
+ *
+ * Two fields deliberately stay merely optional:
+ * - `priority` — absent IS {@link DEFAULT_PRIORITY}, so "clear it" and "set P2"
+ *   are the same row. There is no removed state to reach.
+ * - `subtasks` — an empty list already says "none left", the schema accepts it,
+ *   and a nullable would be a second spelling of the same thing.
+ *
+ * **A form built on this must SEED every nullable field from the to-do it is
+ * editing** — `sveltekit-superforms` defaults a nullable to `null`, so a form
+ * started on the bare schema submits a clear for everything nobody touched.
+ * See {@link UpdateTrackerRequest} for the seeding rule in full.
+ */
 export const UpdateTodoRequest = CreateTodoRequest.partial().extend({
   status: z.enum(["open", "done"]).optional(),
   /**
@@ -5462,6 +5578,21 @@ export const UpdateTodoRequest = CreateTodoRequest.partial().extend({
    * explicit `null` means clear it, and the data layer removes the reminder.
    */
   remindAt: z.iso.datetime().nullable().optional(),
+  /** A deadline someone set and then decided they were wrong about. */
+  deadline: CreateTodoRequest.shape.deadline.nullable(),
+  /** The do-not-surface-before gate: removing it lets the item come back now. */
+  notBefore: CreateTodoRequest.shape.notBefore.nullable(),
+  notes: CreateTodoRequest.shape.notes.nullable(),
+  estimatedMin: CreateTodoRequest.shape.estimatedMin.nullable(),
+  /** `null` unlinks the to-do from the goal it was advancing — the "Unlink"
+   *  the plate's hobby menu already offers. Same rule, same reason as
+   *  {@link UpdateProjectRequest.linkedGoalLabel}. */
+  goalLabel: CreateTodoRequest.shape.goalLabel.nullable(),
+  firstStep: CreateTodoRequest.shape.firstStep.nullable(),
+  ifThen: CreateTodoRequest.shape.ifThen.nullable(),
+  /** How the task sits with them is a thing they can stop saying — the editor's
+   *  chips already toggle OFF. Mirrors {@link UpdateProjectStepRequest.appeal}. */
+  appeal: CreateTodoRequest.shape.appeal.nullable(),
 });
 export type UpdateTodoRequest = z.infer<typeof UpdateTodoRequest>;
 
@@ -5570,7 +5701,7 @@ export const CreateExamPlanRequest = z
     examDate: z.iso.date().optional(),
     /** Candidate sitting windows — practice rotates across them until the slot
      *  is confirmed. Takes precedence over slotStart/slotEnd when given. */
-    windows: z.array(ExamSlot).min(1).optional(),
+    windows: z.array(ExamSlotInput).min(1).optional(),
     /** Single sitting window (legacy / one-window path) — practice pins here. */
     slotStart: ClockTime.optional(),
     slotEnd: ClockTime.optional(),
@@ -5592,8 +5723,22 @@ export type CreateExamPlanRequest = z.infer<typeof CreateExamPlanRequest>;
  *  `coaching: null` explicitly drops coaching; omitting it leaves it as-is. */
 export const UpdateExamPlanRequest = z.object({
   label: z.string().min(1).max(80).optional(),
-  examDate: z.iso.date().optional(),
-  windows: z.array(ExamSlot).min(1).optional(),
+  /**
+   * The sitting date, once it is known. NULLABLE, not merely optional: the
+   * update is a merge over the stored plan, so an absent key keeps whatever is
+   * there, and a date entered by mistake could never be taken back out — the
+   * dialog said "Updated" and reopened showing the date the person had just
+   * deleted.
+   *
+   * **Absent leaves the stored date; `null` REMOVES it; a date replaces it.**
+   * Removing it returns the plan to the state every plan starts in — a
+   * `tentative` exam whose practice rotates across its candidate windows and
+   * whose confirm-your-slot reminder is still the honest thing to send. It also
+   * clears the pursuit's target date, because a finish line for a date nobody
+   * knows is a countdown to nothing.
+   */
+  examDate: z.iso.date().nullable().optional(),
+  windows: z.array(ExamSlotInput).min(1).optional(),
   slotStart: ClockTime.optional(),
   slotEnd: ClockTime.optional(),
   durationMin: z.number().int().min(15).max(480).optional(),
@@ -6293,6 +6438,20 @@ export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
   // Nullability layered onto the SAME field schema, so the sign limit can never
   // drift from the create form's.
   target: CreateTrackerRequest.shape.target.nullable(),
+  /**
+   * The other clearable field, and for the same merge reason. A self-logged
+   * tracker's unit is free text the editor lets you empty; switching one to an
+   * ambient signal that has no unit of its own says the same thing. Both used
+   * to leave the old word standing next to numbers it no longer described —
+   * and a unit is not decoration here, it is what
+   * {@link TrackerComparison.unit} matches a member against
+   * ({@link sameUnit}), so a stale one changes who is measured how.
+   *
+   * `null` REMOVES it; absent leaves it; a string replaces it.
+   * {@link UpdateComparisonRequest.unit} spells the same rule on the
+   * comparison's side.
+   */
+  unit: CreateTrackerRequest.shape.unit.nullable(),
 });
 export type UpdateTrackerRequest = z.infer<typeof UpdateTrackerRequest>;
 
@@ -6670,6 +6829,49 @@ export const NotificationPrefs = z.object({
   comparisons: z.boolean().default(true),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
+
+/**
+ * Change some categories and leave the rest alone — **the shape that makes
+ * "absent" actually absent.**
+ *
+ * `NotificationPrefs.partial()` does not do this, and the difference is not
+ * academic. `.partial()` marks a key optional; it does NOT stop the
+ * `.default()` underneath from firing, so
+ * `NotificationPrefs.partial().parse({ messages: false })` comes back with all
+ * TWELVE keys at their defaults. `NotificationsService.setPrefs` layers what it
+ * is handed over what is stored, so a caller who names one category resets
+ * every other one: the three opt-INs (`dayBrief`, `planBlocks`,
+ * `mediaReleases`) forced off, and anything the user silenced resurrected to
+ * `true` — which `resolveNotificationPrefs` cannot repair afterwards, because a
+ * written `true` is an explicit answer rather than an absence.
+ *
+ * Derived from `NotificationPrefs.shape` rather than restated, so a new
+ * category is a value and not a second edit: add it above and it is patchable
+ * here the same day. `unwrap()` peels the `.default()` off each field, leaving
+ * the field's own schema; `clearable-fields.test.ts` pins the two key sets
+ * equal so the derivation cannot silently stop covering one.
+ */
+const notificationPrefsPatchShape = Object.fromEntries(
+  Object.entries(NotificationPrefs.shape).map(([key, field]) => [
+    key,
+    field.unwrap().optional(),
+  ]),
+) as {
+  // The value type is READ OFF each field rather than written down, so the day
+  // a non-boolean pref with a default is added the static type follows it. The
+  // runtime was always general — `unwrap()` peels whatever default is there —
+  // and a hard-coded `ZodBoolean` here would have been the half that lied.
+  [K in keyof typeof NotificationPrefs.shape]: z.ZodOptional<
+    ReturnType<(typeof NotificationPrefs.shape)[K]["unwrap"]>
+  >;
+};
+
+export const UpdateNotificationPrefsRequest = z.object(
+  notificationPrefsPatchShape,
+);
+export type UpdateNotificationPrefsRequest = z.infer<
+  typeof UpdateNotificationPrefsRequest
+>;
 
 /**
  * Parse stored prefs, honouring the `messages` → `circleMessages` split: a blob

@@ -10,6 +10,24 @@ const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
  * by the API and on-device mode. `track_rhythm` (chat) and the manual form both
  * land here, so the AI and form doors can't drift.
  */
+/**
+ * The rhythm fields an edit can REMOVE — the exact set `UpdateRhythmRequest`
+ * makes nullable, re-declared rather than intersected for the reason
+ * `TodoPatch` spells out. MERGE stores the null, `plain()` strips NULLs at
+ * read, so a cleared field parses as absent again.
+ *
+ * `lastDoneAt: null` is un-logging, not a tick: {@link RhythmRepository.patch}
+ * only captures for a `string`, so clearing the date never bumps the ambient
+ * counter (and never un-bumps a day that really happened — the counter is a
+ * record of what was done, not a mirror of this field).
+ */
+type RhythmClearable = "lastDoneAt" | "cadenceDays" | "notes";
+
+export type RhythmPatch = Omit<Partial<Omit<Rhythm, "id">>, RhythmClearable> & {
+  /** `null` = the user took it off; absent = they didn't touch it. */
+  [K in RhythmClearable]?: Rhythm[K] | null;
+};
+
 export class RhythmRepository extends BaseRepository {
   protected tableName = "rhythm";
 
@@ -54,7 +72,7 @@ export class RhythmRepository extends BaseRepository {
   async patch(
     userId: string,
     id: string,
-    data: Partial<Omit<Rhythm, "id">>,
+    data: RhythmPatch,
   ): Promise<Rhythm | null> {
     // A metadata edit may carry lastDoneAt; capture only when it CHANGES to a new
     // day, so a rename (or a re-save of the same date) never double-counts. An

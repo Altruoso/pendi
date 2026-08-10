@@ -4,17 +4,22 @@ import { BaseRepository } from "../base.repository";
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /**
- * A tracker meta patch, plus the one field that must be able to say "cleared".
+ * A tracker meta patch, plus the two fields that must be able to say "cleared".
  *
- * `target` is re-declared rather than intersected, for the reason `TodoPatch`
+ * They are re-declared rather than intersected, for the reason `TodoPatch`
  * spells out next door: an intersection would narrow `number | null` straight
- * back to `number`, which is the whole bug. Absent leaves the stored goal;
+ * back to `number`, which is the whole bug. Absent leaves the stored value;
  * `null` removes it (see {@link TrackerRepository.patch}).
  */
 export type TrackerMetaPatch = Omit<
   Partial<Omit<Tracker, "id" | "data" | "signal">>,
-  "target"
-> & { target?: number | null };
+  "target" | "unit"
+> & {
+  target?: number | null;
+  /** `null` drops the unit — an emptied box on a self-logged tracker, or a
+   *  switch to an ambient signal that carries no unit of its own. */
+  unit?: string | null;
+};
 
 /**
  * User-defined trackers — a named metric plus its whole dated series in ONE
@@ -63,8 +68,11 @@ export class TrackerRepository extends BaseRepository {
    * for the series and {@link setSignal} (which SETs) for the spec.
    *
    * An absent key leaves the stored value alone; an explicit `target: null`
-   * CLEARS the daily goal, which is what `UpdateTrackerRequest.target`'s
-   * nullability maps onto. The mechanism is the house one, documented on
+   * CLEARS the daily goal, and `unit: null` clears the unit — which is what
+   * those two fields' nullability on `UpdateTrackerRequest` maps onto. Every
+   * other meta field here is set-or-leave: a name and a colour have no removed
+   * state a person reaches for, and the editor's pickers offer none. The
+   * mechanism is the house one, documented on
    * `cohesion.repository.ts` and used verbatim by
    * `TrackerComparisonRepository.patch` for the very same field on the
    * comparison side: MERGE cannot remove a key, but it CAN store a null, and

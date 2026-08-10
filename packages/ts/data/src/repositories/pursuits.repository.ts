@@ -8,6 +8,28 @@ const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
  * CRUD; the progress math (clamping, auto-completion, log caps) lives in
  * `@pendi/engine`'s `applyProgressLog`, shared by the API and local mode.
  */
+/**
+ * The pursuit fields an edit can REMOVE — the exact set
+ * `UpdatePursuitRequest` makes nullable. Re-declared rather than intersected
+ * for the reason `TodoPatch` spells out: an intersection narrows `string |
+ * null` straight back to `string`, and the clear dies one layer below the
+ * request that accepted it.
+ *
+ * MERGE stores the null and `plain()` strips NULLs at read, so a cleared field
+ * parses as absent again (`cohesion.repository.ts` documents the mechanism).
+ * A cover is NOT in here — {@link PursuitRepository.setCoverItem} owns that
+ * link and clears it with an explicit `SET NONE`.
+ */
+type PursuitClearable = "targetDate" | "linkedGoalLabel" | "appeal";
+
+export type PursuitPatch = Omit<
+  Partial<Omit<Pursuit, "id">>,
+  PursuitClearable
+> & {
+  /** `null` = the user took it off; absent = they didn't touch it. */
+  [K in PursuitClearable]?: Pursuit[K] | null;
+};
+
 export class PursuitRepository extends BaseRepository {
   protected tableName = "pursuit";
 
@@ -28,10 +50,12 @@ export class PursuitRepository extends BaseRepository {
     return parsed.success ? parsed.data : null;
   }
 
+  /** Merge a pursuit's fields. An absent key leaves the stored value; a `null`
+   *  on one of {@link PursuitPatch}'s clearable fields REMOVES it. */
   async patch(
     userId: string,
     id: string,
-    data: Partial<Omit<Pursuit, "id">>,
+    data: PursuitPatch,
   ): Promise<Pursuit | null> {
     await this.db.query(
       `UPDATE pursuit MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
