@@ -124,12 +124,25 @@
 		}
 	}
 
-	async function linkToHobby(t: Todo, goalLabel: string | undefined) {
+	/**
+	 * Point a to-do at a practice, or take it off one — `null` is the unlink.
+	 *
+	 * `undefined` was, and it removed nothing: the patch is a MERGE, `undefined`
+	 * is dropped by `JSON.stringify` before it ever leaves the browser, and the
+	 * server was asked to change nothing at all. The menu said "Unlink", the
+	 * request said nothing, the row came back with its goal intact and the line
+	 * below faithfully painted it. `UpdateTodoRequest.goalLabel` was made nullable
+	 * citing this exact menu; this is the caller finally saying it.
+	 *
+	 * The row is REPLACED with the server's answer rather than merged into, so an
+	 * unlinked to-do comes back with no `goalLabel` key and needs no local repair.
+	 */
+	async function linkToHobby(t: Todo, goalLabel: string | null) {
 		try {
 			const updated = await api.updateTodo(t.id, { goalLabel });
 			todos = (todos ?? []).map((x) => (x.id === t.id ? updated : x));
 		} catch {
-			toast.error("Couldn't link that.");
+			toast.error(goalLabel === null ? "Couldn't unlink that." : "Couldn't link that.");
 		}
 	}
 
@@ -239,7 +252,7 @@
 						<DropdownMenu.Item onclick={() => linkToHobby(t, g.label)}>{g.label}</DropdownMenu.Item>
 					{/each}
 					{#if t.goalLabel}
-						<DropdownMenu.Item onclick={() => linkToHobby(t, undefined)}>Unlink</DropdownMenu.Item>
+						<DropdownMenu.Item onclick={() => linkToHobby(t, null)}>Unlink</DropdownMenu.Item>
 					{/if}
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>

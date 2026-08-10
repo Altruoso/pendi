@@ -120,8 +120,20 @@ describe('the steps', () => {
 		]);
 	});
 
-	it('sends no list at all when there are no steps', () => {
+	it('sends no list at all when a NEW to-do has no steps', () => {
+		// Nothing to remove on something that does not exist yet, so absence is
+		// the honest answer here.
 		expect(todoDraft(form({ subtasks: [] }), false).subtasks).toBeUndefined();
+	});
+
+	it('sends an EMPTY list when an edit removes the last step', () => {
+		// The ninth clear, and the only one not spelled `null`: an empty list
+		// already says "none left". Absence would say "I didn't touch the steps",
+		// and the step somebody just deleted would come back on the next paint.
+		expect(todoDraft(form({ subtasks: [] }), true).subtasks).toEqual([]);
+		// Not the same statement as absence — the whole bug is that they looked
+		// alike on the wire.
+		expect(todoDraft(form({ subtasks: [] }), true).subtasks).not.toBeUndefined();
 	});
 
 	it('rejects more steps than the server accepts', () => {

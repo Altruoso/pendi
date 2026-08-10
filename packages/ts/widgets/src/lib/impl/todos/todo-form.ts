@@ -22,12 +22,19 @@
 // whose values are dropped one layer down, which is the failure {@link
 // offersEmailReminder} exists to document.
 //
-// What is STILL asymmetric, and deliberately: `firstStep`, `ifThen` and `appeal`
-// are clearable in the DTO and not in the port, so emptying one of those three
-// leaves the stored value standing. The editor writes them and `update_todo` does
-// not, so no capability sits behind the LLM either way — but a person can set
-// them and not take them back off, and that is the same bug the clearable-fields
-// pass was written to end.
+// Nine gestures on this form remove something, and all nine now reach the
+// server. Eight say `null` — the reminder, the deadline, the not-before gate,
+// the notes, the estimate, the first step, the if-then, the appeal chip. The
+// ninth is `subtasks`, which says `[]` instead: an empty list already means
+// "none left", so {@link UpdateTodoRequest} leaves it merely optional and a
+// nullable would be a second spelling of one thing. Different word, same
+// promise — absence never means removal on a merge.
+//
+// What is STILL asymmetric: `update_todo` writes none of the scaffold (first
+// step, if-then, subtasks), the appeal chips, or the create-time email flag.
+// That is not a gate — the rule asks that a capability have a manual door, and
+// those five have one. `goalLabel` is neither side's: the plate's hobby menu
+// owns the link to a goal.
 import { z } from 'zod';
 import {
 	CreateTodoRequest,
@@ -290,7 +297,13 @@ export function todoDraft(data: TodoFormData, editing: boolean): TodoDraft {
 		emailReminder: data.emailReminder,
 		firstStep: emptied(data.firstStep?.trim(), editing),
 		ifThen: emptied(data.ifThen?.trim(), editing),
-		subtasks: subtasks.length ? subtasks : undefined,
+		// The ninth clear, and the only one NOT spelled `null`: an empty list
+		// already says "none left", so {@link UpdateTodoRequest} deliberately leaves
+		// `subtasks` merely optional and `[]` is the removal. This line ignored
+		// `editing` and sent absence for both, so taking the last step off a to-do
+		// and saving put the step straight back on screen — the removal that
+		// appears to fail, one line below the eight that no longer do.
+		subtasks: subtasks.length ? subtasks : editing ? [] : undefined,
 		// A deselected chip lands here as `undefined` — the same "gone" an emptied
 		// box makes — so it needs no shape of its own.
 		appeal: emptied(data.appeal, editing)
