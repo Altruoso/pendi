@@ -6,8 +6,10 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  fractionBand,
   isComparisonParticipant,
   median,
+  memberCriterion,
   robustBand,
   type AcceptComparisonRequest,
   type BindComparisonTrackerRequest,
@@ -522,6 +524,32 @@ export class TrackerComparisonsService {
    * un-logged, not "did none of this", and `robust-stats.ts` cannot tell the
    * two apart: feed it the zeros and it brands whoever simply has not logged
    * yet as the odd one out, and drags the whole band toward the floor.
+   *
+   * **Every member carries their OWN completion criterion, and the chart has
+   * two axes because of it.** `memberCriterion` resolves each participant's
+   * `unit` and `goal` from the tracker they bound — never re-derived here, and
+   * never re-derived by a client. When every DRAWABLE participant has a goal,
+   * the cloud is normalised by each contributor's own goal and the band comes
+   * back stamped `fraction`, so eight of twelve cups and three of eight litres
+   * are the same height and neither was converted into the other. Otherwise it
+   * is `value`, exactly as it always was: somebody who has set no goal is not
+   * dropped from the picture so the rest can have a tidier axis.
+   *
+   * "Drawable" excludes a participant whose bound tracker no longer EXISTS.
+   * They have an empty series forever, so holding the whole group in value mode
+   * on their behalf would be deciding a chart's shape on a record that is gone.
+   * A goal-less participant whose tracker is LIVE does hold it, even with
+   * nothing logged: the axis has to be able to accommodate any day they might
+   * log, which is why the test is on the tracker and not on the days. The
+   * consequence is worth stating, because it is the property that keeps a chart
+   * from lurching under people: the axis can change on a membership, a binding
+   * or a goal — never on somebody logging.
+   *
+   * **And the axis is PER-VIEWER, exactly as the band is**, for exactly the
+   * same reason: the participant set is. A block hides a goal-less member from
+   * one viewer and not another, so the two honestly receive different axes for
+   * the same comparison and window. Nothing may cache one viewer's band — or
+   * now, one viewer's axis — as though it were canonical.
    */
   async series(
     userId: string,
@@ -565,19 +593,20 @@ export class TrackerComparisonsService {
       )
       .slice(0, SERIES_MEMBER_CAP);
 
-    const counts = await gatherCapped(SERIES_FANOUT, participants, (m) =>
+    const readings = await gatherCapped(SERIES_FANOUT, participants, (m) =>
       this.readSeries(m.user, m.tracker as string, from, to, tzOffsetMin),
     );
 
-    // The band is fitted to the per-(member, day) CLOUD, not to the members'
-    // typicals: one enormous day must not rescale everyone's ordinary one into
-    // the floor of the chart, and banding the summaries instead would draw a
-    // materially different picture.
-    const cloud: number[] = [];
     const series: ComparisonMemberSeries[] = participants.map((m, i) => {
-      const days = counts[i];
+      const days = readings[i].counts;
       const values = Object.values(days);
-      cloud.push(...values);
+      // `memberCriterion` is the whole rule and this is its only call site: a
+      // second derivation anywhere — here, in a client, in a row renderer —
+      // would be a second answer to "what is this person's day".
+      const { unit, goal } = memberCriterion(
+        readings[i].tracker,
+        ctx.comparison,
+      );
       return {
         userId: m.user,
         counts: days,
@@ -586,19 +615,56 @@ export class TrackerComparisonsService {
         // Filled in below: it is a comparison against the band, which does not
         // exist until every member has been read.
         aboveAxis: false,
+        ...(unit !== undefined ? { unit } : {}),
+        ...(goal !== undefined ? { goal } : {}),
       };
     });
 
-    const band = robustBand(cloud, {
-      ...(ctx.comparison.target !== undefined
-        ? { target: ctx.comparison.target }
-        : {}),
-    });
+    // WHICH AXIS — see the method doc. All-or-nothing, and value mode is the
+    // fallback: one member without a goal of their own takes the whole chart
+    // back to raw numbers rather than being left out of it. A member whose
+    // bound tracker is GONE is not drawable and cannot hold the group, which is
+    // the one exception and the reason the reading carries the tracker at all.
+    const fraction =
+      series.length > 0 &&
+      series.every(
+        (s, i) => readings[i].tracker === null || s.goal !== undefined,
+      );
+
+    // The band is fitted to the per-(member, day) CLOUD, not to the members'
+    // typicals: one enormous day must not rescale everyone's ordinary one into
+    // the floor of the chart, and banding the summaries instead would draw a
+    // materially different picture. In fraction mode each member's days are
+    // divided by their OWN goal on the way in, so the cloud is multiples of a
+    // finished day rather than a heap of incommensurable numbers.
+    const cloud: number[] = [];
+    for (const s of series) {
+      const scale = axisScale(s, fraction);
+      if (scale === undefined) continue;
+      for (const value of Object.values(s.counts)) cloud.push(value / scale);
+    }
+    const band = fraction
+      ? fractionBand(cloud)
+      : robustBand(cloud, {
+          ...(ctx.comparison.target !== undefined
+            ? { target: ctx.comparison.target }
+            : {}),
+        });
+
     const outlierPoints: ComparisonOutlierPoint[] = [];
     for (const s of series) {
-      s.aboveAxis = s.typical > band.axisMax;
+      const scale = axisScale(s, fraction);
+      // `typical / goal`, and deliberately NOT a second median over normalised
+      // values: the two agree only up to floating-point rounding, so a verdict
+      // landing within an ULP of `axisMax` could flip between them. The wire
+      // `typical` divided by the wire `goal` is the authoritative one — see
+      // `fractionBand` in @pendi/types.
+      s.aboveAxis = scale !== undefined && s.typical / scale > band.axisMax;
       for (const [day, value] of Object.entries(s.counts)) {
-        if (value > band.axisMax) {
+        if (scale !== undefined && value / scale > band.axisMax) {
+          // The verdict is taken on the band's axis; the number is the RAW one
+          // this person logged, in their own unit, in both modes. What they
+          // read is what they did, never a fraction of it.
           outlierPoints.push({ userId: s.userId, day, value });
         }
       }
@@ -624,7 +690,15 @@ export class TrackerComparisonsService {
   }
 
   /**
-   * One member's positive days in the window.
+   * One member's positive days in the window, and the tracker they came from.
+   *
+   * **The tracker comes back WITH the days because two decisions need it and
+   * neither is worth a second read.** Its `unit` and `target` resolve this
+   * member's completion criterion ({@link memberCriterion}), and whether it
+   * exists at all decides whether they are DRAWABLE — a member whose tracker is
+   * gone has an empty series forever and does not get to hold the whole chart
+   * in value mode. `null` is exactly that case, and it is the truth rather than
+   * an error: they are still in the comparison, with nothing to show.
    *
    * `derived` trackers go through {@link TrackerService.series}, which is what
    * makes a comparison built on rhythms, media or messages work at all —
@@ -637,13 +711,11 @@ export class TrackerComparisonsService {
     from: string,
     to: string,
     tzOffsetMin: number,
-  ): Promise<Record<string, number>> {
+  ): Promise<MemberReading> {
     const tracker = await this.trackers
       .get(userId, trackerId)
       .catch(() => null);
-    // A tracker that has since been deleted leaves the member in the comparison
-    // with nothing to show, which is the truth and is not an error.
-    if (!tracker) return {};
+    if (!tracker) return { tracker: null, counts: {} };
     const raw =
       tracker.source === 'derived'
         ? await this.trackerService
@@ -659,7 +731,7 @@ export class TrackerComparisonsService {
       if (value <= 0) continue;
       out[day] = value;
     }
-    return out;
+    return { tracker, counts: out };
   }
 
   // ── Consent ────────────────────────────────────────────────────────────────
@@ -1110,6 +1182,42 @@ export function stewardOf(
         a.joinedAt.localeCompare(b.joinedAt) || a.user.localeCompare(b.user),
     )[0];
   return heir?.user ?? comparison.owner;
+}
+
+/**
+ * What one participant's bound tracker yielded: their positive days in the
+ * window, and the tracker itself — `null` when it has since been deleted.
+ *
+ * The tracker is kept rather than reduced to a criterion on the spot because
+ * two separate questions are asked of it, and only one of them is the
+ * criterion: {@link memberCriterion} reads its `unit` and `target`, and the
+ * axis gate reads whether it EXISTS. Collapsing it early would leave the gate
+ * unable to tell "no goal, tracker gone" from "no goal, tracker right here",
+ * which are opposite answers about whether this member holds the chart in value
+ * mode.
+ */
+interface MemberReading {
+  tracker: { unit?: string; target?: number } | null;
+  counts: Record<string, number>;
+}
+
+/**
+ * What a member's raw numbers are divided by to land on the band's own axis:
+ * their OWN goal in fraction mode, 1 in value mode — one place, so the cloud,
+ * `aboveAxis` and the outlier points can never disagree about where a value
+ * sits.
+ *
+ * `undefined` means this member cannot be placed on the axis at all. It is
+ * reachable only in fraction mode and only for a member with no goal, which the
+ * gate allows for exactly one kind of member: one whose bound tracker is gone.
+ * Their series is empty, so there is never anything to place — but the answer
+ * has to be defined rather than a division by `undefined`.
+ */
+function axisScale(
+  s: Pick<ComparisonMemberSeries, 'goal'>,
+  fraction: boolean,
+): number | undefined {
+  return fraction ? s.goal : 1;
 }
 
 /** A comparison loaded for one person, with both audiences resolved. `live` is

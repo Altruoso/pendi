@@ -36,6 +36,18 @@ interface Seed {
   circles?: Record<string, string[]>;
   /** userId → trackerId → that tracker's stored counts. */
   trackers?: Record<string, Record<string, Record<string, number>>>;
+  /**
+   * `${userId}~${trackerId}` → that tracker's own unit and daily goal.
+   *
+   * Kept apart from `trackers` above rather than folded into it, because these
+   * two are the only things a member's completion criterion is resolved from
+   * and almost every test in this file wants neither. A comparison whose
+   * participants have no goals of their own is drawn in raw VALUES, which is
+   * what every assertion written before criteria existed assumes — so the
+   * default seed has to stay goal-less, and a test that wants the other axis
+   * says so here.
+   */
+  trackerMeta?: Record<string, { unit?: string; target?: number }>;
   /** userId → trackerId, for trackers whose series is computed on read. */
   derived?: Record<string, string[]>;
   /** `${userId}~${trackerId}` → what the derive path returns. */
@@ -54,13 +66,22 @@ function build(seed: Seed = {}) {
   const circles = new Map<string, string[]>(Object.entries(seed.circles ?? {}));
   const trackers = new Map<
     string,
-    { id: string; source: string; data: { counts: Record<string, number> } }
+    {
+      id: string;
+      source: string;
+      unit?: string;
+      target?: number;
+      data: { counts: Record<string, number> };
+    }
   >();
+  const metaOf = (uid: string, tid: string) =>
+    seed.trackerMeta?.[`${uid}~${tid}`] ?? {};
   for (const [uid, owned] of Object.entries(seed.trackers ?? {})) {
     for (const [tid, counts] of Object.entries(owned)) {
       trackers.set(`${uid}~${tid}`, {
         id: tid,
         source: 'manual',
+        ...metaOf(uid, tid),
         data: { counts },
       });
     }
@@ -70,6 +91,7 @@ function build(seed: Seed = {}) {
       trackers.set(`${uid}~${tid}`, {
         id: tid,
         source: 'derived',
+        ...metaOf(uid, tid),
         data: { counts: {} },
       });
     }
@@ -295,6 +317,25 @@ function build(seed: Seed = {}) {
     realtime,
     /** Block after the fact, the way a real one lands: mid-comparison. */
     block: (a: string, b: string) => blockPairs.add(pairKey(a, b)),
+    /**
+     * Edit somebody's own tracker meta, the way the ordinary tracker form does
+     * — a surface with no comparison anywhere in it. This is the write that
+     * moves a denominator for everybody watching.
+     */
+    retarget: (
+      uid: string,
+      tid: string,
+      meta: { unit?: string; target?: number },
+    ) => {
+      const t = trackers.get(`${uid}~${tid}`);
+      if (t) trackers.set(`${uid}~${tid}`, { ...t, ...meta });
+    },
+    /** Log a day onto somebody's tracker — the one event that must never move
+     *  which axis the chart is drawn on. */
+    log: (uid: string, tid: string, day: string, value: number) => {
+      const t = trackers.get(`${uid}~${tid}`);
+      if (t) t.data.counts[day] = value;
+    },
     /** Break a friendship without deleting a thing else — the whole point. */
     unfriend: (a: string, b: string) => friends.delete(pairKey(a, b)),
     refriend: (a: string, b: string) => friends.set(pairKey(a, b), 'accepted'),
@@ -1183,6 +1224,11 @@ describe('TrackerComparisonsService', () => {
       '2026-08-31',
       0,
     );
+    // Nobody has set a goal — theirs or the group's — so there is nothing to be
+    // a fraction OF and the chart is drawn in the raw numbers, exactly as it
+    // always was. Pinned, because every assertion below is in glasses.
+    expect(chart.band.axis).toBe('value');
+    expect(chart.series.every((s) => s.goal === undefined)).toBe(true);
     // The axis stays where the data lives rather than stretching to the twenty.
     expect(chart.band.center).toBe(12);
     expect(chart.band.high).toBe(12);
@@ -1205,11 +1251,22 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('never lets the axis end below the goal the group agreed on', async () => {
+    // A VALUE-mode property, and it has to be pinned there deliberately now:
+    // a shared target that reaches every participant gives every one of them a
+    // goal, which is fraction mode, where there is no shared number left for an
+    // axis to clear. The one participant here counts in litres against a
+    // comparison stated in cups, so the shared 8 is not honestly applicable to
+    // them (`memberCriterion` rule 3) — they have no goal, the chart stays in
+    // raw values, and the group's number is still the floor under the axis.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': { '2026-08-01': 2 } } },
+      trackerMeta: { [`${OWNER}~t-owner`]: { unit: 'litres' } },
     });
-    const cmp = await w.svc.create(OWNER, friendReq({ target: 8 }) as never);
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ unit: 'cups', target: 8 }) as never,
+    );
     const chart = await w.svc.series(
       OWNER,
       cmp.id,
@@ -1217,6 +1274,8 @@ describe('TrackerComparisonsService', () => {
       '2026-08-07',
       0,
     );
+    expect(chart.band.axis).toBe('value');
+    expect(chart.series[0].goal).toBeUndefined();
     expect(chart.band.axisMax).toBeGreaterThanOrEqual(8);
   });
 
@@ -1270,6 +1329,538 @@ describe('TrackerComparisonsService', () => {
       0,
     );
     expect(chart.series.find((s) => s.userId === FRIEND)?.counts).toEqual({});
+  });
+
+  // ── Each person's own criterion, and the axis it decides ──────────────────
+  //
+  // A comparison used to impose one unit and one goal on everybody, so "12
+  // cups" and "3 litres" could not both be true. Each member's criterion is
+  // resolved from their OWN bound tracker now, and when every member the chart
+  // can draw has one, the whole thing is drawn in fractions of each person's
+  // own day — so finishing your day sits at the same height as finishing mine,
+  // whatever either of us measures it in. Nobody is left out of the picture for
+  // not having set a goal: one member without one takes the chart back to raw
+  // numbers rather than dropping them from it.
+
+  it('resolves each member their own unit and goal, in their own terms', async () => {
+    // `memberCriterion`'s four rules, seen from the wire, in one comparison:
+    // your own target wins, the shared one fills in behind it, a tracker that
+    // names a DIFFERENT unit gets no fallback (a 12 that meant cups must never
+    // print as "of 12 litres"), and a target of zero is a real thing to have
+    // set that still cannot be a denominator.
+    const crowd = ['u-own', 'u-shared', 'u-clash', 'u-zero'];
+    const w = build({
+      circles: { 'c-1': [OWNER, ...crowd] },
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 5 } },
+        ...Object.fromEntries(
+          crowd.map((u) => [u, { [`t-${u}`]: { '2026-08-01': 5 } }]),
+        ),
+      },
+      trackerMeta: {
+        'u-own~t-u-own': { unit: 'cups', target: 12 },
+        // Names nothing of its own: the shared pair applies whole.
+        'u-shared~t-u-shared': {},
+        'u-clash~t-u-clash': { unit: 'litres' },
+        'u-zero~t-u-zero': { target: 0 },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({
+        scope: 'circle',
+        audienceId: 'c-1',
+        unit: 'cups',
+        target: 10,
+      }) as never,
+    );
+    for (const u of crowd) {
+      await w.svc.accept(u, cmp.id, { trackerId: `t-${u}` } as never);
+    }
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    const criterion = Object.fromEntries(
+      chart.series.map((s) => [s.userId, [s.unit, s.goal]]),
+    );
+    expect(criterion).toEqual({
+      // Rule 2 — their own target decides alone, and the shared 10 is not
+      // consulted at all.
+      'u-own': ['cups', 12],
+      // Rule 3 — the shared default, where it can honestly be applied.
+      'u-shared': ['cups', 10],
+      // Rule 3 refused: their unit is their own, and no goal comes with it.
+      'u-clash': ['litres', undefined],
+      // Rule 2 with a zero: an abstinence goal is not a denominator.
+      'u-zero': ['cups', undefined],
+      [OWNER]: ['cups', 10],
+    });
+    // Two of them have no goal, so nobody is drawn in fractions — and neither
+    // of the two is dropped for it.
+    expect(chart.band.axis).toBe('value');
+    expect(chart.series.map((s) => s.userId).sort()).toEqual(
+      [OWNER, ...crowd].sort(),
+    );
+  });
+
+  it('draws two people who finished their own day at the same height, in different units', async () => {
+    // The whole point of the second axis. Twelve cups and eight litres are not
+    // convertible and nothing here converts them: each person's days are
+    // divided by their OWN goal, so a finished day is 1.0 for both of them.
+    const days = ['2026-08-01', '2026-08-02', '2026-08-03'];
+    const at = (v: number) => Object.fromEntries(days.map((d) => [d, v]));
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': at(12) },
+        [FRIEND]: { 't-friend': at(8) },
+      },
+      trackerMeta: {
+        [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 },
+        [`${FRIEND}~t-friend`]: { unit: 'litres', target: 8 },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    expect(chart.band.axis).toBe('fraction');
+    // A finished day, whatever it is measured in.
+    expect(chart.band.center).toBe(1);
+    expect(chart.band.high).toBe(1);
+    // The goal line is on the chart with room above it — 1.0 of 1.25.
+    expect(chart.band.axisMax).toBe(1.25);
+    expect(chart.band.hasOutliers).toBe(false);
+    // And every number a person reads is still raw and still in their own unit.
+    const mine = chart.series.find((s) => s.userId === OWNER);
+    const theirs = chart.series.find((s) => s.userId === FRIEND);
+    expect([mine?.unit, mine?.goal, mine?.typical]).toEqual(['cups', 12, 12]);
+    expect([theirs?.unit, theirs?.goal, theirs?.typical]).toEqual([
+      'litres',
+      8,
+      8,
+    ]);
+    expect(mine?.counts).toEqual(at(12));
+    expect(theirs?.counts).toEqual(at(8));
+    expect(mine?.aboveAxis).toBe(false);
+    expect(theirs?.aboveAxis).toBe(false);
+  });
+
+  it('falls back to raw values rather than leaving out the member with no goal', async () => {
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 12, '2026-08-02': 12 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 4, '2026-08-02': 4 } },
+      },
+      trackerMeta: { [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 } },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    expect(chart.band.axis).toBe('value');
+    // The band is in glasses, not in fractions of anybody's day: the median of
+    // [12, 12, 4, 4] is 8, which is a number nobody would recognise on a
+    // normalised axis.
+    expect(chart.band.center).toBe(8);
+    // Both of them are in the picture, and the one with a goal keeps it.
+    expect(chart.series.find((s) => s.userId === OWNER)?.goal).toBe(12);
+    expect(chart.series.find((s) => s.userId === FRIEND)?.goal).toBeUndefined();
+    expect(chart.series).toHaveLength(2);
+  });
+
+  it('lets a goal-less member hold the chart in values even having logged nothing at all', async () => {
+    // The reason the gate asks about the TRACKER and not about the days: a
+    // member who has logged nothing yet may log tomorrow, and an axis that
+    // could not accommodate them would have to change the moment they did.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 12 } },
+        [FRIEND]: { 't-friend': {} },
+      },
+      trackerMeta: { [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 } },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    expect(chart.band.axis).toBe('value');
+    const quiet = chart.series.find((s) => s.userId === FRIEND);
+    expect(quiet?.counts).toEqual({});
+    expect(quiet?.goal).toBeUndefined();
+    expect(quiet?.aboveAxis).toBe(false);
+  });
+
+  it('does not let a member whose tracker is gone hold the chart in values', async () => {
+    // They have an empty series forever, so deciding the whole group's axis on
+    // a record that no longer exists would be deciding it on nothing. They stay
+    // in the picture all the same — losing a tracker is not leaving.
+    const days = ['2026-08-01', '2026-08-02'];
+    const at = (v: number) => Object.fromEntries(days.map((d) => [d, v]));
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': at(12) },
+        [FRIEND]: { 't-friend': at(4) },
+      },
+      trackerMeta: { [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 } },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    const window = ['2026-08-01', '2026-08-07'] as const;
+    // While their goal-less tracker is live it holds the whole chart in values…
+    expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
+      'value',
+    );
+
+    w.trackers.delete(`${FRIEND}~t-friend`);
+
+    const chart = await w.svc.series(OWNER, cmp.id, ...window, 0);
+    expect(chart.band.axis).toBe('fraction');
+    const gone = chart.series.find((s) => s.userId === FRIEND);
+    expect(gone).toBeDefined();
+    expect(gone?.counts).toEqual({});
+    expect(gone?.goal).toBeUndefined();
+    // Nothing to place on the axis, and nothing said about them for it.
+    expect(gone?.aboveAxis).toBe(false);
+    expect(chart.outlierPoints.map((p) => p.userId)).not.toContain(FRIEND);
+  });
+
+  it('keeps a chart with nobody contributing to it in raw values', async () => {
+    // The other half of the gate, and the reason it asks whether anybody is
+    // drawn at all: one person logging with everybody else keeping them honest
+    // is a whole arrangement, and it becomes a chart of watchers alone the
+    // moment that person's circle membership lapses. There is no cloud, no
+    // criterion and nobody to anchor a fraction to, so the honest answer is the
+    // axis this feature always had — and a drawable one, never zero-height.
+    const w = build({
+      circles: { 'c-1': [OWNER, WATCHER] },
+      trackers: { [OWNER]: { 't-owner': { '2026-08-01': 3 } } },
+      trackerMeta: { [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 } },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({
+        scope: 'circle',
+        audienceId: 'c-1',
+        inviteAs: 'watcher',
+      }) as never,
+    );
+    await w.svc.accept(WATCHER, cmp.id, {} as never);
+
+    w.circles.set('c-1', [WATCHER]);
+
+    const chart = await w.svc.series(
+      WATCHER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    expect(chart.series).toEqual([]);
+    expect(chart.band.axis).toBe('value');
+    expect(chart.band.axisMax).toBeGreaterThan(0);
+    expect(chart.outlierPoints).toEqual([]);
+  });
+
+  it('draws an honest empty chart when every bound tracker has been deleted', async () => {
+    // Everybody is a member, nobody is drawable, and the gate's "does this
+    // person hold the chart in values" question has nobody left to ask. Pinned
+    // because it is the one place the rule answers vacuously, and a vacuous
+    // answer should be a decision somebody made rather than one nobody noticed:
+    // the chart is empty either way, so what matters is that it stays drawable
+    // and says nothing about anyone.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 12 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 8 } },
+      },
+      trackerMeta: {
+        [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 },
+        [`${FRIEND}~t-friend`]: { unit: 'litres', target: 8 },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    w.trackers.delete(`${OWNER}~t-owner`);
+    w.trackers.delete(`${FRIEND}~t-friend`);
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    // Still both of them, still in the comparison — losing a tracker is not
+    // leaving one.
+    expect(chart.series.map((s) => s.userId).sort()).toEqual(
+      [OWNER, FRIEND].sort(),
+    );
+    expect(chart.series.every((s) => s.typical === 0)).toBe(true);
+    expect(chart.series.every((s) => s.aboveAxis === false)).toBe(true);
+    expect(chart.band.axisMax).toBeGreaterThan(0);
+    expect(chart.outlierPoints).toEqual([]);
+  });
+
+  it('normalises each member by their own goal before deciding what is off-scale', async () => {
+    // The case of record, in mixed units: four people finishing a twelve-cup
+    // day, and one logging five litres against a three-litre goal. On a raw
+    // axis the 5 would be the smallest number in the room; against their own
+    // day it is the one that stands apart, which is the whole reason the
+    // fraction axis exists.
+    const days = [
+      '2026-08-01',
+      '2026-08-02',
+      '2026-08-03',
+      '2026-08-04',
+      '2026-08-05',
+    ];
+    const at = (v: number) => Object.fromEntries(days.map((d) => [d, v]));
+    const crowd = ['u-a', 'u-b', 'u-c', 'u-d'];
+    const w = build({
+      circles: { 'c-1': [OWNER, ...crowd] },
+      trackers: {
+        [OWNER]: { 't-owner': at(5) },
+        ...Object.fromEntries(crowd.map((u) => [u, { [`t-${u}`]: at(12) }])),
+      },
+      trackerMeta: {
+        [`${OWNER}~t-owner`]: { unit: 'litres', target: 3 },
+        ...Object.fromEntries(
+          crowd.map((u) => [`${u}~t-${u}`, { unit: 'cups', target: 12 }]),
+        ),
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    for (const u of crowd) {
+      await w.svc.accept(u, cmp.id, { trackerId: `t-${u}` } as never);
+    }
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-31',
+      0,
+    );
+    expect(chart.band.axis).toBe('fraction');
+    // The axis stays where most people's days are — a finished one — rather
+    // than stretching to cover the 1.67.
+    expect(chart.band.center).toBe(1);
+    expect(chart.band.high).toBe(1);
+    expect(chart.band.axisMax).toBe(1.25);
+    expect(chart.band.hasOutliers).toBe(true);
+
+    expect(chart.series.find((s) => s.userId === OWNER)?.aboveAxis).toBe(true);
+    for (const u of crowd) {
+      expect(chart.series.find((s) => s.userId === u)?.aboveAxis).toBe(false);
+    }
+    // Every off-axis point belongs to the one off-axis series, and carries the
+    // RAW number in that member's own unit — five litres, never 1.67 and never
+    // a percentage.
+    expect(new Set(chart.outlierPoints.map((p) => p.userId))).toEqual(
+      new Set([OWNER]),
+    );
+    expect(chart.outlierPoints).toHaveLength(days.length);
+    expect(chart.outlierPoints.every((p) => p.value === 5)).toBe(true);
+    // And the counts on the wire are the days as logged, in both modes.
+    expect(chart.series.find((s) => s.userId === OWNER)?.counts).toEqual(at(5));
+  });
+
+  it('decides aboveAxis by dividing the typical it shipped, never by a second median', async () => {
+    // `median(raw)/goal` and `median(raw/goal)` agree only up to floating-point
+    // rounding, so a verdict landing within an ULP of `axisMax` could flip
+    // between them. The authoritative one is the wire `typical` over the wire
+    // `goal` — which makes the payload self-consistent, and that is the part a
+    // reader can check: whatever a client re-derives from what it received must
+    // reproduce the flag the server sent.
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND, THIRD] },
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 25, '2026-08-02': 7 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 3, '2026-08-02': 3 } },
+        [THIRD]: { 't-third': { '2026-08-01': 3, '2026-08-02': 4 } },
+      },
+      trackerMeta: {
+        [`${OWNER}~t-owner`]: { unit: 'min', target: 0.3 },
+        [`${FRIEND}~t-friend`]: { unit: 'cups', target: 3 },
+        [`${THIRD}~t-third`]: { unit: 'cups', target: 3 },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    expect(chart.band.axis).toBe('fraction');
+    for (const s of chart.series) {
+      expect(s.goal).toBeDefined();
+      expect(s.aboveAxis).toBe(
+        s.typical / (s.goal as number) > chart.band.axisMax,
+      );
+    }
+    // The one whose ordinary day is many times their own goal is the one drawn
+    // clamped; the two whose days sit near theirs are not.
+    expect(chart.series.find((s) => s.userId === OWNER)?.aboveAxis).toBe(true);
+    expect(chart.series.find((s) => s.userId === FRIEND)?.aboveAxis).toBe(
+      false,
+    );
+    expect(chart.series.find((s) => s.userId === THIRD)?.aboveAxis).toBe(false);
+  });
+
+  it('gives two viewers different axes when a block hides the goal-less member from one of them', async () => {
+    // The band was always per-viewer because the participant set is; the axis
+    // is per-viewer for exactly the same reason, and this is the case where the
+    // two viewers disagree about the SHAPE of the chart rather than about one
+    // line in it. A cache key that omits the viewer is now a wrong axis as well
+    // as a leak.
+    const w = build({
+      circles: { 'c-1': [OWNER, FRIEND, THIRD] },
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 12 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 8 } },
+        // No goal of their own, and no shared one to fall back on.
+        [THIRD]: { 't-third': { '2026-08-01': 5 } },
+      },
+      trackerMeta: {
+        [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 },
+        [`${FRIEND}~t-friend`]: { unit: 'litres', target: 8 },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+
+    const window = ['2026-08-01', '2026-08-07'] as const;
+    expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
+      'value',
+    );
+
+    w.block(OWNER, THIRD);
+
+    // The member without a goal is no longer in this viewer's picture, so they
+    // no longer hold this viewer's axis…
+    expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
+      'fraction',
+    );
+    // …and the viewer who can still see all three gets the other axis, from the
+    // same comparison over the same window. Both are correct.
+    expect((await w.svc.series(FRIEND, cmp.id, ...window, 0)).band.axis).toBe(
+      'value',
+    );
+  });
+
+  it('never changes the axis because somebody logged a day', async () => {
+    // The property that keeps a chart from lurching under people. The gate is a
+    // question about goals and bindings, so a log — the one thing that happens
+    // every day — can move a line and never the shape of the chart.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 12 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 4 } },
+      },
+      trackerMeta: { [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 } },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    const window = ['2026-08-01', '2026-08-07'] as const;
+    const axisNow = async () =>
+      (await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis;
+
+    expect(await axisNow()).toBe('value');
+    // Days in every direction: a huge one, a tiny one, a first one for somebody
+    // who had none.
+    w.log(FRIEND, 't-friend', '2026-08-02', 400);
+    w.log(OWNER, 't-owner', '2026-08-02', 1);
+    expect(await axisNow()).toBe('value');
+
+    // The control, so the assertion above is not passing for want of anything
+    // ever changing: setting a goal of their own — from the ordinary tracker
+    // form, which has no comparison anywhere in it — is what moves it.
+    w.retarget(FRIEND, 't-friend', { target: 5 });
+    expect(await axisNow()).toBe('fraction');
+
+    // …and it does not move back on a log either.
+    w.log(FRIEND, 't-friend', '2026-08-03', 900);
+    expect(await axisNow()).toBe('fraction');
+  });
+
+  it('goes back to values when somebody without a goal joins, and forward again when they leave', async () => {
+    // The other half of the same property: membership is one of the three
+    // things that CAN move the axis, and it moves in both directions.
+    const w = build({
+      friends: [
+        [OWNER, FRIEND, 'accepted'],
+        [OWNER, THIRD, 'accepted'],
+      ],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 12 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 8 } },
+        [THIRD]: { 't-third': { '2026-08-01': 5 } },
+      },
+      trackerMeta: {
+        [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 },
+        [`${FRIEND}~t-friend`]: { unit: 'litres', target: 8 },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    const window = ['2026-08-01', '2026-08-07'] as const;
+    const axisNow = async () =>
+      (await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis;
+    expect(await axisNow()).toBe('fraction');
+
+    await w.svc.invite(OWNER, cmp.id, { userIds: [THIRD] } as never);
+    await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
+    expect(await axisNow()).toBe('value');
+
+    await w.svc.leave(THIRD, cmp.id);
+    expect(await axisNow()).toBe('fraction');
   });
 
   it('refuses a nonsense or unbounded window', async () => {
