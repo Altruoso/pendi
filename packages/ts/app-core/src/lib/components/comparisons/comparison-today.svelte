@@ -5,18 +5,19 @@
 	// Where the chart is a shape you read over a window, this is a glance you take
 	// in the morning and again after lunch. It is the same meter row `needs-bars`
 	// draws, and it inherits that component's ethos wholesale: the fill up to the
-	// shared goal is solid, the stretch past it is hollow, and neither is a
-	// verdict. Somebody over the goal is not scolded and not decorated — they are
-	// simply past it, which is the whole of what the number says.
+	// reference is solid, the stretch past it is hollow, and neither is a verdict.
+	// Somebody over it is not scolded and not decorated — they are simply past it,
+	// which is the whole of what the number says.
 	//
 	// Three rules this surface exists to keep:
 	//
 	//  - **Nobody is ranked.** Rows are the server's member order, never sorted by
-	//    value, and every bar is scaled to the SAME shared goal so the picture is
-	//    "how far along against the thing we agreed" and never "who is winning".
-	//    With no goal there is no bar at all, only each person's count, because a
-	//    bar with no goal needs a denominator and the only one available is
-	//    somebody's number — which is a leaderboard however it is drawn.
+	//    value, and every bar is scaled to the SAME reference so the picture is
+	//    "how far along against the thing we're looking at" and never "who is
+	//    winning". That reference is the shared goal when the group set one, and
+	//    otherwise the group's own ordinary day — never anybody's largest number,
+	//    which would be a leaderboard however it is drawn. `todayReference` holds
+	//    the whole argument for why a median can carry this and a maximum cannot.
 	//  - **A watcher is doing something generous.** They read as watching along,
 	//    never as a participant with an empty bar and never as a shortfall.
 	//  - **Absence is absence.** An un-logged day is "Nothing yet", not a zero and
@@ -24,7 +25,12 @@
 	import type { Snippet } from 'svelte';
 	import { isComparisonWatcher, type PublicUser, type TrackerComparison } from '@pendi/types';
 	import { comparisons } from '$lib/comparisons.svelte.js';
-	import { goalBar, seriesColors } from '$lib/comparison-view.js';
+	import {
+		seriesColors,
+		todayBar,
+		todayReference,
+		todayWindowStart
+	} from '$lib/comparison-view.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 
@@ -44,12 +50,18 @@
 		mineAction?: Snippet;
 	} = $props();
 
-	// One day, asked for as its own window rather than read out of whatever the
-	// chart happens to be showing. The store dedupes and caches it, so the cost is
-	// one small request; the gain is that this surface says the same thing on a
-	// card that fetches nothing else and on a page showing ninety days.
+	// A fortnight ending TODAY, asked for as its own window rather than read out of
+	// whatever the chart happens to be showing — so this surface says the same
+	// thing on a card that fetches nothing else and on a page showing ninety days.
+	// One request carries both facts these rows need: today's own value, and the
+	// history behind it that says what an ordinary day looks like here. Asking for
+	// a single day instead would make every `typical` in the response today's own
+	// number, which is no reference at all. The store dedupes and caches by
+	// `id|from|to`, and the compact card's chart covers the same fourteen days, so
+	// its two views cost one response between them.
 	const today = localDateStr();
-	const res = $derived(comparisons.series(comparison.id, today, today));
+	const from = todayWindowStart(today);
+	const res = $derived(comparisons.series(comparison.id, from, today));
 
 	const colors = $derived(
 		seriesColors(
@@ -65,11 +77,19 @@
 	 *  participant can still be absent from `series` — it is capped, and it is
 	 *  per-viewer — and that is a gap to say NOTHING about, not a zero. */
 	const seriesFor = (userId: string) => res?.series.find((s) => s.userId === userId);
-	/** Today's value, or undefined for a day with no log — which is never the
-	 *  same thing as a logged zero. */
+	/** Today's value — the last day of the window, read straight out of `counts`
+	 *  rather than fetched separately. Undefined for a day with no log, which is
+	 *  never the same thing as a logged zero. */
 	const valueOf = (userId: string): number | undefined => seriesFor(userId)?.counts[today];
 
 	const withUnit = (n: number) => `${n}${comparison.unit ? ` ${comparison.unit}` : ''}`;
+
+	/** What every row here is drawn against — the shared goal, or, when the group
+	 *  agreed on none, their own ordinary day. Derived ONCE from the response and
+	 *  never per row: a bar scaled to something of its own would be a meter that
+	 *  happens to sit near other meters, and reading down the column would say
+	 *  nothing true at all. */
+	const reference = $derived(todayReference(comparison.target, res?.series));
 
 	const shown = $derived(
 		limit === undefined ? comparison.members : comparison.members.slice(0, limit)
@@ -83,7 +103,9 @@
 		{@const watching = isComparisonWatcher(m.kind)}
 		{@const value =
 			m.status === 'accepted' && !watching && m.hasBound ? valueOf(m.user.id) : undefined}
-		{@const bar = value === undefined ? null : goalBar(value, comparison.target)}
+		<!-- No value, no bar: an un-logged day is a gap, and an empty track would
+		     state a measurement nobody made. The words say it instead. -->
+		{@const bar = value === undefined ? null : todayBar(value, reference)}
 		<div class="flex items-center gap-2.5">
 			<AvatarChip user={m.user} class="size-8 shrink-0" />
 			<div class="min-w-0 flex-1">
@@ -118,14 +140,19 @@
 						{/if}
 					</span>
 				</div>
-				{#if bar}
+				<!-- A bar needs both halves: a day to draw, and something to draw it
+				     against. Spelled as two tests rather than one so the type checker can
+				     see the value behind the geometry is a number. -->
+				{#if value !== undefined && bar}
 					<div
 						data-slot="meter-track"
 						class="relative mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
 						role="img"
-						aria-label="{nameOf(m.user)}: {value} of {withUnit(comparison.target ?? 0)} today"
+						aria-label={bar.kind === 'goal'
+							? `${nameOf(m.user)}: ${value} of ${withUnit(comparison.target ?? 0)} today`
+							: `${nameOf(m.user)}: ${withUnit(value)} today; an ordinary day here is about ${withUnit(reference?.value ?? 0)}`}
 					>
-						<!-- Up to the goal: solid. -->
+						<!-- Up to the reference: solid. -->
 						<div
 							class="absolute inset-y-0 left-0 rounded-full"
 							style="background: {colors[m.user.id]}; width: {bar.fillPct}%"
@@ -138,14 +165,22 @@
 								class="absolute inset-y-0 rounded-full border"
 								style="border-color: {colors[
 									m.user.id
-								]}; left: {bar.targetPct}%; width: {bar.overPct}%"
+								]}; left: {bar.referencePct}%; width: {bar.overPct}%"
 							></div>
 						{/if}
-						<div
-							class="absolute inset-y-0 w-px opacity-70"
-							style="background: {colors[m.user.id]}; left: {bar.targetPct}%"
-							aria-hidden="true"
-						></div>
+						{#if bar.kind === 'goal'}
+							<!-- The goal line, and ONLY for a real goal. The group's ordinary
+							     day is a scale, not something anybody agreed to; drawing a tick
+							     at it would invent a target out of what people happen to do,
+							     which is the one reading this surface must not offer. Where the
+							     solid stops is where it sits, and it sits at the same place on
+							     every row, so the column still lines up. -->
+							<div
+								class="absolute inset-y-0 w-px opacity-70"
+								style="background: {colors[m.user.id]}; left: {bar.referencePct}%"
+								aria-hidden="true"
+							></div>
+						{/if}
 					</div>
 				{/if}
 			</div>

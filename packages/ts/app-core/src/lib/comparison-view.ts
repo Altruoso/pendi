@@ -11,12 +11,15 @@
 import {
 	isComparisonParticipant,
 	isComparisonWatcher,
+	median,
 	type ComparisonMember,
 	type ComparisonMemberKind,
+	type ComparisonMemberSeries,
 	type PublicUser,
 	type TrackerComparison
 } from '@pendi/types';
 import { COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
+import { parseDate } from '@internationalized/date';
 
 /**
  * The line colours, re-exported from the ONE module that declares them.
@@ -274,56 +277,156 @@ export function seriesColors(memberIds: string[], currentUserId: string): Record
 }
 
 /**
- * How far past the shared goal a bar is allowed to draw before it stops
- * growing: the goal sits at 1/1.25 = 80% of the track, leaving a fifth of it
- * for the stretch beyond.
+ * How many days of history the Today rows read, and therefore the window this
+ * surface asks the server for.
+ *
+ * FIXED, and deliberately not whatever window the chart beside it is showing.
+ * The full view lets the reader swap between 7, 30 and 90 days; if Today
+ * borrowed that, every bar on the page would rescale the moment somebody looked
+ * further back, which says nothing about anybody's day. A fortnight is long
+ * enough for a median to mean something and recent enough to still be this
+ * month's rhythm — and it is the compact card's own chart window, so the card's
+ * two views share ONE cached response instead of asking twice (the store keys
+ * `series` by `id|from|to`).
+ */
+export const TODAY_WINDOW_DAYS = 14;
+
+/**
+ * The first day of that window, given the day it ends on — which is always
+ * today, so the window carries today's own value as well as the history behind
+ * it, and one request answers both questions.
+ *
+ * `@internationalized/date` rather than `Date` arithmetic, per DESIGN.md.
+ */
+export function todayWindowStart(to: string): string {
+	return parseDate(to)
+		.subtract({ days: TODAY_WINDOW_DAYS - 1 })
+		.toString();
+}
+
+/**
+ * How far past the reference a bar is allowed to draw before it stops growing:
+ * the reference sits at 1/1.25 = 80% of the track, leaving a fifth of it for
+ * the stretch beyond.
  *
  * A FIXED headroom, deliberately, and not the group's largest value. Scaling
  * the row to whoever logged most makes the fullest bar mean "top today", which
  * is the leaderboard this feature refuses to be — and it redraws everybody
  * else's morning every time one person logs. Fixed, the bar answers one
- * question only: how far along am I against the number we agreed on.
+ * question only: how far along is this day against the reference.
  */
-const GOAL_HEADROOM = 1.25;
+const BAR_HEADROOM = 1.25;
 
-/** One meter row's geometry, all four numbers as percentages of the track. */
-export interface GoalBar {
-	/** The solid fill, up to the goal. */
-	fillPct: number;
-	/** The stretch past the goal, drawn hollow — never red, never a verdict. */
-	overPct: number;
-	/** Where the goal tick sits. Constant, so every row's goal lines up. */
-	targetPct: number;
-	/** The value ran past the drawable track and is cut off at the end, so the
-	 *  reading beside the bar is the only place the real number appears. */
-	clamped: boolean;
+/** What every row of one comparison is drawn against — see
+ *  {@link todayReference}, which is the only thing that builds one. */
+export interface TodayReference {
+	/** The number the rows are scaled to. Always finite and above zero. */
+	value: number;
+	/**
+	 * Where it came from, because the two are drawn differently: a `goal` is a
+	 * line the group agreed to and gets a tick on the track, while `typical` is
+	 * the group's own ordinary day, which nobody agreed to and so marks nothing —
+	 * it only decides where solid becomes hollow.
+	 */
+	kind: 'goal' | 'typical';
 }
 
 /**
- * A member's day against the shared daily goal, as bar geometry.
+ * The one number every row of a comparison is scaled to today.
+ *
+ * **A shared goal wins whenever there is one.** It is the thing the group
+ * actually agreed to look at, so a bar against it answers "how far along am I"
+ * with nobody else's morning in the answer.
+ *
+ * **With no goal the reference is the group's own ordinary day** — the median of
+ * the members' `typical` values, each of which is itself the median of that
+ * person's positive days in the window. It is the same robust idea `robustBand`
+ * centres the chart on, so Today and Looking back tell one story rather than
+ * two. Three properties it has that the obvious alternative does not:
+ *
+ *  - **It is not a ranking.** The group's largest value is the one reference
+ *    this must never use: it makes the day's highest logger full BY
+ *    CONSTRUCTION, every day, which is a leaderboard however it is drawn. A
+ *    median makes fullness a statement about distance from the middle instead —
+ *    everybody logging the same amount reads the same, and nobody is full for
+ *    being first.
+ *  - **It barely moves.** One person logging twenty among people logging six
+ *    leaves the median at six, so their day cannot squash everybody else's into
+ *    the floor. That is the whole reason `robust-stats.ts` exists.
+ *  - **Absence is not a low score.** A member's `typical` is 0 when they logged
+ *    nothing in the window, and that 0 means "nothing to say" rather than "an
+ *    ordinary day of zero" (see `ComparisonMemberSeries.typical`). Counting
+ *    those would drag the reference toward the floor and quietly stretch
+ *    everybody's bar, so they are left out — the same filter `robust-stats.ts`
+ *    asks of every caller.
+ *
+ * Returns undefined when there is nothing to draw against: no goal, and nobody
+ * with any history. That case is narrower than it sounds, because the window
+ * ENDS today — anyone with a value today has a positive day inside it and so a
+ * positive `typical`. "No reference" and "somebody logged today" cannot both be
+ * true, so a comparison with no reference is one where every row already reads
+ * "Nothing yet" and no bar was ever going to be drawn.
+ *
+ * A goal of zero is a real thing to have agreed on (`target: 0`, distinct from
+ * having none) but every possible day is already past it, so it is no reference
+ * at all and the group's ordinary day is used instead — a day still gets the bar
+ * it earned rather than being stranded by a goal nobody can fall short of.
+ */
+export function todayReference(
+	target: number | undefined,
+	series: readonly Pick<ComparisonMemberSeries, 'typical'>[] | undefined
+): TodayReference | undefined {
+	if (target !== undefined && Number.isFinite(target) && target > 0) {
+		return { value: target, kind: 'goal' };
+	}
+	const typicals = (series ?? []).map((s) => s.typical).filter((t) => Number.isFinite(t) && t > 0);
+	if (typicals.length === 0) return undefined;
+	return { value: median(typicals), kind: 'typical' };
+}
+
+/** One meter row's geometry — three percentages of the track, plus what the
+ *  track was drawn against. */
+export interface TodayBar {
+	/** The solid fill, up to the reference. */
+	fillPct: number;
+	/** The stretch past the reference, drawn hollow — never red, never a
+	 *  verdict. */
+	overPct: number;
+	/** Where the reference sits. The same on every row, so they line up. */
+	referencePct: number;
+	/** The value ran past the drawable track and is cut off at the end, so the
+	 *  reading beside the bar is the only place the real number appears. */
+	clamped: boolean;
+	/** Carried through from the reference so the row can draw a goal's tick and
+	 *  say what it is measuring against. */
+	kind: TodayReference['kind'];
+}
+
+/**
+ * A member's day against that reference, as bar geometry.
  *
  * Modelled on `needs-bars`: in-band fills solid, the stretch past it renders
- * hollow. Past the goal is an observation, not a medal and not an alarm — and
- * the clamp is the chart's own rule brought down to one row, so one enormous
+ * hollow. Past the reference is an observation, not a medal and not an alarm —
+ * and the clamp is the chart's own rule brought down to one row, so one enormous
  * morning cannot rescale everybody else's into the floor.
  *
- * Returns `null` when there is nothing to draw a bar AGAINST — no goal, or a
- * goal of zero. Zero is a real thing to have agreed on (`target: 0` is a goal
- * of zero, distinct from having none), but every possible day is past it and a
- * bar drawn toward it would say only that; the plain count says more. Callers
- * fall back to the count, which is what a comparison with no goal shows anyway.
+ * Returns `null` only when there is no reference to draw against. A member who
+ * logged nothing has no bar either, but that is not this function's call to
+ * make: absence is a gap rather than a zero, so the caller never asks for a bar
+ * at all (see comparison-today.svelte, where it stays the words "Nothing yet").
  */
-export function goalBar(value: number, target: number | undefined): GoalBar | null {
-	if (target === undefined || !Number.isFinite(target) || target <= 0) return null;
-	const scale = target * GOAL_HEADROOM;
+export function todayBar(value: number, reference: TodayReference | undefined): TodayBar | null {
+	if (!reference || !Number.isFinite(reference.value) || reference.value <= 0) return null;
+	const scale = reference.value * BAR_HEADROOM;
 	const pct = (v: number) => Math.max(0, Math.min(100, (v / scale) * 100));
 	const v = Number.isFinite(value) ? Math.max(0, value) : 0;
-	const targetPct = pct(target);
+	const referencePct = pct(reference.value);
 	return {
-		fillPct: pct(Math.min(v, target)),
-		overPct: v > target ? pct(v) - targetPct : 0,
-		targetPct,
-		clamped: v > scale
+		fillPct: pct(Math.min(v, reference.value)),
+		overPct: v > reference.value ? pct(v) - referencePct : 0,
+		referencePct,
+		clamped: v > scale,
+		kind: reference.kind
 	};
 }
 
