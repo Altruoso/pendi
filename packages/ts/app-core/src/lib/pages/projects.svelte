@@ -42,6 +42,8 @@
 	import Notice from '@pendi/ui/notice';
 	import SectionHeader from '@pendi/ui/section-header';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { STEP_ERROR } from './projects-copy.js';
 	import { DAY_BUDGET_MINUTES, LOG_MINUTES, parseMinutes } from '$lib/minutes-input.js';
 	import { runtime } from '$lib/runtime.js';
 	import { onLive } from '$lib/live.js';
@@ -618,9 +620,12 @@
 				});
 			}
 		} catch (e) {
-			toast.error("Couldn't move that step.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			// A step write is refused for reasons a person can act on ("Only the
+			// project owner can change this."), and `errorMessage` is what digs that
+			// sentence out of a `PendiApiError` while refusing the wire text — status
+			// line, route and all — that used to arrive here as `e.message`. Every
+			// catch below reads the same way; the fallbacks live in `projects-copy.ts`.
+			toast.error(errorMessage(e, STEP_ERROR.moveStart));
 		}
 	}
 
@@ -642,9 +647,7 @@
 			});
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't set the date.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.finishDate));
 		}
 	}
 
@@ -688,9 +691,7 @@
 			});
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't pin that day.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.dayMinutes));
 		}
 	}
 
@@ -738,9 +739,7 @@
 			});
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't update the breaks.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.endBreak));
 		}
 	}
 
@@ -800,9 +799,7 @@
 			await api.updateProjectStep(detail.project.id, s.id, { estimateMin });
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't resize that step.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.effort));
 		}
 	}
 
@@ -835,9 +832,7 @@
 				await refresh();
 			}
 		} catch (e) {
-			toast.error("Couldn't move that step.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.moveStatus));
 		}
 	}
 	async function assignStep(s: ProjectStep, userId: string | null) {
