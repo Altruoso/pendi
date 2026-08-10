@@ -57,7 +57,12 @@
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { DAY_LABEL } from '$lib/components/projects/cadence-copy.js';
-	import { MinutesPerDayField, sliceBody, sliceDays } from './time-slice-payload.js';
+	import {
+		MinutesPerDayField,
+		SliceLabelField,
+		sliceBody,
+		sliceDays
+	} from './time-slice-payload.js';
 
 	let { profile = null }: { profile?: OnboardingProfile | null } = $props();
 
@@ -142,8 +147,9 @@
 	 * form and the LLM tool both have to speak, and its `target` is a
 	 * discriminated union — a shape no set of flat controls can bind to. So the
 	 * controls are collected flatly here and the union is assembled on submit by
-	 * `sliceBody` (the `hangout-form` pattern), with every bound copied from the
-	 * request so the server can refuse nothing the field did not already say.
+	 * `sliceBody` (the `hangout-form` pattern), with every bound taken from the
+	 * request — the name's read straight off it — so the server can refuse
+	 * nothing the field did not already say.
 	 *
 	 * What this replaces is a `valid` derived driving a disabled button: an empty
 	 * name, or a project arm with no project, left the only control in the form
@@ -155,10 +161,11 @@
 		.object({
 			inside: z.string().min(1, 'Pick which commitment this time comes out of.'),
 			for: z.enum(['open', 'project']),
-			// Bounded here rather than by a `maxlength` on the input: an attribute
-			// silently cuts a pasted name off at 80 and says nothing, which is the
-			// same quiet discarding this sweep exists to remove.
-			label: z.string().trim().max(80, 'That name is a little long — 80 characters or fewer.'),
+			// Bounded by the schema rather than by a `maxlength` on the input: an
+			// attribute silently cuts a pasted name off and says nothing, which is
+			// the same quiet discarding this sweep exists to remove. The ceiling is
+			// read off `TimeSliceTarget` in `time-slice-payload`, never restated.
+			label: SliceLabelField,
 			project: z.string(),
 			// Bounds AND their sentences in `time-slice-payload`, where a test can
 			// read them — including the whole-minutes one. `Stepper`'s clamp is pure

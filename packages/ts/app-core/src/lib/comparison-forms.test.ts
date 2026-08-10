@@ -248,3 +248,89 @@ describe('the steward’s save, assembled as the wire merge it is', () => {
 		);
 	});
 });
+
+/**
+ * The shared daily goal, the one number typed on these surfaces.
+ *
+ * The clamp that used to live here (`Math.max(0, goal)`) is gone, and its
+ * absence is only an improvement if what replaced it SAYS something: a refusal
+ * carrying "Too small: expected number to be >=0" has stopped repairing the
+ * value silently and started answering in a voice that is not ours. So these
+ * assert the words, and count issues the way the rest of this file does — the
+ * form's own check and the wire's `.nonnegative()` are both live, and a layered
+ * pair would put zod's sentence above ours for exactly this input.
+ */
+describe('the shared daily goal', () => {
+	/** Zod's own words, which this field may never show a person. */
+	const STOCK_ZOD = /^Too (big|small)\b|^Invalid input\b/i;
+
+	const issues = (data: Record<string, unknown>) => {
+		const r = EditComparisonForm.safeParse({ name: 'Steps', ...data });
+		return r.success ? [] : r.error.issues;
+	};
+
+	it('refuses a typed negative in words, once, instead of clamping it to zero', () => {
+		const found = issues({ target: -5 });
+		expect(found).toHaveLength(1);
+		expect(found[0]?.path).toEqual(['target']);
+		expect(found[0]?.message).toMatch(/counts up from zero/i);
+		expect(found[0]?.message).not.toMatch(STOCK_ZOD);
+	});
+
+	it('answers an unreadable number in words too', () => {
+		// `Number('1e999')` is `Infinity`, which a number input hands over happily
+		// and which zod calls "expected number, received number".
+		for (const v of [Number('1e999'), Number.NaN]) {
+			const found = issues({ target: v });
+			expect(found).toHaveLength(1);
+			expect(found[0]?.message).toMatch(/say the shared goal/i);
+			expect(found[0]?.message).not.toMatch(STOCK_ZOD);
+		}
+	});
+
+	it('keeps zero and fractions, which are real goals somebody meant', () => {
+		// A goal OF zero is a different statement from having none — it is the
+		// thing the old clamp silently manufactured, so it must remain sayable.
+		for (const v of [0, 2.5, 10000]) {
+			expect(issues({ target: v })).toHaveLength(0);
+		}
+	});
+
+	it('leaves having no shared goal a perfectly good answer', () => {
+		expect(issues({})).toHaveLength(0);
+		expect(issues({ target: undefined })).toHaveLength(0);
+	});
+
+	it('says the same things on the start form, which is where a goal is first typed', () => {
+		const start = (target: unknown) =>
+			StartComparisonForm.safeParse({
+				scope: 'friend',
+				audienceId: 'u1',
+				name: 'Steps',
+				trackerId: 't1',
+				target
+			});
+		const r = start(-5);
+		expect(r.success).toBe(false);
+		if (!r.success) {
+			expect(r.error.issues).toHaveLength(1);
+			expect(r.error.issues[0]?.message).toMatch(/counts up from zero/i);
+		}
+		expect(start(0).success).toBe(true);
+		expect(start(undefined).success).toBe(true);
+	});
+
+	it('still refuses everything the request refuses', () => {
+		// The form may be kinder in WORDS, never in what it lets through.
+		for (const v of [-5, -0.1, Number('1e999')]) {
+			const wire = CreateComparisonRequest.safeParse({
+				scope: 'friend',
+				audienceId: 'u1',
+				name: 'Steps',
+				trackerId: 't1',
+				target: v
+			}).success;
+			expect(issues({ target: v }).length === 0).toBe(wire);
+		}
+	});
+});

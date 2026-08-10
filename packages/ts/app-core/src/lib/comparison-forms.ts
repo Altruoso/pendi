@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CreateComparisonRequest, InviteToComparisonRequest } from '@pendi/types';
+import { capped } from './text-bounds.js';
 
 /**
  * What the comparison forms validate against — starting one, editing the shared
@@ -15,30 +16,12 @@ import { CreateComparisonRequest, InviteToComparisonRequest } from '@pendi/types
  * is a limit that will one day be two different numbers.
  */
 
-const tooLong = (thing: string, max: number) =>
-	`That ${thing} is a little long — ${max} characters or fewer.`;
-
-/**
- * A ceiling only where the wire declares one. `maxLength` is `null` on a string
- * with no `.max()`, and the number is never typed here, so a request that one
- * day drops its ceiling drops this field's with it rather than leaving a stale
- * number the server no longer agrees with.
- */
-const capped = (s: z.ZodString, wire: z.ZodString, thing: string) => {
-	const max = wire.maxLength;
-	return max === null ? s : s.max(max, tooLong(thing, max));
-};
-
 /**
  * Free text, taken as typed or pasted and then TOLD whether it fits.
  *
- * There is deliberately no `maxlength` on the inputs these validate. A hard
- * stop is not feedback: while typing, the character that never appears is an
- * absence — nothing on screen, nothing announced — and on a paste it is silent
- * truncation, the machine keeping the characters that fit and discarding the
- * rest without a word. Accepting the whole paste and saying it is a little long
- * leaves the words intact and lets the PERSON choose which of them matter,
- * which is what "surface, never silently repair" means for a text box.
+ * `capped` (and the reasoning behind having no `maxlength` on the input at all)
+ * lives in `text-bounds.ts`, shared with the exam form and the committed-time
+ * form, which state the same sentence about the same kind of field.
  *
  * Three stages, and the order is the whole of it:
  *
@@ -67,6 +50,29 @@ const unitWire = CreateComparisonRequest.shape.unit.unwrap();
  *  statement in each request's own words. */
 const unitField = capped(z.string().trim(), unitWire, 'unit').pipe(unitWire).optional();
 
+const targetWire = CreateComparisonRequest.shape.target.unwrap();
+/**
+ * The shared daily goal — the one NUMBER a person types here, and so the one
+ * that needed words of its own.
+ *
+ * Not clamping it is the whole point (`Math.max(0, goal)` turned a typed `-5`
+ * into a real goal of zero, which is a different and perfectly sayable thing to
+ * have asked for), but a refusal is only better than a silent repair if it says
+ * something. Left to the wire's `.nonnegative()`, `-5` came back as "Too small:
+ * expected number to be >=0", and a number input handed `1e999` — which is a
+ * thing people type — came back as "Invalid input: expected number, received
+ * number". Both are machine text, and neither names the goal.
+ *
+ * Same three stages as the text fields, and `.optional()` outermost so that
+ * having no shared goal stays a perfectly good answer rather than a blank field
+ * being scolded.
+ */
+const targetField = z
+	.number({ error: 'Say the shared goal as a number, or leave it empty for none.' })
+	.nonnegative('A daily goal counts up from zero — there is nothing below it to aim for.')
+	.pipe(targetWire)
+	.optional();
+
 /**
  * Starting one. `CreateComparisonRequest` itself, extended in four places and
  * restated in none.
@@ -88,7 +94,8 @@ export const StartComparisonForm = CreateComparisonRequest.extend({
 		.min(1, 'Pick one of your trackers.')
 		.pipe(CreateComparisonRequest.shape.trackerId),
 	name: nameField,
-	unit: unitField
+	unit: unitField,
+	target: targetField
 });
 
 /**
@@ -110,7 +117,8 @@ export const EditComparisonForm = CreateComparisonRequest.pick({
 	target: true
 }).extend({
 	name: nameField,
-	unit: unitField
+	unit: unitField,
+	target: targetField
 });
 
 /**

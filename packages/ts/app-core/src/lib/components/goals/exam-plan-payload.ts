@@ -1,6 +1,6 @@
 /**
  * Assembling `CreateExamPlanRequest` / `UpdateExamPlanRequest` from the flat
- * fields the exam form holds — and the bounded number fields it holds them in.
+ * fields the exam form holds — and the bounded fields it holds them in.
  *
  * Pure, and in its own module, because this is where the form used to LOSE
  * things. `CreateExamPlanRequest` carries a `.refine()` (pass `examId` or
@@ -10,7 +10,25 @@
  * for its recurrence union.
  */
 import { z } from 'zod';
+import { CreateExamPlanRequest } from '@pendi/types';
 import type { ExamCoaching, ExamSlot, Weekday } from '@pendi/types';
+import { capped } from '../../text-bounds.js';
+
+/**
+ * What the exam is called.
+ *
+ * Out here with the other bounded fields so its sentences can be tested, and
+ * with its ceiling READ off `CreateExamPlanRequest` rather than copied: the
+ * number the server enforces and the number the person is told are then the
+ * same number by construction. (`.shape` is reachable on this request even
+ * though it carries a `.refine()` — it is `.omit()`/`.pick()`/`.partial()` that
+ * throw, which is why the form below assembles rather than derives.)
+ */
+export const ExamLabelField = capped(
+	z.string().trim().min(1, 'Give it a name — “CAT”, “AWS SAA”, “thesis defense”.'),
+	CreateExamPlanRequest.shape.label.unwrap(),
+	'name'
+);
 
 /**
  * How long one self-study session runs, and how many of them a week.
@@ -29,9 +47,14 @@ import type { ExamCoaching, ExamSlot, Weekday } from '@pendi/types';
  * number". `1e999` is worse still: it arrives as `Infinity` and reads "Invalid
  * input: expected number, received number".
  *
- * The bounds themselves are copied from `CreateExamPlanRequest` on purpose:
- * what the server enforces is what the person is told, in the field, before a
- * round trip spends their time.
+ * These two spell their bounds out rather than reading them off the DTO the way
+ * `ExamLabelField` does, and the sentences are why: the number IS the words
+ * ("Eight hours", "Seven is every day of the week"), so there is no version of
+ * this that takes the ceiling from the request and still says something a person
+ * would want to read. What the server enforces is what the person is told, in
+ * the field, before a round trip spends their time — and the tests pin each
+ * bound to the DTO's at every edge, so a ceiling that moves on the wire fails
+ * here rather than drifting quietly out of step with the words.
  */
 export const DurationMinField = z
 	.number({ error: 'Say how long a study session is, in whole minutes.' })

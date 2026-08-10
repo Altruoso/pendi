@@ -9,6 +9,7 @@ import {
 	coachingCreate,
 	coachingUpdate,
 	DurationMinField,
+	ExamLabelField,
 	windowLabel,
 	windowsPayload,
 	type CoachingDraft
@@ -267,5 +268,47 @@ describe('the field bounds match what the API enforces', () => {
 		for (const v of [0, 1, 7, 8, 3.5]) {
 			expect(CadencePerWeekField.safeParse(v).success).toBe(req({ cadencePerWeek: v }));
 		}
+	});
+});
+
+/**
+ * The name, whose ceiling is READ off the request rather than restated — so the
+ * number never appears in this file either. A test that hardcoded `80` would be
+ * a third copy of the very thing the field exists to stop having copies of.
+ */
+describe('ExamLabelField', () => {
+	const MAX = CreateExamPlanRequest.shape.label.unwrap().maxLength ?? 0;
+
+	it('reads its ceiling off the request instead of carrying its own', () => {
+		expect(MAX).toBeGreaterThan(0);
+		expect(ExamLabelField.safeParse('a'.repeat(MAX)).success).toBe(true);
+		expect(ExamLabelField.safeParse('a'.repeat(MAX + 1)).success).toBe(false);
+	});
+
+	it('says which field is too long, in words, naming the ceiling', () => {
+		const m = refusal(ExamLabelField, 'a'.repeat(MAX + 1));
+		expect(m).toBe(`That name is a little long — ${MAX} characters or fewer.`);
+		expect(m).not.toMatch(STOCK_ZOD);
+	});
+
+	it('keeps the whole of a long paste for the person to cut down', () => {
+		// The refusal is the point: nothing is truncated on the way through, so
+		// the words are all still in the box when the message appears.
+		const typed = 'a'.repeat(MAX + 40);
+		const r = ExamLabelField.safeParse(typed);
+		expect(r.success).toBe(false);
+		expect(typed).toHaveLength(MAX + 40);
+	});
+
+	it('asks for a name rather than reporting an empty string', () => {
+		for (const blank of ['', '   ']) {
+			const m = refusal(ExamLabelField, blank);
+			expect(m).toMatch(/give it a name/i);
+			expect(m).not.toMatch(STOCK_ZOD);
+		}
+	});
+
+	it('trims, so the name judged is the name sent', () => {
+		expect(ExamLabelField.parse('  CAT  ')).toBe('CAT');
 	});
 });

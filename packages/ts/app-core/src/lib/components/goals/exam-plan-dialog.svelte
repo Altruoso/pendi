@@ -24,6 +24,7 @@
 		coachingCreate,
 		coachingUpdate,
 		DurationMinField,
+		ExamLabelField,
 		windowLabel,
 		windowsPayload
 	} from './exam-plan-payload.js';
@@ -66,11 +67,9 @@
 	 */
 	const ExamForm = z
 		.object({
-			label: z
-				.string()
-				.trim()
-				.min(1, 'Give it a name — “CAT”, “AWS SAA”, “thesis defense”.')
-				.max(80, 'That name is a little long — 80 characters or fewer.'),
+			// Bound AND sentences in `exam-plan-payload`, where a test can read them,
+			// with the ceiling itself read off the DTO rather than restated here.
+			label: ExamLabelField,
 			// Optional, so "" is a real answer. Validated rather than capped by an
 			// `Input` attribute so a pasted-in date is corrected out loud instead of
 			// being trimmed behind the person's back.

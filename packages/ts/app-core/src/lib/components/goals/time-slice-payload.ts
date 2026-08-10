@@ -9,7 +9,32 @@
  * is a rule about erasure, and a rule about erasure deserves a test.
  */
 import { z } from 'zod';
-import type { NatureTag, TimeSliceContainer, TimeSliceTarget, Weekday } from '@pendi/types';
+import { TimeSliceTarget } from '@pendi/types';
+import type { NatureTag, TimeSliceContainer, Weekday } from '@pendi/types';
+import { capped } from '../../text-bounds.js';
+
+/**
+ * The ceiling on an `open` split's name, read off the arm that carries it.
+ *
+ * The name IS the target for an `open` split, so the bound lives inside the
+ * discriminated union rather than on a top-level field. It is found by its
+ * discriminant instead of by position: `options[0]` is the open arm only until
+ * somebody reorders the union, and a positional read would then quietly bound
+ * this name by a different arm's rules.
+ *
+ * A union with no open arm at all leaves the field uncapped rather than throwing
+ * at module scope — no ceiling known is the honest answer, and the server still
+ * has its own. Emptiness is NOT checked here: a `project` split has no name of
+ * its own, so "required" is a question only the form (which knows which arm is
+ * selected) can ask.
+ */
+const openLabelWire = TimeSliceTarget.options.find(
+	(o): o is (typeof TimeSliceTarget.options)[0] => o.shape.kind.value === 'open'
+)?.shape.label;
+
+export const SliceLabelField = openLabelWire
+	? capped(z.string().trim(), openLabelWire, 'name')
+	: z.string().trim();
 
 /**
  * How long a split runs on the days it runs.

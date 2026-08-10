@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
 	CreateTimeSliceRequest,
+	TimeSliceTarget,
 	UpdateTimeSliceRequest,
 	type NatureTag,
 	type Weekday
 } from '@pendi/types';
 import {
 	MinutesPerDayField,
+	SliceLabelField,
 	sliceBody,
 	sliceDays,
 	sliceTarget,
@@ -194,5 +196,55 @@ describe('MinutesPerDayField', () => {
 			const parsed = CreateTimeSliceRequest.safeParse(sliceBody(draft({ minutesPerDay: v })));
 			expect(MinutesPerDayField.safeParse(v).success).toBe(parsed.success);
 		}
+	});
+});
+
+/**
+ * The name on an `open` split, whose ceiling is READ off the union arm that
+ * carries it rather than restated in the form. The number is not written in this
+ * file either — a test that hardcoded it would be one more copy of the thing the
+ * field exists to stop copying.
+ */
+describe('SliceLabelField', () => {
+	/** The open arm's own ceiling, found the way the field finds it. */
+	const MAX =
+		TimeSliceTarget.options.find(
+			(o): o is (typeof TimeSliceTarget.options)[0] => o.shape.kind.value === 'open'
+		)?.shape.label.maxLength ?? 0;
+
+	const refuse = (v: unknown) => {
+		const r = SliceLabelField.safeParse(v);
+		return r.success ? '' : (r.error.issues[0]?.message ?? '');
+	};
+
+	it('finds the open arm at all, so the ceiling is real and not a silent zero', () => {
+		expect(MAX).toBeGreaterThan(0);
+	});
+
+	it('bounds the name where `TimeSliceTarget` bounds it', () => {
+		expect(SliceLabelField.safeParse('a'.repeat(MAX)).success).toBe(true);
+		expect(SliceLabelField.safeParse('a'.repeat(MAX + 1)).success).toBe(false);
+		// The same edge, through the assembled request: the form and the wire must
+		// refuse the same name, or one of them is spending a round trip to say so.
+		const viaWire = (n: string) =>
+			CreateTimeSliceRequest.safeParse(sliceBody(draft({ label: n }))).success;
+		expect(viaWire('a'.repeat(MAX))).toBe(true);
+		expect(viaWire('a'.repeat(MAX + 1))).toBe(false);
+	});
+
+	it('names the field and the ceiling instead of showing zod’s words', () => {
+		const m = refuse('a'.repeat(MAX + 1));
+		expect(m).toBe(`That name is a little long — ${MAX} characters or fewer.`);
+		expect(m).not.toMatch(STOCK_ZOD);
+	});
+
+	/**
+	 * Emptiness is deliberately NOT this field's question. A `project` split has
+	 * no name of its own, so "required" is asked by the form's `superRefine`,
+	 * which is the only place that knows which arm is selected.
+	 */
+	it('accepts an empty name, leaving "required" to the form that knows the arm', () => {
+		expect(SliceLabelField.safeParse('').success).toBe(true);
+		expect(SliceLabelField.parse('  Marketing  ')).toBe('Marketing');
 	});
 });
