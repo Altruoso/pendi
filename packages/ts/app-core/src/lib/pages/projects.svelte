@@ -42,7 +42,7 @@
 	import Notice from '@pendi/ui/notice';
 	import SectionHeader from '@pendi/ui/section-header';
 	import { api } from '$lib/api.js';
-	import { parseMinutes, type MinutesBounds } from '$lib/minutes-input.js';
+	import { DAY_BUDGET_MINUTES, LOG_MINUTES, parseMinutes } from '$lib/minutes-input.js';
 	import { runtime } from '$lib/runtime.js';
 	import { onLive } from '$lib/live.js';
 	import { isLoggedInOrLocal, auth } from '$lib/auth.svelte.js';
@@ -71,20 +71,9 @@
 
 	// Two number fields on this page take minutes by hand. `min`/`max`/`step` in
 	// their markup steer the spinner and constrain nothing that is typed, so the
-	// bounds live here and the page REFUSES what falls outside them — it used to
-	// clamp one and discard the other, both without a word.
-	const DAY_BUDGET_MINUTES: MinutesBounds = {
-		min: 0,
-		max: 1440,
-		tooSmall: 'Minutes cannot be negative. Zero keeps the day clear of this step.',
-		tooBig: 'A day only holds 1440 minutes.'
-	};
-	const LOG_MINUTES: MinutesBounds = {
-		min: 1,
-		max: 1440,
-		tooSmall: 'Log at least a minute.',
-		tooBig: "That's more than a day in one entry — log it in a few."
-	};
+	// bounds are read from `minutes-input.ts` and the page REFUSES what falls
+	// outside them — it used to clamp one and discard the other, both without a
+	// word. The log field is SIGNED: see `LOG_MINUTES` for why.
 	/** Both minute fields are `<Input type="number">`, which hands back a NUMBER
 	 *  while it parses and `undefined` the moment the field is emptied — so
 	 *  "is there anything in it" is not a comparison against `''`. */
@@ -476,8 +465,8 @@
 	/** `<Input type="number">` writes a number here, or `undefined` when cleared. */
 	let logCustom = $state<string | number | undefined>('');
 	let logOpenFor = $state<string | null>(null);
-	/** The typed custom amount, or why it cannot be logged. `min="1"` on the
-	 *  input constrains the spinner and nothing a person types. */
+	/** The typed custom amount, or why it cannot be logged. Signed: a negative
+	 *  takes minutes back off, which is how a mis-log is corrected by hand. */
 	const logMinutes = $derived(parseMinutes(logCustom, LOG_MINUTES));
 	async function logStep(
 		s: ProjectStep,
@@ -1215,10 +1204,10 @@
 																	<Input
 																		bind:value={logCustom}
 																		type="number"
-																		min="1"
+																		step="1"
 																		placeholder="minutes"
 																		class="h-7 flex-1 text-xs"
-																		aria-label="Custom minutes"
+																		aria-label="Minutes to log — a negative takes minutes back off"
 																	/>
 																	<Button
 																		variant="outline"
@@ -1237,6 +1226,13 @@
 																</div>
 																{#if filled(logCustom) && !logMinutes.ok}
 																	<p class="text-xs text-destructive">{logMinutes.message}</p>
+																{:else}
+																	<!-- The correction path, said out loud: without it, taking
+																	     minutes back off a mis-log would be something only the
+																	     assistant knew how to do. -->
+																	<p class="text-[11px] text-muted-foreground">
+																		A negative takes minutes back off.
+																	</p>
 																{/if}
 																<Input
 																	bind:value={logNote}

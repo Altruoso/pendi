@@ -17,13 +17,12 @@
 	import { toast } from 'svelte-sonner';
 	import {
 		ADULT_AGE,
-		CreateReaderFolderRequest,
 		relativeDayLabel,
-		SubscribeFeedRequest,
 		timeAgo as timeAgoOf,
 		type FeedItem,
 		type FeedRecommendation
 	} from '@pendi/types';
+	import { FolderForm, folderRequestOf, SubscribeForm, subscribeRequestOf } from './reader-form.js';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { dashboards } from '@pendi/widgets';
@@ -118,16 +117,21 @@
 	});
 
 	// ── The two web forms ──────────────────────────────────────────────────────
-	// superform is the WEB-side harness and nothing more: it puts the schema's
-	// refusal under the field the person is typing in, instead of the browser's
-	// own bubble that `required` / `type="url"` used to raise (which no other
+	// superform is the WEB-side harness and nothing more: it puts the refusal
+	// under the field the person is typing in, instead of the browser's own
+	// bubble that `required` / `type="url"` used to raise (which no other
 	// authoring surface in Pendi shows). The RULES live in `subscribe` and
 	// `saveFolder` below, because the iOS sheet submits its rows straight into
 	// those with no DOM form in the path at all.
-	const addForm = superForm(defaults({ url: '' }, zod4(SubscribeFeedRequest)), {
+	//
+	// Both surfaces validate through `reader-form.ts`, which is what makes the
+	// SENTENCE shared as well as the rule: a web user typing "example" gets the
+	// same written answer under the field that an iOS user gets in a toast,
+	// rather than zod's "Invalid URL" on one side and Pendi's words on the other.
+	const addForm = superForm(defaults({ url: '' }, zod4(SubscribeForm)), {
 		SPA: true,
 		resetForm: false,
-		validators: zod4Client(SubscribeFeedRequest),
+		validators: zod4Client(SubscribeForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			await subscribe(f.data.url, f.data.folderId);
@@ -135,10 +139,10 @@
 	});
 	const { form: addData, enhance: addEnhance } = addForm;
 
-	const folderForm = superForm(defaults({ name: '' }, zod4(CreateReaderFolderRequest)), {
+	const folderForm = superForm(defaults({ name: '' }, zod4(FolderForm)), {
 		SPA: true,
 		resetForm: false,
-		validators: zod4Client(CreateReaderFolderRequest),
+		validators: zod4Client(FolderForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			await saveFolder(f.data.name);
@@ -339,28 +343,23 @@
 	 * iOS never runs. The superform below is the web-side harness on top of this,
 	 * so a person typing gets the message under the field; this is what every
 	 * caller shares, the recommendation rows included.
+	 *
+	 * The wording comes from the same place the form's does, so the two surfaces
+	 * cannot answer one mistake two different ways.
 	 */
 	async function subscribe(url: string, folderId?: string) {
-		const parsed = SubscribeFeedRequest.safeParse({
-			url: url.trim(),
-			folderId: folderId || undefined
-		});
-		if (!parsed.success) {
-			const issue = parsed.error.issues[0];
-			toast.error(
-				issue?.path[0] === 'url'
-					? 'Pendi needs a full web address, like https://example.com/feed.xml.'
-					: (issue?.message ?? "Couldn't subscribe to that feed.")
-			);
+		const checked = subscribeRequestOf({ url, folderId });
+		if (!checked.ok) {
+			toast.error(checked.issues[0]?.message ?? "Couldn't subscribe to that feed.");
 			return;
 		}
-		if (reader.isSubscribed(parsed.data.url)) {
+		if (reader.isSubscribed(checked.request.url)) {
 			toast.info('Already subscribed to that feed.');
 			return;
 		}
 		adding = true;
 		try {
-			const sub = await reader.subscribe(parsed.data.url, parsed.data.folderId);
+			const sub = await reader.subscribe(checked.request.url, checked.request.folderId);
 			await loadItems(true);
 			toast.success(`Subscribed to ${sub.title}.`);
 			$addData.url = '';
@@ -396,21 +395,16 @@
 	 *  the same reason {@link subscribe} is. A create and a rename send the same
 	 *  single field, so they share the shape too. */
 	async function saveFolder(name: string) {
-		const parsed = CreateReaderFolderRequest.safeParse({ name });
-		if (!parsed.success) {
-			const issue = parsed.error.issues[0];
-			toast.error(
-				issue?.code === 'too_small'
-					? 'Give the folder a name.'
-					: (issue?.message ?? "Couldn't save that folder name.")
-			);
+		const checked = folderRequestOf({ name });
+		if (!checked.ok) {
+			toast.error(checked.issues[0]?.message ?? "Couldn't save that folder name.");
 			return;
 		}
 		if (folderDialog.editingId) {
-			reader.renameFolder(folderDialog.editingId, parsed.data.name);
+			reader.renameFolder(folderDialog.editingId, checked.request.name);
 		} else {
 			try {
-				const folder = await reader.addFolder(parsed.data.name);
+				const folder = await reader.addFolder(checked.request.name);
 				openFolders[folder.id] = true;
 			} catch (e) {
 				toast.error(errorMessage(e, "Couldn't create that folder."));

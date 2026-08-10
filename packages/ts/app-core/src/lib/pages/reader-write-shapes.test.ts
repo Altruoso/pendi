@@ -1,16 +1,13 @@
 /**
- * The two shapes the reader writes through, checked the way the reader uses
- * them.
+ * The two shapes the reader writes through — what they ALLOW.
  *
  * `reader.svelte` applies these in its SHARED submit functions rather than on
  * its `<form>`s, because the iOS native sheet submits rows with no DOM form in
- * the path — so what is asserted here is what BOTH surfaces get. The adapter
- * cases matter for a second reason: a schema superforms cannot introspect
- * throws at component setup, which `svelte-check` cannot see and which would
- * take the whole reader page down.
+ * the path, so what is asserted here is what BOTH surfaces are held to. How a
+ * refusal is WORDED, and that both surfaces word it the same, is `reader-form.ts`
+ * and its own tests; nothing below depends on the wording.
  */
 import { describe, expect, it } from 'vitest';
-import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 import { CreateReaderFolderRequest, SubscribeFeedRequest } from '@pendi/types';
 
 describe('SubscribeFeedRequest, as the reader submits it', () => {
@@ -33,12 +30,6 @@ describe('SubscribeFeedRequest, as the reader submits it', () => {
 			expect(parsed.success ? [] : parsed.error.issues[0]?.path).toEqual(['url']);
 		}
 	});
-
-	it('survives the superforms adapters the web form hands it to', async () => {
-		expect(zod4(SubscribeFeedRequest).defaults).toBeTruthy();
-		const result = await zod4Client(SubscribeFeedRequest).validate({ url: '' } as never);
-		expect(result.success).toBe(false);
-	});
 });
 
 describe('CreateReaderFolderRequest, as the reader submits it', () => {
@@ -57,11 +48,5 @@ describe('CreateReaderFolderRequest, as the reader submits it', () => {
 		const long = 'a'.repeat(81);
 		expect(CreateReaderFolderRequest.safeParse({ name: long }).success).toBe(false);
 		expect(CreateReaderFolderRequest.safeParse({ name: long.slice(0, 80) }).success).toBe(true);
-	});
-
-	it('survives the superforms adapters the web form hands it to', async () => {
-		expect(zod4(CreateReaderFolderRequest).defaults).toBeTruthy();
-		const result = await zod4Client(CreateReaderFolderRequest).validate({ name: '' } as never);
-		expect(result.success).toBe(false);
 	});
 });

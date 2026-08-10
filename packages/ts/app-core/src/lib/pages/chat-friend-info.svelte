@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { onLive } from '$lib/live.js';
 	import { toast } from 'svelte-sonner';
-	import { dmConversationId, ProposeMeetupRequest, type FriendEdge } from '@pendi/types';
+	import { dmConversationId, type FriendEdge } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Dialog from '@pendi/ui/dialog';
@@ -25,6 +25,7 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import { localDateStr } from '$lib/local-date.js';
+	import { MeetupForm, meetupRequestOf } from './meetup-form.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import AvailabilityGantt from '$lib/components/circles/availability-gantt.svelte';
 	import ComparisonsSection from '$lib/components/comparisons/comparisons-section.svelte';
@@ -95,10 +96,12 @@
 	}
 
 	// ── Propose a meetup ───────────────────────────────────────────────────────
-	// `ProposeMeetupRequest` describes these fields exactly, so it IS the form's
-	// schema — nothing here restates a rule the wire already carries, and the
-	// pair cannot drift. `friendUserId` comes from the route rather than the
-	// person, so it is seeded rather than shown.
+	// Every rule comes from `ProposeMeetupRequest` — `meetup-form.ts` judges the
+	// assembled invite against it, so nothing here restates a bound the wire
+	// already carries and the pair cannot drift. What that file adds is the
+	// WORDING: bound straight to the wire schema, a cleared date answered
+	// "Invalid ISO date". `friendUserId` comes from the route rather than from
+	// the person, so it is seeded rather than shown.
 	//
 	// It replaces a hand-rolled `!planDate` guard that returned silently, which
 	// made clearing the date leave a live "Send invite" button that did nothing
@@ -113,14 +116,24 @@
 		title: friend ? `Catch up with ${firstName(friend.user.name)}` : ''
 	});
 
-	const planForm = superForm(defaults(planSeed(), zod4(ProposeMeetupRequest)), {
+	const planForm = superForm(defaults(planSeed(), zod4(MeetupForm)), {
 		SPA: true,
 		resetForm: false,
-		validators: zod4Client(ProposeMeetupRequest),
+		validators: zod4Client(MeetupForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid || !friend) return;
+			// The wire shape gets the last word on the very object being sent, so
+			// what was checked and what is posted cannot be two different things.
+			// Nothing reachable fails here — the validators refused it already — so
+			// a failure is a bug in this file, and it says so rather than posting
+			// anyway and letting the server answer in its own words.
+			const checked = meetupRequestOf(f.data);
+			if (!checked.ok) {
+				toast.error("Couldn't send the invite.", { description: checked.issues[0]?.message });
+				return;
+			}
 			try {
-				await api.proposeMeetup(f.data);
+				await api.proposeMeetup(checked.request);
 				toast.success(`Invite sent to ${firstName(friend.user.name)}.`);
 				planOpen = false;
 			} catch (e) {

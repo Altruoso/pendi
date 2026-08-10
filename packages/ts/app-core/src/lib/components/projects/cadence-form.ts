@@ -24,6 +24,7 @@ import {
 	type ProjectCadence,
 	type ProjectCadenceRecurrence
 } from '@pendi/types';
+import { formIssues, type CopyMap, type FormIssue } from '../../form-copy.js';
 
 /** The union's own discriminant, as a picker value. */
 export type CadenceShape = ProjectCadenceRecurrence['kind'];
@@ -60,24 +61,15 @@ export type CadenceFormData = z.infer<typeof CadenceFields>;
 
 /**
  * Wording for the refusals whose zod default describes the parser rather than
- * the person ("Too small: expected string to have >=1 characters").
- *
- * Presentation only. Each entry is keyed on a rule that lives in the wire
- * schema, so removing the rule silences the message — they cannot drift into
- * disagreeing about what is allowed, only about how it is said. Bounds keep
+ * the person ("Too small: expected string to have >=1 characters"). The layer
+ * that applies it is shared — `form-copy.ts` — so this form and its siblings
+ * cannot end up voicing the same kind of refusal two different ways. Bounds keep
  * zod's own wording, as every other superform surface in this app does.
  */
-const COPY: Record<string, string> = {
+const COPY: CopyMap = {
 	'title:too_small': 'Give it a name.',
 	'days:too_small': 'Pick at least one day.'
 };
-
-function say(path: readonly PropertyKey[], code: string, message: string): string {
-	// An empty number field arrives as `undefined`, and "expected number,
-	// received undefined" is the parser talking about itself.
-	if (code === 'invalid_type') return 'Fill this in.';
-	return COPY[`${path.join('.')}:${code}`] ?? message;
-}
 
 /**
  * `projectId` is a route prop rather than a field, so validation needs a stand-in
@@ -144,7 +136,7 @@ export function updateRequestOf(
 	};
 }
 
-export type CadenceIssue = { path: (string | number)[]; message: string };
+export type CadenceIssue = FormIssue;
 
 /**
  * Every problem the wire contract sees in these fields, addressed to the input
@@ -156,25 +148,19 @@ export type CadenceIssue = { path: (string | number)[]; message: string };
  * that caller.
  */
 export function cadenceIssues(d: CadenceFormData): CadenceIssue[] {
-	const out: CadenceIssue[] = [];
-	const parsed = CreateProjectCadenceRequest.safeParse(createRequestOf(d, PROJECT_ID_STANDIN));
-	if (!parsed.success) {
-		for (const issue of parsed.error.issues) {
-			// `recurrence.minutesPerPeriod` is the field this form calls
-			// `minutesPerPeriod` — the flat names ARE the union's names, so dropping
-			// the container segment is the whole translation.
-			const inner = issue.path[0] === 'recurrence' ? issue.path.slice(1) : issue.path;
-			// The weekday picker is ONE control, so an issue about one code inside
-			// it belongs to the control: there is no per-day input to hang
-			// `days.0` on, and an issue addressed to a field that does not exist is
-			// a form that refuses to submit while showing nothing.
-			const path = inner[0] === 'days' ? ['days'] : inner;
-			out.push({
-				path: path.map((p) => (typeof p === 'symbol' ? String(p) : p)),
-				message: say(path, issue.code, issue.message)
-			});
-		}
-	}
+	const candidate = createRequestOf(d, PROJECT_ID_STANDIN);
+	const out = formIssues(CreateProjectCadenceRequest, candidate, COPY, (path) => {
+		// `recurrence.minutesPerPeriod` is the field this form calls
+		// `minutesPerPeriod` — the flat names ARE the union's names, so dropping
+		// the container segment is the whole translation.
+		const inner = path[0] === 'recurrence' ? path.slice(1) : path;
+		// The weekday picker is ONE control, so an issue about one code inside it
+		// belongs to the control: there is no per-day input to hang `days.0` on,
+		// and an issue addressed to a field that does not exist is a form that
+		// refuses to submit while showing nothing.
+		const flat = inner[0] === 'days' ? ['days'] : inner;
+		return flat.map((p) => (typeof p === 'symbol' ? String(p) : p));
+	});
 	if (!cadenceWindowOk(d)) {
 		out.push({ path: ['to'], message: 'The stop date comes before the start.' });
 	}
