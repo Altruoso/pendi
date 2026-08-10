@@ -10,6 +10,8 @@
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { auth } from '$lib/auth.svelte.js';
 	import { consentNow, setPendingConsent } from '$lib/consent.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR, PROVIDER_ERROR } from '$lib/account-copy.js';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
 	import GithubButton from '$lib/components/auth/github-button.svelte';
@@ -53,6 +55,13 @@
 	// legal bar as email. We enforce that with validation, not a disabled button:
 	// the buttons stay live, and clicking without consent surfaces the checkbox
 	// errors (a greyed-out button reads as broken — see onboarding-no-extra-steps).
+	//
+	// Every catch below reads the reason through `errorMessage`, so wire text — a
+	// status phrase, a route, a proxy's interstitial — never reaches the inline
+	// slot under the form, where it would SIT rather than pass. The four social
+	// ones fail before the provider is contacted and before an email exists, so
+	// they can disclose nothing about any account; the email one is discussed at
+	// its own catch.
 	async function consentGiven(): Promise<boolean> {
 		const [age, legal] = await Promise.all([
 			form.validate('over13'),
@@ -70,7 +79,7 @@
 			setPendingConsent(consentNow());
 			await auth.signInWithDiscord();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start Discord sign-up.';
+			error = errorMessage(e, PROVIDER_ERROR.signUp('Discord'));
 		} finally {
 			// Native opens the system browser and returns without navigating away,
 			// so clear here or the button would stay disabled forever.
@@ -86,7 +95,7 @@
 			setPendingConsent(consentNow());
 			await auth.signInWithGoogle();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start Google sign-up.';
+			error = errorMessage(e, PROVIDER_ERROR.signUp('Google'));
 		} finally {
 			googleBusy = false;
 		}
@@ -100,7 +109,7 @@
 			setPendingConsent(consentNow());
 			await auth.signInWithGitHub();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start GitHub sign-up.';
+			error = errorMessage(e, PROVIDER_ERROR.signUp('GitHub'));
 		} finally {
 			githubBusy = false;
 		}
@@ -114,7 +123,7 @@
 			setPendingConsent(consentNow());
 			await auth.signInWithApple();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start Apple sign-up.';
+			error = errorMessage(e, PROVIDER_ERROR.signUp('Apple'));
 		} finally {
 			appleBusy = false;
 		}
@@ -149,7 +158,19 @@
 				setPendingConsent(consentNow());
 				await onsubmit({ name: f.data.name, email: f.data.email, password: f.data.password });
 			} catch (e) {
-				error = e instanceof Error ? e.message : 'Something went wrong';
+				// This slot used to read "Something went wrong", which is the register
+				// this whole change exists to replace: it names nothing, offers nothing,
+				// and is indistinguishable from a crash.
+				//
+				// A signup form is the one auth surface where a real reason is allowed to
+				// name the account: Better Auth answers a taken address with "User already
+				// exists.", and that IS an existence disclosure — but an unavoidable one,
+				// because the account cannot be created and the person has to be sent to
+				// the login or reset path instead of round the loop again. Withholding it
+				// would strand the legitimate case without closing the oracle, since the
+				// signup would still refuse. So it passes; nothing here narrows or widens
+				// what the server chose to say.
+				error = errorMessage(e, ACCOUNT_ERROR.createAccount);
 			}
 		}
 	});

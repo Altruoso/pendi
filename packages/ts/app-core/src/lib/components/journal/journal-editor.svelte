@@ -36,6 +36,8 @@
 	import { emojiCatalog } from '../../emoji-catalog.svelte.js';
 	import { uploadLibraryMedia } from '../../message-attachments.js';
 	import { api } from '../../api.js';
+	import { errorMessage } from '../../error-message.js';
+	import { JOURNAL_ERROR } from './journal-copy.js';
 	import { toast } from 'svelte-sonner';
 
 	let {
@@ -223,7 +225,11 @@
 				})
 				.run();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : "Couldn't add that file.");
+			// `errorMessage`, not `e.message`: the upload's refusals are worth reading
+			// ("File is too large", "Unsupported file type") but arrive wrapped in the
+			// wire line — `"Pendi API 413 Payload Too Large for /library: …"` — and a
+			// rollout's route read-back or a proxy's interstitial arrive the same way.
+			toast.error(errorMessage(e, JOURNAL_ERROR.attachFile));
 		} finally {
 			uploading = false;
 		}
@@ -284,7 +290,10 @@
 				video: created.mimeType?.startsWith('video/') ?? false
 			});
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : "Couldn't add that file.");
+			// Its own sentence: this path SWAPS the file in a block that stays put, so
+			// "couldn't add" would send a person looking for something that was never
+			// on its way in.
+			toast.error(errorMessage(e, JOURNAL_ERROR.replaceFile));
 		} finally {
 			uploading = false;
 		}
