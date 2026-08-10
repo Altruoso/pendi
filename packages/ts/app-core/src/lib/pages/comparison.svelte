@@ -2,8 +2,10 @@
 	// One comparison, with room — and it is two questions, not one.
 	//
 	//  - **Today** is "how are we all doing right now": a face, a name, and how
-	//    far along each person is against the shared goal, or simply what they
-	//    have logged when there is no goal.
+	//    far along each person is — measured against the shared goal when the
+	//    group agreed on one, and against the group's ordinary day when it did
+	//    not. There is a bar either way; what changes is only what it is a
+	//    fraction OF.
 	//  - **Looking back** is the chart at a size you can actually read, a window
 	//    control, and everyone's real numbers over it.
 	//
@@ -370,7 +372,12 @@
 			</section>
 		{:else}
 			<!-- Today: everyone, right now. In the order the server sent them, never
-			     sorted by value, and every bar against the same shared goal. -->
+			     sorted by value, and every bar against the SAME denominator — the
+			     shared goal when the group agreed on one, the group's ordinary day
+			     when it did not. One denominator for everybody is the part that
+			     matters: scaling each row to its own person, or to whoever logged
+			     most, is how a row stops meaning "how far along" and starts meaning
+			     "who is ahead". -->
 			<section class="mt-4 space-y-2.5">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Today</h2>
 				<ComparisonToday {comparison} {currentUserId}>
