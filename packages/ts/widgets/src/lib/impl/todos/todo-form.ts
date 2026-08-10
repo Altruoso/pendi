@@ -3,9 +3,16 @@
 // The editor renders the fields but does NOT write: `todos.widget.svelte` owns
 // the `ctx.todos.add` / `ctx.todos.update` calls. So the shape they agree on
 // lives here rather than in either of them — and it is composed field-by-field
-// out of {@link CreateTodoRequest} / {@link UpdateTodoRequest}, which is what
-// keeps the manual form and the chat tools that fill the same fields from ever
-// meaning different things by them ("AI is a feature, never a gate").
+// out of {@link CreateTodoRequest} / {@link UpdateTodoRequest}, so what this
+// form accepts is exactly what the API accepts, limits included, and a rule the
+// server adds cannot go unsaid here.
+//
+// That binds the form to the SERVER, and to nothing else: `update_todo` does
+// not consume these DTOs — it declares its own input schema and casts past the
+// request type — so the two paths can still drift, and today they do (the tool
+// clears `deadline` and `notBefore` with an explicit `null`; the DTO has no way
+// to say it, so this form cannot offer it). Reconciling that means changing the
+// shared request types, which is not this file's to change.
 import { z } from 'zod';
 import { CreateTodoRequest, DEFAULT_PRIORITY, UpdateTodoRequest, type Todo } from '@pendi/types';
 
@@ -102,13 +109,31 @@ export function todoFormSeed(todo?: Todo | null): TodoFormData {
 		priority: todo?.priority ?? DEFAULT_PRIORITY,
 		notBefore: todo?.notBefore,
 		// Never seeded from the to-do: the update port carries no email flag, so
-		// showing a remembered one would promise something it can't change.
+		// there is nothing an edit could send back and nothing it should show.
+		// {@link offersEmailReminder} is the other half — the editor asks the
+		// question only where the answer travels.
 		emailReminder: false,
 		firstStep: todo?.firstStep,
 		ifThen: todo?.ifThen,
 		subtasks: (todo?.subtasks ?? []).map((s) => ({ ...s })),
 		appeal: todo?.appeal
 	};
+}
+
+/**
+ * Whether the editor offers "Also email me" — a NEW to-do that has a reminder
+ * time on it, and only that.
+ *
+ * `WidgetContext.todos.update`'s patch has no `emailReminder`, so
+ * `todos.widget.svelte` has nowhere to put one: on an EDIT the switch took a
+ * person's answer, dropped it at save, and left them believing they had
+ * changed something. A control that cannot keep what it is given is worse than
+ * no control. Creating is where the flag reaches the server, so creating is
+ * where the question is asked. (Widening the port is a shared contract this
+ * track does not own.)
+ */
+export function offersEmailReminder(data: TodoFormData, editing: boolean): boolean {
+	return !editing && Boolean(data.remindAt);
 }
 
 /**

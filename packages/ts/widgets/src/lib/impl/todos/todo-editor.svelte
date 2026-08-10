@@ -13,9 +13,9 @@
 	// and both to-do ports return `void` — so a parent-side form could learn
 	// nothing a child-side one can't, while costing the fields their form. So the
 	// superForm sits with the fields: it validates against `TodoForm` (composed
-	// from the same DTOs the ports and the chat tools use) and hands the widget a
-	// checked draft. A step longer than the 200 the server allows is now said
-	// here, on the step, instead of vanishing into a fire-and-forget save.
+	// from the same request DTOs the API enforces) and hands the widget a checked
+	// draft. A step longer than the 200 the server allows is now said here, on
+	// the step, instead of vanishing into a fire-and-forget save.
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import type { TaskAppeal, Todo } from '@pendi/types';
@@ -27,7 +27,14 @@
 	import { Switch } from '@pendi/ui/switch';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { ChevronDown, ListTree, X } from '@lucide/svelte';
-	import { TodoForm, todoDraft, todoFormError, todoFormSeed, type TodoDraft } from './todo-form.js';
+	import {
+		TodoForm,
+		offersEmailReminder,
+		todoDraft,
+		todoFormError,
+		todoFormSeed,
+		type TodoDraft
+	} from './todo-form.js';
 
 	let {
 		open = $bindable(false),
@@ -223,7 +230,10 @@
 			</Form.Field>
 		</div>
 
-		{#if $formData.remindAt}
+		<!-- Only where the answer travels ({@link offersEmailReminder}): the update
+		     port carries no email flag, so on an EDIT this switch used to take a
+		     person's answer and drop it at save. -->
+		{#if offersEmailReminder($formData, !!todo)}
 			<label class="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
 				<span>Also email me</span>
 				<Switch bind:checked={$formData.emailReminder} />

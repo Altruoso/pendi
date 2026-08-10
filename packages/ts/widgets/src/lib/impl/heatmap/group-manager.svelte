@@ -65,7 +65,7 @@
 	/** Said by the schema for a name of only spaces, and by the error map below
 	 *  for one with nothing in it — the same mistake, so the same sentence
 	 *  (Zod's own is "Too small: expected string to have >=1 characters"). */
-	const BLANK_NAME = 'Give the group a name — "Family", "The shows we watch".';
+	const BLANK_NAME = 'Give the group a name — “Family”, “The shows we watch”.';
 	/** The editor's shape IS the create DTO — a fresh object over its own fields so
 	 *  the extra check below can never leak back onto the shared schema. The only
 	 *  thing added is that `min(1)` admits "   ", which is not a name anyone typed. */
@@ -86,9 +86,9 @@
 	};
 
 	/** A group's own fields, or a blank one. Members are copied VERBATIM: a member
-	 *  the picker can't show (a dynamic `filter` member, which only the API and the
-	 *  chat tools create) is still a member, and an editor that quietly dropped it
-	 *  would delete part of somebody's group for opening it. */
+	 *  the picker can't show (a dynamic `filter` member, which today only the API
+	 *  creates) is still a member, and an editor that quietly dropped it would
+	 *  delete part of somebody's group for opening it. */
 	function seedGroup(g?: TrackerGroup | null) {
 		return {
 			name: g?.name ?? '',

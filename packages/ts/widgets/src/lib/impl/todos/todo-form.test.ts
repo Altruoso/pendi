@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import type { Todo } from '@pendi/types';
 import {
 	TodoForm,
+	offersEmailReminder,
 	todoDraft,
 	todoFormError,
 	todoFormSeed,
@@ -146,6 +148,40 @@ describe('the reminder', () => {
 
 	it('clears nothing when an existing to-do never had one', () => {
 		expect(todoFormSeed(todo()).remindAt).toBe(null);
+	});
+});
+
+describe('the email switch', () => {
+	it('is offered on a new to-do, once there is a time to email about', () => {
+		expect(offersEmailReminder(form({ remindAt: REMIND }), false)).toBe(true);
+		expect(offersEmailReminder(form({ remindAt: undefined }), false)).toBe(false);
+	});
+
+	it('is NEVER offered on an edit, however the reminder got there', () => {
+		// The update port carries no email flag, so an edit that asked would take
+		// the answer and drop it at save.
+		expect(offersEmailReminder(todoFormSeed(todo({ remindAt: REMIND })), true)).toBe(false);
+		expect(offersEmailReminder(form({ remindAt: REMIND }), true)).toBe(false);
+		expect(offersEmailReminder(form({ remindAt: null }), true)).toBe(false);
+	});
+
+	it('starts off on every open, new or existing', () => {
+		expect(todoFormSeed(null).emailReminder).toBe(false);
+		expect(todoFormSeed(todo({ remindAt: REMIND })).emailReminder).toBe(false);
+	});
+
+	it('is guarded in the template, not just in the predicate', () => {
+		// A scan rather than a behaviour, for the same reason the comparison chart
+		// scans its own source: the way this regresses is a one-token edit to an
+		// `{#if}`, and the package has no component-rendering harness to catch it
+		// (every test here is pure logic; there is no DOM environment). So: the
+		// switch's nearest enclosing condition, read off the source.
+		const src = readFileSync('src/lib/impl/todos/todo-editor.svelte', 'utf8');
+		const at = src.indexOf('bind:checked={$formData.emailReminder}');
+		expect(at).toBeGreaterThan(-1);
+		const guard = src.slice(0, at).lastIndexOf('{#if ');
+		expect(guard).toBeGreaterThan(-1);
+		expect(src.slice(guard, at)).toMatch(/^\{#if offersEmailReminder\(/);
 	});
 });
 

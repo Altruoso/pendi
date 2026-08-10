@@ -209,9 +209,12 @@
 				? ''
 				: (signalDef?.unit ?? '')
 	);
-	// What the "daily goal" field actually does, in plain language (shown on the info hint).
+	// What the "daily goal" field actually does, in plain language (shown on the
+	// info hint). Blank and `0` are both available and they are not the same
+	// answer — the only other place that says so is the validator's message for a
+	// negative number, which most people will never see.
 	const goalHint = $derived(
-		`Optional. The number you're aiming to reach each day${effectiveUnit ? `, in ${effectiveUnit}` : ''}. Leave it blank to just watch the trend over time.`
+		`Optional. The number you're aiming to reach each day${effectiveUnit ? `, in ${effectiveUnit}` : ''}. Leave it blank to just watch the trend over time, or set 0 when “none today” is the goal.`
 	);
 	// How many comparisons this tracker's numbers already reach, so the goal field
 	// can say so where the number is actually changed — this editor carries no
