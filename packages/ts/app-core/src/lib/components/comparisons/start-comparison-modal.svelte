@@ -7,14 +7,11 @@
 	// assistant path cannot drift.
 	//
 	// It VALIDATES against that request too, not merely against a copy of its
-	// field names. The schema below is `CreateComparisonRequest` itself, extended
-	// in three places and restated in none: the two ids it declares as
-	// `z.string()` are tightened to `.min(1)`, because an empty string is what
-	// "nothing picked yet" looks like on a picker; and `name` is re-checked after
-	// a trim, so a name of spaces is caught here rather than sent as an empty one.
-	// Every length and sign limit — 80, 24, 16, nonnegative — comes from the
-	// request, including the `maxlength` on the two text inputs, which is READ off
-	// the schema rather than typed in beside it.
+	// field names: `StartComparisonForm` is `CreateComparisonRequest` itself with
+	// four fields extended and nothing restated. That composition lives in
+	// `comparison-forms.ts`, out of this file, so the rules a person meets here
+	// can be tested without a rune compiler in the way — and so the create form
+	// and the steward's edit form are provably the same fields twice.
 	//
 	// Picking a tracker PREFILLS the shared metric's name, unit and emoji — a
 	// convenience, never a commitment: every prefilled field stays editable, and
@@ -28,7 +25,6 @@
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
-		CreateComparisonRequest,
 		type Circle,
 		type ComparisonMemberKind,
 		type ComparisonScope,
@@ -44,6 +40,7 @@
 	import EmojiPicker from '@pendi/ui/emoji-picker';
 	import * as Select from '@pendi/ui/select';
 	import { api } from '$lib/api.js';
+	import { StartComparisonForm } from '$lib/comparison-forms.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
@@ -68,30 +65,6 @@
 		trackerId?: string;
 		onCreated?: (c: TrackerComparison) => void;
 	} = $props();
-
-	/**
-	 * The wire request, tightened only where a picker's "nothing yet" needs a
-	 * name. `audienceId` and `trackerId` are `z.string()` on the wire — the
-	 * service resolves them, and an empty one is a 400 — so `.min(1)` here says
-	 * the same refusal in the form's own words, next to the control that answers
-	 * it, instead of a round trip.
-	 *
-	 * `name` is re-checked AFTER the trim because the shared `min(1)` runs before
-	 * it: a name of three spaces satisfies the schema and trims away to nothing.
-	 * Nothing else is redeclared — a limit written twice is a limit that will one
-	 * day be two different numbers.
-	 */
-	const StartComparisonForm = CreateComparisonRequest.extend({
-		audienceId: CreateComparisonRequest.shape.audienceId.min(1, 'Pick who this is with.'),
-		trackerId: CreateComparisonRequest.shape.trackerId.min(1, 'Pick one of your trackers.'),
-		name: CreateComparisonRequest.shape.name.trim().min(1, 'Give this a name.')
-	});
-
-	// The typing limits, read off the request rather than copied beside it. An
-	// input that stops where the schema stops means the length rule is kept by
-	// the field, and it can never be kept WRONGLY.
-	const NAME_MAX = CreateComparisonRequest.shape.name.maxLength ?? undefined;
-	const UNIT_MAX = CreateComparisonRequest.shape.unit.unwrap().maxLength ?? undefined;
 
 	const audienceFixed = $derived(!!scope && !!audienceId);
 
@@ -198,14 +171,41 @@
 	});
 	const { form: formData, enhance, submitting, reset, validate } = form;
 
+	/**
+	 * Fill the shared metric from a tracker, leaving alone anything the user has
+	 * made their own.
+	 *
+	 * A named function and not only an effect, because it is wanted at two
+	 * moments that look different to Svelte and identical to a person. The effect
+	 * below covers CHANGE — a different tracker picked, or the chosen tracker's
+	 * own row arriving after the form did. Re-opening the modal on the same
+	 * tracker changes nothing at all: the re-seed's `picked = trackerId` writes
+	 * the value that was already there, which invalidates nothing, so no effect
+	 * can wake — and yet the form has just been emptied and needs filling exactly
+	 * as if it had. So the re-seed does it itself, in the same breath.
+	 *
+	 * That is why it is not left to the effect to notice: an effect that fires
+	 * only when something CHANGED is the wrong instrument for a form that was
+	 * reset to a state it had held before.
+	 */
+	function prefillFrom(id: string | undefined) {
+		if (!id) return;
+		const t = trackerState.resolve(id);
+		if (!t) return;
+		if (!touched.name) $formData.name = t.name;
+		if (!touched.unit) $formData.unit = t.unit ?? '';
+		if (!touched.emoji) $formData.emoji = t.emoji;
+	}
+
 	// Re-seed on every opening: a form that remembers an abandoned draft offers it
 	// back as if it were a decision.
 	//
 	// `untrack` is load-bearing, not tidiness. `loadAudiences` READS `options`
-	// before its first await, so without it this effect depends on the very state
-	// its own fetch assigns — the audience list landing would re-run the reset and
-	// wipe whatever the user had already typed or picked. The only thing that may
-	// re-seed this form is `open` going true.
+	// before its first await, and `prefillFrom` reads the tracker cache, so
+	// without it this effect would depend on the very state its own fetches
+	// assign — either landing would re-run the reset and wipe whatever the user
+	// had already typed or picked. The only thing that may re-seed this form is
+	// `open` going true.
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
@@ -214,6 +214,10 @@
 			sharing = 'both';
 			choice = '';
 			touched = { name: false, unit: false, emoji: false };
+			// After the flags above, not before: a fresh form asked the same
+			// question again, so it must not inherit the last session's idea of
+			// which fields the user had claimed.
+			prefillFrom(trackerId);
 			void loadAudiences();
 		});
 	});
@@ -253,18 +257,18 @@
 		});
 	});
 
-	// The prefill. Runs whenever the chosen tracker (or the tracker itself)
-	// changes, and only fills what the user has not made their own.
+	// The prefill, for the two ways the answer can change while the form is up: a
+	// different tracker picked, and the chosen tracker's row landing late (the
+	// cache read below is what wakes this when the fetch returns).
+	//
+	// Tracked on those two and nothing else — the writes are untracked because
+	// assigning `$formData.x` READS the store in order to mutate it, and an
+	// effect that reads what it writes re-runs on its own output for ever.
 	$effect(() => {
 		const id = picked;
 		if (!id) return;
-		const t = trackerState.resolve(id);
-		if (!t) return;
-		untrack(() => {
-			if (!touched.name) $formData.name = t.name;
-			if (!touched.unit) $formData.unit = t.unit ?? '';
-			if (!touched.emoji) $formData.emoji = t.emoji;
-		});
+		if (!trackerState.resolve(id)) return;
+		untrack(() => prefillFrom(id));
 	});
 
 	/**
@@ -388,11 +392,18 @@
 							}}
 							title="Pick an emoji for this"
 						/>
+						<!-- No `maxlength`, deliberately, here or on any free-text field in
+						     this form: a character that never appears is an absence rather
+						     than feedback, and on a paste a hard stop is silent truncation
+						     — the machine keeping the first N characters and discarding the
+						     rest without a word. The ceiling is kept by the schema instead,
+						     which takes the whole paste and says it is a little long, so
+						     the words survive and the PERSON chooses which of them matter.
+						     See comparison-forms.ts. -->
 						<Input
 							{...props}
 							bind:value={$formData.name}
 							oninput={() => (touched.name = true)}
-							maxlength={NAME_MAX}
 							placeholder="Water, gym visits, pages read…"
 						/>
 					</div>
@@ -410,7 +421,6 @@
 							{...props}
 							bind:value={$formData.unit}
 							oninput={() => (touched.unit = true)}
-							maxlength={UNIT_MAX}
 							placeholder="glasses"
 						/>
 					{/snippet}

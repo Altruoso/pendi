@@ -33,10 +33,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import { z } from 'zod';
 	import {
-		CreateComparisonRequest,
-		InviteToComparisonRequest,
 		isComparisonWatcher,
 		type Circle,
 		type ComparisonMemberKind,
@@ -60,6 +57,7 @@
 	import { parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { comparisonEditPatch, EditComparisonForm, INVITE_MAX } from '$lib/comparison-forms.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import {
@@ -201,31 +199,12 @@
 
 	// ── Owner: rename, re-emoji, re-unit, move or REMOVE the shared goal ───────
 	//
-	// Validated against CREATE's four shared-metric fields, not against
-	// `UpdateComparisonRequest`. Update is a wire MERGE — every field optional,
-	// `null` the eraser — so it is the right shape to SEND and exactly the wrong
-	// shape to type into: with `name` optional it validates a form that has no
-	// name in it at all, and an absent key means "leave the stored name alone",
-	// which is not what somebody who just emptied the box is asking for. Update
-	// is itself a `.pick()` of Create, so validating the pick and assembling the
-	// merge below keeps both halves on one source of truth. Only `name` is
-	// extended, and only to re-check it after a trim — the shared `min(1)` runs
-	// before the trim, so three spaces would otherwise pass here (they pass
-	// Update too) and arrive as an empty name.
-	const EditComparisonForm = CreateComparisonRequest.pick({
-		name: true,
-		unit: true,
-		emoji: true,
-		target: true
-	}).extend({
-		name: CreateComparisonRequest.shape.name.trim().min(1, 'Give this a name.')
-	});
-
-	// Typing limits read off the request rather than copied beside it, so the
-	// field stops exactly where the schema does and can never stop wrongly.
-	const NAME_MAX = CreateComparisonRequest.shape.name.maxLength ?? undefined;
-	const UNIT_MAX = CreateComparisonRequest.shape.unit.unwrap().maxLength ?? undefined;
-
+	// `EditComparisonForm` and the merge it is sent as both live in
+	// `comparison-forms.ts`, beside the create form's schema — they are the same
+	// fields twice, and a form that validates one way while its sibling validates
+	// another is how two surfaces for one thing drift apart. What a save MEANS
+	// (absent leaves, `null` clears, `0` is a goal of zero) is argued there too,
+	// where it can be tested.
 	let editOpen = $state(false);
 
 	function editSeed() {
@@ -249,16 +228,7 @@
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			try {
-				// Absent leaves the stored value alone and `null` CLEARS it, so an
-				// emptied field has to send null explicitly — otherwise a group that
-				// decides to stop measuring itself against a number is stuck with it.
-				// `0` is never the eraser: it is a goal of zero, and it is kept as one.
-				const patch: UpdateComparisonRequest = {
-					name: f.data.name,
-					unit: f.data.unit?.trim() || null,
-					emoji: f.data.emoji || null,
-					target: f.data.target ?? null
-				};
+				const patch: UpdateComparisonRequest = comparisonEditPatch(f.data);
 				await comparisons.update(id, patch);
 				editOpen = false;
 			} catch (e) {
@@ -294,11 +264,11 @@
 	);
 
 	/**
-	 * How many one invitation may name — READ off the request shape, never
-	 * restated. `userIds` is `.min(1).max(50)`: the minimum is kept by the Send
-	 * button, and the maximum was kept nowhere, so in a circle with more than
-	 * fifty uninvited members a steward could tick fifty-one and meet a plain
-	 * refusal.
+	 * The list stops at the ceiling one invitation may name (`INVITE_MAX`, read
+	 * off the request in `comparison-forms.ts`). `userIds` is `.min(1).max(50)`:
+	 * the minimum is kept by the Send button, and the maximum was kept nowhere,
+	 * so in a circle with more than fifty uninvited members a steward could tick
+	 * fifty-one and meet a plain refusal.
 	 *
 	 * It gets a bounded list rather than a form harness, and that is a judgement
 	 * about where the answer belongs. Nothing in this modal is typed: the ids
@@ -310,14 +280,10 @@
 	 * discarded or altered; the list simply stops, in the sentence below, and
 	 * says what to do about it.
 	 *
-	 * The number itself is read out of the request's JSON Schema, because zod
-	 * gives an array no `maxLength` getter the way it gives a string one. That is
-	 * a detour, and it is the point: the ceiling is written down once, in
-	 * `@pendi/types`, and a copy of it here would be a second place for it to be
-	 * fifty when the wire says something else.
+	 * `undefined` means no ceiling is known, and is read as no ceiling: a page
+	 * that could not reflect the number lets the server do the refusing rather
+	 * than inventing a limit of its own.
 	 */
-	const inviteIdsSchema = z.toJSONSchema(InviteToComparisonRequest).properties?.userIds;
-	const INVITE_MAX = typeof inviteIdsSchema === 'object' ? inviteIdsSchema.maxItems : undefined;
 	const inviteAtCap = $derived(INVITE_MAX !== undefined && chosen.length >= INVITE_MAX);
 
 	async function openInvite() {
@@ -675,7 +641,11 @@
 								onSelect={(e) => ($editData.emoji = e)}
 								title="Pick an emoji for this"
 							/>
-							<Input {...props} bind:value={$editData.name} maxlength={NAME_MAX} />
+							<!-- No `maxlength` on any free-text field here, for the reason
+							     spelled out on the create form's name input: a hard stop is
+							     invisible while typing and silent truncation on a paste. The
+							     schema takes the whole paste and says it is a little long. -->
+							<Input {...props} bind:value={$editData.name} />
 						</div>
 					{/snippet}
 				</Form.Control>
@@ -686,12 +656,7 @@
 					<Form.Control>
 						{#snippet children({ props })}
 							<Form.Label class="text-xs">Unit</Form.Label>
-							<Input
-								{...props}
-								bind:value={$editData.unit}
-								maxlength={UNIT_MAX}
-								placeholder="glasses"
-							/>
+							<Input {...props} bind:value={$editData.unit} placeholder="glasses" />
 						{/snippet}
 					</Form.Control>
 					<Form.FieldErrors />
@@ -812,8 +777,13 @@
 				{#if inviteAtCap}
 					<!-- Said where the choosing happens, and said as a next step rather
 					     than a refusal: nothing already ticked is touched, and the rest
-					     of the circle is one more invitation away. -->
-					<p class="text-xs text-muted-foreground">
+					     of the circle is one more invitation away.
+					     `role="status"` because for somebody who cannot see the rows dim,
+					     this sentence is the ONLY cue: the unticked checkboxes go
+					     disabled at the same moment, which takes them out of the tab
+					     order, so without an announcement the list simply stops answering
+					     and never says why. -->
+					<p role="status" class="text-xs text-muted-foreground">
 						That's {INVITE_MAX} — as many as one invitation can name. Send these, then invite the rest.
 					</p>
 				{/if}
