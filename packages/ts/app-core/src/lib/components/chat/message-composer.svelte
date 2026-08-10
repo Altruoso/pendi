@@ -13,6 +13,8 @@
 		MESSAGE_ATTACH_MIME
 	} from '$lib/message-attachments.js';
 	import { prefs } from '$lib/prefs.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import { canRecordAudio } from '$lib/voice/audio-mime.js';
 	import { VoiceRecorder, type Recording } from '$lib/voice/voice-recorder.svelte.js';
 	import VoiceNoteRecorder from '$lib/voice/voice-note-recorder.svelte';
@@ -168,7 +170,17 @@
 			staged = [...staged, { id, preview, input: null, status: 'uploading', progress: 0 }];
 			void uploadAttachment(file, (p) => patch(id, (s) => ({ ...s, progress: p })))
 				.then((input) => patch(id, (s) => ({ ...s, input, status: 'ready', progress: 1 })))
-				.catch((err: Error) => patch(id, (s) => ({ ...s, status: 'error', error: err.message })));
+				// `uploadAttachment` writes its own refusals ("That file is too large
+				// (max 25 MB)."), and those still reach the tile — `errorMessage` keeps
+				// a sentence somebody wrote. What it stops is the presign call's
+				// `PendiApiError`, whose `.message` is a status line and a route.
+				.catch((err: unknown) =>
+					patch(id, (s) => ({
+						...s,
+						status: 'error',
+						error: errorMessage(err, SOCIAL_FALLBACK.attachmentUpload)
+					}))
+				);
 		}
 	}
 
@@ -230,7 +242,13 @@
 				staged = staged.filter((s) => s.id !== id);
 				onSend({ text: '', attachments: [input], previews: [preview] });
 			})
-			.catch((err: Error) => patch(id, (s) => ({ ...s, status: 'error', error: err.message })));
+			.catch((err: unknown) =>
+				patch(id, (s) => ({
+					...s,
+					status: 'error',
+					error: errorMessage(err, SOCIAL_FALLBACK.voiceNoteUpload)
+				}))
+			);
 	}
 
 	$effect(() => {
@@ -328,8 +346,14 @@
 							</span>
 						</div>
 					{:else if s.status === 'error'}
+						<!-- The tile is 80px square, so a long reason is clipped by the
+						     tile's own `overflow-hidden`. `title` recovers the tail for a
+						     pointer, and only for a pointer — a tooltip is unreachable by
+						     touch, which is where a chat composer mostly lives, so the
+						     sentence below is written short for the box it lands in. -->
 						<div
 							class="absolute inset-0 flex items-center justify-center bg-destructive/70 p-1 text-center"
+							title={s.error}
 						>
 							<span class="text-[9px] text-white">{s.error ?? 'Failed'}</span>
 						</div>

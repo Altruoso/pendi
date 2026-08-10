@@ -13,6 +13,8 @@
 	import { UserPlus, CalendarHeart, Clock, LogOut, Trash2, X, Upload } from '@lucide/svelte';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from './avatar-chip.svelte';
@@ -243,7 +245,10 @@
 			onChanged();
 			toast.success('Circle photo updated');
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Upload failed');
+			// The API's own "Image must be 2 MB or smaller" is exactly the reason
+			// worth reading here, and it survives; a 5xx or a presign route error
+			// does not, and the sentence below takes its place.
+			toast.error(errorMessage(err, SOCIAL_FALLBACK.circlePhoto));
 		} finally {
 			iconBusy = false;
 			if (iconInput) iconInput.value = '';
