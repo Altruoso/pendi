@@ -57,6 +57,7 @@
 		trackerFormSeed,
 		trackerUpdatePayload
 	} from './tracker-form.js';
+	import { createSignalCatalogAsk } from './signal-catalog.js';
 	import GroupManager from './group-manager.svelte';
 
 	let {
@@ -164,6 +165,11 @@
 
 	// ── loaded reference data ──
 	let catalog = $state<TrackerSignalDef[]>([]);
+	/** The host answered about signals — even if the answer was "none". Separate
+	 *  from the catalog because an empty catalog is exactly what both an answer of
+	 *  "none" and a question never asked look like (see `signal-catalog.ts`). */
+	let catalogAnswered = $state(false);
+	const askForCatalog = createSignalCatalogAsk();
 	let refs = $state<Array<{ id: string; label: string }>>([]);
 	let loadingRefs = $state(false);
 	let refsForSystem = $state<string | null>(null);
@@ -233,14 +239,21 @@
 		wasOpen = open;
 	});
 
-	// Load the signal catalog once (host filters server-only signals in local mode).
+	// Ask the host for the signal catalog once (it filters server-only signals in
+	// local mode, and may have none to offer at all). `askForCatalog` owns the
+	// "have we asked?" latch, because the catalog itself cannot answer that
+	// question and asking it that way spun this effect forever — see
+	// `signal-catalog.ts`.
 	$effect(() => {
-		if (open && catalog.length === 0 && ctx.listTrackerSignals) {
-			void ctx
-				.listTrackerSignals()
-				.then((c) => (catalog = c))
-				.catch(() => {});
-		}
+		// Read both synchronously, so this depends on the editor opening AND on a
+		// host that wires the port up after we were already mounted.
+		const list = ctx.listTrackerSignals;
+		void askForCatalog(open, list).then((answer) => {
+			// `null` means it didn't ask. An empty array is an ANSWER, and lands once.
+			if (answer === null) return;
+			catalog = answer;
+			catalogAnswered = true;
+		});
 	});
 
 	// Load selectable refs when the signal's system changes (and it takes refs).
@@ -448,7 +461,15 @@
 		<div class="space-y-1.5">
 			<span class="text-[11px] font-medium text-muted-foreground">What to track</span>
 			{#if catalog.length === 0}
-				<p class="text-xs text-muted-foreground">Loading signals…</p>
+				<!-- The same conflation that spun the effect, said out loud: a host with
+				     no ambient signals (or no port for them) has ANSWERED, and a line
+				     that goes on claiming to be loading is simply untrue. It points at
+				     the surface that does work instead of stopping at the bad news. -->
+				<p class="text-xs text-muted-foreground">
+					{catalogAnswered || !ctx.listTrackerSignals
+						? 'Nothing to draw from yet — “I log it” tracks anything.'
+						: 'Loading signals…'}
+				</p>
 			{:else}
 				<select
 					class="w-full rounded-lg border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-primary/40"
