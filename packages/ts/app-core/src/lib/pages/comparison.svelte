@@ -485,7 +485,7 @@
 			<section class="mt-7 flex flex-col items-start gap-1">
 				{#if canManage}
 					<Button variant="ghost" class="gap-1.5" onclick={openEdit}>
-						<Pencil class="size-4" /> Edit what you're watching
+						<Pencil class="size-4" /> Edit what you're tracking
 					</Button>
 					{#if comparison.scope === 'circle'}
 						<Button variant="ghost" class="gap-1.5" onclick={openInvite}>
@@ -522,16 +522,19 @@
 </main>
 
 {#if comparison}
-	<!-- Owner edit — an input surface, so a ResponsiveModal, never a bare Dialog. -->
+	<!-- Owner edit — an input surface, so a ResponsiveModal, never a bare Dialog.
+	     The same fields as the create form in `start-comparison-modal.svelte`, in
+	     the same words: they are one form met twice, and any wording that lands on
+	     one belongs on the other. -->
 	<ResponsiveModal
 		bind:open={editOpen}
-		title="Edit what you're watching"
+		title="Edit what you're tracking"
 		description="Everyone sees this name, unit and goal — your own tracker keeps its own."
 		class="sm:max-w-md"
 	>
 		<div class="space-y-4">
 			<div class="space-y-1.5">
-				<Label for="cmp-edit-name" class="text-xs">What you're watching</Label>
+				<Label for="cmp-edit-name" class="text-xs">What you're tracking</Label>
 				<div class="flex gap-2">
 					<EmojiPicker
 						value={editEmoji}
@@ -560,7 +563,7 @@
 			</div>
 			<div class="flex items-center justify-between gap-2">
 				<p class="text-xs text-muted-foreground">
-					Empty means the group is simply watching, with nothing to fall short of.
+					Empty means the group is simply tracking, with nothing to fall short of.
 				</p>
 				{#if editGoal !== null}
 					<Button
@@ -691,7 +694,7 @@
 		bind:open={deleteOpen}
 		destructive
 		title={`End ${comparison.name} for everyone?`}
-		description="It disappears for everyone watching. Nobody's own tracker is touched."
+		description="It disappears for everyone in it. Nobody's own tracker is touched."
 		confirmLabel="End it"
 		cancelLabel="Keep it"
 		onConfirm={() => void removeIt()}
