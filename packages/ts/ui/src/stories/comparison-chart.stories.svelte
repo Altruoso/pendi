@@ -3,7 +3,13 @@
 	import ComparisonChart, {
 		type ComparisonChartSeries
 	} from '$lib/components/comparison-chart.svelte';
-	import type { ComparisonBand, ComparisonOutlierPoint } from '@pendi/types';
+	import {
+		fractionBand,
+		median,
+		robustBand,
+		type ComparisonBand,
+		type ComparisonOutlierPoint
+	} from '@pendi/types';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 
 	const tz = getLocalTimeZone();
@@ -83,7 +89,8 @@
 		low: 4,
 		high: 11,
 		axisMax: 13,
-		hasOutliers: false
+		hasOutliers: false,
+		axis: 'value'
 	};
 
 	// Five people in a circle — the palette's fixed order, all distinct. Three
@@ -99,7 +106,8 @@
 		low: 4,
 		high: 11,
 		axisMax: 14,
-		hasOutliers: false
+		hasOutliers: false,
+		axis: 'value'
 	};
 
 	// NINE people — the only fixture that exercises the whole palette. Slots 0–7
@@ -127,7 +135,8 @@
 		low: 4,
 		high: 13,
 		axisMax: 16,
-		hasOutliers: false
+		hasOutliers: false,
+		axis: 'value'
 	};
 
 	// Ade logs about twenty a day among people logging seven. Their `typical`
@@ -138,7 +147,14 @@
 		person('u6', 'Ade', adeCounts, 20, true, portrait('#f7e0bf', '#7a5230')),
 		person('u3', 'Ril', rilCounts, 9)
 	];
-	const adeBand: ComparisonBand = { center: 7, low: 4, high: 11, axisMax: 14, hasOutliers: true };
+	const adeBand: ComparisonBand = {
+		center: 7,
+		low: 4,
+		high: 11,
+		axisMax: 14,
+		hasOutliers: true,
+		axis: 'value'
+	};
 	// Every one of Ade's days is above the axis. Drawn flat this is thirty
 	// "beyond the chart" markers aimed at one person; the chart collapses them.
 	const adeOutliers: ComparisonOutlierPoint[] = Object.entries(adeCounts).map(([day, value]) => ({
@@ -159,7 +175,8 @@
 		low: 4,
 		high: 11,
 		axisMax: 13,
-		hasOutliers: true
+		hasOutliers: true,
+		axis: 'value'
 	};
 	const fatFingerOutliers: ComparisonOutlierPoint[] = [{ userId: 'u2', day: dayAt(17), value: 60 }];
 
@@ -217,6 +234,214 @@
 		)
 	];
 
+	/** The same month at a different size — litres beside glasses, so the decimal
+	 *  path gets exercised rather than only whole counts. */
+	const scaled = (counts: Record<string, number>, by: number): Record<string, number> =>
+		Object.fromEntries(
+			Object.entries(counts).map(([day, value]) => [day, Math.round(value * by * 10) / 10])
+		);
+
+	/** One contributor before the statistics have been taken over them. */
+	type Contributor = {
+		userId: string;
+		label: string;
+		unit: string;
+		goal: number;
+		counts: Record<string, number>;
+		avatarUrl?: string | null;
+	};
+
+	/**
+	 * The server's own reading of a fraction-mode comparison, RUN rather than
+	 * hand-typed.
+	 *
+	 * `fractionBand` and `median` are the functions the API calls, so a fixture
+	 * built from them cannot quietly disagree with a real payload about where the
+	 * axis stops, who sits above it, or which days are off-scale — and a story
+	 * whose band was typed by hand is exactly how a chart ends up reviewed against
+	 * numbers no server would ever send. Nothing here re-implements a statistic.
+	 *
+	 * Three details that are the shape of the real thing rather than convenience:
+	 * the cloud is every contributor's POSITIVE days divided by their OWN goal,
+	 * flattened into one sample; `typical` is the median of a member's RAW days,
+	 * because every number a person reads stays raw; and `aboveAxis` is that
+	 * typical divided by their own goal, never a second median taken over
+	 * normalised values, which would answer the same question a second way and
+	 * can disagree in the last bit.
+	 */
+	const fractionPayload = (
+		people: Contributor[]
+	): {
+		series: ComparisonChartSeries[];
+		band: ComparisonBand;
+		outlierPoints: ComparisonOutlierPoint[];
+	} => {
+		const positives = (counts: Record<string, number>) =>
+			Object.values(counts).filter((v) => v > 0);
+		const band = fractionBand(people.flatMap((p) => positives(p.counts).map((v) => v / p.goal)));
+		const series = people.map((p) => {
+			const typical = median(positives(p.counts));
+			return {
+				userId: p.userId,
+				label: p.label,
+				avatarUrl: p.avatarUrl ?? null,
+				counts: p.counts,
+				typical,
+				total: Math.round(sum(p.counts) * 10) / 10,
+				aboveAxis: typical / p.goal > band.axisMax,
+				unit: p.unit,
+				goal: p.goal
+			};
+		});
+		const outlierPoints = people.flatMap((p) =>
+			Object.entries(p.counts)
+				.filter(([, value]) => value > 0 && value / p.goal > band.axisMax)
+				.map(([day, value]) => ({ userId: p.userId, day, value }))
+		);
+		return { series, band, outlierPoints };
+	};
+
+	// Three people, three units, three goals, and every one of them finishing
+	// most days. Cups, litres and minutes cannot share a raw axis at all — this
+	// is the arrangement fraction mode exists for.
+	const ownDay = fractionPayload([
+		{
+			userId: 'f1',
+			label: 'You',
+			unit: 'cups',
+			goal: 12,
+			counts: month(10, [0, 1, -1, 2, 0, -2, 1, 3, 0, -1], [11, 12]),
+			avatarUrl: portrait('#f3d8b6', '#8a5a2b')
+		},
+		{
+			userId: 'f2',
+			label: 'Sam',
+			unit: 'litres',
+			goal: 3,
+			counts: scaled(month(24, [0, 2, -2, 4, 0, -4, 2, 6, 0, -2], [4]), 0.1)
+		},
+		{
+			userId: 'f3',
+			label: 'Ril',
+			unit: 'min',
+			goal: 30,
+			counts: month(25, [0, 3, -3, 5, 0, -5, 2, 4, -2, 1]),
+			avatarUrl: portrait('#cfe3d4', '#3f6b52')
+		}
+	]);
+
+	// The same three, all reliably logging about twice what they set out to. The
+	// axis grows to cover what the group ORDINARILY does, so the goal line drops
+	// down the chart with them.
+	const overshoot = fractionPayload([
+		{
+			userId: 'o1',
+			label: 'You',
+			unit: 'cups',
+			goal: 6,
+			counts: month(12, [0, 1, -1, 0, 1, -2, 0, 1, -1, 0]),
+			avatarUrl: portrait('#f3d8b6', '#8a5a2b')
+		},
+		{
+			userId: 'o2',
+			label: 'Sam',
+			unit: 'litres',
+			goal: 2,
+			counts: scaled(month(40, [0, 3, -3, 2, 0, -2, 4, 1, -1, 0]), 0.1)
+		},
+		{
+			userId: 'o3',
+			label: 'Ril',
+			unit: 'min',
+			goal: 15,
+			counts: month(30, [0, 2, -2, 3, 0, -3, 1, 2, -1, 0]),
+			avatarUrl: portrait('#cfe3d4', '#3f6b52')
+		}
+	]);
+
+	// One runaway day, and one person whose every day is simply bigger. Both are
+	// off the top of a fraction axis and they are drawn as two DIFFERENT things:
+	// Kit's single Tuesday is a marker, Ade is one rail.
+	const runaway = fractionPayload([
+		{
+			userId: 'r1',
+			label: 'You',
+			unit: 'cups',
+			goal: 12,
+			counts: month(10, [0, 1, -1, 2, 0, -2, 1, 3, 0, -1]),
+			avatarUrl: portrait('#f3d8b6', '#8a5a2b')
+		},
+		{
+			userId: 'r2',
+			label: 'Kit',
+			unit: 'min',
+			goal: 30,
+			// A month of ordinary practice and one afternoon that ran away with them.
+			counts: { ...month(26, [0, 3, -3, 4, 0, -4, 2, 5, -2, 1]), [dayAt(17)]: 140 }
+		},
+		{
+			userId: 'r3',
+			label: 'Ade',
+			unit: 'litres',
+			goal: 2,
+			counts: scaled(month(70, [0, 4, -4, 3, 0, -3, 5, 2, -2, 1]), 0.1),
+			avatarUrl: portrait('#f7e0bf', '#7a5230')
+		}
+	]);
+
+	// Two people on their own goals, and Wren — whose bound tracker has been
+	// DELETED. No unit, no goal, no days, and still a member of the comparison.
+	// The chart stays in fraction mode for them: vetoing would mean one deletion
+	// holds the whole group on the raw axis forever, and there is no line of
+	// theirs that a missing goal could mis-position.
+	const withDeleted = (() => {
+		const base = fractionPayload([
+			{
+				userId: 'x1',
+				label: 'You',
+				unit: 'cups',
+				goal: 12,
+				counts: month(10, [0, 1, -1, 2, 0, -2, 1, 3, 0, -1]),
+				avatarUrl: portrait('#f3d8b6', '#8a5a2b')
+			},
+			{
+				userId: 'x2',
+				label: 'Sam',
+				unit: 'litres',
+				goal: 3,
+				counts: scaled(month(24, [0, 2, -2, 4, 0, -4, 2, 6, 0, -2], [4]), 0.1)
+			}
+		]);
+		const wren: ComparisonChartSeries = {
+			userId: 'x3',
+			label: 'Wren',
+			avatarUrl: null,
+			counts: {},
+			typical: 0,
+			total: 0,
+			aboveAxis: false
+		};
+		return { ...base, series: [...base.series, wren] };
+	})();
+
+	// Everybody counting the same thing, but Noa has set no daily goal — so there
+	// is no denominator for their line and the WHOLE chart stays on raw values.
+	// You and Kit keep the goals they set; they are simply not what this chart is
+	// drawn against.
+	const noGoalCounts = { ...noaCounts };
+	const mixedGoals: ComparisonChartSeries[] = [
+		{
+			...person('m1', 'You', youCounts, 8, false, portrait('#f3d8b6', '#8a5a2b')),
+			unit: 'glasses',
+			goal: 10
+		},
+		{ ...person('m2', 'Kit', kitCounts, 7), unit: 'glasses', goal: 6 },
+		{ ...person('m3', 'Noa', noGoalCounts, 5) }
+	];
+	const mixedBand: ComparisonBand = robustBand(
+		mixedGoals.flatMap((m) => Object.values(m.counts).filter((v) => v > 0))
+	);
+
 	const { Story } = defineMeta({
 		title: 'Components/ComparisonChart',
 		component: ComparisonChart,
@@ -264,7 +489,7 @@
 	name="Nobody logs every day"
 	args={{
 		series: sparse,
-		band: { center: 8, low: 5, high: 11, axisMax: 13, hasOutliers: false },
+		band: { center: 8, low: 5, high: 11, axisMax: 13, hasOutliers: false, axis: 'value' },
 		ariaLabel: 'Glasses of water, three friends who log now and then, last 30 days'
 	}}
 >
@@ -287,7 +512,7 @@
 	name="Logged every day"
 	args={{
 		series: daily,
-		band: { center: 8, low: 5, high: 12, axisMax: 14, hasOutliers: false },
+		band: { center: 8, low: 5, high: 12, axisMax: 14, hasOutliers: false, axis: 'value' },
 		ariaLabel: 'Glasses of water, three friends who log daily, last 30 days'
 	}}
 >
@@ -450,7 +675,7 @@
 	name="Bound but nothing logged"
 	args={{
 		series: [person('u1', 'You', {}, 0), person('u2', 'Sam', {}, 0)],
-		band: { center: 0, low: 0, high: 0, axisMax: 1, hasOutliers: false },
+		band: { center: 0, low: 0, high: 0, axisMax: 1, hasOutliers: false, axis: 'value' },
 		ariaLabel: 'Glasses of water, you and Sam, last 30 days'
 	}}
 >
@@ -463,10 +688,166 @@
 </Story>
 
 <Story
+	name="Everyone's own day, everyone's own unit"
+	args={{
+		series: ownDay.series,
+		band: ownDay.band,
+		unit: undefined,
+		ariaLabel: 'Water, three friends measuring it three different ways, last 30 days'
+	}}
+>
+	{#snippet template(args)}
+		<!-- Cups, litres and minutes on one chart. Nothing was converted into
+		     anything: each line is drawn against its OWN owner's daily goal, so
+		     finishing your day is the same height for all three and the "goal" line
+		     is the one thing they share. Every number anyone can actually READ —
+		     the tooltips, the strip, the description — is still raw and still in
+		     the unit its owner counted in.
+
+		     What is deliberately NOT here is the shaded band and the centre line.
+		     In raw glasses they say "what most people log", which is an amount. In
+		     goal-fractions the same shading would say "how far through their own
+		     day most people get", and "my days land below the band" is a
+		     characterisation of a person, not a fact about a metric.
+
+		     Nor is there anything at the goal line for the days that cross it. That
+		     is the point to check if this ever gains a tick: reward the line and
+		     the smallest goal becomes the winning move. -->
+		<div class="w-full max-w-xl">
+			<ComparisonChart {...args} />
+		</div>
+	{/snippet}
+</Story>
+
+<Story
+	name="A group that overshoots"
+	args={{
+		series: overshoot.series,
+		band: overshoot.band,
+		unit: undefined,
+		ariaLabel: 'Water, three friends who routinely pass their goals, last 30 days'
+	}}
+>
+	{#snippet template(args)}
+		<!-- THE STORY THAT PROVES THE GOAL LINE MOVES. All three of these people
+		     land at roughly twice what they set out to do, every day, and the axis
+		     grows to cover what the group ordinarily does — so the goal line sits
+		     WELL DOWN the chart here rather than near the top, and the space above
+		     it is real days rather than headroom.
+
+		     Read it off `1 / axisMax`; it is 80% only for a group at or under their
+		     goals. Pinning it up there instead would mean the axis stopped at 1.25
+		     whatever people logged, which clamps and marks every one of these three
+		     every single day — a chart of badges. Better a low line and everybody's
+		     real shape.
+
+		     Compare the goal line's height against "Everyone's own day": same
+		     component, same rule, two very different pictures. -->
+		<div class="w-full max-w-xl">
+			<ComparisonChart {...args} />
+		</div>
+	{/snippet}
+</Story>
+
+<Story
+	name="A day that ran away"
+	args={{
+		series: runaway.series,
+		band: runaway.band,
+		outlierPoints: runaway.outlierPoints,
+		unit: undefined,
+		ariaLabel: 'Water and practice, three friends, last 30 days'
+	}}
+>
+	{#snippet template(args)}
+		<!-- Two different things above the ceiling, drawn two different ways, on an
+		     axis with no shared unit at all.
+
+		     Kit's one 140-minute afternoon is a per-day marker pinned at the top —
+		     and the number beside the chevron reads "140 min", the amount they
+		     actually did, in the unit they did it in. On this axis a bare figure
+		     would be ambiguous (the person beside them is counting litres) and a
+		     share of their day would be the scoreboard, so it is the raw number and
+		     its own unit.
+
+		     Ade's days are not exceptional, they are simply bigger — every one of
+		     them clears the axis. Drawn flat that is thirty "beyond the chart"
+		     badges aimed at one person; it collapses into ONE rail carrying their
+		     real typical, in litres, with their face on it. -->
+		<div class="w-full max-w-xl">
+			<ComparisonChart {...args} />
+		</div>
+	{/snippet}
+</Story>
+
+<Story
+	name="A tracker somebody deleted"
+	args={{
+		series: withDeleted.series,
+		band: withDeleted.band,
+		unit: undefined,
+		ariaLabel: 'Water, three friends, last 30 days'
+	}}
+>
+	{#snippet template(args)}
+		<!-- Wren's bound tracker is gone. They have no unit, no goal and no days,
+		     and they are STILL a member of this comparison — present in the strip,
+		     with "nothing logged yet" in their tooltip and no line in the plot.
+
+		     What they must not do is drag You and Sam back onto a raw axis where
+		     cups and litres cannot both be true. So a member with nothing to draw
+		     gets no vote on the mode: a line that does not exist cannot be
+		     mis-positioned by a goal that does not exist either. This is the same
+		     rule the server applies when it stamps the band, and the two agreeing
+		     is what stops the chart drawing a fraction band's numbers as amounts.
+
+		     The hazard underneath it is quiet: divide by an absent goal and the
+		     NaN reaches a path `d`, which renders as nothing at all with no error
+		     anywhere. `toTrack` divides by 1 for a member with no goal, so the
+		     guarded answer and the honest one agree — an empty track. -->
+		<div class="w-full max-w-xl">
+			<ComparisonChart {...args} />
+		</div>
+	{/snippet}
+</Story>
+
+<Story
+	name="Someone has no goal — back to values"
+	args={{
+		series: mixedGoals,
+		band: mixedBand,
+		unit: 'glasses',
+		ariaLabel: 'Glasses of water, three friends, last 30 days'
+	}}
+>
+	{#snippet template(args)}
+		<!-- Fraction mode is ALL-OR-NOTHING, and this is the nothing. Noa has set
+		     no daily goal, so there is no denominator for their line — and rather
+		     than drop them so the other two can have a tidier axis, the whole chart
+		     goes back to raw values. Nobody is exiled for not having a goal.
+
+		     You and Kit still carry the goals they set (10 and 6); they are simply
+		     not what this chart is drawn against, so no per-goal height and no goal
+		     line appear. The band and its centre come back, because in raw glasses
+		     they mean an amount again.
+
+		     The server resolves this — `memberCriterion` decides each member's
+		     criterion and the band is stamped `axis: 'value'` — and the chart
+		     applies the same gate itself, so a payload claiming a fraction axis
+		     without a goal for everybody cannot make it divide by one that is not
+		     there. `resolveAxis` in comparison-plot.test.ts is where that is
+		     pinned. -->
+		<div class="w-full max-w-xl">
+			<ComparisonChart {...args} />
+		</div>
+	{/snippet}
+</Story>
+
+<Story
 	name="Nobody yet"
 	args={{
 		series: [],
-		band: { center: 0, low: 0, high: 0, axisMax: 1, hasOutliers: false },
+		band: { center: 0, low: 0, high: 0, axisMax: 1, hasOutliers: false, axis: 'value' },
 		ariaLabel: 'A new comparison with no members yet'
 	}}
 >

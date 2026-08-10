@@ -35,6 +35,32 @@
 		 *  off-scale series instead of rescaling everyone else. A drawing
 		 *  instruction, never a verdict about a person. */
 		aboveAxis: boolean;
+		/**
+		 * The unit THIS member's numbers speak — their own tracker's, already
+		 * resolved server-side by `memberCriterion`, falling back to the chart's
+		 * `unit` prop where they name none.
+		 *
+		 * Per member rather than per chart because they genuinely differ: one
+		 * person counts cups while another counts litres, and NOTHING anywhere
+		 * converts between them. Every number this component prints for a member
+		 * — tooltip, rail, marker, strip, description — is stated in this unit.
+		 */
+		unit?: string;
+		/**
+		 * This member's own daily goal, in their own `unit` — the denominator
+		 * behind a line drawn in fraction mode.
+		 *
+		 * A DRAWING INPUT and never a verdict: it decides how tall this member's
+		 * line is and nothing else. It is never printed as a share of their day,
+		 * reaching it changes no colour and sets no state, and the chart only
+		 * enters fraction mode at all when EVERY member has one — somebody who has
+		 * set none is not dropped so the others can have a tidier axis.
+		 *
+		 * Absent means there is nothing here to be a fraction of, which includes a
+		 * goal of zero: an abstinence goal is a real thing to have set and cannot
+		 * be a denominator.
+		 */
+		goal?: number;
 	};
 </script>
 
@@ -57,6 +83,7 @@
 		initials,
 		paletteColor,
 		placeAvatars,
+		resolveAxis,
 		routeOutliers,
 		stackLabels,
 		toTrack
@@ -96,6 +123,33 @@
 	 * carries a high-side flag and no low-side one. A member who logs less gets
 	 * a shorter line, which is the whole of what the data says.
 	 *
+	 * **It draws on either of two axes, and `band.axis` decides which.** In VALUE
+	 * mode everybody's raw numbers share one axis, which is honest only while
+	 * everybody is counting the same thing. In FRACTION mode each member's days
+	 * are divided by their OWN daily goal, so eight of twelve cups is drawn at
+	 * exactly the height three of eight litres is, and neither was converted into
+	 * the other — which is the only way people measuring different things can
+	 * share a picture at all. `resolveAxis` makes that choice once, and it falls
+	 * back to values unless EVERY member has a goal.
+	 *
+	 * Two things follow from that, and both are refusals rather than omissions:
+	 *
+	 *  - **A share of somebody's day is never printed, anywhere.** Not on a rail,
+	 *    a marker, a tooltip, the strip or the description. The fraction is
+	 *    geometry and only geometry; every number a person reads stays raw and in
+	 *    its OWNER'S own unit, so "2 cups" beside "8 cups" stays legible and a
+	 *    reader can see for themselves what each person's day was. Mixed units
+	 *    are exactly what makes ranking impossible, and a printed share is
+	 *    precisely what would put "Sam's at 120%, you're at 40%" back on screen.
+	 *  - **Nothing is paid out for reaching the goal line.** Crossing it changes
+	 *    no colour, adds no marker, sets no state and unlocks no tick — a reached
+	 *    goal is drawn exactly as an approached one. Pay something out there and
+	 *    the smallest goal becomes the winning move, which is a leaderboard and
+	 *    an incentive to aim lower. DESIGN.md's gentle completion check is right
+	 *    where somebody is looking at their OWN day alone; on a surface other
+	 *    people read, the same affordance is a per-person verdict with an
+	 *    audience.
+	 *
 	 * Purely presentational: series in, paths out. No store, no fetching — a
 	 * member's photo arrives as a resolved `avatarUrl`, never a `userId` this
 	 * component goes and looks up.
@@ -131,10 +185,21 @@
 		from: string;
 		/** Inclusive ISO day it ends on. */
 		to: string;
-		/** "glasses", "min" — labels the numbers. */
+		/**
+		 * "glasses", "min" — the comparison's shared unit, and the FALLBACK for a
+		 * member who names none of their own. A member's own `unit` always wins:
+		 * this labels the axis in value mode, never somebody else's numbers.
+		 */
 		unit?: string;
-		/** The group's shared daily intention, drawn as a dashed line. Never a
-		 *  threshold anyone fails. */
+		/**
+		 * The group's shared daily intention, drawn as a dashed line. Never a
+		 * threshold anyone fails.
+		 *
+		 * VALUE-SPACE ONLY, and ignored entirely in fraction mode — there is no
+		 * raw amount that means anything on an axis of goal-fractions, and letting
+		 * one through would inflate the axis by whatever the shared number happens
+		 * to be. `resolveAxis` is what drops it; see `PlotAxis.target`.
+		 */
 		target?: number;
 		ariaLabel: string;
 		/**
@@ -167,10 +232,15 @@
 	const days = $derived(enumerateDays(from, to));
 	const dayCount = $derived(days.length);
 
-	// The server promises `axisMax` is non-zero and never below `target`; the
-	// floor here rescues a payload that broke that promise rather than dividing
-	// by zero or drawing the goal line off the top of the chart.
-	const axisMax = $derived(Math.max(band.axisMax, target ?? 0, 1));
+	/**
+	 * Which axis this chart is on, how tall it is, and what may be drawn against
+	 * it. Resolved ONCE, from the full `series` rather than the visible subset:
+	 * the band arrives computed and is never re-derived from who is toggled on,
+	 * so letting the legend flip the axis would hand a value-space band to a
+	 * fraction-space chart the moment somebody hid the one member with no goal.
+	 */
+	const axis = $derived(resolveAxis({ band, series, target }));
+	const axisMax = $derived(axis.axisMax);
 
 	/** Colour is fixed to the member, by their position in the FULL list — so
 	 *  toggling somebody off never repaints the people still on screen. */
@@ -181,14 +251,36 @@
 	const visible = $derived(series.filter((s) => !hiddenIds.has(s.userId)));
 	const routed = $derived(routeOutliers(visible, outlierPoints));
 
-	/** Only markers for days inside the window, carrying their member's colour. */
+	/** A label that actually names something. Blank names nothing, exactly as
+	 *  `sameUnit` in `@pendi/types` has it, so a tracker with an empty unit never
+	 *  gets handed out as one. */
+	const named = (u: string | undefined | null): string | undefined =>
+		typeof u === 'string' && u.trim().length > 0 ? u : undefined;
+
+	const sharedUnit = $derived(named(unit));
+
+	/** The unit THIS member's numbers speak — their own, falling back to the
+	 *  comparison's shared one, and never converted into it. Every number printed
+	 *  about a member goes through here. */
+	const suffixOf = (m: { unit?: string }): string => {
+		const own = named(m.unit) ?? sharedUnit;
+		return own ? ` ${own}` : '';
+	};
+
+	/** Only markers for days inside the window, carrying their member's colour
+	 *  and — because a day is only a number in the unit it was counted in —
+	 *  their own unit rather than the group's. */
 	const markers = $derived(
 		routed.dayMarkers
-			.map((p) => ({
-				...p,
-				x: days.indexOf(p.day),
-				label: series.find((s) => s.userId === p.userId)?.label ?? ''
-			}))
+			.map((p) => {
+				const member = series.find((s) => s.userId === p.userId);
+				return {
+					...p,
+					x: days.indexOf(p.day),
+					label: member?.label ?? '',
+					unitText: member ? suffixOf(member) : ''
+				};
+			})
 			.filter((p) => p.x >= 0)
 	);
 	// Stacked so two unusual days close together never overprint each other.
@@ -221,12 +313,29 @@
 	/** Each member's line, in the pieces the plot draws separately: solid where
 	 *  their days ran consecutively, faint bridges over the days they did not
 	 *  log, a dot on every day they did. An off-scale member has no line at all
-	 *  — they are their rail. */
+	 *  — they are their rail.
+	 *
+	 *  In fraction mode each line is positioned against that member's OWN goal,
+	 *  which is what puts everybody's finished day at one height. The raw numbers
+	 *  ride along untouched inside each point; only the height is a fraction.
+	 *
+	 *  A member can reach here in FRACTION mode with NO goal: their bound tracker
+	 *  was deleted, so they hold none and are excluded from the mode's vote
+	 *  (`resolveAxis`). `toTrack` divides by 1 rather than by `undefined` for
+	 *  them — a NaN would reach a path `d` and render as nothing at all, with no
+	 *  error anywhere to find it by. They have no days either, so the honest
+	 *  answer and the guarded one agree: an empty track. */
 	const trackOf = $derived(
 		new Map(
 			visible
 				.filter((s) => !s.aboveAxis)
-				.map((s) => [s.userId, toTrack(s.counts, days, axisMax)] as const)
+				.map(
+					(s) =>
+						[
+							s.userId,
+							toTrack(s.counts, days, axisMax, axis.fraction ? s.goal : undefined)
+						] as const
+				)
 		)
 	);
 
@@ -245,15 +354,29 @@
 	);
 	const allHidden = $derived(series.length > 0 && visible.length === 0);
 
-	const u = $derived(unit ? ` ${unit}` : '');
+	/** The comparison's shared unit, for the things that belong to the GROUP —
+	 *  the axis rail, the band edges, the shared goal line. Never for one
+	 *  member's numbers; `suffixOf` is what those go through. */
+	const u = $derived(sharedUnit ? ` ${sharedUnit}` : '');
 	const fmt = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
-	/** One member's own numbers. A `typical` of 0 means "nothing to say yet"
-	 *  rather than "a typical day of zero", and is said that way. */
-	const numbersOf = (m: ComparisonChartSeries): string =>
-		m.typical > 0
-			? `typically ${fmt(m.typical)}${u} a day, ${fmt(m.total)}${u} in all`
-			: 'nothing logged yet';
+	/**
+	 * One member's own numbers, raw and in their own unit on either axis. A
+	 * `typical` of 0 means "nothing to say yet" rather than "a typical day of
+	 * zero", and is said that way.
+	 *
+	 * Their goal is named only in fraction mode, where the chart is actually
+	 * drawn against it — and only once they have days to measure, because
+	 * attaching a goal to somebody who has logged nothing turns an absence into a
+	 * shortfall. It is stated as the amount it is ("goal 12 cups a day"), never
+	 * as how much of it they have reached.
+	 */
+	const numbersOf = (m: ComparisonChartSeries): string => {
+		if (m.typical <= 0) return 'nothing logged yet';
+		const mu = suffixOf(m);
+		const goal = axis.fraction && m.goal != null ? `, goal ${fmt(m.goal)}${mu} a day` : '';
+		return `typically ${fmt(m.typical)}${mu} a day, ${fmt(m.total)}${mu} in all${goal}`;
+	};
 
 	/** The same numbers with the member's name on the front — what pointing at
 	 *  their face, on the plot or in the strip, tells you. */
@@ -262,14 +385,17 @@
 
 	// `memberCount` is what lets the empty case tell "all toggled off" apart from
 	// "nobody here", so the accessible name never contradicts the visible overlay.
+	// The band and the shared goal are passed only where the chart draws them, so
+	// the description and the picture always describe the same chart.
 	const description = $derived(
 		describeChart({
 			members: visible,
 			memberCount: series.length,
-			band: { low: band.low, high: band.high },
-			unit,
-			target,
-			dayCount
+			band: axis.bandDrawable ? { low: band.low, high: band.high } : undefined,
+			unit: sharedUnit,
+			target: axis.target ?? undefined,
+			dayCount,
+			fraction: axis.fraction
 		})
 	);
 
@@ -365,8 +491,18 @@
 				<Svg label={description}>
 					<!-- The group's ordinary range: a soft home, not a target and not a
 					     pass/fail line. Neutral on purpose — the band belongs to
-					     everybody, so it never wears one member's colour. -->
-					{#if band.high > band.low}
+					     everybody, so it never wears one member's colour.
+
+					     Drawn in VALUE mode only. Normalised, the same shading stops
+					     saying "what most people log" — an amount, with no virtue
+					     attached to being inside it — and starts saying "how far through
+					     their own day most people get", which is a follow-through
+					     distribution and makes "my days land below the band" the reading
+					     the wire's missing low-side flag exists to prevent. The 1.0 goal
+					     line does the band's reference job there instead. The band is
+					     still COMPUTED either way: the trimming is what stops one wild
+					     day setting the axis. Computed, and not rendered. -->
+					{#if axis.bandDrawable && band.high > band.low}
 						{@const top = yScale(Math.min(band.high, axisMax))}
 						<rect
 							x="0"
@@ -380,8 +516,9 @@
 					{/if}
 
 					<!-- A quiet reference, deliberately unlabelled: the middle of what
-					     most people log, not a mark to hit. -->
-					{#if band.center > 0 && band.center <= axisMax}
+					     most people log, not a mark to hit. Value mode only, for the
+					     same reason the shading is. -->
+					{#if axis.bandDrawable && band.center > 0 && band.center <= axisMax}
 						<line
 							x1="0"
 							x2={width}
@@ -395,9 +532,11 @@
 					{/if}
 
 					<!-- The shared intention. Labelled so it can't be mistaken for the
-					     band's centre, and neutral so it belongs to no one member. -->
-					{#if target != null && target <= axisMax}
-						{@const ty = yScale(target)}
+					     band's centre, and neutral so it belongs to no one member.
+					     `axis.target` is already null in fraction mode, where a raw
+					     amount would name nobody's day. -->
+					{#if axis.target != null && axis.target <= axisMax}
+						{@const ty = yScale(axis.target)}
 						<line
 							x1="0"
 							x2={width}
@@ -409,8 +548,50 @@
 							opacity="0.6"
 						/>
 						<text x="2" y={ty - 4} class="fill-muted-foreground text-[9px]">
-							goal {fmt(target)}{u}
+							goal {fmt(axis.target)}{u}
 						</text>
+					{/if}
+
+					<!-- Everybody's own finished day, all at one height. The reference
+					     the fraction axis is built around, and the reason it is safe to
+					     put people counting different things on one chart at all.
+
+					     Labelled "goal" and nothing else. Every member's goal is a
+					     different number in a different unit, so printing one here would
+					     state somebody's day as everyone's — and printing how far along
+					     anybody is would be the scoreboard this whole axis exists to
+					     avoid. The number each person is measured against is in their own
+					     tooltip, raw and in their own unit.
+
+					     It is NOT pinned at 80%. That is where it sits for a group at or
+					     under their goals; it descends as a group routinely overshoots —
+					     45% at twice, 30% at three times — because the axis grows to
+					     cover what the band judges ordinary. `yScale(1)` reads it off the
+					     domain, which is the only way to get that right.
+
+					     And CROSSING IT PAYS NOTHING. No colour change, no marker, no
+					     completed state, no tick: a reached goal is drawn exactly as an
+					     approached one. Reward the line and the smallest goal wins, which
+					     ranks the group by who aimed lowest.
+
+					     `goalLine` rather than `fraction`, because a comparison where every
+					     bound tracker has been deleted still arrives stamped as a fraction
+					     chart — the "everybody has a goal" vote passes vacuously with
+					     nobody left to vote. There is no goal anywhere in that payload, so
+					     there is no line to label. -->
+					{#if axis.goalLine}
+						{@const gy = yScale(1)}
+						<line
+							x1="0"
+							x2={width}
+							y1={gy}
+							y2={gy}
+							class="stroke-muted-foreground"
+							stroke-width="1"
+							stroke-dasharray="5 4"
+							opacity="0.6"
+						/>
+						<text x="2" y={gy - 4} class="fill-muted-foreground text-[9px]">goal</text>
 					{/if}
 
 					<!-- Each member's days, as ONE line you can follow, in three marks
@@ -491,8 +672,8 @@
 						{@const color = colorOf.get(m.userId)}
 						<g>
 							<title>
-								{m.label} logged {fmt(m.value)}{u} on {formatCalendarDate(m.day)} — above what this chart
-								draws
+								{m.label} logged {fmt(m.value)}{m.unitText} on {formatCalendarDate(m.day)} — above what
+								this chart draws
 							</title>
 							<path
 								d={`M${mx - 4},3 L${mx},-2 L${mx + 4},3`}
@@ -505,13 +686,22 @@
 							<!-- The number lives in the top padding, so it is only drawn
 							     where `fitChrome` found the room. The chevron always is: it
 							     sits at the plot's own ceiling, and the value stays in the
-							     tooltip and the description either way. -->
+							     tooltip and the description either way.
+
+							     It carries its unit exactly where the axis cannot. In value
+							     mode the rail on the right prints the shared unit's scale
+							     and every number on the chart is in it, so a bare figure is
+							     unambiguous. In fraction mode the axis has no unit at all
+							     and the person beside them may be counting something else,
+							     so the chevron reads "20 cups" — raw, theirs, and never a
+							     share of their day. -->
 							{#if chrome.bands}
 								<text
 									x={mx}
 									y={-(6 + placed.row * 13)}
 									text-anchor="middle"
-									class="fill-muted-foreground text-[9px] tabular-nums">{fmt(m.value)}</text
+									class="fill-muted-foreground text-[9px] tabular-nums"
+									>{fmt(m.value)}{axis.fraction ? m.unitText : ''}</text
 								>
 							{/if}
 						</g>
@@ -536,11 +726,12 @@
 					     tooltip and the description. -->
 					{#each chrome.bands ? routed.offScale : [] as off, i (off.userId)}
 						{@const member = series.find((s) => s.userId === off.userId)}
+						{@const mu = member ? suffixOf(member) : u}
 						{@const railY = -(markerBand + 8 + i * RAIL_PITCH)}
 						{@const textX = railFaces ? RAIL_FACE + 8 : 2}
 						<g>
 							<title>
-								{member?.label} logs more than this chart shows — typically {fmt(off.typical)}{u} a day
+								{member?.label} logs more than this chart shows — typically {fmt(off.typical)}{mu} a day
 							</title>
 							<line
 								x1={textX}
@@ -554,29 +745,39 @@
 								opacity="0.75"
 							/>
 							<text x={textX} y={railY - 3} class="fill-muted-foreground text-[9px]">
-								{member?.label} · typically {fmt(off.typical)}{u} a day, above this chart
+								{member?.label} · typically {fmt(off.typical)}{mu} a day, above this chart
 							</text>
 						</g>
 					{/each}
 
 					<!-- Right rail. The top is where the chart stops, not where the
-					     data does — the band edges say what "ordinary" was. -->
-					<text x={width + 4} y="3" class="fill-muted-foreground text-[9px] tabular-nums"
-						>{fmt(axisMax)}</text
-					>
-					{#if band.high > 0 && yScale(band.high) - yScale(axisMax) >= 11}
-						<text
-							x={width + 4}
-							y={yScale(band.high) + 3}
-							class="fill-muted-foreground text-[9px] tabular-nums">{fmt(band.high)}</text
+					     data does — the band edges say what "ordinary" was.
+
+					     Every figure on it belongs to the band, so it is drawn exactly
+					     where the band's numbers are in the units the chart is in. On a
+					     fraction axis all three are multiples of a day nobody shares:
+					     printing them would be printing how far through their own day
+					     people get, which is the one thing this chart never says. The
+					     "goal" line carries the reference there, and each member's own
+					     amounts stay in their own tooltip. -->
+					{#if axis.bandDrawable}
+						<text x={width + 4} y="3" class="fill-muted-foreground text-[9px] tabular-nums"
+							>{fmt(axisMax)}</text
 						>
-					{/if}
-					{#if band.low > 0 && yScale(band.low) - yScale(band.high) >= 11}
-						<text
-							x={width + 4}
-							y={yScale(band.low) + 3}
-							class="fill-muted-foreground text-[9px] tabular-nums">{fmt(band.low)}</text
-						>
+						{#if band.high > 0 && yScale(band.high) - yScale(axisMax) >= 11}
+							<text
+								x={width + 4}
+								y={yScale(band.high) + 3}
+								class="fill-muted-foreground text-[9px] tabular-nums">{fmt(band.high)}</text
+							>
+						{/if}
+						{#if band.low > 0 && yScale(band.low) - yScale(band.high) >= 11}
+							<text
+								x={width + 4}
+								y={yScale(band.low) + 3}
+								class="fill-muted-foreground text-[9px] tabular-nums">{fmt(band.low)}</text
+							>
+						{/if}
 					{/if}
 
 					<!-- Day rail. -->

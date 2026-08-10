@@ -19,10 +19,33 @@
  * one person, which is scorekeeping dressed as chart furniture.
  * {@link routeOutliers} is the single place that split is made, so no renderer
  * can make it a second, different way.
+ *
+ * **THERE ARE TWO AXES HERE, AND THE DIVISION LIVES ONLY IN THE GEOMETRY.**
+ * `ComparisonBand.axis` decides which (see `ComparisonAxis` in `@pendi/types`,
+ * where the whole argument is): raw VALUES, everybody on one axis, honest only
+ * when everybody is counting the same thing; or FRACTIONS of each member's OWN
+ * daily goal, where a finished day is the same height whatever it is measured
+ * in, so eight of twelve cups sits exactly where three of eight litres does and
+ * neither was converted into the other. {@link resolveAxis} is the single place
+ * that decision is made, and {@link toTrack} is the single place a raw number
+ * becomes a height.
+ *
+ * What does NOT change with the axis is every number a human reads. `value` on
+ * a {@link PlotPoint}, `typical` on an {@link OffScaleMember},
+ * `ComparisonOutlierPoint.value` and every string {@link describeChart} builds
+ * are RAW and in their owner's own unit, in both modes. The fraction is how
+ * tall something is drawn and nothing else — a chevron reads "20 cups", never a
+ * share of anybody's day. That refusal is load-bearing rather than fussy: mixed
+ * units are exactly what makes ranking impossible, and a printed share is
+ * precisely what would put "Sam's at 120%, you're at 40%" back on the screen.
  */
 
 import { parseDate } from '@internationalized/date';
-import type { ComparisonOutlierPoint } from '@pendi/types';
+import {
+	GOAL_HEADROOM_SCALE,
+	type ComparisonAxis,
+	type ComparisonOutlierPoint
+} from '@pendi/types';
 import { COMPARISON_PALETTE } from './comparison-palette.js';
 
 /**
@@ -83,15 +106,183 @@ export function enumerateDays(from: string, to: string): string[] {
 	return days;
 }
 
-/** One plotted day: `x` is the day's index in the window, `y` the value the */
-/*  path uses (clamped to the axis), `value` the real one. */
+/**
+ * A goal that can actually be divided by, or nothing at all.
+ *
+ * `ComparisonMemberSeries.goal` is already `.positive().optional()` on the
+ * wire, and an ABSENT goal is a first-class answer rather than a failure — a
+ * target of zero (an abstinence goal) resolves to no goal at all, because it is
+ * a real thing to have set and cannot be a denominator. This is the same
+ * question asked defensively: a payload that reached here with a 0, a negative
+ * or a NaN must fall back to drawing raw numbers, not divide by it.
+ */
+function usableGoal(goal: number | undefined): number | undefined {
+	return typeof goal === 'number' && Number.isFinite(goal) && goal > 0 ? goal : undefined;
+}
+
+/** A number a scale can actually be built from — 0 for anything that is not. */
+function finite(n: number | undefined | null): number {
+	return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Whether this member puts anything on the plot at all — exactly the test
+ * {@link toSegments} applies day by day, so "drawable" here and "has a line"
+ * there can never come apart.
+ *
+ * The member this exists for is one whose bound tracker has been DELETED. They
+ * are still in the comparison and still in the strip, and the wire sends them
+ * with `counts: {}`, `typical: 0` and no goal at all.
+ */
+function hasDrawableDays(counts: Record<string, number> | undefined): boolean {
+	if (!counts) return false;
+	for (const value of Object.values(counts)) {
+		if (typeof value === 'number' && Number.isFinite(value) && value > 0) return true;
+	}
+	return false;
+}
+
+/** What the chart is drawing, and how tall it is. See {@link resolveAxis}. */
+export interface PlotAxis {
+	/**
+	 * True when every height on this chart is a multiple of its OWN owner's
+	 * daily goal, so a finished day is the same height for everybody whatever
+	 * they measure it in.
+	 */
+	fraction: boolean;
+	/** The y-domain top, in whatever units `fraction` says the chart is in. */
+	axisMax: number;
+	/**
+	 * The shared target line's value, or NULL where no such line may be drawn.
+	 *
+	 * Null rather than "the caller remembers not to draw it": `target` is a raw
+	 * amount, and there is no raw amount that means anything on an axis of
+	 * goal-fractions.
+	 */
+	target: number | null;
+	/**
+	 * Whether the band's own four numbers are in the units this chart is drawing
+	 * — and so whether the shading, the centre line and the axis rail may carry
+	 * a number at all.
+	 *
+	 * False for a fraction band in BOTH of its cases, for two different reasons
+	 * that happen to agree. Drawn in fraction mode, the shading would say "how
+	 * far through their own day most people get", which is a follow-through
+	 * distribution and makes "my days land below the band" the reading that
+	 * `ComparisonMemberSeries.aboveAxis` refuses to allow; the 1.0 goal line does
+	 * its reference job instead. And where the gate REFUSED fraction mode, the
+	 * band's numbers are in a space the chart is no longer drawing in, so
+	 * painting them as raw amounts would be a straightforward lie.
+	 */
+	bandDrawable: boolean;
+	/**
+	 * Whether the 1.0 goal line may be drawn — fraction mode, plus at least one
+	 * member who actually HAS a goal.
+	 *
+	 * Not the same question as `fraction`, because of one payload. Where every
+	 * participant's bound tracker has been deleted, nobody is left to hold a goal
+	 * and the "everybody has one" vote passes vacuously, so the band still arrives
+	 * stamped `fraction` over an empty chart. Labelling a line "goal" there states
+	 * that somebody is being measured against something when no goal exists
+	 * anywhere in the payload.
+	 */
+	goalLine: boolean;
+}
+
+/**
+ * Which of the two axes this chart is on, how tall it is, and what may be drawn
+ * against it. The single place that decision is made.
+ *
+ * **The band's stamp chooses the axis; the series can only veto it.** Fraction
+ * mode is all-or-nothing — every member the chart can actually DRAW needs a
+ * resolved goal, because somebody who has set none is not dropped from the
+ * picture so the others can have a tidier axis. The whole chart falls back to
+ * raw values instead, and nobody is exiled for not having a goal.
+ *
+ * **A member with nothing to draw is not part of that vote**, and leaving them
+ * out is the difference between a working feature and one that decays. Their
+ * bound tracker was DELETED: they have no unit, no goal and no days, and the
+ * wire sends them with `counts: {}` and `typical: 0`. Counting them would mean a
+ * single deleted tracker holds an entire group on the raw axis forever, and
+ * there is nothing to gain for it — a member with no line cannot be
+ * mis-positioned by a goal they do not have. This mirrors the rule the API
+ * applies when it stamps the band, and the two must agree: veto here on a
+ * payload the server called fraction and the chart draws that fraction band's
+ * numbers as raw amounts.
+ *
+ * That vote is vacuously true when NOBODY is drawable, which is deliberate and
+ * matches the wire — an all-deleted comparison arrives stamped `fraction` over
+ * an empty chart. `goalLine` is what stops the chart labelling a reference line
+ * for a goal that exists nowhere in the payload.
+ *
+ * Gate on the series the chart was GIVEN, never on the ones currently visible.
+ * The band arrives computed and is never re-derived from who is toggled on, so
+ * letting a legend toggle flip the axis would hand a value-space band to a
+ * fraction-space chart the moment a reader hid the one member without a goal.
+ *
+ * **`target` is value-space only, and fraction mode ignores it — including
+ * inside this expression.** That is the single most likely composition bug in
+ * the whole feature: a fraction band whose `axisMax` is 1.25 meeting a raw
+ * `target` of 12 would take `Math.max` and hand back an axis ten times too tall,
+ * on which every member's finished day is drawn at 8% of the height. In fraction
+ * space the floor is `GOAL_HEADROOM_SCALE`, there is nothing raw to clear, and
+ * the returned `target` is null so no caller can draw the line either.
+ *
+ * **`axisMax` is passed through untouched above the floor, and that is what
+ * makes the goal line DESCEND.** It sits at `1 / axisMax` of the height: 80% for
+ * a group at or under their goals, 45% at twice them, 30% at three times, 9% at
+ * ten. Read `1 / axisMax`; never assume 80%. Pinning the line would mean the
+ * axis stops at 1.25 whatever people log, which clamps and marks every member of
+ * an overshooting group every day — see `GOAL_HEADROOM_SCALE` in
+ * `@pendi/types`, which has the table and the argument.
+ *
+ * `band.axis` is optional here and absent reads as `value`, matching the wire
+ * default: a payload written before fraction mode existed means exactly what it
+ * always meant.
+ */
+export function resolveAxis(input: {
+	band: { axisMax: number; axis?: ComparisonAxis };
+	/** Everyone the chart was given — NOT the currently visible subset. */
+	series: readonly { goal?: number; counts?: Record<string, number> }[];
+	/** The comparison's shared daily amount, in raw units. */
+	target?: number;
+}): PlotAxis {
+	const { band, series, target } = input;
+	// Only the members who put a line on the plot get a vote; see above for the
+	// deleted tracker this excludes and why counting it would be worse.
+	const fraction =
+		band.axis === 'fraction' &&
+		series.filter((s) => hasDrawableDays(s.counts)).every((s) => usableGoal(s.goal) !== undefined);
+	// A non-finite `axisMax` or `target` is a broken payload rather than a
+	// request for an infinite axis; the floors below are what rescue it.
+	const top = finite(band.axisMax);
+	const shared = Math.max(0, finite(target));
+	return {
+		fraction,
+		axisMax: fraction ? Math.max(top, GOAL_HEADROOM_SCALE) : Math.max(top, shared, 1),
+		target: fraction || target == null ? null : target,
+		bandDrawable: band.axis !== 'fraction',
+		goalLine: fraction && series.some((s) => usableGoal(s.goal) !== undefined)
+	};
+}
+
+/** One plotted day: `x` is the day's index in the window, `y` the height the */
+/*  path uses (clamped to the axis), `value` the real number logged. */
 export interface PlotPoint {
 	x: number;
-	/** Clamped to `axisMax` — what the line is drawn at. */
+	/**
+	 * The height the line is drawn at, clamped to `axisMax`: the raw value in
+	 * value mode, and the raw value over this member's OWN goal in fraction mode.
+	 * Never a number anybody reads.
+	 */
 	y: number;
-	/** What the member actually logged. Equals `y` unless `clamped`. */
+	/**
+	 * What the member actually logged — RAW, in their own unit, in both modes.
+	 * This is the number every label, tooltip and description prints. It equals
+	 * `y` only in value mode and only where nothing was clamped.
+	 */
 	value: number;
-	/** True when `value` exceeded the axis and `y` was pulled down to it. */
+	/** True when the height exceeded the axis and `y` was pulled down to it. */
 	clamped: boolean;
 	day: string;
 }
@@ -114,12 +305,24 @@ export interface PlotPoint {
  * Mon/Wed/Fri produces three one-point runs and nothing joins them. Runs say
  * where the line is CONTINUOUS; `toTrack` adds the bridges over everything
  * else.
+ *
+ * **`goal` is the whole of fraction mode.** Given one, every day is positioned
+ * at `value / goal`, so a finished day lands on 1.0 whatever it was counted in
+ * — and `value` keeps the raw number, because that is what gets printed. The
+ * clamp is judged in the same space the axis is in, so a day is off-scale when
+ * `value / goal` clears `axisMax`, not when the raw number does. Omitted (and,
+ * defensively, zero or non-finite) means value mode: heights are the raw numbers
+ * themselves.
  */
 export function toSegments(
 	counts: Record<string, number>,
 	days: string[],
-	axisMax: number
+	axisMax: number,
+	goal?: number
 ): PlotPoint[][] {
+	// 1 in value mode, so the two axes are one code path and a height can never
+	// be computed two different ways.
+	const divisor = usableGoal(goal) ?? 1;
 	const segments: PlotPoint[][] = [];
 	let run: PlotPoint[] = [];
 	for (let x = 0; x < days.length; x++) {
@@ -130,11 +333,12 @@ export function toSegments(
 			run = [];
 			continue;
 		}
+		const height = value / divisor;
 		run.push({
 			x,
-			y: Math.min(value, axisMax),
+			y: Math.min(height, axisMax),
 			value,
-			clamped: value > axisMax,
+			clamped: height > axisMax,
 			day
 		});
 	}
@@ -186,13 +390,23 @@ export interface PlotTrack {
  * Degenerate by design at both extremes: log every day and there are no
  * bridges, just one solid run; log twice in a month and there are no runs at
  * all, just two dots and the long faint bridge between them.
+ *
+ * `goal` is this member's OWN daily goal in fraction mode and omitted in value
+ * mode; see {@link toSegments}. **Reaching it is not an event.** A day at the
+ * goal produces exactly the point a day short of it does and exactly the point a
+ * day past it does — same fields, same shape, nothing set — so no renderer
+ * downstream can find a completion to reward. That is deliberate: a chart
+ * several people read is the one place a finished-day badge becomes a per-person
+ * verdict rendered to an audience, and it would make the smallest goal the
+ * winning move.
  */
 export function toTrack(
 	counts: Record<string, number>,
 	days: string[],
-	axisMax: number
+	axisMax: number,
+	goal?: number
 ): PlotTrack {
-	const runs = toSegments(counts, days, axisMax);
+	const runs = toSegments(counts, days, axisMax, goal);
 	const bridges: PlotBridge[] = [];
 	for (let i = 1; i < runs.length; i++) {
 		const from = runs[i - 1][runs[i - 1].length - 1];
@@ -712,10 +926,33 @@ export function dayTicks(dayCount: number, maxTicks = 4): number[] {
  * (`ComparisonMemberKind`), binding no tracker and contributing no series, so
  * nothing here may be phrased as a count of who is in it — hence "nobody has
  * picked a tracker" rather than "nobody has joined" for the empty case.
+ *
+ * **Every number in the prose is RAW and in its owner's own unit, on both
+ * axes.** Nothing here is ever a share of anybody's day, in figures or in words:
+ * a fraction is how tall a line is drawn and has no spoken form at all. That is
+ * the same refusal the visible chart makes, and it has to hold here or the text
+ * alternative becomes the one surface that hands a reader the scoreboard.
+ *
+ * **The description names whatever the chart is actually measured against, and
+ * nothing else.** In value mode that is the group's shared goal and the band's
+ * ordinary range, both of which are drawn. In fraction mode neither is: the band
+ * is deliberately not shaded (see {@link PlotAxis.bandDrawable}), and there is no
+ * single shared amount to name because everybody is measured against their own —
+ * so each member's own goal is spoken beside their own numbers instead. Two
+ * modalities describing different charts is worse than either alone.
  */
 export function describeChart(input: {
 	/** The members actually drawn right now. */
-	members: readonly { label: string; typical: number; total: number; aboveAxis: boolean }[];
+	members: readonly {
+		label: string;
+		typical: number;
+		total: number;
+		aboveAxis: boolean;
+		/** This member's own unit. Falls back to `unit` where they name none. */
+		unit?: string;
+		/** This member's own daily goal, spoken only in fraction mode. */
+		goal?: number;
+	}[];
 	/**
 	 * How many series the chart was GIVEN, hidden included — NOT the size of the
 	 * comparison, which also counts watchers who appear in no series at all.
@@ -725,13 +962,25 @@ export function describeChart(input: {
 	 * Omitted means nobody is hidden, so it defaults to the visible count.
 	 */
 	memberCount?: number;
-	band: { low: number; high: number };
+	/**
+	 * The group's ordinary range. Omit it where the band's numbers are not in the
+	 * units the chart is drawing — {@link PlotAxis.bandDrawable} is that
+	 * question, and `fraction` suppresses the sentence a second way regardless.
+	 */
+	band?: { low: number; high: number };
+	/** The comparison's shared unit — the fallback for a member who names none. */
 	unit?: string;
 	target?: number;
 	dayCount: number;
+	/** Whether the chart is drawn in goal-fractions; see {@link resolveAxis}. */
+	fraction?: boolean;
 }): string {
-	const { members, memberCount, band, unit, target, dayCount } = input;
-	const u = unit ? ` ${unit}` : '';
+	const { members, memberCount, band, unit, target, dayCount, fraction = false } = input;
+	const suffix = (u: string | undefined): string => {
+		const named = u !== undefined && u.trim().length > 0 ? u : undefined;
+		return named ? ` ${named}` : '';
+	};
+	const shared = suffix(unit);
 	const days = `${dayCount} day${dayCount === 1 ? '' : 's'}`;
 	if (!members.length) {
 		return (memberCount ?? members.length) > 0
@@ -740,14 +989,23 @@ export function describeChart(input: {
 	}
 
 	const parts = members.map((m) => {
-		const typical = m.typical > 0 ? `typically ${m.typical}${u} a day` : 'nothing logged yet';
+		// Their own unit, never the group's, and never converted into it: a
+		// criterion is a pair, and three is only three in litres.
+		const u = suffix(m.unit ?? unit);
+		const logged = m.typical > 0;
+		const typical = logged ? `typically ${m.typical}${u} a day` : 'nothing logged yet';
+		// Only where there are days to measure against it. Attaching a goal to
+		// somebody who has logged nothing turns an absence into a shortfall, and
+		// absence is absence.
+		const goal = fraction && logged && m.goal != null ? `, goal ${m.goal}${u} a day` : '';
 		const above = m.aboveAxis ? ', above the range this chart draws' : '';
-		return `${m.label}: ${typical}, ${m.total}${u} in total${above}`;
+		return `${m.label}: ${typical}, ${m.total}${u} in total${goal}${above}`;
 	});
 	const bandText =
-		band.high > 0
-			? ` Most days across the group land between ${band.low} and ${band.high}${u}.`
+		!fraction && band && band.high > 0
+			? ` Most days across the group land between ${band.low} and ${band.high}${shared}.`
 			: '';
-	const targetText = target != null ? ` The shared goal is ${target}${u} a day.` : '';
+	const targetText =
+		!fraction && target != null ? ` The shared goal is ${target}${shared} a day.` : '';
 	return `Over ${days} — ${parts.join('; ')}.${bandText}${targetText}`;
 }

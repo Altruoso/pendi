@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { GOAL_HEADROOM_SCALE, fractionBand } from '@pendi/types';
 import {
 	AVATAR_GAP,
 	AVATAR_MAX_SIZE,
@@ -15,6 +16,7 @@ import {
 	initials,
 	paletteColor,
 	placeAvatars,
+	resolveAxis,
 	rowOffset,
 	routeOutliers,
 	stackLabels,
@@ -60,6 +62,183 @@ describe('enumerateDays', () => {
 	it('answers empty for an unparseable end rather than throwing in a template', () => {
 		expect(enumerateDays('2026-03-01', 'not-a-day')).toEqual([]);
 		expect(enumerateDays('', '2026-03-01')).toEqual([]);
+	});
+});
+
+describe('resolveAxis · which of the two axes, and how tall', () => {
+	/** A member who actually draws a line: days, and whatever goal they hold. */
+	const logging = (goal: number | undefined) => ({ goal, counts: { '2026-03-01': 5 } });
+	/** A member whose bound tracker was deleted: in the comparison, on no plot. */
+	const deleted = { counts: {} };
+	const withGoals = [logging(12), logging(3), logging(30)];
+
+	it('leaves value mode exactly as it always was', () => {
+		expect(
+			resolveAxis({ band: { axisMax: 13, axis: 'value' }, series: withGoals, target: 8 })
+		).toEqual({ fraction: false, axisMax: 13, target: 8, bandDrawable: true, goalLine: false });
+	});
+
+	it('reads an absent axis stamp as value, the way the wire default does', () => {
+		// A payload written before fraction mode existed means what it always meant.
+		expect(resolveAxis({ band: { axisMax: 13 }, series: withGoals }).fraction).toBe(false);
+		expect(resolveAxis({ band: { axisMax: 13 }, series: withGoals }).bandDrawable).toBe(true);
+	});
+
+	it('keeps the value-mode floors: never below the shared target, never below 1', () => {
+		expect(
+			resolveAxis({ band: { axisMax: 5, axis: 'value' }, series: [], target: 12 }).axisMax
+		).toBe(12);
+		expect(resolveAxis({ band: { axisMax: 0, axis: 'value' }, series: [] }).axisMax).toBe(1);
+	});
+
+	it('enters fraction mode when the band says so and everybody has a goal', () => {
+		const axis = resolveAxis({ band: { axisMax: 1.25, axis: 'fraction' }, series: withGoals });
+		expect(axis.fraction).toBe(true);
+		expect(axis.axisMax).toBe(1.25);
+	});
+
+	it('floors a fraction axis at GOAL_HEADROOM_SCALE, not at 1', () => {
+		// An axis fitted to a group who all logged a third of their day would put
+		// the 1.0 goal line off the top of the chart. The floor is what stops that,
+		// and it is NOT the value-mode floor of 1 — at 1.0 of 1.0 the goal line
+		// would be welded to the ceiling with no room for the ordinary overshoot.
+		const axis = resolveAxis({ band: { axisMax: 0.4, axis: 'fraction' }, series: withGoals });
+		expect(axis.axisMax).toBe(GOAL_HEADROOM_SCALE);
+		expect(axis.axisMax).toBeGreaterThan(1);
+	});
+
+	it('IGNORES a raw target in fraction mode — the axis-inflation bug', () => {
+		// The single most likely composition failure in the feature. `target` is a
+		// raw amount; a fraction axis is in multiples of each person's own day.
+		// Let 12 glasses through the Math.max and the axis becomes ten times too
+		// tall, every finished day is drawn at 8% of the height, and the chart is
+		// unreadable while looking entirely well-formed.
+		const axis = resolveAxis({
+			band: { axisMax: 1.25, axis: 'fraction' },
+			series: withGoals,
+			target: 12
+		});
+		expect(axis.axisMax).toBe(1.25);
+		// And no line may be drawn from it either: null, not "the caller remembers".
+		expect(axis.target).toBeNull();
+	});
+
+	it('passes a fraction axisMax through untouched above the floor, so the goal line DESCENDS', () => {
+		// Composed against the real statistic rather than a typed number: this is
+		// the table on GOAL_HEADROOM_SCALE, end to end. The line sits at
+		// `1 / axisMax`, and 80% is the FLOOR CASE and not the rule.
+		const lineAt = (ordinaryDay: number) => {
+			const band = fractionBand([ordinaryDay, ordinaryDay, ordinaryDay]);
+			return Math.round(100 / resolveAxis({ band, series: withGoals }).axisMax);
+		};
+		expect(lineAt(1)).toBe(80);
+		expect(lineAt(2)).toBe(45);
+		expect(lineAt(3)).toBe(30);
+		expect(lineAt(10)).toBe(9);
+	});
+
+	it('falls back to values when ONE member WITH DAYS has no goal, rather than exiling them', () => {
+		// All-or-nothing. Somebody who has set no goal is not dropped from the
+		// picture so the other two can have a tidier axis.
+		const axis = resolveAxis({
+			band: { axisMax: 1.25, axis: 'fraction' },
+			series: [logging(12), logging(3), logging(undefined)]
+		});
+		expect(axis.fraction).toBe(false);
+	});
+
+	it('treats a goal of zero, a negative and a NaN as no goal at all', () => {
+		// Zero is the real case: an abstinence goal is a genuine thing to have set
+		// and cannot be a denominator. The other two are broken payloads that must
+		// not become a division.
+		for (const goal of [0, -4, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(
+				resolveAxis({
+					band: { axisMax: 1.25, axis: 'fraction' },
+					series: [logging(12), logging(goal)]
+				}).fraction
+			).toBe(false);
+		}
+	});
+
+	it('does NOT let a deleted tracker hold the whole group on the raw axis', () => {
+		// The member the API deliberately leaves out of its own vote: their bound
+		// tracker is gone, so they have no unit, no goal and no days. Vetoing on
+		// them would mean one deletion pins a group to raw values forever — and
+		// there is nothing to gain, because a member with no line cannot be
+		// mis-positioned by a goal they do not have. Veto here and the chart draws
+		// this fraction band's numbers as though they were amounts.
+		const axis = resolveAxis({
+			band: { axisMax: 1.25, axis: 'fraction' },
+			series: [logging(12), logging(3), deleted]
+		});
+		expect(axis.fraction).toBe(true);
+		expect(axis.goalLine).toBe(true);
+	});
+
+	it('stays in fraction mode, and draws no goal line, when EVERY tracker was deleted', () => {
+		// The vote is vacuously true with nobody left to vote, so the wire really
+		// does stamp `fraction` over an empty chart. There is no goal anywhere in
+		// that payload, so there is no line to label "goal".
+		const axis = resolveAxis({
+			band: { axisMax: 1.25, axis: 'fraction' },
+			series: [deleted, deleted]
+		});
+		expect(axis.fraction).toBe(true);
+		expect(axis.goalLine).toBe(false);
+	});
+
+	it('draws no goal line on an empty chart', () => {
+		expect(resolveAxis({ band: { axisMax: 1.25, axis: 'fraction' }, series: [] }).goalLine).toBe(
+			false
+		);
+	});
+
+	it('never divides by an absent goal, however the mode was decided', () => {
+		// The hazard behind all of the above: a NaN reaching a path `d` or a style
+		// string renders as nothing at all, silently, with no error to find it by.
+		// A member with no goal is drawn raw rather than drawn wrong.
+		const point = toSegments({ '2026-03-01': 8 }, ['2026-03-01'], 12, undefined)[0][0];
+		expect(Number.isNaN(point.y)).toBe(false);
+		expect(point.y).toBe(8);
+	});
+
+	it('never enters fraction mode on a value band, however many goals there are', () => {
+		// The band's stamp chooses the axis; the series can only veto it. Its four
+		// numbers are in the sample's own units and nothing else may reinterpret them.
+		expect(resolveAxis({ band: { axisMax: 13, axis: 'value' }, series: withGoals }).fraction).toBe(
+			false
+		);
+	});
+
+	it('refuses to draw a fraction band’s numbers in BOTH of its cases', () => {
+		// Drawn in fraction mode, the shading says "how far through their own day
+		// most people get" — a follow-through distribution, and a characterisation
+		// of whoever sits below it. Where the gate refused, the numbers are in a
+		// space the chart is no longer drawing in and painting them as amounts is
+		// simply false. Same answer, two different reasons.
+		const drawn = resolveAxis({ band: { axisMax: 1.25, axis: 'fraction' }, series: withGoals });
+		expect(drawn.fraction).toBe(true);
+		expect(drawn.bandDrawable).toBe(false);
+
+		const refused = resolveAxis({
+			band: { axisMax: 1.25, axis: 'fraction' },
+			series: [logging(undefined)]
+		});
+		expect(refused.fraction).toBe(false);
+		expect(refused.bandDrawable).toBe(false);
+	});
+
+	it('rescues a non-finite axisMax or target with the floor instead of an infinite axis', () => {
+		expect(resolveAxis({ band: { axisMax: Number.NaN, axis: 'value' }, series: [] }).axisMax).toBe(
+			1
+		);
+		expect(
+			resolveAxis({ band: { axisMax: Number.NaN, axis: 'fraction' }, series: withGoals }).axisMax
+		).toBe(GOAL_HEADROOM_SCALE);
+		expect(
+			resolveAxis({ band: { axisMax: 5, axis: 'value' }, series: [], target: Number.NaN }).axisMax
+		).toBe(5);
 	});
 });
 
@@ -197,6 +376,114 @@ describe('toTrack · the fix for a chart made of loose dots', () => {
 		const track = toTrack({ '2026-03-01': 4, '2026-03-06': 40 }, march, 12);
 		expect(track.bridges[0].to).toMatchObject({ y: 12, value: 40, clamped: true });
 		expect(track.last?.y).toBe(12);
+	});
+});
+
+describe('the fraction axis · everybody drawn against their OWN goal', () => {
+	const days = ['2026-03-01', '2026-03-02', '2026-03-03'];
+
+	it('positions a day at value/goal while the value stays the real number', () => {
+		const [run] = toSegments({ '2026-03-01': 8 }, days, 1.25, 12);
+		expect(run[0].y).toBeCloseTo(8 / 12, 12);
+		// The number every label, tooltip and description prints. Raw, always.
+		expect(run[0].value).toBe(8);
+	});
+
+	it('draws eight of twelve cups at exactly the height three of eight litres is', () => {
+		// THE PROPERTY THE WHOLE AXIS EXISTS FOR. Neither was converted into the
+		// other, and there is no unit anywhere in the arithmetic — only each
+		// person's own denominator.
+		//
+		// The axis is deliberately roomy here. Equality alone is not enough of an
+		// assertion: stop dividing by the goal and both raw numbers sail past a
+		// tight ceiling, both clamp to it, and two heights that are wrong in the
+		// same way still match. So the height itself is pinned.
+		const cups = toSegments({ '2026-03-01': 8 }, days, 12, 12)[0][0];
+		const litres = toSegments({ '2026-03-01': 3 }, days, 12, 4.5)[0][0];
+		expect(cups.y).toBeCloseTo(2 / 3, 12);
+		expect(litres.y).toBeCloseTo(2 / 3, 12);
+		expect(cups.clamped).toBe(false);
+		expect(litres.clamped).toBe(false);
+		// …while the numbers a person reads stay stubbornly different.
+		expect(cups.value).toBe(8);
+		expect(litres.value).toBe(3);
+	});
+
+	it('puts a finished day on 1.0 whatever it was counted in, and does not clamp it', () => {
+		for (const [value, goal] of [
+			[12, 12],
+			[3, 3],
+			[30, 30],
+			[0.5, 0.5]
+		]) {
+			const point = toSegments({ '2026-03-01': value }, days, GOAL_HEADROOM_SCALE, goal)[0][0];
+			expect(point.y).toBeCloseTo(1, 12);
+			expect(point.clamped).toBe(false);
+		}
+	});
+
+	it('judges the clamp in FRACTION space, not against the raw number', () => {
+		// 14 cups is a long way past an axisMax of 1.25 as a raw number and nowhere
+		// near it as a share of a twelve-cup day. Clamping on the raw value would
+		// weld every line to the ceiling the moment the axis stopped being in cups.
+		const inside = toSegments({ '2026-03-01': 14 }, days, 1.25, 12)[0][0];
+		expect(inside.clamped).toBe(false);
+		expect(inside.y).toBeCloseTo(14 / 12, 12);
+
+		// …and 20 of 12 genuinely is past it, so it clamps — with the real 20 kept.
+		const outside = toSegments({ '2026-03-01': 20 }, days, 1.25, 12)[0][0];
+		expect(outside.clamped).toBe(true);
+		expect(outside.y).toBe(1.25);
+		expect(outside.value).toBe(20);
+	});
+
+	it('pays NOTHING out for reaching the goal — the point is the same shape either side', () => {
+		// The rule in its strongest form: crossing 1.0 changes no colour, adds no
+		// marker and sets no state. A renderer can only reward a completion it can
+		// SEE, so there must be no field here that tells it one happened. If this
+		// test ever fails, something downstream has just been handed a badge to
+		// award — on a surface other people read, which makes it a per-person
+		// verdict with an audience and makes the smallest goal the winning move.
+		const shapeAt = (value: number) => {
+			const point = toSegments({ '2026-03-01': value }, days, 2, 12)[0][0];
+			return { keys: Object.keys(point).sort(), clamped: point.clamped };
+		};
+		const short = shapeAt(6);
+		const exact = shapeAt(12);
+		const over = shapeAt(18);
+		expect(exact).toEqual(short);
+		expect(over).toEqual(short);
+		expect(exact.keys).toEqual(['clamped', 'day', 'value', 'x', 'y']);
+	});
+
+	it('draws raw numbers when the goal is absent, zero, negative or non-finite', () => {
+		// Value mode, and the defensive cases that must never become a division.
+		for (const goal of [undefined, 0, -3, Number.NaN, Number.POSITIVE_INFINITY]) {
+			const point = toSegments({ '2026-03-01': 8 }, days, 20, goal)[0][0];
+			expect(point.y).toBe(8);
+			expect(point.value).toBe(8);
+		}
+	});
+
+	it('carries the goal through every piece of a track — runs, bridges and the face', () => {
+		const track = toTrack({ '2026-03-01': 6, '2026-03-03': 12 }, days, GOAL_HEADROOM_SCALE, 12);
+		expect(track.points.map((p) => p.y)).toEqual([0.5, 1]);
+		expect(track.points.map((p) => p.value)).toEqual([6, 12]);
+		expect(track.bridges).toHaveLength(1);
+		expect(track.bridges[0].from.y).toBe(0.5);
+		expect(track.bridges[0].to.y).toBe(1);
+		// Where the face goes — in fraction space, on their own last day.
+		expect(track.last?.y).toBe(1);
+		expect(track.last?.value).toBe(12);
+	});
+
+	it('still bridges rather than inventing a zero for an un-logged day', () => {
+		// Absence is absence on either axis; normalising must not turn a gap into
+		// a measured zero any more than raw drawing does.
+		const track = toTrack({ '2026-03-01': 6, '2026-03-03': 6 }, days, 1.25, 12);
+		expect(track.points).toHaveLength(2);
+		expect(track.runs.every((run) => run.length === 1)).toBe(true);
+		expect(track.bridges[0].gapDays).toBe(1);
 	});
 });
 
@@ -1060,5 +1347,148 @@ describe('describeChart · the text alternative', () => {
 		);
 		// Omitted means nobody is hidden, so it must read as the no-members case.
 		expect(describeChart(args)).toBe(describeChart({ ...args, memberCount: 0 }));
+	});
+
+	it('states each member’s numbers in THEIR unit, never the group’s', () => {
+		// "3 litres" built from a shared label that meant cups is a lie told in the
+		// product's own voice, and the description is the surface where it would be
+		// told in full sentences.
+		const text = describeChart({
+			members: [
+				{ label: 'You', typical: 10, total: 300, aboveAxis: false, unit: 'cups' },
+				{ label: 'Sam', typical: 2.4, total: 72, aboveAxis: false, unit: 'litres' }
+			],
+			unit: 'cups',
+			dayCount: 30
+		});
+		expect(text).toContain('You: typically 10 cups a day, 300 cups in total');
+		expect(text).toContain('Sam: typically 2.4 litres a day, 72 litres in total');
+		expect(text).not.toContain('2.4 cups');
+	});
+
+	it('falls back to the group’s unit only for a member who names none', () => {
+		const text = describeChart({
+			members: [{ label: 'Noa', typical: 5, total: 150, aboveAxis: false }],
+			unit: 'glasses',
+			dayCount: 30
+		});
+		expect(text).toContain('Noa: typically 5 glasses a day');
+	});
+
+	it('names each member’s own goal in fraction mode, as an AMOUNT', () => {
+		// The one thing a reader of the text alternative cannot otherwise learn:
+		// what each line is drawn against. Said as the amount it is, in the unit it
+		// was set in — never as how much of it anybody has reached.
+		const text = describeChart({
+			members: [
+				{ label: 'You', typical: 10, total: 300, aboveAxis: false, unit: 'cups', goal: 12 },
+				{ label: 'Sam', typical: 2.4, total: 72, aboveAxis: false, unit: 'litres', goal: 3 }
+			],
+			dayCount: 30,
+			fraction: true
+		});
+		expect(text).toContain('You: typically 10 cups a day, 300 cups in total, goal 12 cups a day');
+		expect(text).toContain(
+			'Sam: typically 2.4 litres a day, 72 litres in total, goal 3 litres a day'
+		);
+	});
+
+	it('says nothing about the band or a shared goal in fraction mode', () => {
+		// Neither is drawn there — the band because normalised shading characterises
+		// whoever sits below it, the shared goal because everybody is measured
+		// against their own. Describing a chart that is not on screen is worse than
+		// describing less.
+		const text = describeChart({
+			members: [
+				{ label: 'You', typical: 10, total: 300, aboveAxis: false, unit: 'cups', goal: 12 }
+			],
+			band: { low: 0.6, high: 1.08 },
+			target: 12,
+			dayCount: 30,
+			fraction: true
+		});
+		expect(text).not.toContain('Most days across the group');
+		expect(text).not.toContain('The shared goal');
+		// And emphatically not the band's own normalised figures.
+		expect(text).not.toContain('0.6');
+		expect(text).not.toContain('1.08');
+	});
+
+	it('keeps a member’s goal out of it while they have logged nothing', () => {
+		// Attaching a goal to an absence turns "I have not recorded this" into a
+		// shortfall. Absence is absence.
+		const text = describeChart({
+			members: [{ label: 'Sam', typical: 0, total: 0, aboveAxis: false, unit: 'cups', goal: 12 }],
+			dayCount: 30,
+			fraction: true
+		});
+		expect(text).toContain('Sam: nothing logged yet');
+		expect(text).not.toContain('goal 12');
+	});
+
+	it('does not announce per-member goals in value mode', () => {
+		// There the chart draws ONE shared line and the description names it. A
+		// second, per-person goal nobody's chart is measured against describes a
+		// chart that is not there.
+		const text = describeChart({
+			members: [
+				{ label: 'You', typical: 10, total: 300, aboveAxis: false, unit: 'cups', goal: 12 }
+			],
+			band: { low: 8, high: 14 },
+			unit: 'cups',
+			target: 12,
+			dayCount: 30
+		});
+		expect(text).not.toContain('goal 12 cups a day,');
+		expect(text).toContain('The shared goal is 12 cups a day.');
+		expect(text).toContain('Most days across the group land between 8 and 14 cups.');
+	});
+
+	it('drops the band sentence when the band is not in the units being drawn', () => {
+		const text = describeChart({
+			members: [{ label: 'You', typical: 10, total: 300, aboveAxis: false }],
+			dayCount: 30
+		});
+		expect(text).not.toContain('Most days across the group');
+	});
+});
+
+describe('a share of somebody’s day is never printed — the load-bearing refusal', () => {
+	it('never puts one in the text alternative, on either axis', () => {
+		const members = [
+			{ label: 'You', typical: 10, total: 300, aboveAxis: false, unit: 'cups', goal: 12 },
+			{ label: 'Sam', typical: 20, total: 600, aboveAxis: true, unit: 'litres', goal: 3 }
+		];
+		for (const fraction of [true, false]) {
+			const text = describeChart({
+				members,
+				band: { low: 8, high: 14 },
+				unit: 'cups',
+				target: 12,
+				dayCount: 30,
+				fraction
+			});
+			expect(text).not.toContain('%');
+			expect(text.toLowerCase()).not.toContain('percent');
+			// The RAW numbers, and not one of the fractions behind the geometry.
+			expect(text).toContain('10 cups');
+			expect(text).toContain('20 litres');
+			expect(text).not.toContain('0.83');
+			expect(text).not.toContain('6.67');
+		}
+	});
+
+	it('has no arithmetic anywhere in the chart that could build one', () => {
+		// A scan rather than a behaviour: multiplying a fraction out by a hundred
+		// is the one mechanical way this gets reintroduced, and it would arrive in
+		// a template where no unit test can see it. Mixed units are exactly what
+		// makes ranking impossible, and a printed share is precisely what would put
+		// "Sam's at 120%, you're at 40%" back on the screen.
+		for (const path of [
+			'src/lib/internal/comparison-plot.ts',
+			'src/lib/components/comparison-chart.svelte'
+		]) {
+			expect(readFileSync(path, 'utf8'), path).not.toMatch(/[*×]\s*100\b/);
+		}
 	});
 });
