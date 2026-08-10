@@ -13,8 +13,10 @@ import { TrackerService } from './tracker.service';
  *
  * The three branches are asserted against what actually reaches the
  * repository, plus the fan-out, because clearing a goal is the LOUDEST of the
- * three for everybody else: a member with a criterion loses it, and their row
- * drops out of fraction mode back to a bare number in front of the audience.
+ * three for everybody else: the member stops being measured against their own
+ * number, the comparison's shared default takes over wherever the units allow
+ * it, and where it cannot the whole chart drops back to value mode — fraction
+ * mode is all-or-nothing, so it is never one row that changes.
  */
 
 const USER = 'u1';

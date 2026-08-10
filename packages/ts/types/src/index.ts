@@ -6189,13 +6189,23 @@ export const Tracker = z.object({
    * a comparison edits this field, and this field edits nothing in a comparison
    * (see {@link TrackerComparison.target}).
    *
-   * **Absent and `0` are different statements, and a form must not blur them.**
-   * Absent is "no goal" — no ceiling on the heatmap, no nudge, and (in a
-   * comparison) no criterion, so the row shows a bare number. `0` is a goal OF
-   * zero: a real, deliberate target that a logged day of 1 already exceeds. A
-   * negative is neither, and clamping one with `Math.max(0, …)` invents a goal
-   * of zero the user never typed — reject the input instead, so the person who
-   * meant `5` and typed `-5` is told, not silently given a goal.
+   * **Absent and `0` are different statements, and a form must not blur them.
+   * Absent lets the group's shared default apply; `0` deliberately blocks it.**
+   * Absent is "no goal of my own": no ceiling on the heatmap, and inside a
+   * comparison the shared target becomes this member's criterion wherever the
+   * units allow it ({@link memberCriterion} rule 3) — so an absent goal is how
+   * somebody takes the group's number rather than how they opt out of having
+   * one. `0` is a goal OF zero — an abstinence goal, "none today", a real thing
+   * to have set — and it is stored, it travels, and it stops the shared default
+   * dead ({@link memberCriterion} rule 2 consults nothing else once a member's
+   * own target is present). What it can never be is a DENOMINATOR: zero
+   * resolves to no goal for the criterion and draws no heatmap ceiling, so
+   * nothing is ever measured as a fraction of it.
+   *
+   * A negative is neither, and clamping one with `Math.max(0, …)` invents an
+   * abstinence goal the user never typed — and, with it, a refusal of the
+   * group's default nobody asked for. Reject the input instead, so the person
+   * who meant `5` and typed `-5` is told, not silently given a goal.
    */
   target: z.number().nonnegative().optional(),
   createdAt: z.iso.datetime(),
@@ -6230,8 +6240,9 @@ export const CreateTrackerRequest = z.object({
   /** For `derived` trackers — the ambient signal(s) to surface. */
   signal: TrackerSignalSpec.optional(),
   activityMetric: z.string().max(48).optional(),
-  /** Optional daily goal. Absent is "no goal"; `0` is a goal OF zero. See
-   *  {@link Tracker.target} — same field, same rule, and the same reason a
+  /** Optional daily goal. Absent is "no goal of my own", which lets a
+   *  comparison's shared target apply; `0` is a goal OF zero, which blocks it.
+   *  See {@link Tracker.target} — same field, same rule, and the same reason a
    *  negative must be REJECTED rather than clamped to 0. */
   target: z.number().nonnegative().optional(),
 });
@@ -6262,9 +6273,20 @@ export type CreateTrackerRequest = z.infer<typeof CreateTrackerRequest>;
  * `sveltekit-superforms` infers `null` as the default for a nullable field —
  * `zod4(UpdateTrackerRequest).defaults` is `{ target: null }` — so a form
  * initialised from the bare schema submits a CLEAR for a goal nobody touched.
- * `defaults(zod4(UpdateTrackerRequest), { target: tracker.target ?? null })`
- * is correct in both directions: it restates an existing goal, and for a
- * tracker that has none, `null` clears nothing.
+ *
+ * ```ts
+ * defaults({ target: tracker.target ?? null }, zod4(UpdateTrackerRequest))
+ * ```
+ *
+ * Correct in both directions: it restates an existing goal, and for a tracker
+ * that has none, `null` clears nothing. **The seed goes FIRST** —
+ * `defaults(data, adapter, options?)` is the real signature, and it is what
+ * every existing call in this repo passes (`defaults(seed(), zod4(…))`).
+ * Reversed, the second argument is read as `SuperSchemaOptions` (`{ id?,
+ * defaults? }`), the seed is discarded, and the form starts on the schema's own
+ * `{ target: null }` — which is precisely the silent clear this paragraph
+ * exists to prevent. `tsc` does reject the reversed call, but as a wall of
+ * overload mismatches whose nearest "fix" is the broken one.
  */
 export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
   data: TrackerData.optional(),

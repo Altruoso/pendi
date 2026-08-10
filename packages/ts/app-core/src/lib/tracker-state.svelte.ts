@@ -21,27 +21,11 @@ import type {
 	UpdateTrackerGroupRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+// The store's agreement with the server about what a patch MEANS — in a plain
+// module so it can be tested on its own (`tracker-patch.test.ts`).
+import { applyTrackerPatch } from './tracker-patch.js';
 
 const SAVE_DEBOUNCE_MS = 800;
-
-/**
- * Apply a wire patch to a cached tracker with the SERVER's own merge semantics.
- *
- * An absent key leaves the stored value — that part is just a spread. `target`
- * is the one that isn't: `null` means the user CLEARED the daily goal, and a
- * plain spread would write that null into a `Tracker`, whose `target` is a
- * number or nothing at all. The optimistic row would then disagree with the row
- * the server sends back, and a `t.target ?? shared` fallback would read the
- * cleared goal as still set. Deleting the key is what "no goal" has always
- * looked like everywhere else.
- */
-function applyTrackerPatch(t: Tracker, patch: Partial<Tracker> | UpdateTrackerRequest): Tracker {
-	const { target, ...rest } = patch;
-	const next = { ...t, ...rest } as Tracker;
-	if (target === null) delete next.target;
-	else if (target !== undefined) next.target = target;
-	return next;
-}
 
 /** Local `YYYY-MM-DD` (never UTC — a log belongs to the user's calendar day). */
 function todayISO(): string {

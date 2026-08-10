@@ -160,10 +160,15 @@ export class TrackerService {
     // about anybody's days and still stays silent.
     //
     // `!== undefined` and not a truthiness check, deliberately: `target: null`
-    // is a CLEAR, and it is the loudest of the three — a member who had a
-    // criterion loses it, and their row drops out of fraction mode back to a
-    // bare number in front of everybody watching. `target: 0` is a real goal
-    // and announces for the same reason.
+    // is a CLEAR, and it is the loudest of the three — this member stops being
+    // measured against their own number, and what replaces it is not nothing:
+    // the comparison's shared default takes over wherever the units allow it
+    // (`memberCriterion` rule 3). Where it cannot, the member has no criterion
+    // at all, and fraction mode is ALL-OR-NOTHING, so the whole chart falls
+    // back to value mode for everybody watching rather than that one row
+    // (`ComparisonAxis`). `target: 0` is a real goal — an abstinence goal, and
+    // the one value that refuses the shared default — and announces for the
+    // same reason.
     if (
       data ||
       signal !== undefined ||
