@@ -37,6 +37,7 @@
 		needsATracker,
 		notInYet,
 		seriesColors,
+		TODAY_WINDOW_DAYS,
 		viewerRow
 	} from '$lib/comparison-view.js';
 	import { localDateStr } from '$lib/local-date.js';
@@ -48,11 +49,22 @@
 	let {
 		comparison,
 		currentUserId,
-		days = 14
+		days = TODAY_WINDOW_DAYS
 	}: {
 		comparison: TrackerComparison;
 		currentUserId: string;
-		/** Window the card's chart covers. */
+		/**
+		 * Window the card's chart covers.
+		 *
+		 * Defaulted to the SAME fortnight the Today rows read, and named rather
+		 * than spelled `14`, because the two views cost one response only while
+		 * they agree: the store keys `series` by `id|from|to`, so an identical
+		 * window is an identical key and the second view is a cache hit. Passing
+		 * anything else here splits that key — nothing breaks and the chart is
+		 * still right, but the card fetches twice for one comparison. A literal
+		 * would let the two drift apart silently the next time either moves; the
+		 * shared constant cannot.
+		 */
 		days?: number;
 	} = $props();
 
