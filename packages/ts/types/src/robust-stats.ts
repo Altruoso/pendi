@@ -152,9 +152,9 @@ const AXIS_HEADROOM = 0.1;
 const DEFAULT_MIN_SPAN = 1;
 
 /**
- * How far past a finished day a FRACTION-mode axis reaches before it is allowed
- * to stop, and therefore where the goal line sits: 1.0 of 1.25 is 80% of the
- * height, leaving a fifth of the chart for the ordinary overshoot above it.
+ * The FLOOR on a fraction-mode axis top, and so the LOWEST the goal line can
+ * sit: at 1.0 of 1.25 it is 80% of the height, leaving a fifth of the chart for
+ * the ordinary overshoot above it.
  *
  * **A floor, not a clamp, and the difference is the whole argument.** Nothing at
  * or below 1.25× a person's own goal is ever drawn off-scale, so somebody who
@@ -166,10 +166,34 @@ const DEFAULT_MIN_SPAN = 1;
  * chart furniture, which is the reading `ComparisonOutlierPoint` in ./index.ts
  * already refuses.
  *
- * The same number as the Today rows' own bar headroom in app-core's
- * `comparison-view.ts`, and exported so the two converge on ONE geometry. A
- * meter row and a chart line that disagree about where "my whole day" sits are
- * two answers to one question on the same screen.
+ * **So "the goal line sits at 80%" is the FLOOR CASE, not the rule, and three
+ * surfaces are going to read that figure.** The axis is
+ * `max(1.1 · h, GOAL_HEADROOM_SCALE)` for `h` the largest ORDINARY value, so
+ * the line sits at `1 / max(1.1·h, 1.25)` of the height and DESCENDS as a group
+ * routinely overshoots:
+ *
+ * | ordinary day | goal line at |
+ * | ------------ | ------------ |
+ * | at or under the goal | 80% |
+ * | 2× the goal  | 45%          |
+ * | 3× the goal  | 30%          |
+ * | 10× the goal | 9%           |
+ *
+ * That descent is intended, and pinning the line at 80% regardless would be
+ * worse in exactly the way decision 1 rejected: it would mean the axis stops at
+ * 1.25 whatever people log, so a group whose ordinary day is twice their goals
+ * has every one of its members clamped and marked, every day. Better a low line
+ * and everybody's real shape than a tidy line and a chart of badges. It also
+ * mirrors value mode, where `axisMax` has always grown to fit the ordinary
+ * values and let `target` fall where it falls — one rule, two units.
+ *
+ * The same number as the Today rows' bar headroom in app-core's
+ * `comparison-view.ts`, and exported so the two CAN converge on one geometry.
+ * They do not yet: that file still carries its own `BAR_HEADROOM = 1.25`, so
+ * today these are two constants that agree rather than one that is shared, and
+ * re-pointing it here is owed work. A meter row and a chart line that disagree
+ * about where "my whole day" sits are two answers to one question on the same
+ * screen, and two literals are how that starts.
  */
 export const GOAL_HEADROOM_SCALE = 1.25;
 
@@ -478,9 +502,12 @@ export function robustBand(
  *
  * Two knobs, and both are the recalibration rather than a preference:
  *
- *  - `minSpan` is {@link GOAL_HEADROOM_SCALE}, so the goal line has its 80% of
- *    the height even when nobody has come near it — an axis fitted to a group
- *    who all logged a third of their day would otherwise put 1.0 off the top.
+ *  - `minSpan` is {@link GOAL_HEADROOM_SCALE}, so the goal line is on the chart
+ *    even when nobody has come near it — an axis fitted to a group who all
+ *    logged a third of their day would otherwise put 1.0 off the top. That
+ *    constant is a FLOOR on the axis, so 80% is where the line sits at its
+ *    lowest axis and it descends from there as a group overshoots; the table on
+ *    {@link GOAL_HEADROOM_SCALE} has the numbers.
  *  - `tieAbsoluteFloor` is {@link TIE_ABSOLUTE_FLOOR_FRACTION}, because the raw
  *    floor is two UNITS and would read here as twice anybody's whole day.
  *
@@ -497,9 +524,21 @@ export function robustBand(
  * band's job here is `axisMax`, and the 1.0 goal line does its reference job.
  *
  * **`aboveAxis` needs no second statistic.** The median is scale-equivariant,
- * so `median(raw)/g === median(raw/g)` for one member's own goal `g`: their
- * `typical` divided by their own goal IS their typical in fraction space, and
- * comparing that against `axisMax` asks exactly the question value mode asks.
+ * so `median(raw)/g` and `median(raw/g)` agree **up to floating-point
+ * rounding** for one member's own goal `g`: their `typical` divided by their
+ * own goal IS their typical in fraction space, and comparing that against
+ * `axisMax` asks exactly the question value mode asks.
+ *
+ * Not an exact identity, and stated that way on purpose — division does not
+ * distribute over the midpoint average an EVEN-length sample takes, so the two
+ * can land one ULP apart (`[25, 7]` at `g = 0.3` gives 53.333333333333336 one
+ * way and 53.33333333333334 the other). Immaterial at the scale of a chart, and
+ * it costs nothing to be exact about which computation is authoritative: it is
+ * `median(raw)/g` — the member's own `typical`, already on the wire, divided by
+ * their own `goal`. Anything recomputing the median over normalised values is
+ * answering the same question a second way and may disagree in the last bit, so
+ * a verdict that lands within an ULP of `axisMax` could flip. Divide the
+ * `typical`; do not re-median.
  */
 export function fractionBand(xs: readonly number[]): ComparisonBand {
   return {

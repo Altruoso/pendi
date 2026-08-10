@@ -6132,8 +6132,23 @@ export const Tracker = z.object({
   /** Legacy single-metric derived trackers — read-only, migrated into `signal`
    *  on read (see {@link trackerWithSignal}). No new writes. */
   activityMetric: z.string().max(48).optional(),
-  /** Optional daily goal — drives the heatmap color ceiling AND the
-   *  "you haven't hit this in N days" nudge. */
+  /**
+   * Optional daily goal — drives the heatmap color ceiling AND the
+   * "you haven't hit this in N days" nudge.
+   *
+   * **It is no longer private once this tracker is bound to a comparison.** It
+   * resolves that member's completion criterion ({@link memberCriterion}) and
+   * travels to the comparison's audience as
+   * {@link ComparisonMemberSeries.goal}, so a row reads "8 of 12 cups" to
+   * everybody who can see the chart. That makes editing this number from the
+   * ordinary tracker form — a surface with no comparison anywhere in it —
+   * change what a group sees, which is a consequence a form that says nothing
+   * about it will surprise somebody with. Same for `unit` above.
+   *
+   * The comparison's own shared target is a DEFAULT, never a write: nothing in
+   * a comparison edits this field, and this field edits nothing in a comparison
+   * (see {@link TrackerComparison.target}).
+   */
   target: z.number().nonnegative().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime().optional(),
@@ -7936,7 +7951,15 @@ export const CreateComparisonRequest = z.object({
   unit: z.string().max(24).optional(),
   emoji: z.string().max(16).optional(),
   target: z.number().nonnegative().optional(),
-  /** The creator's OWN tracker id. Rejected if it belongs to anybody else. */
+  /**
+   * The creator's OWN tracker id. Rejected if it belongs to anybody else.
+   *
+   * **Naming it here shares that tracker's UNIT and TARGET with everybody
+   * invited, not only its daily numbers** — see
+   * {@link BindComparisonTrackerRequest}, where the widening is argued in full.
+   * A create form is the first place anybody meets it, so it is the first place
+   * that should say so.
+   */
   trackerId: z.string(),
   /**
    * What the people being INVITED join as — participants who will bind a
@@ -7989,8 +8012,20 @@ export type CreateComparisonRequest = z.infer<typeof CreateComparisonRequest>;
  * `target` matters most here. A group that decides to stop measuring itself
  * against a number is making the healthiest move available to it, and a shared
  * goal that can be set but never removed turns a thing they chose into a thing
- * they are stuck with. `target: null` removes the goal line; `target: 0` is a
- * goal of zero, which is a different statement and not the eraser.
+ * they are stuck with. `target: null` clears it; `target: 0` is a goal of zero,
+ * which is a different statement and not the eraser.
+ *
+ * **What clearing it actually removes is the DEFAULT, and a steward's form must
+ * not promise more.** Since a member's own tracker target wins for that member
+ * (see {@link TrackerComparison.target}), clearing the shared one only affects
+ * people who had none of their own: they lose their criterion and their row
+ * goes back to a bare number. Everybody with a personal target keeps their "8
+ * of 12", and in a group where every contributor has one, clearing this changes
+ * nothing anybody can see — the chart stays in fraction mode and the 1.0 line
+ * does not move. "Stop measuring ourselves against a number" is no longer in
+ * the steward's power to do on anybody's behalf, which is the right way round:
+ * a goal somebody set for themselves is not a thing another member gets to
+ * delete.
  */
 export const UpdateComparisonRequest = CreateComparisonRequest.pick({
   name: true,
@@ -8018,6 +8053,26 @@ export type UpdateComparisonRequest = z.infer<typeof UpdateComparisonRequest>;
  * left here is the single act it always described: "this tracker of mine is the
  * one that counts here."
  *
+ * **What that act shares GREW, and a form built from the old sentence
+ * understates it.** Binding once sent only the tracker's daily numbers. It now
+ * also sends its UNIT and its TARGET, resolved into this member's completion
+ * criterion ({@link memberCriterion}) and delivered to everybody in the
+ * comparison as {@link ComparisonMemberSeries.unit} and `.goal` — so the
+ * audience reads "8 of 12 cups", not a bare 8. That widening is deliberate and
+ * argued on {@link ComparisonMemberSeries.unit}: a number already being shared
+ * is worse without its unit than with it. But it is a widening, and a person
+ * choosing a tracker should be able to see it in the form rather than discover
+ * it in the chart. The tracker's NAME and its id still never leave the account.
+ *
+ * The same is true of {@link AcceptComparisonRequest} and of
+ * {@link CreateComparisonRequest.trackerId} — every door into contributing is
+ * the same door.
+ *
+ * **And it does not stop at this form.** The bound tracker's `unit` and
+ * `target` are editable from the ordinary tracker form, which has no comparison
+ * context in it at all, so changing a goal there changes what a group sees. See
+ * {@link Tracker.target}.
+ *
  * `trackerId` stays REQUIRED, and that is the shape doing real work. There is
  * deliberately no way to spell "unbind": a participant may not quietly stop
  * contributing while carrying on watching — see {@link ComparisonMemberKind}
@@ -8044,6 +8099,12 @@ export type BindComparisonTrackerRequest = z.infer<
  *    participant instead; that is the upgrade, and it is theirs to make.
  *  - **absent** — you are joining as a watcher: you will see the participants'
  *    days and contribute none of your own.
+ *
+ * **Sending one shares that tracker's UNIT and TARGET, not only its daily
+ * numbers** — {@link BindComparisonTrackerRequest} argues the widening in full,
+ * and this is the moment somebody first agrees to it. An accept form that
+ * describes the old, narrower share is describing a consent nobody actually
+ * gave.
  *
  * **Which of the two a form should offer is on the viewer's OWN member row:
  * `kind` (see {@link ComparisonMember}), which a PENDING row already carries —
@@ -8155,9 +8216,11 @@ export const ComparisonMemberSeries = z.object({
    * is never above the axis. Absence is absence.
    *
    * In FRACTION mode the comparison is against the same `axisMax` in the band's
-   * own units: this member's `typical` divided by their own `goal`. No second
-   * statistic is needed for it — see `fractionBand` in ./robust-stats.ts, where
-   * the median's scale-equivariance is written down.
+   * own units, and the authoritative computation is `typical / goal` — this
+   * member's own summary divided by their own criterion. No second statistic is
+   * needed, and none should be taken: re-deriving a median over normalised
+   * values answers the same question a second way and can disagree in the last
+   * bit. See `fractionBand` in ./robust-stats.ts.
    */
   aboveAxis: z.boolean(),
   /**
@@ -8390,6 +8453,30 @@ export type ComparisonAxis = z.infer<typeof ComparisonAxis>;
  * line does the band's reference job there. The band is still COMPUTED, because
  * the trimming is what stops one wild day setting `axisMax` — computed, and not
  * rendered.
+ *
+ * **AND NOTHING IS PAID OUT FOR REACHING THAT LINE.** Crossing 1.0 changes no
+ * colour, adds no marker, sets no completed state, and unlocks no check, tick
+ * or flourish — a reached goal is drawn exactly as an approached one, and the
+ * line is a reference the eye uses, never a threshold the interface rewards.
+ *
+ * This is what makes a shared axis of goal-fractions safe at all, and the
+ * argument is worth having in front of you before somebody adds the tick.
+ * Fractions equalise people whose goals are wildly different sizes: somebody
+ * whose goal is two glasses draws a full bar for two glasses, beside somebody
+ * whose eight-glass day draws the same height. That is only harmless because
+ * the height buys nothing and every printed number stays raw and in its owner's
+ * own unit ({@link ComparisonAxis}) — "2 cups" next to "8 cups" is legible, and
+ * a reader can see for themselves what each person's day was. Pay something out
+ * at the line and the small goal becomes the winning move: the group is now
+ * ranked by who set the most reachable target, which is both a leaderboard and
+ * an incentive to aim lower.
+ *
+ * A finished/unfinished visual state is the same thing wearing a friendlier
+ * face. It is a per-person verdict rendered to everybody else in the
+ * comparison, and it is precisely what `aboveAxis` refuses to be. DESIGN.md
+ * sanctions "a gentle check on completion" elsewhere in the product, and that
+ * is right where a person is looking at their OWN day alone — it does not carry
+ * into a surface where other people are reading it.
  */
 export const ComparisonBand = z.object({
   /** The median the chart centres on — the whole sample's, so it is the same
@@ -8404,8 +8491,11 @@ export const ComparisonBand = z.object({
   /** Suggested y-axis top: covers every NON-outlier value plus a little
    *  headroom, and is never 0. In VALUE mode it never falls below the shared
    *  `target`; in FRACTION mode there is no shared target to clear and it never
-   *  falls below `GOAL_HEADROOM_SCALE` instead, which is what puts the 1.0 goal
-   *  line at 80% of the height. */
+   *  falls below `GOAL_HEADROOM_SCALE` instead, so the 1.0 goal line sits at
+   *  80% of the height for a group logging at or under their goals and LOWER
+   *  as they routinely overshoot (45% at 2×, 30% at 3×). That descent is
+   *  intended — see `GOAL_HEADROOM_SCALE` in ./robust-stats.ts, which has the
+   *  function and the argument. Read `1/axisMax`; never assume 80%. */
   axisMax: z.number(),
   /** At least one value sits ABOVE `axisMax` and must be drawn clamped with a
    *  marker. An unusually LOW value does not set this — it is inside the axis

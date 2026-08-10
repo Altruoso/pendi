@@ -561,4 +561,35 @@ describe("fractionBand", () => {
     fractionBand(xs);
     expect(xs).toEqual([1.67, 1, 1]);
   });
+
+  it("lets the goal line DESCEND as a group overshoots — the documented table", () => {
+    // `GOAL_HEADROOM_SCALE` is a floor on the axis, not a fixed axis, so 80% is
+    // where the line sits at its LOWEST axis and it drops from there. Pinned
+    // because three surfaces read the 80% figure, and because a change to the
+    // headroom rule would silently falsify the table in that constant's doc.
+    const linePct = (xs: number[]) =>
+      Math.round((1 / fractionBand(xs).axisMax) * 100);
+    expect(linePct([0.3, 0.33, 0.31])).toBe(80); // nowhere near their goals
+    expect(linePct([1, 1, 1])).toBe(80); // landing on them
+    expect(linePct([2, 2, 2])).toBe(45); // twice over, routinely
+    expect(linePct([3, 3, 3])).toBe(30);
+    expect(linePct([10, 10, 10])).toBe(9);
+    // …and the alternative it was chosen over: pinning the axis at 1.25 would
+    // put every one of those overshooting members off-scale, every day.
+    expect(fractionBand([2, 2, 2]).hasOutliers).toBe(false);
+  });
+
+  it("is scale-equivariant only up to floating-point rounding", () => {
+    // The doc on `fractionBand` says these AGREE rather than that they are
+    // identical, and this is the counter-example behind that wording: division
+    // does not distribute over the midpoint average an EVEN-length sample
+    // takes. Pinned so nobody "simplifies" the claim back into an identity.
+    const raw = [25, 7];
+    const g = 0.3;
+    expect(median(raw) / g).not.toBe(median(raw.map((x) => x / g)));
+    expect(median(raw) / g).toBeCloseTo(median(raw.map((x) => x / g)), 10);
+    // Odd-length samples pick a single element, so there is nothing to average
+    // and the two agree exactly.
+    expect(median([25, 7, 9]) / g).toBe(median([25, 7, 9].map((x) => x / g)));
+  });
 });
