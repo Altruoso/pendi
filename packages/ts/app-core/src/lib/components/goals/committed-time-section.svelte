@@ -57,7 +57,7 @@
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { DAY_LABEL } from '$lib/components/projects/cadence-copy.js';
-	import { sliceBody, sliceDays } from './time-slice-payload.js';
+	import { MinutesPerDayField, sliceBody, sliceDays } from './time-slice-payload.js';
 
 	let { profile = null }: { profile?: OnboardingProfile | null } = $props();
 
@@ -160,11 +160,11 @@
 			// same quiet discarding this sweep exists to remove.
 			label: z.string().trim().max(80, 'That name is a little long — 80 characters or fewer.'),
 			project: z.string(),
-			minutesPerDay: z
-				.number({ error: 'Say how long this takes on the days it runs.' })
-				.int()
-				.min(5, 'Five minutes is the smallest stretch worth splitting out.')
-				.max(1440, "A day only has 24 hours' worth of minutes in it."),
+			// Bounds AND their sentences in `time-slice-payload`, where a test can
+			// read them — including the whole-minutes one. `Stepper`'s clamp is pure
+			// min/max and rounds nothing, so a typed `37.5` reaches this schema on
+			// every path there is, blurred or not.
+			minutesPerDay: MinutesPerDayField,
 			days: z.array(Weekday),
 			natures: z.array(NatureTag)
 		})

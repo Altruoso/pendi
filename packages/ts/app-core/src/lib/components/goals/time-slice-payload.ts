@@ -8,7 +8,25 @@
  * `hangout-form` pattern). `days` is the other half — its create/edit asymmetry
  * is a rule about erasure, and a rule about erasure deserves a test.
  */
+import { z } from 'zod';
 import type { NatureTag, TimeSliceContainer, TimeSliceTarget, Weekday } from '@pendi/types';
+
+/**
+ * How long a split runs on the days it runs.
+ *
+ * Out here with the assembly for the same reason the exam form's number fields
+ * are (see `exam-plan-payload`): a sentence shown to a person should be a
+ * sentence a test can hold to account, and this package's vitest mounts nothing.
+ *
+ * `DurationField` is a `Stepper`, which commits what is typed UNCLAMPED and only
+ * clamps on blur — so `37.5` or `9999` answered with Enter reaches this schema
+ * exactly as typed, and every check needs words of its own rather than zod's.
+ */
+export const MinutesPerDayField = z
+	.number({ error: 'Say how long this takes on the days it runs.' })
+	.int('Whole minutes only — 45, not 45.5.')
+	.min(5, 'Five minutes is the smallest stretch worth splitting out.')
+	.max(1440, "A day only has 24 hours' worth of minutes in it.");
 
 /** The form's fields, flat, exactly as the controls hold them. */
 export type SliceDraft = {

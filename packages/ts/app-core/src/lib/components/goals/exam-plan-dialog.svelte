@@ -20,8 +20,10 @@
 	import { subscription } from '$lib/subscription.svelte.js';
 	import { WEEKDAYS } from '$lib/components/settings/labels.js';
 	import {
+		CadencePerWeekField,
 		coachingCreate,
 		coachingUpdate,
+		DurationMinField,
 		windowLabel,
 		windowsPayload
 	} from './exam-plan-payload.js';
@@ -83,8 +85,10 @@
 			windows: z
 				.array(z.object({ start: ClockTime, end: ClockTime }))
 				.min(1, 'Keep at least one window it could sit in.'),
-			durationMin: z.number().int().min(15).max(480),
-			cadencePerWeek: z.number().int().min(1).max(7),
+			// Bounds AND the sentences shown when one is missed — both in
+			// `exam-plan-payload`, where a test can read them.
+			durationMin: DurationMinField,
+			cadencePerWeek: CadencePerWeekField,
 			// Explicit study days: empty ⇒ Pendi spreads by cadencePerWeek; picking
 			// days sets the cadence to their count; editing the count clears them
 			// back to the spread. The user decides which days, always.

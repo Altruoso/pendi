@@ -5,7 +5,22 @@ import {
 	type NatureTag,
 	type Weekday
 } from '@pendi/types';
-import { sliceBody, sliceDays, sliceTarget, type SliceDraft } from './time-slice-payload.js';
+import {
+	MinutesPerDayField,
+	sliceBody,
+	sliceDays,
+	sliceTarget,
+	type SliceDraft
+} from './time-slice-payload.js';
+
+/** Zod's own words, which this field may never show a person. */
+const STOCK_ZOD = /^Too (big|small)\b|^Invalid input\b/i;
+
+/** The sentence the field answers `v` with, or `''` if it accepted it. */
+function refusal(v: unknown): string {
+	const r = MinutesPerDayField.safeParse(v);
+	return r.success ? '' : (r.error.issues[0]?.message ?? '');
+}
 
 const draft = (over: Partial<SliceDraft> = {}): SliceDraft => ({
 	inside: 'commitment:work',
@@ -126,5 +141,58 @@ describe('sliceBody', () => {
 		});
 		expect(parsed.days).toBeNull();
 		expect(parsed.target).toEqual({ kind: 'project', id: 'project:site' });
+	});
+});
+
+/**
+ * The length field, and the sentences it refuses with.
+ *
+ * `DurationField` is a `Stepper`, which commits what is typed UNCLAMPED and
+ * clamps only on blur — so `37.5` or `9999` answered with Enter (implicit
+ * submit, no blur) is what reaches this schema. Zod's own text for those is not
+ * something to hand a person mid-form.
+ */
+describe('MinutesPerDayField', () => {
+	it('accepts the lengths a split can honestly have', () => {
+		for (const v of [5, 60, 1440]) expect(MinutesPerDayField.safeParse(v).success).toBe(true);
+	});
+
+	it('answers a typed-in value longer than a day in its own words', () => {
+		const m = refusal(9999);
+		expect(m).not.toMatch(STOCK_ZOD);
+		expect(m).toMatch(/24 hours/i);
+	});
+
+	it('answers a fractional value in its own words', () => {
+		const m = refusal(37.5);
+		expect(m).not.toMatch(STOCK_ZOD);
+		expect(m).toMatch(/whole minutes/i);
+	});
+
+	it('answers a value below the bound in its own words', () => {
+		const m = refusal(1);
+		expect(m).not.toMatch(STOCK_ZOD);
+		expect(m).toMatch(/five minutes/i);
+	});
+
+	it('answers a blank or unreadable field in its own words', () => {
+		// `1e999` is not a hypothetical: `Number('1e999')` is `Infinity`, which the
+		// stepper commits happily and zod calls "expected number, received number".
+		for (const v of [undefined, Number('1e999')]) {
+			const m = refusal(v);
+			expect(m).not.toMatch(STOCK_ZOD);
+			expect(m).toMatch(/how long/i);
+		}
+	});
+
+	it('draws its bounds where `TimeSlice` draws them, not somewhere kinder', () => {
+		// A field that refuses at a number the server accepts is its own kind of
+		// lie; one that accepts what the server refuses spends a round trip saying
+		// so. `minutesPerDay` is the only number in the body, so the parity is
+		// checked through the assembled request itself.
+		for (const v of [4, 5, 1440, 1441, 60.5]) {
+			const parsed = CreateTimeSliceRequest.safeParse(sliceBody(draft({ minutesPerDay: v })));
+			expect(MinutesPerDayField.safeParse(v).success).toBe(parsed.success);
+		}
 	});
 });

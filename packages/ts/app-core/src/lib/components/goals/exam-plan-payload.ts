@@ -1,6 +1,6 @@
 /**
  * Assembling `CreateExamPlanRequest` / `UpdateExamPlanRequest` from the flat
- * fields the exam form holds.
+ * fields the exam form holds — and the bounded number fields it holds them in.
  *
  * Pure, and in its own module, because this is where the form used to LOSE
  * things. `CreateExamPlanRequest` carries a `.refine()` (pass `examId` or
@@ -9,7 +9,42 @@
  * fields and assembles the wire shape here, the same way `hangout-form` does
  * for its recurrence union.
  */
+import { z } from 'zod';
 import type { ExamCoaching, ExamSlot, Weekday } from '@pendi/types';
+
+/**
+ * How long one self-study session runs, and how many of them a week.
+ *
+ * Every check carries its own sentence, and the fields live out here beside the
+ * assembly rather than inline in the dialog so that those sentences can be
+ * tested: this package's vitest deliberately mounts nothing (see
+ * `vitest.config.ts`), and a schema declared inside a `.svelte` file has no way
+ * of being held to its copy.
+ *
+ * The words are needed because these bounds are reachable by ordinary typing,
+ * not just by a malformed request. `Stepper` commits what is typed UNCLAMPED and
+ * only clamps on blur, so `9999` or `3.5` followed by Enter — implicit submit,
+ * no blur — is a thing a person does, and zod's own answer to it is "Too big:
+ * expected number to be <=480" or "Invalid input: expected int, received
+ * number". `1e999` is worse still: it arrives as `Infinity` and reads "Invalid
+ * input: expected number, received number".
+ *
+ * The bounds themselves are copied from `CreateExamPlanRequest` on purpose:
+ * what the server enforces is what the person is told, in the field, before a
+ * round trip spends their time.
+ */
+export const DurationMinField = z
+	.number({ error: 'Say how long a study session is, in whole minutes.' })
+	.int('Whole minutes only — 45, not 45.5.')
+	.min(15, 'Fifteen minutes is the shortest session worth settling into.')
+	.max(480, 'Eight hours is as long as one session goes — spread the rest across more days.');
+
+/** @see {@link DurationMinField} — same field, same reasons, counted per week. */
+export const CadencePerWeekField = z
+	.number({ error: 'Say how many study sessions a week, as a whole number.' })
+	.int('Whole sessions only — 3 or 4, not 3.5.')
+	.min(1, 'Practice needs at least one session a week.')
+	.max(7, 'Seven is every day of the week — there are no more days to add.');
 
 /** One candidate sitting window, exactly as the two `TimeField`s hold it. */
 export type WindowDraft = { start: string; end: string };

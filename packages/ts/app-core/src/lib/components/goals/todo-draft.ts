@@ -75,10 +75,24 @@ export function todoRequest(d: TodoDraft): TodoDraftResult {
 
 	const parsed = CreateTodoRequest.safeParse(req);
 	if (!parsed.success) {
+		// Which control, read off the issue's own path rather than guessed.
+		// `deadline` counts as the reminder here because the composer has no
+		// deadline control at all — it is DERIVED from the reminder time above,
+		// so a `remindAt` that `new Date` accepts but the field cannot describe
+		// ("1/5/2026 10:00", which every major engine parses and which slices to
+		// "1/5/2026 1") fails on `deadline` and is still the reminder's fault.
+		// Answering that with a red title sends the person to fix the one part of
+		// the row that was fine. Anything else falls back to the title, which is
+		// the only other control the composer has to point at.
+		const at = parsed.error.issues[0]?.path[0];
+		const field: TodoDraftField = at === 'remindAt' || at === 'deadline' ? 'remindAt' : 'title';
 		return {
 			ok: false,
-			field: 'title',
-			message: 'That didn’t come through — have another look at what you typed.'
+			field,
+			message:
+				field === 'remindAt'
+					? 'That reminder time didn’t come through — pick it again.'
+					: 'That didn’t come through — have another look at what you typed.'
 		};
 	}
 	return { ok: true, request: parsed.data, scheduled: d.remindOpen };
