@@ -149,16 +149,30 @@ export function authError(
  *   (`sign-up.mjs`: `shouldReturnGenericDuplicateResponse`). No code arrives,
  *   this branch never runs, and the response stays byte-identical to a fresh
  *   signup. The oracle is closed by the server and nothing here reopens it.
- * - **`requireEmailVerification: false`** (the API's default) — Better Auth
- *   throws `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, whose message already
- *   reaches the signup form today. The fact is disclosed either way; only the
- *   voice changes.
+ * - **`requireEmailVerification: false`** — Better Auth throws
+ *   `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422), whose message already reaches
+ *   the signup form today. The fact is disclosed either way; only the voice
+ *   changes.
  *
- * Both `USER_ALREADY_EXISTS` keys are matched because the pair is not
- * interchangeable in Better Auth: `sign-up.mjs` throws the `_USE_ANOTHER_EMAIL`
- * variant, while the admin plugin uses the short one. Matching only the short
- * key — the obvious reading of the name — would be dead code on the path that
- * actually fires.
+ * Which of the two a deploy gets is worth being exact about, because the
+ * generous reading — "the remap is what signup says now" — is wrong in the
+ * environment that matters. `false` is the FACTORY default (`better-auth.ts`:
+ * `deps.requireEmailVerification ?? false`) and what a dev box runs;
+ * `auth.module.ts` turns it ON whenever `NODE_ENV === 'production'`. So in
+ * production this function is never reached for a duplicate address — the
+ * server has already answered 200 with a synthetic user — and the sentence
+ * below is what non-production deploys show.
+ *
+ * Both `USER_ALREADY_EXISTS` keys are matched, and WHICH of them actually fires
+ * is the trap. Both catalogs (`@better-auth/core`'s base codes and the admin
+ * plugin's) define both keys, but in 1.6.15 nothing throws the short one:
+ * `sign-up.mjs` and the admin plugin's create-user route both throw
+ * `_USE_ANOTHER_EMAIL`.
+ * Matching only `USER_ALREADY_EXISTS` — the obvious reading of the name, and the
+ * key a `startsWith` would seem to cover — would therefore be dead code on every
+ * path that actually fires. It stays in the set anyway because the short key is
+ * live vocabulary a future version can start throwing, and a `Set` costs one
+ * line to be right about both.
  *
  * @param error Better Auth's `{ error }` result, or null/undefined.
  * @param fallback The store's sentence when the library named no reason.

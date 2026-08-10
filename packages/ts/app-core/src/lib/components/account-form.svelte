@@ -162,14 +162,21 @@
 				// this whole change exists to replace: it names nothing, offers nothing,
 				// and is indistinguishable from a crash.
 				//
-				// A signup form is the one auth surface where a real reason is allowed to
-				// name the account: Better Auth answers a taken address with "User already
-				// exists.", and that IS an existence disclosure — but an unavoidable one,
-				// because the account cannot be created and the person has to be sent to
-				// the login or reset path instead of round the loop again. Withholding it
-				// would strand the legitimate case without closing the oracle, since the
-				// signup would still refuse. So it passes; nothing here narrows or widens
-				// what the server chose to say.
+				// A signup form is the one auth surface where a real reason may name the
+				// account — but the reason shown is now Pendi's, not the library's:
+				// `signupReason` (auth-error.ts) turns USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL
+				// into "That email already has a Pendi account — log in instead.", because
+				// "Use another email." sends a returning owner to a second account instead of
+				// to the one holding their data. Same fact, opposite advice; the disclosure is
+				// unchanged, so it still passes.
+				//
+				// And it is conditional. Better Auth's sign-up route gates on
+				// `shouldReturnGenericDuplicateResponse = requireEmailVerification ||
+				// autoSignIn === false`; Pendi never sets `autoSignIn`, so it reduces to the
+				// first — which auth.module.ts turns ON in production. There a duplicate
+				// address takes the anti-enumeration path (a synthetic user, 200, no error),
+				// this catch never runs, and nothing is disclosed. The sentence above is what
+				// a non-production deploy shows, where the library throws 422 instead.
 				error = errorMessage(e, ACCOUNT_ERROR.createAccount);
 			}
 		}
