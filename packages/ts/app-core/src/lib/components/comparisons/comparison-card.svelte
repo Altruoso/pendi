@@ -12,19 +12,28 @@
 	//
 	// Two states. An offer waiting on you carries its own buttons and no link at
 	// all; once you are in, the HEADER is the link and the body is not — because
-	// the body holds controls now (the view switch, and the chart's own legend
-	// toggles), and an anchor wrapped around a button is broken for the pointer
-	// and the keyboard alike.
+	// the body holds controls now (the view switch, the chart's own legend
+	// toggles, and a watcher's offer to put a tracker in), and an anchor wrapped
+	// around a button is broken for the pointer and the keyboard alike.
+	//
+	// A WATCHER can start sharing from right here, without opening the full view
+	// first. That is the whole reason the control is duplicated: the card is where
+	// most people meet a comparison, and burying the one generous move it has one
+	// tap deeper made it look like it did not exist. It is an OFFER — a watcher
+	// who never takes it is in this exactly as much as anybody else, so it brings
+	// no badge, no count, and no sentence about anything being unfinished.
 	import { toast } from 'svelte-sonner';
 	import type { TrackerComparison } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import ComparisonChart from '@pendi/ui/comparison-chart';
 	import SegmentedControl from '@pendi/ui/segmented-control';
+	import { Plus } from '@lucide/svelte';
 	import { parseDate } from '@internationalized/date';
 	import { comparisons } from '$lib/comparisons.svelte.js';
 	import {
 		invitedAs,
 		isPendingFor,
+		isWatchingOnly,
 		needsATracker,
 		notInYet,
 		seriesColors,
@@ -71,6 +80,11 @@
 	// tracker" prompt in front of someone who asked for none.
 	const unbound = $derived(needsATracker(comparison, currentUserId));
 	const needsMe = $derived(pending || unbound);
+	/** In, and reading without contributing — the one state binding a tracker is
+	 *  an upgrade from, and the only one the offer below renders for. A
+	 *  participant who has not bound one yet is mid-join instead, and is handled
+	 *  by `needsMe` above. */
+	const watchingOnly = $derived(isWatchingOnly(comparison, currentUserId));
 	/** What the pending offer actually offered. Read before the surface renders,
 	 *  because a watcher's answer has no tracker in it at all. */
 	const asWatcher = $derived(pending && invitedAs(comparison, currentUserId) === 'watcher');
@@ -113,7 +127,15 @@
 	let pickOpen = $state(false);
 	let busy = $state(false);
 
+	/** Binding is one act with three moments, and the wire has two calls for them:
+	 *  answering an offer, swapping the tracker already in, and — for a watcher —
+	 *  putting one in for the first time, which makes them a participant from that
+	 *  instant with no promotion step. The last two are the same `bind`. */
 	async function choose(trackerId: string) {
+		// Captured BEFORE the await: the store absorbs the answer, so by the time
+		// this resolves the viewer is already a participant and the state that
+		// decides which sentence to say has moved on.
+		const wasWatching = watchingOnly;
 		busy = true;
 		try {
 			if (pending) {
@@ -121,7 +143,7 @@
 				toast.success("You're in 🧡");
 			} else {
 				await comparisons.bind(comparison.id, { trackerId });
-				toast.success('Tracker set.');
+				toast.success(wasWatching ? "You're comparing alongside them now 🧡" : 'Tracker set.');
 			}
 			pickOpen = false;
 		} catch {
@@ -192,7 +214,7 @@
 				     invitation to it would credit a person who is no longer even here.
 				     This card also already sits on the friend's or circle's page, which
 				     says who it is with far better than a name here would. -->
-				An invitation to watch this together. Pick one of your trackers and you're in.
+				An invitation to track this together. Pick one of your trackers and you're in.
 			{:else}
 				Pick which of your trackers counts here.
 			{/if}
@@ -267,15 +289,49 @@
 				in yet.
 			</p>
 		{/if}
+		{#if watchingOnly}
+			<!-- The one direction that moves, offered where the comparison actually
+			     lives. Deliberately OUTSIDE both branches above and not attached to
+			     the viewer's Today row: the compact list is capped at TODAY_ROWS, so a
+			     row-bound control would simply vanish for anyone far enough down the
+			     member order, and it would disappear again the moment the card is
+			     switched to Looking back. And outside the header anchor, which
+			     navigates — a button inside it never gets to act.
+			     There is deliberately no control for the reverse: everybody else
+			     agreed to an arrangement with a known set of people contributing, and
+			     quietly stopping while carrying on reading changes that for all of
+			     them. Stepping out is the honest exit, and it lives in the full view
+			     next to everything else that ends something. -->
+			<Button
+				size="sm"
+				variant="ghost"
+				class="-ml-2.5 gap-1.5"
+				aria-label="Put one in too for {comparison.name}"
+				onclick={() => (pickOpen = true)}
+			>
+				<Plus class="size-3.5" /> Put one in too
+			</Button>
+		{/if}
 	</div>
 {/if}
 
+<!-- One modal for all three moments. Word for word the same as the full view's
+     two — a person meets this act on a card and again on the page, and it has to
+     be one act either way, not two that almost agree. -->
 <BindTrackerModal
 	bind:open={pickOpen}
-	title={pending ? `Join “${comparison.name}”` : `Your tracker for “${comparison.name}”`}
-	description="Only this tracker's daily numbers are shared. You can change it later, or step out any time."
+	title={pending
+		? `Join “${comparison.name}”`
+		: watchingOnly
+			? `Put a tracker into “${comparison.name}”`
+			: `Your tracker for “${comparison.name}”`}
+	description={pending
+		? "Only this tracker's daily numbers are shared. You can change it later, or step out any time."
+		: watchingOnly
+			? "You'll be comparing alongside them from now on. Only this tracker's daily numbers are shared."
+			: "Only this tracker's daily numbers are shared. Change it whenever you like."}
 	initialTrackerId={mine?.trackerId}
-	confirmLabel={pending ? "I'm in" : 'Save'}
+	confirmLabel={pending || watchingOnly ? "I'm in" : 'Save'}
 	{busy}
 	onPick={choose}
 />

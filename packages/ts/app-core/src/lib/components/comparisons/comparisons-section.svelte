@@ -8,6 +8,16 @@
 	//
 	// It renders the cards and the one way in. When there are none it is just the
 	// invitation: no empty toolbar, no "0 comparisons".
+	//
+	// A WATCHER's offer to put a tracker in belongs on the CARD, not here, and
+	// that is a decision rather than an omission. This component holds N
+	// comparisons; the offer acts on exactly one, so at this level it could only
+	// be a second picker asking which — two questions where the card asks none —
+	// or one button per comparison, detached from the comparison it names. Worse,
+	// a list-level line has no subject and so has no way to stay neutral: with
+	// nothing to point at, "you could put yours in" can only be addressed at the
+	// person, which is the nag this feature refuses to be. The card already shows
+	// it once, next to the numbers it would join.
 	import { onMount } from 'svelte';
 	import type { ComparisonScope } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -61,7 +71,7 @@
 			</p>
 		{/if}
 		<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (startOpen = true)}>
-			<Plus class="size-4" /> Watch a tracker together
+			<Plus class="size-4" /> Track something together
 		</Button>
 	</div>
 {/if}

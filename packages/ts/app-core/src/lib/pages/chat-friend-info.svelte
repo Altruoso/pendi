@@ -287,11 +287,13 @@
 
 			<Separator class="my-6" />
 
-			<!-- Metrics the two of you agreed to watch side by side. Each PARTICIPANT
+			<!-- Metrics the two of you agreed to track side by side. Each PARTICIPANT
 			     puts in ONE tracker of their own — and one of you can simply watch
-			     instead — so nothing else of either list is visible here. -->
+			     instead — so nothing else of either list is visible here. ("track"
+			     for the arrangement, "watch" for the one role that puts nothing in:
+			     one word for both is what made this heading ambiguous.) -->
 			<section class="space-y-3">
-				<h2 class="text-sm font-medium">Watching together</h2>
+				<h2 class="text-sm font-medium">Tracking together</h2>
 				<ComparisonsSection
 					scope="friend"
 					audienceId={id}

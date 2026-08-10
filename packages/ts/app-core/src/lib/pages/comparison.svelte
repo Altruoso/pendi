@@ -2,8 +2,10 @@
 	// One comparison, with room — and it is two questions, not one.
 	//
 	//  - **Today** is "how are we all doing right now": a face, a name, and how
-	//    far along each person is against the shared goal, or simply what they
-	//    have logged when there is no goal.
+	//    far along each person is — measured against the shared goal when the
+	//    group agreed on one, and against the group's ordinary day when it did
+	//    not. There is a bar either way; what changes is only what it is a
+	//    fraction OF.
 	//  - **Looking back** is the chart at a size you can actually read, a window
 	//    control, and everyone's real numbers over it.
 	//
@@ -315,7 +317,7 @@
 		<BackButton fallback="/social" label="Back" hierarchical class="size-9 min-h-9 min-w-9" />
 		<h1 class="flex min-w-0 items-center gap-2 font-display text-lg font-semibold tracking-tight">
 			<span class="shrink-0">{comparison?.emoji ?? '📊'}</span>
-			<span class="truncate">{comparison?.name ?? 'Watching together'}</span>
+			<span class="truncate">{comparison?.name ?? 'Tracking together'}</span>
 		</h1>
 	</header>
 
@@ -350,7 +352,7 @@
 				<p class="text-sm font-medium">
 					{offeredAs === 'watcher'
 						? 'An invitation to follow along'
-						: 'An invitation to watch this together'}
+						: 'An invitation to track this together'}
 				</p>
 				<p class="text-xs text-muted-foreground">
 					{offeredAs === 'watcher'
@@ -370,7 +372,12 @@
 			</section>
 		{:else}
 			<!-- Today: everyone, right now. In the order the server sent them, never
-			     sorted by value, and every bar against the same shared goal. -->
+			     sorted by value, and every bar against the SAME denominator — the
+			     shared goal when the group agreed on one, the group's ordinary day
+			     when it did not. One denominator for everybody is the part that
+			     matters: scaling each row to its own person, or to whoever logged
+			     most, is how a row stops meaning "how far along" and starts meaning
+			     "who is ahead". -->
 			<section class="mt-4 space-y-2.5">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Today</h2>
 				<ComparisonToday {comparison} {currentUserId}>
@@ -380,7 +387,11 @@
 							     for the reverse: everybody else agreed to an arrangement with a
 							     known set of people contributing, and quietly stopping while
 							     carrying on reading changes that for all of them. Leaving is
-							     the honest exit, and it is right below. -->
+							     the honest exit, and it is right below.
+							     The compact CARD carries this same offer, because that is where
+							     most people meet a comparison and this should never be a tap
+							     deeper than the thing it changes. Same words, same modal copy,
+							     same toast — keep the two in step. -->
 							<Button size="sm" variant="ghost" class="gap-1.5" onclick={() => (rebindOpen = true)}>
 								<Plus class="size-3.5" /> Put one in too
 							</Button>
@@ -427,6 +438,13 @@
 				{#if res === undefined}
 					<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
 				{:else if res}
+					<!-- The label names who is actually PLOTTED, which is the people
+					     contributing a series — a watcher has none, so "everyone watching"
+					     named precisely the members absent from this chart, and a screen
+					     reader got the membership exactly inverted. "Putting one in" is the
+					     phrase the rest of the feature already uses for contributing. The
+					     member list right below is where every member appears, watchers
+					     included, and it says so in its own words. -->
 					<ComparisonChart
 						series={chartSeries}
 						band={res.band}
@@ -435,7 +453,7 @@
 						to={res.to}
 						unit={comparison.unit}
 						target={comparison.target}
-						ariaLabel={`${comparison.name} per day for everyone watching, last ${windowDays} days`}
+						ariaLabel={`${comparison.name} per day for everyone putting one in, last ${windowDays} days`}
 						class="h-56"
 					/>
 				{/if}
@@ -481,7 +499,7 @@
 			<section class="mt-7 flex flex-col items-start gap-1">
 				{#if canManage}
 					<Button variant="ghost" class="gap-1.5" onclick={openEdit}>
-						<Pencil class="size-4" /> Edit what you're watching
+						<Pencil class="size-4" /> Edit what you're tracking
 					</Button>
 					{#if comparison.scope === 'circle'}
 						<Button variant="ghost" class="gap-1.5" onclick={openInvite}>
@@ -518,16 +536,19 @@
 </main>
 
 {#if comparison}
-	<!-- Owner edit — an input surface, so a ResponsiveModal, never a bare Dialog. -->
+	<!-- Owner edit — an input surface, so a ResponsiveModal, never a bare Dialog.
+	     The same fields as the create form in `start-comparison-modal.svelte`, in
+	     the same words: they are one form met twice, and any wording that lands on
+	     one belongs on the other. -->
 	<ResponsiveModal
 		bind:open={editOpen}
-		title="Edit what you're watching"
+		title="Edit what you're tracking"
 		description="Everyone sees this name, unit and goal — your own tracker keeps its own."
 		class="sm:max-w-md"
 	>
 		<div class="space-y-4">
 			<div class="space-y-1.5">
-				<Label for="cmp-edit-name" class="text-xs">What you're watching</Label>
+				<Label for="cmp-edit-name" class="text-xs">What you're tracking</Label>
 				<div class="flex gap-2">
 					<EmojiPicker
 						value={editEmoji}
@@ -556,7 +577,7 @@
 			</div>
 			<div class="flex items-center justify-between gap-2">
 				<p class="text-xs text-muted-foreground">
-					Empty means the group is simply watching, with nothing to fall short of.
+					Empty means the group is simply tracking, with nothing to fall short of.
 				</p>
 				{#if editGoal !== null}
 					<Button
@@ -687,7 +708,7 @@
 		bind:open={deleteOpen}
 		destructive
 		title={`End ${comparison.name} for everyone?`}
-		description="It disappears for everyone watching. Nobody's own tracker is touched."
+		description="It disappears for everyone in it. Nobody's own tracker is touched."
 		confirmLabel="End it"
 		cancelLabel="Keep it"
 		onConfirm={() => void removeIt()}

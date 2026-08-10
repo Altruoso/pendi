@@ -127,9 +127,9 @@
 		editorOpen = true;
 	}
 
-	// The door out to "watch this with someone" — the moment you want it is the
+	// The door out to "track this with someone" — the moment you want it is the
 	// moment you're already looking at your own count. Only where there is
-	// someone to watch it with: a single-device profile has no friends or
+	// someone to track it with: a single-device profile has no friends or
 	// circles, so the affordance simply isn't there rather than opening onto an
 	// empty picker.
 	const canShare = $derived(runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted');
@@ -203,8 +203,8 @@
 								variant="ghost"
 								size="icon"
 								class="shrink-0 text-muted-foreground hover:text-foreground"
-								aria-label="Watch {t.name} with someone"
-								title="Watch this with someone"
+								aria-label="Track {t.name} with someone"
+								title="Track this with someone"
 								onclick={() => {
 									shareTrackerId = t.id;
 									shareOpen = true;

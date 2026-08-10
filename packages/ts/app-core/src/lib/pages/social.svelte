@@ -480,7 +480,7 @@
 						<!-- Named from the ACCEPTED members, never from `owner`: `owner` is
 						     the historical creator and is never reassigned, so "X invited
 						     you" off that field can credit someone who has already left.
-						     Who you'd be watching with is what this row actually needs to
+						     Who you'd be tracking with is what this row actually needs to
 						     say — it answers "who will see my numbers", which is the
 						     question being consented to — and membership is where that
 						     truthfully lives. The leading glyph is an icon rather than a
@@ -507,8 +507,8 @@
 											: 'An invitation to follow along'}
 									{:else}
 										{withWhom
-											? `Watch this together with ${withWhom}`
-											: 'An invitation to watch this together'}
+											? `Track this together with ${withWhom}`
+											: 'An invitation to track this together'}
 									{/if}
 								</p>
 							</div>

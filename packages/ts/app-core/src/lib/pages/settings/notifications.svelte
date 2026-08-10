@@ -58,7 +58,12 @@
 				{
 					key: 'comparisons',
 					title: 'Shared trackers',
-					desc: 'When someone asks to watch a tracker alongside you, and when someone answers. Rare.'
+					// Covers BOTH kinds of offer — to put a tracker in, and to follow
+					// along without one — and this row has no invitation in hand to tell
+					// them apart. So it names neither: "watch" would be wrong for the
+					// participant offers that are most of them, "track" wrong for the
+					// watcher offers. The row's own title is the honest word.
+					desc: 'When someone invites you into a shared tracker, and when someone answers. Rare.'
 				},
 				{
 					key: 'stories',
