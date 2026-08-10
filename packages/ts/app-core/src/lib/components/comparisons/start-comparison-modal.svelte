@@ -238,9 +238,11 @@
 		<div class="space-y-1.5">
 			<p id="cmp-tracker-label" class="text-xs font-medium">Your tracker</p>
 			<TrackerPickList bind:value={picked} labelledBy="cmp-tracker-label" />
-			<p class="text-xs text-muted-foreground">
-				Only this one's daily numbers are shared — the rest of your trackers stay yours.
-			</p>
+			<!-- What picking one SHARES is said by the list itself, once, for every
+			     door into contributing — see tracker-pick-list.svelte. This is the
+			     other half of that sentence and the half only a create form owes:
+			     naming one tracker does not put the rest of them in the room. -->
+			<p class="text-xs text-muted-foreground">The rest of your trackers stay yours.</p>
 		</div>
 
 		<div class="space-y-1.5">
@@ -304,9 +306,13 @@
 				<Input id="cmp-goal" type="number" min="0" step="any" bind:value={goal} placeholder="—" />
 			</div>
 		</div>
+		<!-- A DEFAULT, not one line across everybody. Anyone measured against a goal
+		     on their own tracker is measured against that one, in their own unit —
+		     "8 of 12 cups" and "3 of 8 litres" are both real days and neither is the
+		     other. Mirrored word for word by the edit form in `pages/comparison.svelte`. -->
 		<p class="text-xs text-muted-foreground">
-			A goal draws one line across everyone's days. Leave it empty to just track — your own
-			tracker's goal stays yours either way.
+			A default for anyone whose own tracker sets no goal — where somebody has one, theirs counts.
+			Leave it empty to just track.
 		</p>
 
 		<div class="flex justify-end gap-2">
