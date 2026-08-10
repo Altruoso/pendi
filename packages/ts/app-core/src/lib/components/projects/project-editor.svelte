@@ -31,6 +31,8 @@
 	import { PendiAiError } from '@pendi/client';
 	import { blockSlug, defaultPairTiming, natureDefaultsForCategory } from '@pendi/engine';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { EDITOR_ERROR } from './editor-copy.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { COMMITMENT_LABEL } from '$lib/components/settings/labels.js';
 	import { subscription } from '$lib/subscription.svelte.js';
@@ -115,9 +117,12 @@
 				}
 				open = false;
 			} catch (e) {
-				toast.error("Couldn't save the project.", {
-					description: e instanceof Error ? e.message : 'Please try again in a moment.'
-				});
+				// One sentence, not a title over a description: `errorMessage` always
+				// returns a string, so a two-part toast would print the same save twice —
+				// and the only thing the description ever actually held was the wire line,
+				// `"Pendi API 403 Forbidden for /projects/p1: …"`. The server's own reason
+				// ("Only the project owner can change this.") now takes the whole toast.
+				toast.error(errorMessage(e, EDITOR_ERROR.saveProject));
 			}
 		}
 	});

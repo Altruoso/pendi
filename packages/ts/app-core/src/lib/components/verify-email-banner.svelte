@@ -6,6 +6,8 @@
 	// shared app shell, so it rides above every authenticated page on web + native.
 	import { onMount } from 'svelte';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR } from '$lib/account-copy.js';
 	import { Button } from '@pendi/ui/button';
 	import { Mail } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
@@ -33,7 +35,7 @@
 			await auth.resendVerification(auth.user.email);
 			toast.success('Verification email sent, check your inbox (and spam).');
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not resend the verification email.');
+			toast.error(errorMessage(e, ACCOUNT_ERROR.resendVerification));
 		} finally {
 			sending = false;
 		}

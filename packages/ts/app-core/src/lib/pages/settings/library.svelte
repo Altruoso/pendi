@@ -22,6 +22,8 @@
 	import { toast } from 'svelte-sonner';
 	import { SHORTCODE_RE, libraryMediaExt, type LibraryItem } from '@pendi/types';
 	import { api, ServerRequiredError } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { LIBRARY_ERROR } from './library-copy.js';
 	import { runtime } from '$lib/runtime.js';
 	import { downloadBlob } from '$lib/download.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
@@ -90,7 +92,12 @@
 				$formData.keywords = [];
 				void emojiCatalog.refreshSelf();
 			} catch (e) {
-				error = e instanceof Error ? e.message : 'Upload failed';
+				// `errorMessage` rather than `e.message`: the upload's own refusals are
+				// the useful ones ("That shortcode is already taken", "File is too
+				// large") and they still show, but they used to arrive wrapped in the
+				// wire line, and this slot is inline — whatever lands here SITS under
+				// the form until the next attempt rather than passing like a toast.
+				error = errorMessage(e, LIBRARY_ERROR.addItem);
 			} finally {
 				uploading = false;
 				progress = 0;
@@ -188,7 +195,7 @@
 				);
 			}
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : "Couldn't export that.");
+			toast.error(errorMessage(e, LIBRARY_ERROR.exportItem));
 		} finally {
 			exporting = null;
 		}
@@ -233,7 +240,7 @@
 			const created = await saveLibraryMediaItem(f, (p) => (mediaProgress = p));
 			items = [created, ...items];
 		} catch (err) {
-			mediaError = err instanceof Error ? err.message : 'Upload failed';
+			mediaError = errorMessage(err, LIBRARY_ERROR.addShowcaseMedia);
 		} finally {
 			mediaUploading = false;
 			mediaProgress = 0;

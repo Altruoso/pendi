@@ -5,6 +5,8 @@
 	import { Users, Check, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { INVITE_ERROR } from './invite-copy.js';
 
 	let { token }: { token: string } = $props();
 
@@ -55,8 +57,12 @@
 			<X class="size-6" />
 		</div>
 		<h1 class="mt-3 font-display text-2xl font-semibold tracking-tight">Couldn't accept</h1>
+		<!-- The API's own reason is the useful one here ("This invite is no longer
+		     open"), but `e.message` carried it wrapped in the wire line, and this
+		     paragraph is a whole-page state that STAYS on screen rather than a toast
+		     that passes. `errorMessage` takes the reason and refuses the rest. -->
 		<p class="mt-2 text-sm text-muted-foreground">
-			{e instanceof Error ? e.message : 'This invite could not be accepted.'}
+			{errorMessage(e, INVITE_ERROR.accept)}
 		</p>
 		<Button class="mt-6" variant="outline" onclick={() => goto(resolve('/social'))}>
 			Go to your chats

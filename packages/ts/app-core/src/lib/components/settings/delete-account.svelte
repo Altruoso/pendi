@@ -14,6 +14,8 @@
 	import Notice from '@pendi/ui/notice';
 	import { TriangleAlert } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR } from '$lib/account-copy.js';
 	import { runtime } from '$lib/runtime.js';
 	import { subscription } from '$lib/subscription.svelte.js';
 	import { manageStoreSubscriptions } from '$lib/store-purchase.js';
@@ -89,11 +91,17 @@
 			// funnels '/' to a fresh /welcome (no "Continue as …" resume).
 			await goto(resolve('/'));
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not erase this device');
+			toast.error(errorMessage(e, ACCOUNT_ERROR.eraseDevice));
 		}
 	}
 
 	// ── Password path: accounts with a `credential` (email/password) ───────────
+	//
+	// Both delete paths read the reason through `errorMessage`. Re-entering a
+	// password here is a CONFIRMATION, not a login: the session already proves who
+	// this is, so "Invalid password" tells the owner they mistyped and tells an
+	// attacker nothing they did not already have. The freshness refusals get warm
+	// copy in `auth.svelte.ts` before they ever reach this catch.
 	const PasswordForm = z.object({
 		password: z.string().min(1, 'Enter your password to confirm')
 	});
@@ -109,7 +117,7 @@
 				await auth.deleteAccount(f.data.password);
 				await finishDeleted();
 			} catch (e) {
-				toast.error(e instanceof Error ? e.message : 'Could not delete account');
+				toast.error(errorMessage(e, ACCOUNT_ERROR.deleteAccount));
 			}
 		}
 	});
@@ -135,7 +143,7 @@
 				await auth.deleteAccountWithConfirmation(f.data.confirmation);
 				await finishDeleted();
 			} catch (e) {
-				toast.error(e instanceof Error ? e.message : 'Could not delete account');
+				toast.error(errorMessage(e, ACCOUNT_ERROR.deleteAccount));
 			}
 		}
 	});
