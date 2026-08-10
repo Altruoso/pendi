@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TodoRepository } from "./todos.repository";
 
 /**
@@ -170,5 +170,101 @@ describe("TodoRepository.patch — clearing remindAt drops the cue", () => {
     await r.patch("u1", "t1", { deadline: null });
     expect(removed).toEqual([]);
     expect(created).toEqual([]);
+  });
+});
+
+/**
+ * When a to-do was finished is written HERE, by the transition, not by whoever
+ * happened to ask.
+ *
+ * The HTTP controller used to stamp `completedAt` itself, and the chat tool
+ * `update_todo` and the on-device `updateTodo` both write straight through this
+ * repository — so "Pendi, I did that one" completed a to-do with no completion
+ * time at all, and the same act through two doors produced two different rows.
+ * An unstamped done to-do then sorts last in "Done lately" (the API's own sort
+ * and the plate both read `completedAt ?? ''`), so the thing you just finished
+ * is the one that disappears.
+ *
+ * The instant itself is asserted through a frozen clock rather than a
+ * tolerance: the whole claim is that two doors produce the SAME row, and that
+ * is only checkable if "now" is one value.
+ */
+describe("TodoRepository.patch — the completion stamp", () => {
+  const NOW = "2026-08-09T12:00:00.000Z";
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The write that owns `completedAt`, whichever way it went. */
+  const stamping = (calls: Call[]) =>
+    calls.find((c) => c.sql.includes("completedAt"));
+
+  it("stamps the instant when a to-do is checked off", async () => {
+    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    await r.patch("u1", "t1", { status: "done" });
+    const w = stamping(calls);
+    expect(w?.sql).toContain("SET completedAt = (completedAt ?? $now)");
+    expect(w?.params.now).toBe(NOW);
+    expect(w?.params.tid).toBe("t1");
+    expect(w?.params.uid).toBe("u1");
+  });
+
+  it("keeps the FIRST instant when an already-done to-do is written done again", async () => {
+    // Set-once, the guard `CalendarFeedRepository.getOrCreate` uses on
+    // `createdAt`: a retry, an offline replay or a second Confirm on the same
+    // chat card must not walk the item back to the top of "Done lately" for
+    // something that already happened. `??` is the whole assertion — a bare
+    // `completedAt = $now` would move it every time.
+    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    await r.patch("u1", "t1", { status: "done" });
+    expect(stamping(calls)?.sql).toContain("(completedAt ?? $now)");
+    expect(stamping(calls)?.sql).not.toContain("completedAt = $now");
+  });
+
+  it("clears the stamp when a to-do is re-opened", async () => {
+    // A MERGE cannot remove a field — `completedAt: undefined` never leaves the
+    // caller — which is why re-opening used to leave a stale completion time
+    // sitting on an OPEN to-do. Explicit UNSET, as `clearCompletion` does it.
+    const { r, calls } = repo([[], [], [row()]]);
+    await r.patch("u1", "t1", { status: "open" });
+    expect(stamping(calls)?.sql).toContain("SET completedAt = NONE");
+    expect(stamping(calls)?.params.now).toBeUndefined();
+  });
+
+  it("says nothing about completion on an edit that says nothing about status", async () => {
+    // A retitle is not a statement about when the work finished.
+    const { r, calls } = repo([[], [row({ title: "Renamed" })]]);
+    await r.patch("u1", "t1", { title: "Renamed" });
+    expect(stamping(calls)).toBeUndefined();
+  });
+
+  it("stamps BEFORE the read, so the row it returns is the row it wrote", async () => {
+    // Ordering is the difference between a caller seeing the stamp now and
+    // seeing it on the next fetch — and the chat card echoes what it got back.
+    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    await r.patch("u1", "t1", { status: "done" });
+    const stamp = calls.findIndex((c) => c.sql.includes("completedAt"));
+    const read = calls.findIndex((c) => c.sql.startsWith("SELECT"));
+    expect(stamp).toBeGreaterThanOrEqual(0);
+    expect(read).toBeGreaterThan(stamp);
+  });
+
+  it("refuses a completedAt handed in by a caller", async () => {
+    // `TodoPatch` omits the field so no typed caller can send one, but the
+    // on-device door casts its body through `as never`. One author for this
+    // field, and it is the transition above — not the request body.
+    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    await r.patch("u1", "t1", {
+      status: "done",
+      completedAt: "1999-01-01T00:00:00.000Z",
+    } as never);
+    expect(merged(calls)).not.toHaveProperty("completedAt");
+    expect(merged(calls)).toMatchObject({ status: "done" });
+    expect(stamping(calls)?.params.now).toBe(NOW);
   });
 });
