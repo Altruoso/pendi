@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  GOAL_HEADROOM_SCALE,
   MIN_OUTLIER_SAMPLE,
   MODIFIED_Z_THRESHOLD,
+  TIE_ABSOLUTE_FLOOR,
+  TIE_ABSOLUTE_FLOOR_FRACTION,
+  TIE_RELATIVE_MARGIN,
+  fractionBand,
   meanAbsoluteDeviation,
   median,
   medianAbsoluteDeviation,
@@ -377,6 +382,7 @@ describe("robustBand", () => {
       high: 0,
       axisMax: 1,
       hasOutliers: false,
+      axis: "value",
     });
     expect(robustBand([], { target: 8 }).axisMax).toBe(8);
   });
@@ -396,5 +402,163 @@ describe("robustBand", () => {
     const xs = [20, 12, 12, 12, 12];
     robustBand(xs);
     expect(xs).toEqual([20, 12, 12, 12, 12]);
+  });
+
+  it("stamps its answer as being in the sample's own units", () => {
+    expect(robustBand([12, 12, 12]).axis).toBe("value");
+    expect(robustBand([]).axis).toBe("value");
+    expect(robustBand([12, 12, 12], { target: 8 }).axis).toBe("value");
+  });
+
+  it("passes a caller's tie floor down into the flags", () => {
+    // Not a knob value mode should ever reach for — pinned because this
+    // pass-through is the only thing standing between `fractionBand` and a
+    // band that was never recalibrated at all.
+    expect(robustBand([1, 1, 1, 2]).hasOutliers).toBe(false);
+    expect(robustBand([1, 1, 1, 2], { tieAbsoluteFloor: 0 }).hasOutliers).toBe(
+      true,
+    );
+  });
+
+  it("is unchanged by the floor becoming a parameter", () => {
+    // Every existing call site passes no floor, so it gets the constant it
+    // always got. The API's own call — `robustBand(cloud, { target })` — is
+    // among them.
+    for (const xs of [
+      [12, 12, 12, 12, 12, 20],
+      [12, 12, 200],
+      [100, 100, 101, 99, 100, 1],
+      [1, 1, 1, 2],
+      [],
+    ]) {
+      expect(robustBand(xs)).toEqual(
+        robustBand(xs, { tieAbsoluteFloor: TIE_ABSOLUTE_FLOOR }),
+      );
+    }
+  });
+});
+
+describe("outlierFlags · the tie floor carries units, so it is a parameter", () => {
+  it("defaults to the raw floor, so no existing caller moved", () => {
+    expect(TIE_ABSOLUTE_FLOOR).toBe(2);
+    for (const xs of [
+      [1, 1, 1, 2],
+      [1, 1, 1, 4],
+      [12, 12, 13],
+      [12, 12, 12, 12, 20],
+      [12, 12, 200],
+    ]) {
+      expect(outlierFlags(xs)).toEqual(
+        outlierFlags(xs, MODIFIED_Z_THRESHOLD, TIE_ABSOLUTE_FLOOR),
+      );
+    }
+  });
+
+  it("lets a caller whose sample is NOT in raw units say so", () => {
+    // `[1, 1, 1.67]` is the developer's twenty-among-twelves, normalised by each
+    // person's own goal. Against a floor meaning "two whole goals" nothing is
+    // flagged at all — the recalibration this parameter exists for.
+    expect(outlierFlags([1, 1, 1.67])).toEqual([false, false, false]);
+    expect(
+      outlierFlags(
+        [1, 1, 1.67],
+        MODIFIED_Z_THRESHOLD,
+        TIE_ABSOLUTE_FLOOR_FRACTION,
+      ),
+    ).toEqual([false, false, true]);
+  });
+
+  it("still refuses the relative margin where the shared value is tiny", () => {
+    // What the floor is FOR survives the change of units. A group all logging a
+    // third of their day: half again of 0.3 is 0.15, which would make somebody's
+    // better week the odd one out. A quarter of one's own day is the noise line.
+    expect(TIE_ABSOLUTE_FLOOR_FRACTION).toBe(0.25);
+    const flags = (xs: number[]) =>
+      outlierFlags(xs, MODIFIED_Z_THRESHOLD, TIE_ABSOLUTE_FLOOR_FRACTION);
+    expect(flags([0.3, 0.3, 0.5])[2]).toBe(false);
+    expect(flags([0.3, 0.3, 0.6])[2]).toBe(true);
+  });
+
+  it("falls back to the default for a floor nobody means to ask for", () => {
+    expect(
+      outlierFlags([12, 12, 13], MODIFIED_Z_THRESHOLD, Number.NaN),
+    ).toEqual(outlierFlags([12, 12, 13]));
+    expect(outlierFlags([1, 1, 1, 4], MODIFIED_Z_THRESHOLD, -5)).toEqual(
+      outlierFlags([1, 1, 1, 4]),
+    );
+    // Zero IS meaningful: it asks for the relative margin on its own.
+    expect(outlierFlags([1, 1, 1, 2], MODIFIED_Z_THRESHOLD, 0)[3]).toBe(true);
+  });
+});
+
+describe("fractionBand", () => {
+  it("pins the recalibration against the naive port it would have been", () => {
+    // The developer's twenty-among-twelves, normalised: two people finishing
+    // their own day and one at 1.67 of theirs.
+    const band = fractionBand([1, 1, 1.67]);
+    expect(band.axis).toBe("fraction");
+    expect(band.center).toBe(1);
+    expect(band.low).toBe(1);
+    expect(band.high).toBe(1);
+    expect(band.axisMax).toBe(GOAL_HEADROOM_SCALE);
+    expect(band.hasOutliers).toBe(true);
+
+    // And the same call WITHOUT the recalibrated floor, which is what a port
+    // that carried `TIE_ABSOLUTE_FLOOR` across would have shipped: a floor of
+    // two whole goals flags nobody, so the axis stretches to cover the 1.67 and
+    // a finished day is drawn at 54% of a chart whose goal line was meant to sit
+    // at 80%.
+    const naive = robustBand([1, 1, 1.67], { minSpan: GOAL_HEADROOM_SCALE });
+    expect(naive.hasOutliers).toBe(false);
+    expect(naive.axisMax).toBeCloseTo(1.837, 3);
+    expect(1 / naive.axisMax).toBeCloseTo(0.544, 3);
+  });
+
+  it("leaves routine overshoot on the axis instead of badging it", () => {
+    // Somebody who reliably lands at 105–115% of their own goal. A clamp at
+    // exactly 1.0 costs them their whole line and hands them a marker most days;
+    // the over-band draws them to scale.
+    const band = fractionBand([1.05, 1.1, 1.15, 1.08, 1.12]);
+    expect(band.hasOutliers).toBe(false);
+    expect(band.axisMax).toBeGreaterThanOrEqual(GOAL_HEADROOM_SCALE);
+  });
+
+  it("keeps the goal line at 80% when nobody is anywhere near it", () => {
+    // Fitted to this sample alone the axis would stop at 0.39 and 1.0 would be
+    // off the top of the chart — a goal line nobody can see is worse than none.
+    const band = fractionBand([0.3, 0.33, 0.35, 0.31]);
+    expect(band.axisMax).toBe(GOAL_HEADROOM_SCALE);
+    expect(1 / band.axisMax).toBeCloseTo(0.8, 10);
+  });
+
+  it("never puts the goal line off the top, whatever the sample", () => {
+    expect(GOAL_HEADROOM_SCALE).toBe(1.25);
+    for (const xs of [[], [0.1], [0.5, 0.5, 0.5], [1, 1, 1.67], [3, 3, 3]]) {
+      const band = fractionBand(xs);
+      expect(band.axisMax).toBeGreaterThanOrEqual(GOAL_HEADROOM_SCALE);
+      expect(band.axis).toBe("fraction");
+    }
+  });
+
+  it("flags one wild day without letting it set the axis", () => {
+    // Four people finishing their days and one who logged eight times their own
+    // goal. This is why the band is still COMPUTED in fraction mode even though
+    // it is not drawn: the trimming is what keeps `axisMax` at 1.25.
+    const band = fractionBand([1, 1, 1, 1, 8]);
+    expect(band.axisMax).toBe(GOAL_HEADROOM_SCALE);
+    expect(band.hasOutliers).toBe(true);
+  });
+
+  it("carries the dimensionless margin over untouched", () => {
+    expect(TIE_RELATIVE_MARGIN).toBe(0.5);
+    // Half again of a finished day is the same boundary in both spaces.
+    expect(fractionBand([1, 1, 1.5]).hasOutliers).toBe(false);
+    expect(fractionBand([1, 1, 1.6]).hasOutliers).toBe(true);
+  });
+
+  it("never sorts the caller's array in place", () => {
+    const xs = [1.67, 1, 1];
+    fractionBand(xs);
+    expect(xs).toEqual([1.67, 1, 1]);
   });
 });

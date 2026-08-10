@@ -7857,17 +7857,43 @@ export const TrackerComparison = z.object({
    */
   owner: z.string(),
   name: z.string().min(1).max(80),
-  /** "glasses", "visits", "min" — labels the axis. Matches `Tracker.unit`'s
-   *  budget so a tracker's own unit can be offered as the default. */
+  /**
+   * "glasses", "visits", "min" — the SHARED DEFAULT unit, and the label on a
+   * VALUE-mode axis. Matches `Tracker.unit`'s budget so a tracker's own unit
+   * can be offered as the default.
+   *
+   * **It labels the shared metric, not anybody's numbers.** A participant whose
+   * own bound tracker names a unit speaks in THAT one
+   * ({@link ComparisonMemberSeries.unit}); this is what a participant whose
+   * tracker names none falls back to. It is also the compatibility test for the
+   * shared `target` below — see {@link sameUnit} and {@link memberCriterion}.
+   *
+   * On a FRACTION-mode axis it labels nothing at all, because there is no
+   * shared metric there to name: every number is a multiple of its own owner's
+   * day (see {@link ComparisonAxis}).
+   */
   unit: z.string().max(24).optional(),
   emoji: z.string().max(16).optional(),
   /**
-   * An optional SHARED daily goal, drawn as a goal line across everyone's
-   * series — the number, not the audience (that is `audienceId` above).
-   * Deliberately separate from each participant's own `Tracker.target`: this is
-   * the number the group agreed to look at, and it never overwrites the
-   * private goal anybody set for themselves. Absent means the group is simply
-   * watching, with nothing to fall short of.
+   * An optional SHARED daily goal — the number, not the audience (that is
+   * `audienceId` above). Absent means the group is simply watching, with
+   * nothing to fall short of.
+   *
+   * **It is the DEFAULT, not the override.** A participant who has set a target
+   * on their own bound tracker is measured against THAT, because a completion
+   * criterion has to be true in the unit its owner counts in: "8 of 12 cups"
+   * and "3 of 8 litres" are both real days and neither is the other. This
+   * number is what a participant whose own tracker sets no target is measured
+   * against — and only where the two units are compatible, because a tracker
+   * that explicitly names a different unit taking this 12 would print "3 of 12
+   * litres" from a 12 that meant cups. {@link memberCriterion} is the whole
+   * rule and {@link ComparisonMemberSeries.goal} is its answer.
+   *
+   * The separation runs BOTH ways, and neither direction writes anything. This
+   * never overwrites the private goal anybody set for themselves — it is the
+   * number the group agreed to look at, not an edit to anyone's tracker — and a
+   * member's private goal never becomes anybody else's either: it resolves
+   * their own criterion and nobody's row but theirs.
    */
   target: z.number().nonnegative().optional(),
   createdAt: z.iso.datetime(),
@@ -8084,6 +8110,13 @@ export type InviteToComparisonRequest = z.infer<
  * So this array is PER-VIEWER, exactly as {@link ComparisonBand} is. Two people
  * looking at the same comparison over the same window can honestly receive
  * different participant sets, and neither is stale.
+ *
+ * **Each entry carries its OWN completion criterion — `unit` and `goal`.** The
+ * comparison's shared pair is a default, not an imposition: one person counts
+ * cups against twelve while another counts litres against eight, and a row that
+ * printed both against one shared label would be stating something false about
+ * one of them. {@link memberCriterion} resolves each member's pair server-side
+ * from their own bound tracker, so no client re-derives it differently.
  */
 export const ComparisonMemberSeries = z.object({
   userId: z.string(),
@@ -8120,10 +8153,193 @@ export const ComparisonMemberSeries = z.object({
    *
    * FALSE by construction for a member who logged nothing: `typical` is 0 and 0
    * is never above the axis. Absence is absence.
+   *
+   * In FRACTION mode the comparison is against the same `axisMax` in the band's
+   * own units: this member's `typical` divided by their own `goal`. No second
+   * statistic is needed for it — see `fractionBand` in ./robust-stats.ts, where
+   * the median's scale-equivariance is written down.
    */
   aboveAxis: z.boolean(),
+  /**
+   * The unit THIS member's numbers speak — their own bound tracker's, falling
+   * back to the comparison's shared one. Resolved by {@link memberCriterion};
+   * ABSENT when neither names one, and the numbers are then simply numbers.
+   *
+   * Per member rather than per comparison because they genuinely differ, and
+   * nothing anywhere converts between them: a criterion is a PAIR, and three is
+   * only three in litres.
+   *
+   * **This is a member's own tracker's unit crossing to the comparison's
+   * audience, and the widening is deliberate.** It is the key that makes numbers
+   * ALREADY being shared legible — an audience receiving "3" every day and
+   * unable to be told it is litres has been handed something worse than the
+   * unit, not something smaller. What still never leaves its owner's account is
+   * the tracker's NAME, and its id (see {@link ComparisonMember.trackerId}):
+   * what crosses is what the numbers MEAN, never which private record produced
+   * them.
+   *
+   * OPTIONAL, never defaulted — a payload written before criteria were resolved
+   * per member carries no unit, and "the shared one" is a guess a reader must
+   * not make on the server's behalf.
+   */
+  unit: z.string().max(24).optional(),
+  /**
+   * This member's resolved daily criterion — the denominator behind a row that
+   * reads "8 of 12", stated in `unit` above. {@link memberCriterion} decides it:
+   * their own `Tracker.target` when they set one, otherwise the shared
+   * {@link TrackerComparison.target}, and that fallback only where the units
+   * agree.
+   *
+   * **Named `goal`, not `target`, on purpose.** The stored fields on both sides
+   * are targets; this is the ANSWER those two produced for this one member, and
+   * a third `target` in the same payload would read as a fourth place somebody
+   * could set one.
+   *
+   * ABSENT means there is nothing here to be a fraction OF, and that includes an
+   * explicit goal of ZERO: `target: 0` is a real thing to have set — an
+   * abstinence or reduction goal — but it cannot be a denominator, which is the
+   * stance `todayReference` in app-core already takes on the shared one.
+   *
+   * **A drawing input, never a verdict, and never printed as a percentage.** The
+   * fraction lives in the geometry — how tall a bar is, where a line sits — and
+   * every number a person reads stays raw and in its owner's own unit. See
+   * {@link ComparisonAxis}, which is where that refusal is argued.
+   */
+  goal: z.number().positive().optional(),
 });
 export type ComparisonMemberSeries = z.infer<typeof ComparisonMemberSeries>;
+
+/**
+ * Whether two unit labels name the same thing — asked only to decide whether
+ * one side's NUMBER may be used as the other side's denominator.
+ *
+ * Case-insensitive and trimmed, because "Cups", "cups" and " cups " are one
+ * unit typed three ways and stranding somebody over a capital letter would be a
+ * refusal with nothing behind it. Only exact-after-normalisation counts as the
+ * same: nothing here knows that "l" is "litres" or that a cup is 240ml, and
+ * guessing at either would be worse than admitting it does not know.
+ *
+ * **ABSENT on either side is COMPATIBLE, and a blank label is absent** — it
+ * names nothing. Somebody who never named a unit has not contradicted the
+ * group's; they have simply not said. The refusal this exists for is much
+ * narrower than "not identical": it is a tracker that explicitly names a
+ * DIFFERENT unit from the comparison's.
+ */
+export function sameUnit(
+  a: string | undefined,
+  b: string | undefined,
+): boolean {
+  const x = namedUnit(a);
+  const y = namedUnit(b);
+  if (x === undefined || y === undefined) return true;
+  return x.trim().toLowerCase() === y.trim().toLowerCase();
+}
+
+/** A unit label that actually names something, or nothing at all. Whitespace
+ *  names nothing, and every reader of a unit in this block agrees about that —
+ *  {@link sameUnit} would otherwise call a blank compatible while
+ *  {@link memberCriterion} handed it out as a label. Never normalises the value
+ *  it keeps: the label belongs to whoever typed it, and only the COMPARISON is
+ *  case-insensitive. */
+function namedUnit(u: string | undefined): string | undefined {
+  return u !== undefined && u.trim().length > 0 ? u : undefined;
+}
+
+/**
+ * One member's completion criterion: the unit their numbers speak, and the
+ * daily goal those numbers are a fraction of. The single answer that fills both
+ * {@link ComparisonMemberSeries.unit} and `.goal`, resolved server-side so that
+ * no two clients derive it differently.
+ *
+ * **Unit and goal travel together, always, and that pairing is the whole shape
+ * of the thing.** A number is only meaningful in the unit it was stated in: 12
+ * is not a goal, 12 cups is. Returning the two as one value is what makes it
+ * unrepresentable to pair one person's litres with another person's twelve.
+ *
+ * Four rules, in order:
+ *
+ *  1. **The unit is the member's own, falling back to the shared one.** Absent
+ *     when neither names one. A blank label counts as absent here exactly as it
+ *     does in {@link sameUnit} — otherwise a tracker with an empty unit would
+ *     take the shared target while displaying no unit at all.
+ *  2. **A member who set a target on their own tracker is measured against it**,
+ *     and the shared default is not consulted at all. A target of ZERO resolves
+ *     to NO goal: an abstinence goal is a real thing to have set and cannot be a
+ *     denominator.
+ *  3. **Otherwise the shared default applies, IF the units are compatible.** A
+ *     tracker that explicitly names a different unit gets no fallback, because
+ *     "3 of 12 litres" built from a 12 that meant cups is a lie told in the
+ *     product's own voice.
+ *  4. **A DELETED tracker (`null`) is a member with nothing of their own**, and
+ *     falls through rules 1–3 with vacuous compatibility: they get the shared
+ *     default, which is exactly what every member got before criteria were
+ *     resolved per person.
+ *
+ * Pure, total, and it never throws: every branch has a defined answer, and an
+ * absent goal is a first-class one rather than a failure. A member with no goal
+ * is not left out of the drawing for it — the whole chart drops back to value
+ * mode instead (see {@link ComparisonAxis}).
+ */
+export function memberCriterion(
+  tracker: { unit?: string; target?: number } | null,
+  comparison: { unit?: string; target?: number },
+): { unit?: string; goal?: number } {
+  const own = namedUnit(tracker?.unit);
+  const shared = namedUnit(comparison.unit);
+  const unit = own ?? shared;
+
+  // Rule 2 — a target of their own decides alone, zero included. `> 0` is also
+  // what rules out a NaN that reached a stored row somehow.
+  const ownTarget = tracker?.target;
+  if (ownTarget !== undefined) {
+    return Number.isFinite(ownTarget) && ownTarget > 0
+      ? { unit, goal: ownTarget }
+      : { unit };
+  }
+
+  // Rule 3 — the shared default, only where it can honestly be applied.
+  const sharedTarget = comparison.target;
+  if (
+    sharedTarget !== undefined &&
+    Number.isFinite(sharedTarget) &&
+    sharedTarget > 0 &&
+    sameUnit(own, shared)
+  ) {
+    return { unit, goal: sharedTarget };
+  }
+  return { unit };
+}
+
+/**
+ * What a comparison's numbers are being MEASURED IN — the one axis question,
+ * keyed by an enum so a third reading is a value rather than a second flag.
+ *
+ *  - **value** — the raw metric, everybody on one axis. Honest only when
+ *    everybody is counting the same thing, which is the case the comparison's
+ *    own `unit` and `target` were written for.
+ *  - **fraction** — each contributor's days divided by their OWN daily goal, so
+ *    1.0 is a finished day whatever it is measured in, and eight of twelve cups
+ *    sits at exactly the height three of eight litres does.
+ *
+ * **Fraction mode is all-or-nothing, and value mode is the fallback.** It
+ * applies only when the drawn set is non-empty AND every drawable member has a
+ * resolved goal ({@link memberCriterion}). Somebody who has set none is not
+ * dropped from the picture so that the others can have a tidier axis — the
+ * whole chart falls back to values instead, and nobody is exiled for not
+ * having a goal.
+ *
+ * **Whichever is in force, a PERCENTAGE IS NEVER PRINTED — not in a row, a
+ * tooltip, an axis rail, a band label, a marker or a text alternative.** The
+ * fraction is geometry and only geometry: how tall a bar is, where a line sits.
+ * Every number a person reads stays raw and in its owner's own unit. This is the
+ * load-bearing refusal of the whole shape — mixed units are exactly what makes
+ * ranking impossible, and a printed "120%" is precisely what would put "Sam's at
+ * 120%, you're at 40%" back on the screen. Pendi shows progress with warmth
+ * rather than scorekeeping; a percentage is the scoreboard sneaking in through
+ * the axis.
+ */
+export const ComparisonAxis = z.enum(["value", "fraction"]);
+export type ComparisonAxis = z.infer<typeof ComparisonAxis>;
 
 /**
  * The shape of the chart itself, computed by `robustBand` in ./robust-stats.ts
@@ -8156,10 +8372,29 @@ export type ComparisonMemberSeries = z.infer<typeof ComparisonMemberSeries>;
  * else's ordinary one into the floor of the chart: the axis is fitted to the
  * data most people logged, and anything past it is drawn clamped with a marker
  * rather than by stretching the axis to meet it.
+ *
+ * **`axis` says what every number below is measured in, and in FRACTION mode
+ * the cloud was normalised first**: each contributor's days divided by their
+ * OWN goal ({@link memberCriterion}), so `center`, `low`, `high` and `axisMax`
+ * are all multiples of a finished day and `axisMax` never falls below
+ * `GOAL_HEADROOM_SCALE`. `fractionBand` in ./robust-stats.ts computes that one.
+ *
+ * **In FRACTION mode the shaded band and the centre line are NOT DRAWN.** This
+ * is the one thing about this shape that a renderer cannot infer, so it is
+ * settled here. In raw space the band says "what most people log" — an amount,
+ * with no virtue attached to being inside it. Normalised, the same shading says
+ * "how far through their own day most people get", which is a follow-through
+ * distribution, and "my days land below the band" is exactly the
+ * characterisation the no-low-side-flag rule (see
+ * {@link ComparisonMemberSeries.aboveAxis}) exists to prevent. The 1.0 goal
+ * line does the band's reference job there. The band is still COMPUTED, because
+ * the trimming is what stops one wild day setting `axisMax` — computed, and not
+ * rendered.
  */
 export const ComparisonBand = z.object({
   /** The median the chart centres on — the whole sample's, so it is the same
-   *  reference the outlier verdicts were judged against. */
+   *  reference the outlier verdicts were judged against. Not drawn in fraction
+   *  mode; see the note above. */
   center: z.number(),
   /** Smallest ordinary value — the bottom of "what most people log". */
   low: z.number(),
@@ -8167,12 +8402,28 @@ export const ComparisonBand = z.object({
    *  computed interval around the centre. */
   high: z.number(),
   /** Suggested y-axis top: covers every NON-outlier value plus a little
-   *  headroom, never falls below `target`, and is never 0. */
+   *  headroom, and is never 0. In VALUE mode it never falls below the shared
+   *  `target`; in FRACTION mode there is no shared target to clear and it never
+   *  falls below `GOAL_HEADROOM_SCALE` instead, which is what puts the 1.0 goal
+   *  line at 80% of the height. */
   axisMax: z.number(),
   /** At least one value sits ABOVE `axisMax` and must be drawn clamped with a
    *  marker. An unusually LOW value does not set this — it is inside the axis
    *  already and needs no special drawing. */
   hasOutliers: z.boolean(),
+  /**
+   * What the four numbers above are measured in — see {@link ComparisonAxis}.
+   *
+   * **It rides on the BAND because it disambiguates the band's own numbers.**
+   * `axisMax: 1.25` is a quarter past everybody's own goal in one reading and
+   * one and a quarter glasses of water in the other, and the band is already
+   * what travels into the chart.
+   *
+   * DEFAULTED to `value`, so every payload written before fraction mode existed
+   * parses to exactly what it always meant and no reader is left with an absent
+   * case to interpret. On the wire it is optional; off the parse it is not.
+   */
+  axis: ComparisonAxis.default("value"),
 });
 export type ComparisonBand = z.infer<typeof ComparisonBand>;
 
@@ -8198,6 +8449,17 @@ export type ComparisonBand = z.infer<typeof ComparisonBand>;
 export const ComparisonOutlierPoint = z.object({
   userId: z.string(),
   day: z.iso.date(),
+  /**
+   * The RAW value logged that day, in this member's own
+   * {@link ComparisonMemberSeries.unit} — never a fraction, in either mode.
+   *
+   * **So the verdict and the label live in different spaces, deliberately.**
+   * Whether this point cleared `band.axisMax` was decided in the band's own
+   * units, which is fraction space when {@link ComparisonBand.axis} says so —
+   * the renderer positions it by dividing by that member's own `goal`. What a
+   * person READS is this number: the amount they actually logged, never a
+   * percentage (see {@link ComparisonAxis}).
+   */
   value: z.number(),
 });
 export type ComparisonOutlierPoint = z.infer<typeof ComparisonOutlierPoint>;
