@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { CreateCircleRequest, type Circle } from '@pendi/types';
+	import { type Circle } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Form from '@pendi/ui/form';
@@ -9,6 +9,11 @@
 	import { Button } from '@pendi/ui/button';
 	import { Upload, Trash2 } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
+	// The request schema itself, plus the emoji field's own words — see
+	// `circle-form.ts` for why that one field could not take the shared sentence.
+	import { CreateCircleForm } from './circle-form.js';
 	import MemberPicker from './member-picker.svelte';
 	import CircleAvatar from './circle-avatar.svelte';
 
@@ -44,10 +49,10 @@
 		if (iconInput) iconInput.value = '';
 	}
 
-	const form = superForm(defaults(zod4(CreateCircleRequest)), {
+	const form = superForm(defaults(zod4(CreateCircleForm)), {
 		SPA: true,
 		resetForm: false,
-		validators: zod4Client(CreateCircleRequest),
+		validators: zod4Client(CreateCircleForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			error = '';
@@ -66,16 +71,21 @@
 					} catch (e) {
 						// The dialog closes on onCreated, so a toast outlives it — the photo
 						// can still be added later from the circle's settings.
-						toast.error(
-							e instanceof Error ? e.message : "Circle made, but the photo didn't upload"
-						);
+						//
+						// The headline carries the half that is easy to lose: the circle
+						// exists. Putting the reason in the description means the API's own
+						// "Image must be 2 MB or smaller" still gets read, without it
+						// replacing the news that nothing else was lost.
+						toast.error("Circle made — the photo didn't upload", {
+							description: errorMessage(e, SOCIAL_FALLBACK.circlePhotoLater)
+						});
 					}
 				}
 				emails = [];
 				clearIcon();
 				onCreated(circle);
 			} catch (e) {
-				error = e instanceof Error ? e.message : 'Could not create that circle';
+				error = errorMessage(e, SOCIAL_FALLBACK.circleCreate);
 			}
 		}
 	});
@@ -120,8 +130,18 @@
 		</div>
 	</div>
 
-	<div class="flex gap-2">
-		<Form.Field {form} name="emoji" class="w-16">
+	<!-- `items-start` so a wrapped error under one field never stretches the other
+	     field's input to match it. -->
+	<div class="flex items-start gap-2">
+		<!-- No `maxlength`: the ceiling is 8 UTF-16 units, which is not a shape a
+		     person can see. A pasted 👨‍👩‍👧‍👦 is 11 of them, and a hard stop would have
+		     kept the first 8 — handing back 👨‍👩‍👧, a family with a child missing, and
+		     saying nothing. `circle-form.ts` refuses it out loud instead, in words
+		     that name the emoji rather than the count nobody can see.
+		     The width moved from the field to the input so the refusal has somewhere
+		     to be read: a sentence wrapped inside a 4rem column is a column of
+		     single words, and `shrink-0` keeps the box 4rem until there is one. -->
+		<Form.Field {form} name="emoji" class="shrink-0">
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>Emoji</Form.Label>
@@ -129,13 +149,13 @@
 						{...props}
 						bind:value={$formData.emoji}
 						placeholder="👥"
-						maxlength={8}
-						class="text-center"
+						class="w-16 text-center"
 					/>
 				{/snippet}
 			</Form.Control>
+			<Form.FieldErrors class="w-32" />
 		</Form.Field>
-		<Form.Field {form} name="name" class="flex-1">
+		<Form.Field {form} name="name" class="min-w-0 flex-1">
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>Circle name</Form.Label>

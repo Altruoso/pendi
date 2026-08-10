@@ -15,6 +15,8 @@
 	import { cn } from '@pendi/ui/utils';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import { localDateStr } from '$lib/local-date.js';
 
 	let {
@@ -57,7 +59,7 @@
 				saved = true;
 				setTimeout(() => (saved = false), 1800);
 			} catch (e) {
-				error = e instanceof Error ? e.message : 'Could not save your hours';
+				error = errorMessage(e, SOCIAL_FALLBACK.openHours);
 			}
 		}
 	});

@@ -119,11 +119,13 @@ export class TodosController {
         id: s.id ?? randomUUID(),
       }));
     }
-    if (status) {
-      patch.status = status;
-      patch.completedAt =
-        status === 'done' ? new Date().toISOString() : undefined;
-    }
+    // Status only. The completion instant is the repository's, not this
+    // door's: stamping it here is what made "Pendi, I did that one" produce a
+    // done to-do with no `completedAt` at all, because the chat tool and the
+    // on-device path write straight through the repository and never saw this
+    // line. It also could not UNSTAMP — `completedAt: undefined` never leaves a
+    // MERGE, so re-opening left the old instant sitting on an open to-do.
+    if (status) patch.status = status;
     // `emailReminder` carries a schema default, so it is ALWAYS present after
     // parsing — `?? existing` would never fire. Only a key the caller actually
     // sent counts as a decision about how the reminder reaches them.

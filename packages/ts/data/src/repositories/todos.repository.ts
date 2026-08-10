@@ -4,6 +4,29 @@ import type { DbHandle } from "../db-handle";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
+/**
+ * The one clock this file reads.
+ *
+ * A stamp written onto a row IS a wall-clock read — that is what "when did this
+ * happen" means at the data boundary — so it is taken here rather than accepted
+ * from a caller. The house does the same wherever a write records an instant
+ * (`CalendarFeedRepository.getOrCreate`, `BillingRepository`); the `nowIso`
+ * PARAMETERS elsewhere in this package all belong to reads, where the caller
+ * genuinely picks a horizon. Handing the instant in is precisely what let the
+ * chat door and the HTTP door disagree about completion in the first place.
+ */
+const nowIso = () => new Date().toISOString();
+
+/** Wrap a batch so it applies all-or-nothing. SurrealDB commits each statement
+ *  of an unwrapped multi-statement query SEPARATELY, so a status write and the
+ *  completion stamp that belongs to it would otherwise be interruptible exactly
+ *  between the two — leaving an OPEN to-do carrying a completion instant, or a
+ *  done one carrying none. The same idiom guards the other multi-statement
+ *  writes in this package (`AvailabilityMarksRepository.atomically`,
+ *  `CalendarRepository.replaceForSource`, `BillingRepository`'s alias fold). */
+const atomically = (stmts: readonly string[]): string =>
+  ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n");
+
 /** Just the slice of {@link ReminderRepository} the todo lifecycle needs. */
 export interface TodoLinkedReminders {
   listByUser(userId: string): Promise<Reminder[]>;
@@ -58,8 +81,16 @@ type TodoClearable =
  * whole bug. `null` MERGEs as a stored NULL and `plain()` strips NULLs at read,
  * so a cleared field parses as absent again — the house mechanism documented on
  * `cohesion.repository.ts`.
+ *
+ * `completedAt` is omitted outright: it is DERIVED from the status transition
+ * by {@link TodoRepository.completionWrite}, never handed in. `UpdateTodoRequest`
+ * has no such field either, so no door can express it, and the row's answer to
+ * "when did you finish this" has exactly one author.
  */
-export type TodoPatch = Omit<Partial<Omit<Todo, "id">>, TodoClearable> & {
+export type TodoPatch = Omit<
+  Partial<Omit<Todo, "id">>,
+  TodoClearable | "completedAt"
+> & {
   /** `null` = the user took the value off; absent = they didn't touch it.
    *  For `remindAt` the clear also drops the linked reminder — see
    *  {@link TodoRepository.syncReminder}. */
@@ -83,8 +114,29 @@ export class TodoRepository extends BaseRepository {
     super(handle);
   }
 
+  /**
+   * The same rule as {@link patch}, at the other door: the completion instant
+   * is DERIVED from the status, never handed in.
+   *
+   * No live caller creates a finished to-do — the HTTP form, the on-device
+   * door and `create_todo` all hard-code `status: 'open'` — but the parameter
+   * type admits one, and a row born done-without-a-stamp (or open-WITH one) is
+   * exactly the pair `patch` now makes unreachable. Deriving here rather than
+   * forbidding it means a future "log something I already did" door is stamped
+   * without having to remember to be.
+   *
+   * The type is left wide on purpose: narrowing it to `Omit<…, "completedAt">`
+   * while `TodosPort.createFor` stays wide would recreate at THIS method the
+   * accepted-by-the-type / discarded-by-the-runtime drift that the port's
+   * `patch` omit exists to prevent. Both surfaces stay wide, and agree.
+   */
   async createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo> {
-    const created = await this.create({ ...todo, user: userId });
+    const { completedAt: _derived, ...fields } = todo;
+    const created = await this.create({
+      ...fields,
+      user: userId,
+      ...(fields.status === "done" ? { completedAt: nowIso() } : {}),
+    });
     return Todo.parse(created);
   }
 
@@ -94,10 +146,34 @@ export class TodoRepository extends BaseRepository {
     data: TodoPatch,
     opts?: { emailReminder?: boolean },
   ): Promise<Todo | null> {
-    await this.db.query(
+    // The stamp belongs to the transition, not to the patch. `TodoPatch` omits
+    // `completedAt` so no typed caller can send one, but the native local door
+    // hands its body through `as never`, so strip it here rather than trust
+    // every call site's types — one author for the field, no exceptions.
+    const { completedAt: _derived, ...fields } = data as TodoPatch & {
+      completedAt?: string;
+    };
+    const completion = this.completionWrite(data.status);
+    // ONE query, and a TRANSACTION the moment there are two statements: the
+    // status and its stamp are a single fact about the row, and SurrealDB
+    // commits each statement of an unwrapped batch separately. Split across two
+    // round trips, a crash in between leaves `status: 'open'` beside a stale
+    // instant — and set-once cannot heal that, because `??` only fills a
+    // MISSING value, never corrects a wrong one. (The reminder lifecycle below
+    // is a separate call and stays one: its equivalent half-write self-corrects
+    // on the next patch, where this one would be permanent.)
+    const stmts = [
       `UPDATE todo MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
-      { __data: data, tid: id, uid: userId },
-    );
+      ...(completion ? [completion.sql] : []),
+    ];
+    await this.db.query(stmts.length > 1 ? atomically(stmts) : stmts[0], {
+      __data: fields,
+      tid: id,
+      uid: userId,
+      ...completion?.bind,
+    });
+    // The write lands before the read, so the row this returns is the row the
+    // next reader sees.
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM todo WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
       { tid: id, uid: userId },
@@ -106,6 +182,55 @@ export class TodoRepository extends BaseRepository {
     if (!parsed.success) return null;
     await this.syncReminder(userId, parsed.data, data, opts?.emailReminder);
     return parsed.data;
+  }
+
+  /**
+   * The statement that stamps (or unstamps) `completedAt`, for the caller to
+   * run in the SAME query as the status write — see {@link patch}. It returns
+   * SQL rather than executing it precisely so the two cannot be torn apart.
+   *
+   * This lives HERE for the same reason {@link syncReminder} does, and it was
+   * the same bug: the HTTP controller stamped the instant itself, and the chat
+   * tool `update_todo` and the on-device `updateTodo` write straight through
+   * this repository, so "Pendi, I did that one" completed a to-do with no
+   * completion time at all. The row that came out depended on which door you
+   * walked through — and an unstamped done to-do sorts to the bottom of "Done
+   * lately" (both the API's sort and the plate's read on `completedAt ?? ''`),
+   * so the thing you just finished is the one that vanishes.
+   *
+   * Two transitions, and the SurrealQL is the house idiom for each:
+   * - **→ done**: `completedAt = (completedAt ?? $now)` — set-once, exactly the
+   *   guard `CalendarFeedRepository.getOrCreate` uses. Re-asserting done keeps
+   *   the ORIGINAL instant: the field records when the person finished the
+   *   thing, not when a write last mentioned it, and a retry, an offline replay
+   *   or a second Confirm on the same chat card must not walk the item back to
+   *   the top of "Done lately" for something that already happened. The `??`
+   *   also HEALS a legacy row completed through chat before this existed: the
+   *   next write of `done` fills the blank rather than leaving it forever.
+   * - **→ anything else**: `completedAt = NONE`. A MERGE cannot remove a field
+   *   (an `undefined` never leaves the caller), which is why re-opening used to
+   *   leave a stale completion time on an open to-do; the explicit UNSET is how
+   *   `ProjectRepository.clearCompletion` and its siblings do it.
+   *
+   * A patch that says nothing about status touches nothing: a retitle is not a
+   * statement about when the work finished.
+   */
+  private completionWrite(
+    status?: Todo["status"],
+  ): { sql: string; bind: Record<string, unknown> } | null {
+    if (!status) return null;
+    if (status === "done") {
+      return {
+        sql: `UPDATE todo SET completedAt = (completedAt ?? $now)
+          WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+        bind: { now: nowIso() },
+      };
+    }
+    return {
+      sql: `UPDATE todo SET completedAt = NONE
+        WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      bind: {},
+    };
   }
 
   async remove(userId: string, id: string): Promise<void> {
@@ -178,7 +303,7 @@ export class TodoRepository extends BaseRepository {
       priority: todo.priority,
       notBefore: todo.notBefore,
       entityRef: { kind: "todo", id: todo.id },
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso(),
     });
   }
 
