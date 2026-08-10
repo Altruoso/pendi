@@ -161,13 +161,12 @@ describe('resolveAxis · which of the two axes, and how tall', () => {
 		}
 	});
 
-	it('does NOT let a deleted tracker hold the whole group on the raw axis', () => {
-		// The member the API deliberately leaves out of its own vote: their bound
-		// tracker is gone, so they have no unit, no goal and no days. Vetoing on
-		// them would mean one deletion pins a group to raw values forever — and
-		// there is nothing to gain, because a member with no line cannot be
-		// mis-positioned by a goal they do not have. Veto here and the chart draws
-		// this fraction band's numbers as though they were amounts.
+	it('does NOT let a member with no days hold the whole group on the raw axis', () => {
+		// A member whose bound tracker was deleted draws nothing. Vetoing on them
+		// would mean one deletion pins a group to raw values forever — and there is
+		// nothing to gain, because a member with no line cannot be mis-positioned
+		// by a goal they may not have. Veto here and the chart paints this fraction
+		// band's normalised numbers as though they were amounts.
 		const axis = resolveAxis({
 			band: { axisMax: 1.25, axis: 'fraction' },
 			series: [logging(12), logging(3), deleted]
@@ -176,22 +175,53 @@ describe('resolveAxis · which of the two axes, and how tall', () => {
 		expect(axis.goalLine).toBe(true);
 	});
 
-	it('stays in fraction mode, and draws no goal line, when EVERY tracker was deleted', () => {
-		// The vote is vacuously true with nobody left to vote, so the wire really
-		// does stamp `fraction` over an empty chart. There is no goal anywhere in
-		// that payload, so there is no line to label "goal".
+	it('falls back to values when NOBODY is drawable, rather than on a vacuous vote', () => {
+		// Zero drawable members means zero goals in play, and an absent goal means
+		// there is nothing to be a fraction OF. The normalisation fraction mode
+		// describes could not have happened over an empty set, and the stamp's one
+		// visible consequence would be a 1.0 "finished day" line referring to
+		// nobody. `every` alone answers true here, which is why the gate asks for a
+		// non-empty drawn set explicitly rather than letting the answer fall out.
 		const axis = resolveAxis({
 			band: { axisMax: 1.25, axis: 'fraction' },
 			series: [deleted, deleted]
 		});
-		expect(axis.fraction).toBe(true);
+		expect(axis.fraction).toBe(false);
 		expect(axis.goalLine).toBe(false);
 	});
 
-	it('draws no goal line on an empty chart', () => {
-		expect(resolveAxis({ band: { axisMax: 1.25, axis: 'fraction' }, series: [] }).goalLine).toBe(
-			false
-		);
+	it('falls back to values on an empty chart', () => {
+		const axis = resolveAxis({ band: { axisMax: 1.25, axis: 'fraction' }, series: [] });
+		expect(axis.fraction).toBe(false);
+		expect(axis.goalLine).toBe(false);
+	});
+
+	it('can only ever VETO the band’s stamp, never promote a value band', () => {
+		// The asymmetry the whole gate rests on. Disagreeing with the server is
+		// safe in exactly one direction: refusing a fraction band draws raw numbers
+		// on a raw axis, while inventing fraction mode would divide by goals the
+		// band never normalised against. No input may produce the second.
+		for (const series of [
+			[],
+			[deleted],
+			[logging(12)],
+			[logging(12), logging(undefined)],
+			[logging(12), deleted]
+		]) {
+			expect(resolveAxis({ band: { axisMax: 13, axis: 'value' }, series }).fraction).toBe(false);
+			expect(resolveAxis({ band: { axisMax: 13 }, series }).fraction).toBe(false);
+		}
+	});
+
+	it('never labels a goal line where no member holds a goal', () => {
+		// Implied by the gate today — fraction mode already requires a drawable
+		// member with a usable goal — and asserted separately because the two are
+		// different questions. Loosen the gate and this is the failure that would
+		// otherwise ship silently: a line labelled "goal" referring to nothing.
+		for (const series of [[], [deleted], [logging(undefined)], [deleted, deleted]]) {
+			const axis = resolveAxis({ band: { axisMax: 1.25, axis: 'fraction' }, series });
+			expect(axis.goalLine).toBe(false);
+		}
 	});
 
 	it('never divides by an absent goal, however the mode was decided', () => {

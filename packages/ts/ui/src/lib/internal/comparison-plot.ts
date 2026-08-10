@@ -130,9 +130,15 @@ function finite(n: number | undefined | null): number {
  * {@link toSegments} applies day by day, so "drawable" here and "has a line"
  * there can never come apart.
  *
- * The member this exists for is one whose bound tracker has been DELETED. They
- * are still in the comparison and still in the strip, and the wire sends them
- * with `counts: {}`, `typical: 0` and no goal at all.
+ * The member it exists for is one with no days in the window: somebody whose
+ * bound tracker has been deleted, or who simply has not logged. They are still
+ * in the comparison and still in the strip, and they draw nothing.
+ *
+ * Note that "no days" and "no goal" are separate questions and neither implies
+ * the other. `memberCriterion` in `@pendi/types` hands a member with a DELETED
+ * tracker the comparison's shared default (its rule 4), so they can hold a goal
+ * while drawing nothing at all — which is why this asks about days and says
+ * nothing about goals.
  */
 function hasDrawableDays(counts: Record<string, number> | undefined): boolean {
 	if (!counts) return false;
@@ -177,14 +183,17 @@ export interface PlotAxis {
 	bandDrawable: boolean;
 	/**
 	 * Whether the 1.0 goal line may be drawn — fraction mode, plus at least one
-	 * member who actually HAS a goal.
+	 * member who actually HOLDS a goal.
 	 *
-	 * Not the same question as `fraction`, because of one payload. Where every
-	 * participant's bound tracker has been deleted, nobody is left to hold a goal
-	 * and the "everybody has one" vote passes vacuously, so the band still arrives
-	 * stamped `fraction` over an empty chart. Labelling a line "goal" there states
-	 * that somebody is being measured against something when no goal exists
-	 * anywhere in the payload.
+	 * **Currently implied by `fraction`, and kept anyway.** The gate below refuses
+	 * fraction mode unless at least one drawable member has a usable goal, so
+	 * there is no input that separates the two today. It stays a field because
+	 * "may this chart be drawn in goal-fractions" and "is there a goal to label a
+	 * line with" are different questions that happen to share an answer: loosen
+	 * the gate later — readmit the vacuous case, admit a member with no days and
+	 * no goal — and the two come apart immediately, with the failure being a line
+	 * labelled "goal" that refers to nothing in the payload. A separate field
+	 * costs one boolean; rediscovering that is a bug report.
 	 */
 	goalLine: boolean;
 }
@@ -200,20 +209,31 @@ export interface PlotAxis {
  * raw values instead, and nobody is exiled for not having a goal.
  *
  * **A member with nothing to draw is not part of that vote**, and leaving them
- * out is the difference between a working feature and one that decays. Their
- * bound tracker was DELETED: they have no unit, no goal and no days, and the
- * wire sends them with `counts: {}` and `typical: 0`. Counting them would mean a
- * single deleted tracker holds an entire group on the raw axis forever, and
- * there is nothing to gain for it — a member with no line cannot be
- * mis-positioned by a goal they do not have. This mirrors the rule the API
- * applies when it stamps the band, and the two must agree: veto here on a
- * payload the server called fraction and the chart draws that fraction band's
- * numbers as raw amounts.
+ * out is the difference between a working feature and one that decays. Somebody
+ * whose bound tracker was deleted has no days in the window, so counting them
+ * would let a single deletion hold an entire group on the raw axis forever —
+ * and there is nothing to gain for it, because a member with no line cannot be
+ * mis-positioned by a goal they may not have.
  *
- * That vote is vacuously true when NOBODY is drawable, which is deliberate and
- * matches the wire — an all-deleted comparison arrives stamped `fraction` over
- * an empty chart. `goalLine` is what stops the chart labelling a reference line
- * for a goal that exists nowhere in the payload.
+ * **This is a VETO conjoined with the stamp, never a promotion.** It can only
+ * turn a fraction band into a value chart; nothing here can draw goal-fractions
+ * that the band did not ask for. That asymmetry is what makes disagreeing with
+ * the server safe in one direction only — and the direction that matters, since
+ * vetoing a band the server stamped `fraction` would paint that band's
+ * normalised numbers as raw amounts.
+ *
+ * **The vacuous case — nobody drawable — is `value`, and that is a decision
+ * rather than a fallout.** Zero drawable members means zero goals in play, and
+ * `ComparisonMemberSeries.goal` is explicit that an absent goal means there is
+ * nothing to be a fraction OF; `ComparisonBand` describes fraction mode as each
+ * contributor's days divided by their own goal, a normalisation that did not and
+ * could not happen over an empty set; and the stamp's one renderer-visible
+ * consequence would be a 1.0 "finished day" line referring to nobody.
+ * `ComparisonAxis` names value mode the fallback for exactly "no goal to be a
+ * fraction of", and none at all is the maximal case of that. The foundation's
+ * own gate requires a non-empty drawn set, so a well-formed payload should not
+ * present this at all; the explicit `length > 0` is what makes the chart's
+ * answer right rather than accidental if one ever does.
  *
  * Gate on the series the chart was GIVEN, never on the ones currently visible.
  * The band arrives computed and is never re-derived from who is toggled on, so
@@ -249,10 +269,15 @@ export function resolveAxis(input: {
 }): PlotAxis {
 	const { band, series, target } = input;
 	// Only the members who put a line on the plot get a vote; see above for the
-	// deleted tracker this excludes and why counting it would be worse.
+	// deleted tracker this excludes and why counting it would be worse. The
+	// non-empty check is not ceremony around `every`: with nobody drawable there
+	// is no goal in play at all, and goal-fractions over no goals is a 1.0 line
+	// referring to nobody.
+	const drawable = series.filter((s) => hasDrawableDays(s.counts));
 	const fraction =
 		band.axis === 'fraction' &&
-		series.filter((s) => hasDrawableDays(s.counts)).every((s) => usableGoal(s.goal) !== undefined);
+		drawable.length > 0 &&
+		drawable.every((s) => usableGoal(s.goal) !== undefined);
 	// A non-finite `axisMax` or `target` is a broken payload rather than a
 	// request for an infinite axis; the floors below are what rescue it.
 	const top = finite(band.axisMax);

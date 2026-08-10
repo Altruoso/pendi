@@ -390,10 +390,11 @@
 	]);
 
 	// Two people on their own goals, and Wren — whose bound tracker has been
-	// DELETED. No unit, no goal, no days, and still a member of the comparison.
-	// The chart stays in fraction mode for them: vetoing would mean one deletion
-	// holds the whole group on the raw axis forever, and there is no line of
-	// theirs that a missing goal could mis-position.
+	// DELETED, so they have no days in the window and no goal of their own. Still
+	// a member of the comparison. The chart stays in fraction mode for them:
+	// vetoing would mean one deletion holds the whole group on the raw axis
+	// forever, and there is no line of theirs that a missing goal could
+	// mis-position.
 	const withDeleted = (() => {
 		const base = fractionPayload([
 			{
@@ -790,19 +791,24 @@
 	}}
 >
 	{#snippet template(args)}
-		<!-- Wren's bound tracker is gone. They have no unit, no goal and no days,
-		     and they are STILL a member of this comparison — present in the strip,
-		     with "nothing logged yet" in their tooltip and no line in the plot.
+		<!-- Wren's bound tracker is gone, so they have no days in this window and
+		     no goal of their own — and they are STILL a member of this comparison:
+		     present in the strip, "nothing logged yet" in their tooltip, no line in
+		     the plot.
 
 		     What they must not do is drag You and Sam back onto a raw axis where
 		     cups and litres cannot both be true. So a member with nothing to draw
 		     gets no vote on the mode: a line that does not exist cannot be
-		     mis-positioned by a goal that does not exist either. This is the same
-		     rule the server applies when it stamps the band, and the two agreeing
-		     is what stops the chart drawing a fraction band's numbers as amounts.
+		     mis-positioned by a goal that does not exist either.
 
-		     The hazard underneath it is quiet: divide by an absent goal and the
-		     NaN reaches a path `d`, which renders as nothing at all with no error
+		     Note the gate can only ever REFUSE fraction mode, never ask for it —
+		     the band's stamp is a conjunct. Refusing draws raw numbers on a raw
+		     axis, which is merely worse; inventing fraction mode would divide by
+		     goals the band was never normalised against, which is wrong. Safe in
+		     one direction only, and that is the direction it can move.
+
+		     The hazard underneath is quiet: divide by an absent goal and the NaN
+		     reaches a path `d`, which renders as nothing at all with no error
 		     anywhere. `toTrack` divides by 1 for a member with no goal, so the
 		     guarded answer and the honest one agree — an empty track. -->
 		<div class="w-full max-w-xl">
@@ -831,10 +837,12 @@
 		     line appear. The band and its centre come back, because in raw glasses
 		     they mean an amount again.
 
-		     The server resolves this — `memberCriterion` decides each member's
-		     criterion and the band is stamped `axis: 'value'` — and the chart
-		     applies the same gate itself, so a payload claiming a fraction axis
-		     without a goal for everybody cannot make it divide by one that is not
+		     The criterion is resolved server-side (`memberCriterion` in
+		     `@pendi/types` is the whole rule), and by the foundation's gate a drawn
+		     set that is not unanimous on goals is stamped `axis: 'value'` — which
+		     is the payload this story carries. The chart applies the same veto
+		     itself, so a payload claiming a fraction axis without a goal for
+		     everybody drawable still cannot make it divide by one that is not
 		     there. `resolveAxis` in comparison-plot.test.ts is where that is
 		     pinned. -->
 		<div class="w-full max-w-xl">

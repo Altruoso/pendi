@@ -574,11 +574,11 @@
 					     approached one. Reward the line and the smallest goal wins, which
 					     ranks the group by who aimed lowest.
 
-					     `goalLine` rather than `fraction`, because a comparison where every
-					     bound tracker has been deleted still arrives stamped as a fraction
-					     chart — the "everybody has a goal" vote passes vacuously with
-					     nobody left to vote. There is no goal anywhere in that payload, so
-					     there is no line to label. -->
+					     `goalLine` rather than `fraction`, though the gate makes the two
+					     agree today. They are different questions — "may this chart be
+					     drawn in goal-fractions" and "is there a goal here to label a line
+					     with" — and asking the second one directly is what keeps a line
+					     labelled "goal" from ever referring to nothing. -->
 					{#if axis.goalLine}
 						{@const gy = yScale(1)}
 						<line
