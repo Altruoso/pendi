@@ -319,12 +319,17 @@
 	 *  which is what puts everybody's finished day at one height. The raw numbers
 	 *  ride along untouched inside each point; only the height is a fraction.
 	 *
-	 *  A member can reach here in FRACTION mode with NO goal: their bound tracker
-	 *  was deleted, so they hold none and are excluded from the mode's vote
-	 *  (`resolveAxis`). `toTrack` divides by 1 rather than by `undefined` for
-	 *  them — a NaN would reach a path `d` and render as nothing at all, with no
-	 *  error anywhere to find it by. They have no days either, so the honest
-	 *  answer and the guarded one agree: an empty track. */
+	 *  A member can reach here in FRACTION mode with NO goal, and it is DAYS that
+	 *  let them: `resolveAxis` gives a vote only to members it can actually draw,
+	 *  so somebody with nothing on the plot cannot veto the mode however little
+	 *  they hold. "No days" is the reason and "no goal" never is — the two are
+	 *  separate questions and neither implies the other, because `memberCriterion`
+	 *  rule 4 hands a member whose tracker was deleted the comparison's shared
+	 *  default, so a deletion usually leaves a goal behind and an absent one means
+	 *  no default was set either. `toTrack` divides by 1 rather than by
+	 *  `undefined` for them — a NaN would reach a path `d` and render as nothing
+	 *  at all, with no error anywhere to find it by. They have no days either, so
+	 *  the honest answer and the guarded one agree: an empty track. */
 	const trackOf = $derived(
 		new Map(
 			visible

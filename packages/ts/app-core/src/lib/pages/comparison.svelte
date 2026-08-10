@@ -50,7 +50,7 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import EmojiPicker from '@pendi/ui/emoji-picker';
-	import ComparisonChart from '@pendi/ui/comparison-chart';
+	import ComparisonChart, { type ComparisonChartSeries } from '@pendi/ui/comparison-chart';
 	import { LogOut, Pencil, Trash2, UserPlus, Repeat, Plus } from '@lucide/svelte';
 	import { parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
@@ -136,19 +136,32 @@
 	// Passed as the pair they are: a goal without its unit is a number nobody can
 	// read, and splitting them here is how one person's twelve ends up labelled
 	// with somebody else's litres.
+	//
+	// The RETURN TYPE is annotated, and it has to be on the callback rather than on
+	// `chartSeries`. Left inferred, this object is only structurally assignable to
+	// the prop, so a field the chart renamed, dropped or re-typed would be silently
+	// discarded here with nothing at all to see — fraction mode would simply stop
+	// engaging and every line would quietly fall back to raw values. Annotating the
+	// variable does NOT close that: `$derived` infers its own generic first, which
+	// costs the literal the freshness excess-property checking needs. Annotating the
+	// callback's return keeps the literal fresh against `ComparisonChartSeries`, so
+	// a rename on the chart side becomes a compiler error here instead of a chart
+	// that quietly stops normalising.
 	const chartSeries = $derived(
-		(res?.series ?? []).map((s) => ({
-			userId: s.userId,
-			label: labelFor(s.userId),
-			color: colors[s.userId],
-			avatarUrl: avatars[s.userId] ?? null,
-			counts: s.counts,
-			typical: s.typical,
-			total: s.total,
-			aboveAxis: s.aboveAxis,
-			unit: s.unit,
-			goal: s.goal
-		}))
+		(res?.series ?? []).map(
+			(s): ComparisonChartSeries => ({
+				userId: s.userId,
+				label: labelFor(s.userId),
+				color: colors[s.userId],
+				avatarUrl: avatars[s.userId] ?? null,
+				counts: s.counts,
+				typical: s.typical,
+				total: s.total,
+				aboveAxis: s.aboveAxis,
+				unit: s.unit,
+				goal: s.goal
+			})
+		)
 	);
 
 	const seriesFor = (userId: string): ComparisonMemberSeries | undefined =>

@@ -25,7 +25,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { TrackerComparison } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
-	import ComparisonChart from '@pendi/ui/comparison-chart';
+	import ComparisonChart, { type ComparisonChartSeries } from '@pendi/ui/comparison-chart';
 	import SegmentedControl from '@pendi/ui/segmented-control';
 	import { Plus } from '@lucide/svelte';
 	import { parseDate } from '@internationalized/date';
@@ -128,19 +128,32 @@
 	// fraction-mode axis where 8 of 12 cups sits at the height 3 of 8 litres does.
 	// The same map as the full view's, field for field: a card and a page showing
 	// one person's line differently is two answers to one question.
+	//
+	// The RETURN TYPE is annotated, and it has to be on the callback rather than on
+	// `chartSeries`. Left inferred, this object is only structurally assignable to
+	// the prop, so a field the chart renamed, dropped or re-typed would be silently
+	// discarded here with nothing at all to see — fraction mode would simply stop
+	// engaging and every line would quietly fall back to raw values. Annotating the
+	// variable does NOT close that: `$derived` infers its own generic first, which
+	// costs the literal the freshness excess-property checking needs. Annotating the
+	// callback's return keeps the literal fresh against `ComparisonChartSeries`, so
+	// a rename on the chart side becomes a compiler error here instead of a chart
+	// that quietly stops normalising.
 	const chartSeries = $derived(
-		(res?.series ?? []).map((s) => ({
-			userId: s.userId,
-			label: nameOf(s.userId),
-			color: colors[s.userId],
-			avatarUrl: avatars[s.userId] ?? null,
-			counts: s.counts,
-			typical: s.typical,
-			total: s.total,
-			aboveAxis: s.aboveAxis,
-			unit: s.unit,
-			goal: s.goal
-		}))
+		(res?.series ?? []).map(
+			(s): ComparisonChartSeries => ({
+				userId: s.userId,
+				label: nameOf(s.userId),
+				color: colors[s.userId],
+				avatarUrl: avatars[s.userId] ?? null,
+				counts: s.counts,
+				typical: s.typical,
+				total: s.total,
+				aboveAxis: s.aboveAxis,
+				unit: s.unit,
+				goal: s.goal
+			})
+		)
 	);
 
 	let pickOpen = $state(false);

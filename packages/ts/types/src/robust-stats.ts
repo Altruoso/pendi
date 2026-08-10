@@ -187,13 +187,20 @@ const DEFAULT_MIN_SPAN = 1;
  * mirrors value mode, where `axisMax` has always grown to fit the ordinary
  * values and let `target` fall where it falls — one rule, two units.
  *
- * The same number as the Today rows' bar headroom in app-core's
- * `comparison-view.ts`, and exported so the two CAN converge on one geometry.
- * They do not yet: that file still carries its own `BAR_HEADROOM = 1.25`, so
- * today these are two constants that agree rather than one that is shared, and
- * re-pointing it here is owed work. A meter row and a chart line that disagree
- * about where "my whole day" sits are two answers to one question on the same
- * screen, and two literals are how that starts.
+ * **Also the Today rows' bar headroom**: `todayBar` in app-core's
+ * `comparison-view.ts` imports this rather than restating it, so there is one
+ * literal and not two. A meter row and a chart line that disagreed about where
+ * "my whole day" sits would be two answers to one question on the same screen,
+ * and two literals are how that starts.
+ *
+ * **One shared NUMBER, deliberately not one shared geometry**, and the two
+ * surfaces read it differently on purpose. A row's track is its own reference
+ * times this scale, so its tick is pinned at `v / (v · 1.25)` — 80% of every row,
+ * whatever that row's denominator is, which is what lets a column of personal
+ * denominators still line up. The chart's axis is a FLOOR of this scale that
+ * grows past it to cover whatever the band judges ordinary, so its goal line
+ * STARTS at 80% and descends by the table above. Same headroom, one fixed and one
+ * a floor; do not "fix" either into the other.
  */
 export const GOAL_HEADROOM_SCALE = 1.25;
 
