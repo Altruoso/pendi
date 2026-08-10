@@ -1,5 +1,5 @@
 <script lang="ts">
-	// "Watch a tracker together" — the one create surface, reached from a friend's
+	// "Track something together" — the one create surface, reached from a friend's
 	// page, a circle's page, or straight off a tracker you already keep. The
 	// audience is fixed when you arrive from a relationship and picked here when
 	// you arrive from a tracker; everything else is the same form, filling
@@ -206,7 +206,7 @@
 
 <ResponsiveModal
 	bind:open
-	title="Watch a tracker together"
+	title="Track something together"
 	description="One thing to keep an eye on, day by day."
 	class="sm:max-w-md"
 >

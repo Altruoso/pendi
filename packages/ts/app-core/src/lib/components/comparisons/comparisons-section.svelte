@@ -71,7 +71,7 @@
 			</p>
 		{/if}
 		<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (startOpen = true)}>
-			<Plus class="size-4" /> Watch a tracker together
+			<Plus class="size-4" /> Track something together
 		</Button>
 	</div>
 {/if}

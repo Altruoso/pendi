@@ -214,7 +214,7 @@
 				     invitation to it would credit a person who is no longer even here.
 				     This card also already sits on the friend's or circle's page, which
 				     says who it is with far better than a name here would. -->
-				An invitation to watch this together. Pick one of your trackers and you're in.
+				An invitation to track this together. Pick one of your trackers and you're in.
 			{:else}
 				Pick which of your trackers counts here.
 			{/if}

@@ -350,7 +350,7 @@
 				<p class="text-sm font-medium">
 					{offeredAs === 'watcher'
 						? 'An invitation to follow along'
-						: 'An invitation to watch this together'}
+						: 'An invitation to track this together'}
 				</p>
 				<p class="text-xs text-muted-foreground">
 					{offeredAs === 'watcher'
