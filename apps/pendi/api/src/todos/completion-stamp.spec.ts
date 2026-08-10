@@ -45,29 +45,66 @@ const OPEN_TODO = {
 };
 
 /**
- * Enough SurrealQL to be honest about the three writes this file cares about:
- * a MERGE that cannot remove a key, the set-once `??` stamp, and the explicit
- * `NONE` unset. Shared by every door — a fake tuned to one of them would prove
- * nothing about the other two.
+ * Enough SurrealQL to be honest about the writes this file cares about: a
+ * MERGE that cannot remove a key, the set-once `??` stamp, the explicit `NONE`
+ * unset — and, the part that is not decoration, the fact that **SurrealDB
+ * commits each statement of an unwrapped multi-statement query SEPARATELY**.
+ * So this fake refuses an unwrapped batch that writes more than once, and
+ * applies a wrapped one to a COPY that only replaces the row at COMMIT. That
+ * is what lets `failAfterWrites` kill a write halfway and have the test check
+ * what survived, instead of a comment claiming nothing would be lost. The
+ * model is `AvailabilityMarksRepository`'s own test fake.
+ *
+ * Shared by every door — a fake tuned to one of them would prove nothing about
+ * the other two.
  */
-function fakeDb(initial: Record<string, unknown> = OPEN_TODO) {
+function fakeDb(
+  initial: Record<string, unknown> = OPEN_TODO,
+  opts: { failAfterWrites?: number } = {},
+) {
   let stored: Record<string, unknown> = { ...initial };
+  let budget = opts.failAfterWrites ?? Number.POSITIVE_INFINITY;
+  const isWrite = (stmt: string) => /^(UPDATE|CREATE|DELETE)\b/.test(stmt);
+
   const query = async (sql: string, params: Record<string, unknown> = {}) => {
-    if (sql.includes('MERGE')) {
-      stored = { ...stored, ...(params.__data as Record<string, unknown>) };
-      return [[]];
+    const stmts = sql
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const wrapped =
+      (stmts[0] ?? '').startsWith('BEGIN TRANSACTION') &&
+      (stmts[stmts.length - 1] ?? '').startsWith('COMMIT TRANSACTION');
+    if (stmts.filter(isWrite).length > 1 && !wrapped) {
+      throw new Error(
+        'unwrapped multi-statement write: SurrealDB commits these one at a ' +
+          'time, so a failure between them leaves the row half-written.\n' +
+          sql,
+      );
     }
-    if (sql.includes('completedAt = (completedAt ?? $now)')) {
-      stored = { ...stored, completedAt: stored.completedAt ?? params.now };
-      return [[]];
+    // A wrapped batch works on a copy that replaces the row only once COMMIT is
+    // reached. An unwrapped one writes straight through, statement by
+    // statement — which is exactly the difference being tested.
+    let work: Record<string, unknown> = wrapped ? { ...stored } : stored;
+    let out: unknown[] = [];
+    for (const stmt of stmts) {
+      if (stmt.startsWith('SELECT')) {
+        out = [{ ...work }];
+        continue;
+      }
+      if (!isWrite(stmt)) continue; // BEGIN / COMMIT
+      if (budget-- <= 0) throw new Error('connection lost mid-write');
+      if (stmt.includes('MERGE')) {
+        work = { ...work, ...(params.__data as Record<string, unknown>) };
+      } else if (stmt.includes('completedAt = (completedAt ?? $now)')) {
+        work = { ...work, completedAt: work.completedAt ?? params.now };
+      } else if (stmt.includes('completedAt = NONE')) {
+        const { completedAt: _gone, ...rest } = work;
+        work = rest;
+      }
+      if (!wrapped) stored = work;
     }
-    if (sql.includes('completedAt = NONE')) {
-      const { completedAt: _gone, ...rest } = stored;
-      stored = rest;
-      return [[]];
-    }
-    if (sql.startsWith('SELECT')) return [[{ ...stored }]];
-    return [[]];
+    if (wrapped) stored = work; // COMMIT
+    return [out];
   };
   return {
     handle: { getDb: () => ({ query }) } as never,
@@ -199,6 +236,31 @@ describe('completing a to-do — every door writes the same row', () => {
     jest.setSystemTime(new Date(LATER));
     await repo.patch('u1', 't1', { status: 'done' });
     expect(db.read().completedAt).toBe(LATER);
+  });
+
+  it('leaves the row untouched when the write is interrupted mid-way', async () => {
+    // The status and its stamp are one fact about the row, so they are one
+    // transaction. Two round trips would commit `status: 'open'` and then die
+    // before the unset, leaving an OPEN to-do carrying a completion instant —
+    // and set-once could never heal that, because `??` fills a MISSING value
+    // and never corrects a wrong one. That state would outlive every later
+    // completion. This door is the one the reviewer's regression is about: the
+    // controller's old single MERGE was atomic, and it has to stay that way.
+    const wasDone = { ...OPEN_TODO, status: 'done', completedAt: NOW };
+    const db = fakeDb(wasDone, { failAfterWrites: 1 });
+    const repo = new TodoRepository(db.handle);
+    const ctrl = new TodosController(
+      repo,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      ctrl.updateTodo('t1', { status: 'open' }, 'u1'),
+    ).rejects.toThrow();
+    // Not "open with a stale stamp", and not "done with none". Untouched.
+    expect(db.read()).toEqual(wasDone);
   });
 
   it('leaves an existing stamp alone on an edit that is not about status', async () => {

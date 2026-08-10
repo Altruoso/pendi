@@ -205,7 +205,7 @@ describe("TodoRepository.patch — the completion stamp", () => {
     calls.find((c) => c.sql.includes("completedAt"));
 
   it("stamps the instant when a to-do is checked off", async () => {
-    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    const { r, calls } = repo([[], [row({ status: "done" })]]);
     await r.patch("u1", "t1", { status: "done" });
     const w = stamping(calls);
     expect(w?.sql).toContain("SET completedAt = (completedAt ?? $now)");
@@ -220,17 +220,17 @@ describe("TodoRepository.patch — the completion stamp", () => {
     // chat card must not walk the item back to the top of "Done lately" for
     // something that already happened. `??` is the whole assertion — a bare
     // `completedAt = $now` would move it every time.
-    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    const { r, calls } = repo([[], [row({ status: "done" })]]);
     await r.patch("u1", "t1", { status: "done" });
     expect(stamping(calls)?.sql).toContain("(completedAt ?? $now)");
-    expect(stamping(calls)?.sql).not.toContain("completedAt = $now");
+    expect(stamping(calls)?.sql).not.toContain("completedAt = $now\n");
   });
 
   it("clears the stamp when a to-do is re-opened", async () => {
     // A MERGE cannot remove a field — `completedAt: undefined` never leaves the
     // caller — which is why re-opening used to leave a stale completion time
     // sitting on an OPEN to-do. Explicit UNSET, as `clearCompletion` does it.
-    const { r, calls } = repo([[], [], [row()]]);
+    const { r, calls } = repo([[], [row()]]);
     await r.patch("u1", "t1", { status: "open" });
     expect(stamping(calls)?.sql).toContain("SET completedAt = NONE");
     expect(stamping(calls)?.params.now).toBeUndefined();
@@ -246,7 +246,7 @@ describe("TodoRepository.patch — the completion stamp", () => {
   it("stamps BEFORE the read, so the row it returns is the row it wrote", async () => {
     // Ordering is the difference between a caller seeing the stamp now and
     // seeing it on the next fetch — and the chat card echoes what it got back.
-    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    const { r, calls } = repo([[], [row({ status: "done" })]]);
     await r.patch("u1", "t1", { status: "done" });
     const stamp = calls.findIndex((c) => c.sql.includes("completedAt"));
     const read = calls.findIndex((c) => c.sql.startsWith("SELECT"));
@@ -258,7 +258,7 @@ describe("TodoRepository.patch — the completion stamp", () => {
     // `TodoPatch` omits the field so no typed caller can send one, but the
     // on-device door casts its body through `as never`. One author for this
     // field, and it is the transition above — not the request body.
-    const { r, calls } = repo([[], [], [row({ status: "done" })]]);
+    const { r, calls } = repo([[], [row({ status: "done" })]]);
     await r.patch("u1", "t1", {
       status: "done",
       completedAt: "1999-01-01T00:00:00.000Z",
@@ -266,5 +266,85 @@ describe("TodoRepository.patch — the completion stamp", () => {
     expect(merged(calls)).not.toHaveProperty("completedAt");
     expect(merged(calls)).toMatchObject({ status: "done" });
     expect(stamping(calls)?.params.now).toBe(NOW);
+  });
+
+  it("writes the status and its stamp as ONE transaction, not two round trips", async () => {
+    // The status and the instant are a single fact about the row. Split across
+    // two queries, SurrealDB commits them separately — a failure in between
+    // leaves an OPEN to-do carrying a completion time, and set-once can never
+    // heal THAT: `??` fills a missing value, it does not correct a wrong one.
+    const { r, calls } = repo([[], [row({ status: "done" })]]);
+    await r.patch("u1", "t1", { status: "done" });
+    const writes = calls.filter((c) => c.sql.includes("UPDATE todo"));
+    expect(writes).toHaveLength(1);
+    expect(writes[0].sql.startsWith("BEGIN TRANSACTION;")).toBe(true);
+    expect(writes[0].sql.trim().endsWith("COMMIT TRANSACTION;")).toBe(true);
+    expect(writes[0].sql).toContain("MERGE $__data");
+    expect(writes[0].sql).toContain("completedAt = (completedAt ?? $now)");
+  });
+
+  it("opens no transaction for a write that has only one statement", async () => {
+    // A transaction earns its keep by making two statements one; wrapping a
+    // lone MERGE would just be ceremony on the commonest write in the app.
+    const { r, calls } = repo([[], [row({ title: "Renamed" })]]);
+    await r.patch("u1", "t1", { title: "Renamed" });
+    const writes = calls.filter((c) => c.sql.includes("UPDATE todo"));
+    expect(writes).toHaveLength(1);
+    expect(writes[0].sql).not.toContain("TRANSACTION");
+  });
+});
+
+/**
+ * The create door, held to the same rule.
+ *
+ * Nothing in the product creates a finished to-do today — all three doors
+ * hard-code `status: 'open'` — but the type admits one, and "the stamp is
+ * derived from the status" is either true at every door or it is a convention
+ * someone will eventually miss.
+ */
+describe("TodoRepository.createFor — the same derivation at the other door", () => {
+  const NOW = "2026-08-09T12:00:00.000Z";
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const created = (calls: Call[]) =>
+    calls.find((c) => c.sql.includes("CREATE"))?.params.__data as
+      | Record<string, unknown>
+      | undefined;
+
+  const draft = (over: Record<string, unknown> = {}) =>
+    ({
+      title: "Register for the exam",
+      status: "open",
+      createdAt: "2026-08-01T00:00:00.000Z",
+      ...over,
+    }) as never;
+
+  it("leaves an open to-do unstamped", async () => {
+    const { r, calls } = repo([[row()]]);
+    await r.createFor("u1", draft());
+    expect(created(calls)).not.toHaveProperty("completedAt");
+  });
+
+  it("stamps a to-do that is born finished", async () => {
+    const { r, calls } = repo([[row({ status: "done", completedAt: NOW })]]);
+    await r.createFor("u1", draft({ status: "done" }));
+    expect(created(calls)?.completedAt).toBe(NOW);
+  });
+
+  it("ignores a completedAt handed to the create door", async () => {
+    const { r, calls } = repo([[row()]]);
+    await r.createFor(
+      "u1",
+      draft({ completedAt: "1999-01-01T00:00:00.000Z" }),
+    );
+    // Open, so no stamp — and certainly not the one the caller invented.
+    expect(created(calls)).not.toHaveProperty("completedAt");
   });
 });
