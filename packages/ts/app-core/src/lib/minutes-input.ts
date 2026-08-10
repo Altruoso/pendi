@@ -76,15 +76,27 @@ export const DAY_BUDGET_MINUTES: MinutesBounds = {
  * positive-only field here would leave the assistant as the only way to undo a
  * typo, which is exactly the capability-behind-the-LLM that AI.md forbids.
  *
- * Zero is refused because it is not a correction and not an entry: the engine
- * adds it to `loggedMin` and nothing moves. That is a refusal of a value that
- * provably does nothing, not a bound on a real one — the wire schema's own
- * `.refine()` asks for minutes, a completion, or both, for the same reason.
+ * Both bounds below are this FIELD's policy, not the wire's. `deltaMin` is a
+ * bare optional number: it is unbounded, and it accepts 0 — the schema's
+ * `.refine()` tests `deltaMin != null`, and `0 != null`, so it refuses ABSENCE
+ * and says nothing at all about zero. Neither rule here is read out of the
+ * contract the way the day budget's are, and both cost the same thing: a person
+ * can still do it, in a couple of entries, while the assistant does it in one.
  *
- * The ±1440 is this field's own policy and NOT the wire's: `deltaMin` is
- * unbounded, so an imported total or a two-day retreat has to be logged in a
- * couple of entries here while the assistant takes it in one. That belongs on
- * the DTO, where both paths would read it.
+ * - ±1440 caps one entry at a day. An imported total or a two-day retreat has
+ *   to be split; the refusal says so.
+ * - Zero is refused because on this screen it does nothing: the engine adds it
+ *   to `loggedMin` and nothing moves, so a Log button that fires and closes with
+ *   no visible change would be the silent nothing this field was fixed to stop
+ *   being. It is not free — the server appends a log entry for a zero delta, so
+ *   `{ deltaMin: 0, note }` is a note-only annotation the assistant can write
+ *   and this field cannot. Nothing renders `project.log` in the manual UI today,
+ *   and no manual path ever wrote a note without minutes, so this takes no
+ *   capability away; if that log ever gets a reader, this refusal owes it an
+ *   affordance rather than a bound.
+ *
+ * If either rule is right, it belongs on the DTO, where both paths would read
+ * it instead of one of them inventing it.
  */
 export const LOG_MINUTES: MinutesBounds = {
 	min: -1440,

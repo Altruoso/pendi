@@ -64,8 +64,9 @@ describe('parseMinutes', () => {
 
 	it('refuses zero only where zero would change nothing', () => {
 		// A day budget of 0 is a real answer (a rest day for that step). A LOG of 0
-		// is neither an entry nor a correction: the engine adds it to `loggedMin`
-		// and nothing moves.
+		// moves nothing on this screen: the engine adds it to `loggedMin` and the
+		// number comes back the same. The wire takes it either way — this one is
+		// the field's own call, and `LOG_MINUTES` says so.
 		expect(parseMinutes('0', LOG)).toEqual({ ok: false, message: LOG.zero });
 		expect(parseMinutes('0', DAY)).toEqual({ ok: true, minutes: 0 });
 	});
