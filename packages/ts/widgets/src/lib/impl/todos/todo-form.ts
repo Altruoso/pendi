@@ -29,7 +29,13 @@
 // them and not take them back off, and that is the same bug the clearable-fields
 // pass was written to end.
 import { z } from 'zod';
-import { CreateTodoRequest, DEFAULT_PRIORITY, UpdateTodoRequest, type Todo } from '@pendi/types';
+import {
+	CreateTodoRequest,
+	DEFAULT_PRIORITY,
+	UpdateTodoRequest,
+	type TaskAppeal,
+	type Todo
+} from '@pendi/types';
 
 /** Said by the schema for a value of only spaces and by {@link todoFormError}
  *  for an empty one — the same mistake, so the same sentence. */
@@ -139,10 +145,7 @@ export const TodoForm = CreateTodoRequest.pick({
 	title: true,
 	priority: true,
 	emailReminder: true,
-	firstStep: true,
-	ifThen: true,
-	subtasks: true,
-	appeal: true
+	subtasks: true
 })
 	.extend({
 		remindAt: UpdateTodoRequest.shape.remindAt,
@@ -150,6 +153,11 @@ export const TodoForm = CreateTodoRequest.pick({
 		notBefore: UpdateTodoRequest.shape.notBefore,
 		notes: UpdateTodoRequest.shape.notes,
 		estimatedMin: UpdateTodoRequest.shape.estimatedMin,
+		firstStep: UpdateTodoRequest.shape.firstStep,
+		ifThen: UpdateTodoRequest.shape.ifThen,
+		// A chip is emptied by DESELECTING it, which is the same statement an
+		// emptied box makes and needs the same `null` to travel.
+		appeal: UpdateTodoRequest.shape.appeal,
 		// The same element schema and the same cap, only always PRESENT: the
 		// editor indexes into this list to render it, and an absent-vs-empty
 		// distinction it has no way to show is a distinction it should not carry.
@@ -187,13 +195,23 @@ export type TodoFormData = z.infer<typeof TodoForm>;
  */
 export type TodoDraft = Omit<
 	CreateTodoRequest,
-	'remindAt' | 'deadline' | 'notBefore' | 'notes' | 'estimatedMin'
+	| 'remindAt'
+	| 'deadline'
+	| 'notBefore'
+	| 'notes'
+	| 'estimatedMin'
+	| 'firstStep'
+	| 'ifThen'
+	| 'appeal'
 > & {
 	remindAt?: string | null;
 	deadline?: string | null;
 	notBefore?: string | null;
 	notes?: string | null;
 	estimatedMin?: number | null;
+	firstStep?: string | null;
+	ifThen?: string | null;
+	appeal?: TaskAppeal | null;
 };
 
 /**
@@ -224,10 +242,10 @@ export function todoFormSeed(todo?: Todo | null): TodoFormData {
 		// {@link offersEmailReminder} is the other half — the editor asks the
 		// question only where the answer travels.
 		emailReminder: false,
-		firstStep: todo?.firstStep,
-		ifThen: todo?.ifThen,
+		firstStep: seed(todo?.firstStep),
+		ifThen: seed(todo?.ifThen),
 		subtasks: (todo?.subtasks ?? []).map((s) => ({ ...s })),
-		appeal: todo?.appeal
+		appeal: seed(todo?.appeal)
 	};
 }
 
@@ -270,9 +288,11 @@ export function todoDraft(data: TodoFormData, editing: boolean): TodoDraft {
 		notes: emptied(data.notes?.trim(), editing),
 		estimatedMin: emptied(data.estimatedMin, editing),
 		emailReminder: data.emailReminder,
-		firstStep: data.firstStep?.trim() || undefined,
-		ifThen: data.ifThen?.trim() || undefined,
+		firstStep: emptied(data.firstStep?.trim(), editing),
+		ifThen: emptied(data.ifThen?.trim(), editing),
 		subtasks: subtasks.length ? subtasks : undefined,
-		appeal: data.appeal
+		// A deselected chip lands here as `undefined` — the same "gone" an emptied
+		// box makes — so it needs no shape of its own.
+		appeal: emptied(data.appeal, editing)
 	};
 }

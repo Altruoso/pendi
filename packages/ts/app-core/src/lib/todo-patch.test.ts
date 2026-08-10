@@ -23,6 +23,12 @@ import {
  */
 type PortAddOptions = NonNullable<Parameters<WidgetContext['todos']['add']>[1]>;
 type PortPatch = Parameters<WidgetContext['todos']['update']>[1];
+/** Every field the port lets a person TAKE OFF, asked of the port rather than
+ *  remembered — the list only grows, and a test holding a stale copy of it is a
+ *  test that stops covering the field somebody just made clearable. */
+type Clearable = {
+	[K in keyof PortPatch]-?: null extends PortPatch[K] ? K : never;
+}[keyof PortPatch];
 
 const BASE: Todo = {
 	id: 't1',
@@ -101,20 +107,25 @@ describe('the patch door', () => {
 	});
 
 	it('REMOVES the key on a null rather than storing one', () => {
-		// Every clearable field at once, so a sixth one added to the port and
+		// Every clearable field at once, and the LIST is the port's rather than
+		// mine: `Record<Clearable, null>` will not compile until this object names
+		// every nullable field on the patch, so a ninth one added to the port and
 		// forgotten in the merge fails here rather than in production.
-		const cleared: PortPatch = {
+		const cleared: Record<Clearable, null> = {
 			deadline: null,
 			remindAt: null,
 			notBefore: null,
 			notes: null,
-			estimatedMin: null
+			estimatedMin: null,
+			firstStep: null,
+			ifThen: null,
+			appeal: null
 		};
 		// Through the real path: a port patch has subtask rows that may lack ids,
 		// so `normalizeTodoPatch` is what turns one into something the cache can
 		// take — and `tsc` refuses to skip the step.
 		const next = applyTodoPatch(BASE, normalizeTodoPatch(cleared));
-		for (const key of ['deadline', 'remindAt', 'notBefore', 'notes', 'estimatedMin'] as const) {
+		for (const key of Object.keys(cleared) as Clearable[]) {
 			expect(key in next).toBe(false);
 			expect(next[key]).toBeUndefined();
 		}

@@ -235,10 +235,13 @@ export interface WidgetContext {
 				notes?: string | null;
 				estimatedMin?: number | null;
 				title?: string;
-				firstStep?: string;
-				ifThen?: string;
+				firstStep?: string | null;
+				ifThen?: string | null;
 				subtasks?: { id?: string; title: string; done: boolean }[];
-				appeal?: TaskAppeal;
+				/** `null` = the person deselected the chip. It toggles OFF on screen,
+				 *  so an absent key here is the control saying one thing and the row
+				 *  storing another. */
+				appeal?: TaskAppeal | null;
 			}
 		) => void;
 		toggle: (todo: Todo, done: boolean) => void;

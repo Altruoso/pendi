@@ -213,10 +213,10 @@
 				notes: data.notes ?? undefined,
 				estimatedMin: data.estimatedMin ?? undefined,
 				emailReminder: data.emailReminder,
-				firstStep: data.firstStep,
-				ifThen: data.ifThen,
+				firstStep: data.firstStep ?? undefined,
+				ifThen: data.ifThen ?? undefined,
 				subtasks: data.subtasks,
-				appeal: data.appeal
+				appeal: data.appeal ?? undefined
 			});
 		}
 	}

@@ -37,10 +37,12 @@ export interface TodoPatchInput {
 	notBefore?: string | null;
 	notes?: string | null;
 	estimatedMin?: number | null;
-	firstStep?: string;
-	ifThen?: string;
+	firstStep?: string | null;
+	ifThen?: string | null;
 	subtasks?: { id?: string; title: string; done: boolean }[];
-	appeal?: TaskAppeal;
+	/** `null` = the chip was deselected. It toggles OFF on screen either way, so
+	 *  an absent key is the control disagreeing with the row. */
+	appeal?: TaskAppeal | null;
 }
 
 /** The patch once its subtask rows have ids — what goes on the wire AND into the

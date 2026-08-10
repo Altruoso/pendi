@@ -258,6 +258,45 @@ describe('the scaffold text', () => {
 		expect(todoDraft(form({ firstStep: '  Open the doc ' }), false).firstStep).toBe('Open the doc');
 		expect(todoDraft(form({ ifThen: '   ' }), false).ifThen).toBeUndefined();
 	});
+
+	it('is REMOVED when an edit empties it', () => {
+		expect(todoDraft(form({ firstStep: '' }), true).firstStep).toBe(null);
+		expect(todoDraft(form({ firstStep: '   ' }), true).firstStep).toBe(null);
+		expect(todoDraft(form({ ifThen: '' }), true).ifThen).toBe(null);
+		expect(todoDraft(form({ ifThen: undefined }), true).ifThen).toBe(null);
+	});
+
+	it('is seeded from the to-do, and clears nothing when it never had one', () => {
+		expect(todoFormSeed(todo({ firstStep: 'Open the doc' })).firstStep).toBe('Open the doc');
+		expect(todoFormSeed(todo()).firstStep).toBe(null);
+		expect(todoFormSeed(null).ifThen).toBeUndefined();
+	});
+});
+
+describe('the appeal chips', () => {
+	it('are REMOVED when an edit deselects them', () => {
+		// The one on this list a person can already reach: the chip toggles OFF on
+		// screen, so an absent key is the control saying "gone" while the row keeps
+		// it. `undefined` is what a deselect writes, so the same `emptied` the
+		// boxes use fits without a shape of its own.
+		expect(todoDraft(form({ appeal: undefined }), true).appeal).toBe(null);
+		expect(todoDraft(form({ appeal: null }), true).appeal).toBe(null);
+	});
+
+	it('travel as themselves when one is chosen', () => {
+		expect(todoDraft(form({ appeal: 'dread' }), true).appeal).toBe('dread');
+		expect(todoDraft(form({ appeal: 'love' }), false).appeal).toBe('love');
+	});
+
+	it('are simply absent on a new to-do, which has none to remove', () => {
+		expect(todoFormSeed(null).appeal).toBeUndefined();
+		expect(todoDraft(form({ appeal: undefined }), false).appeal).toBeUndefined();
+	});
+
+	it('are seeded from the to-do, and clear nothing when it never had one', () => {
+		expect(todoFormSeed(todo({ appeal: 'dread' })).appeal).toBe('dread');
+		expect(todoFormSeed(todo()).appeal).toBe(null);
+	});
 });
 
 describe('an emptied box', () => {
