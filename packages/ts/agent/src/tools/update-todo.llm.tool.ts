@@ -18,13 +18,19 @@ import type { LlmTool } from "./types";
  * the cast was there to make it happy. There is no cast now, and adding a field
  * here that the DTO does not have will not compile.
  *
- * **What it covers, honestly:** everything the editor writes — complete/reopen,
- * retitle, deadline, reminder, priority, the do-not-surface-before gate — plus
- * `notes` and `estimatedMin`, which the DTO carries and the editor has no
- * controls for yet. It does NOT offer the editor's first step, if-then plan,
- * subtasks or appeal. So this is a to-do's timing and weight, not a mirror of
- * the whole editor; when the editor grows controls for notes and the estimate,
- * the two sides meet in the middle and this paragraph gets shorter.
+ * **What it covers, honestly:** a to-do's timing and weight — complete/reopen,
+ * retitle, deadline, reminder, priority, the do-not-surface-before gate, notes
+ * and the estimate. The widget's editor has a control for every one of those but
+ * `status`, and both doors can now take the clearable ones back off with an
+ * explicit `null`. `status` is not a gate: ticking a to-do off is what the
+ * plate's row checkbox is for, which is the manual path that field means.
+ *
+ * It does NOT offer what the editor's activation scaffold writes — first step,
+ * if-then plan, subtasks — nor the appeal chips, nor the create-time email flag.
+ * That is not a gate either: the rule cares that a capability have a manual door,
+ * and those five have one. So this is a mirror of a to-do's timing and weight,
+ * not of the whole editor. (`goalLabel` is neither side's: the plate's hobby menu
+ * owns the link to a goal.)
  */
 const Patch = UpdateTodoRequest.pick({
   title: true,

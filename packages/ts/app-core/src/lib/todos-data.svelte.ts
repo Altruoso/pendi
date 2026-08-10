@@ -5,6 +5,13 @@
 import { toast } from 'svelte-sonner';
 import type { Todo } from '@pendi/types';
 import { api } from './api.js';
+import {
+	applyTodoPatch,
+	normalizeTodoPatch,
+	todoCreateInput,
+	type TodoAddOptions,
+	type TodoPatchInput
+} from './todo-patch.js';
 
 class TodosData {
 	items = $state<Todo[]>([]);
@@ -21,70 +28,25 @@ class TodosData {
 		}
 	};
 
-	add = async (
-		title: string,
-		opts?: {
-			deadline?: string;
-			remindAt?: string;
-			priority?: number;
-			notBefore?: string;
-			emailReminder?: boolean;
-			firstStep?: string;
-			ifThen?: string;
-			subtasks?: { id?: string; title: string; done: boolean }[];
-			appeal?: import('@pendi/types').TaskAppeal;
-		}
-	) => {
+	add = async (title: string, opts?: TodoAddOptions) => {
 		const t = title.trim();
 		if (!t) return;
 		try {
-			const created = await api.createTodo({
-				title: t,
-				deadline: opts?.deadline,
-				remindAt: opts?.remindAt,
-				priority: opts?.priority,
-				notBefore: opts?.notBefore,
-				emailReminder: opts?.emailReminder ?? false,
-				firstStep: opts?.firstStep,
-				ifThen: opts?.ifThen,
-				subtasks: opts?.subtasks,
-				appeal: opts?.appeal
-			});
+			const created = await api.createTodo(todoCreateInput(t, opts));
 			this.items = [created, ...this.items];
 		} catch {
 			toast.error("Couldn't add that.");
 		}
 	};
 
-	/** Patch an existing to-do (deadline / reminder / priority / notBefore / title,
-	 *  plus the activation scaffold: first step / if-then / subtasks), so the
-	 *  dashboard widget can set the same fields the to-dos page does. Optimistic. */
-	update = async (
-		todo: Todo,
-		patch: {
-			deadline?: string;
-			/** `null` = cleared by the user (drops the linked reminder); absent =
-			 *  unchanged. The two must stay distinguishable on the wire. */
-			remindAt?: string | null;
-			priority?: number;
-			notBefore?: string;
-			title?: string;
-			firstStep?: string;
-			ifThen?: string;
-			subtasks?: { id?: string; title: string; done: boolean }[];
-			appeal?: import('@pendi/types').TaskAppeal;
-		}
-	) => {
-		// Subtask rows need stable ids (the entity requires them); mint any the
-		// editor didn't so the optimistic merge stays schema-shaped.
-		const normalized = {
-			...patch,
-			subtasks: patch.subtasks?.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() }))
-		};
-		// The wire keeps `remindAt: null` (an explicit clear); the local row has no
-		// null, so the optimistic copy drops the field instead of storing one.
-		const local = { ...normalized, remindAt: normalized.remindAt ?? undefined };
-		this.items = this.items.map((x) => (x.id === todo.id ? { ...x, ...local } : x));
+	/** Patch an existing to-do (title / deadline / reminder / priority / notBefore /
+	 *  notes / estimate, plus the activation scaffold: first step / if-then /
+	 *  subtasks), so the dashboard widget can set the same fields chat can.
+	 *  Optimistic — and `null` REMOVES a field, which the cached row spells as an
+	 *  absent key rather than a stored null ({@link applyTodoPatch}). */
+	update = async (todo: Todo, patch: TodoPatchInput) => {
+		const normalized = normalizeTodoPatch(patch);
+		this.items = this.items.map((x) => (x.id === todo.id ? applyTodoPatch(x, normalized) : x));
 		try {
 			await api.updateTodo(todo.id, normalized);
 		} catch {
