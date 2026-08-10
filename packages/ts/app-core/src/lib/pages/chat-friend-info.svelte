@@ -4,8 +4,12 @@
 	import { resolve } from '$app/paths';
 	import { onLive } from '$lib/live.js';
 	import { toast } from 'svelte-sonner';
-	import { dmConversationId, type FriendEdge } from '@pendi/types';
+	import { dmConversationId, ProposeMeetupRequest, type FriendEdge } from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import * as Form from '@pendi/ui/form';
 	import Loader from '@pendi/ui/loader';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { Button } from '@pendi/ui/button';
@@ -19,6 +23,7 @@
 	import DuoLineChart from '@pendi/ui/duo-line-chart';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import AvailabilityGantt from '$lib/components/circles/availability-gantt.svelte';
@@ -57,14 +62,6 @@
 	let view = $state<'auth' | 'guest' | 'missing' | 'ready'>('auth');
 	let friend = $state<FriendEdge | null>(null);
 
-	// Propose-a-meetup dialog.
-	let planOpen = $state(false);
-	let planDate = $state('');
-	let planStart = $state('17:00');
-	let planDuration = $state(90);
-	let planTitle = $state('');
-	let planning = $state(false);
-
 	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
 	async function load() {
@@ -97,33 +94,51 @@
 		}
 	}
 
+	// ── Propose a meetup ───────────────────────────────────────────────────────
+	// `ProposeMeetupRequest` describes these fields exactly, so it IS the form's
+	// schema — nothing here restates a rule the wire already carries, and the
+	// pair cannot drift. `friendUserId` comes from the route rather than the
+	// person, so it is seeded rather than shown.
+	//
+	// It replaces a hand-rolled `!planDate` guard that returned silently, which
+	// made clearing the date leave a live "Send invite" button that did nothing
+	// and said nothing.
+	let planOpen = $state(false);
+
+	const planSeed = () => ({
+		friendUserId: id,
+		date: localDateStr(),
+		start: '17:00',
+		durationMin: 90,
+		title: friend ? `Catch up with ${firstName(friend.user.name)}` : ''
+	});
+
+	const planForm = superForm(defaults(planSeed(), zod4(ProposeMeetupRequest)), {
+		SPA: true,
+		resetForm: false,
+		validators: zod4Client(ProposeMeetupRequest),
+		async onUpdate({ form: f }) {
+			if (!f.valid || !friend) return;
+			try {
+				await api.proposeMeetup(f.data);
+				toast.success(`Invite sent to ${firstName(friend.user.name)}.`);
+				planOpen = false;
+			} catch (e) {
+				toast.error(errorMessage(e, "Couldn't send the invite."));
+			}
+		}
+	});
+	const {
+		form: planData,
+		enhance: planEnhance,
+		submitting: planSubmitting,
+		reset: planReset
+	} = planForm;
+
 	function openPlan() {
 		if (!friend) return;
-		planDate = localDateStr();
-		planStart = '17:00';
-		planDuration = 90;
-		planTitle = `Catch up with ${firstName(friend.user.name)}`;
+		planReset({ data: planSeed() });
 		planOpen = true;
-	}
-
-	async function propose() {
-		if (!friend || !planDate || !planTitle.trim()) return;
-		planning = true;
-		try {
-			await api.proposeMeetup({
-				friendUserId: id,
-				date: planDate,
-				start: planStart,
-				durationMin: planDuration,
-				title: planTitle.trim()
-			});
-			toast.success(`Invite sent to ${firstName(friend.user.name)}.`);
-			planOpen = false;
-		} catch {
-			toast.error("Couldn't send the invite.");
-		} finally {
-			planning = false;
-		}
 	}
 
 	// The hand-drawn availability graph refetches when either of us redraws.
@@ -362,49 +377,69 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Propose 1:1 meetup -->
-<Dialog.Root open={planOpen} onOpenChange={(v) => (planOpen = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		{#if friend}
-			<Dialog.Header>
-				<Dialog.Title>Plan time with {firstName(friend.user.name)}</Dialog.Title>
-				<Dialog.Description>
-					If they accept, it lands on both your calendars as connection time.
-				</Dialog.Description>
-			</Dialog.Header>
-			<div class="space-y-3">
-				<div class="space-y-1">
-					<Label for="plan-title" class="text-xs">What</Label>
-					<Input id="plan-title" bind:value={planTitle} placeholder="Coffee, a walk, dinner…" />
-				</div>
-				<div class="grid grid-cols-3 gap-2">
-					<div class="space-y-1">
-						<Label for="plan-date" class="text-xs">Date</Label>
-						<Input id="plan-date" type="date" bind:value={planDate} />
-					</div>
-					<div class="space-y-1">
-						<Label for="plan-start" class="text-xs">Start</Label>
-						<TimeField id="plan-start" bind:value={planStart} />
-					</div>
-					<div class="space-y-1">
-						<Label for="plan-dur" class="text-xs">Minutes</Label>
-						<Input
-							id="plan-dur"
-							type="number"
-							min="15"
-							max="720"
-							step="15"
-							bind:value={planDuration}
-						/>
-					</div>
-				</div>
-				<div class="flex justify-end gap-2">
-					<Button type="button" variant="ghost" onclick={() => (planOpen = false)}>Cancel</Button>
-					<Button type="button" disabled={planning || !planTitle.trim()} onclick={propose}>
-						{planning ? 'Sending…' : 'Send invite'}
-					</Button>
-				</div>
+<!-- Propose 1:1 meetup. A ResponsiveModal rather than a bare Dialog: this is an
+     input surface, and those get the platform-aware shell (bottom sheet on a
+     phone, centered dialog on a desktop) per AI.md. The bare Dialog above it
+     stays one, because a block confirmation asks for no input. -->
+{#if friend}
+	<ResponsiveModal
+		bind:open={planOpen}
+		title="Plan time with {firstName(friend.user.name)}"
+		description="If they accept, it lands on both your calendars as connection time."
+		class="sm:max-w-md"
+	>
+		<form method="POST" use:planEnhance class="space-y-3">
+			<Form.Field form={planForm} name="title">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs">What</Form.Label>
+						<Input {...props} bind:value={$planData.title} placeholder="Coffee, a walk, dinner…" />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+			<div class="grid grid-cols-3 gap-2">
+				<Form.Field form={planForm} name="date">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs">Date</Form.Label>
+							<Input {...props} type="date" bind:value={$planData.date} />
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
+				<Form.Field form={planForm} name="start">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs">Start</Form.Label>
+							<TimeField {...props} bind:value={$planData.start} />
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
+				<Form.Field form={planForm} name="durationMin">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs">Minutes</Form.Label>
+							<Input
+								{...props}
+								type="number"
+								min="15"
+								max="720"
+								step="15"
+								bind:value={$planData.durationMin}
+							/>
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
 			</div>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+			<div class="flex justify-end gap-2">
+				<Button type="button" variant="ghost" onclick={() => (planOpen = false)}>Cancel</Button>
+				<Form.Button disabled={$planSubmitting}>
+					{$planSubmitting ? 'Sending…' : 'Send invite'}
+				</Form.Button>
+			</div>
+		</form>
+	</ResponsiveModal>
+{/if}

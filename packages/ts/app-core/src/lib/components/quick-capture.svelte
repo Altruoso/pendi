@@ -2,27 +2,29 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import type { CreateTodoRequest } from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { Button } from '@pendi/ui/button';
+	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
-	import { Label } from '@pendi/ui/label';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import { todosData } from '$lib/todos-data.svelte.js';
 	import { withSearch } from '$lib/resolve.js';
+	import { destinationOf, isPast, QuickCaptureForm } from './quick-capture-form.js';
 
 	// Quick capture — the ambient "+" on the nav pill. One line in, one tap out:
 	// a to-do or a reminder saves through the same api the plate uses
 	// (a reminder IS a to-do with a remind time, mirroring plate-section), and an
 	// event hands off to the Today page's existing ?plan= add flow instead of
 	// duplicating the event editor. Manual-first: no AI anywhere in this path.
+	//
+	// The fields and their one conversion live in `quick-capture-form.ts`, where
+	// they can be tested — including the reminder time, whose unreadable case
+	// used to `return` with the modal still open and nothing said.
 	let { open = $bindable(false) }: { open?: boolean } = $props();
-
-	let kind = $state<'todo' | 'reminder' | 'event'>('todo');
-	let title = $state('');
-	let remindAt = $state('');
-	let saving = $state(false);
 
 	// A friendly default for the reminder time: the next full hour, in the local
 	// datetime-local shape (same conversion the plate applies on save).
@@ -33,68 +35,87 @@
 		const pad = (n: number) => String(n).padStart(2, '0');
 		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 	}
+
+	const form = superForm(
+		defaults({ kind: 'todo', title: '', remindAt: '' }, zod4(QuickCaptureForm)),
+		{
+			SPA: true,
+			resetForm: false,
+			validators: zod4Client(QuickCaptureForm),
+			async onUpdate({ form: f }) {
+				if (!f.valid) return;
+				const to = destinationOf(f.data);
+				if (to.kind === 'refused') {
+					// The validators refused every reachable one of these already, so
+					// reaching here is a bug — and a bug that says nothing is the one this
+					// whole file is fixing.
+					toast.error(to.reason);
+					return;
+				}
+				if (to.kind === 'today') {
+					// Same param shape the rhythm "Plan it today" deep link uses; Today
+					// opens its Add-Event editor prefilled and strips the param after.
+					open = false;
+					$formData.title = '';
+					void goto(withSearch(resolve('/'), `?plan=${encodeURIComponent(to.title)}`));
+					return;
+				}
+				try {
+					await api.createTodo(to.request);
+					// Keep any mounted to-dos widget / plate in step with the new item.
+					void todosData.load();
+					const wasReminder = f.data.kind === 'reminder';
+					$formData.title = '';
+					$formData.remindAt = '';
+					open = false;
+					toast.success(wasReminder ? 'Pendi will nudge you.' : 'On your plate.');
+				} catch (e) {
+					toast.error(errorMessage(e, "Couldn't save that."));
+				}
+			}
+		}
+	);
+	const { form: formData, enhance, submitting } = form;
+
 	$effect(() => {
-		if (open && kind === 'reminder' && !remindAt) remindAt = nextHourLocal();
+		if (open && $formData.kind === 'reminder' && !$formData.remindAt) {
+			$formData.remindAt = nextHourLocal();
+		}
 	});
 
 	const placeholder = $derived(
-		kind === 'todo'
+		$formData.kind === 'todo'
 			? 'Call mom, water the plants, return the parcel…'
-			: kind === 'reminder'
+			: $formData.kind === 'reminder'
 				? 'What should Pendi remind you about?'
 				: 'What are you planning?'
 	);
 	const submitLabel = $derived(
-		kind === 'todo' ? 'Add it' : kind === 'reminder' ? 'Set the reminder' : 'Plan it today'
+		$formData.kind === 'todo'
+			? 'Add it'
+			: $formData.kind === 'reminder'
+				? 'Set the reminder'
+				: 'Plan it today'
 	);
-	const canSubmit = $derived(!!title.trim() && (kind !== 'reminder' || !!remindAt) && !saving);
 
-	async function submit() {
-		const t = title.trim();
-		if (!canSubmit || !t) return;
-
-		if (kind === 'event') {
-			// Same param shape the rhythm "Plan it today" deep link uses; Today
-			// opens its Add-Event editor prefilled and strips the param after.
-			open = false;
-			title = '';
-			void goto(withSearch(resolve('/'), `?plan=${encodeURIComponent(t)}`));
-			return;
-		}
-
-		const req: CreateTodoRequest = { title: t, emailReminder: false };
-		if (kind === 'reminder') {
-			const d = new Date(remindAt);
-			if (Number.isNaN(d.getTime())) return;
-			req.remindAt = d.toISOString();
-			req.deadline = remindAt.slice(0, 10);
-		}
-		saving = true;
-		try {
-			await api.createTodo(req);
-			// Keep any mounted to-dos widget / plate in step with the new item.
-			void todosData.load();
-			title = '';
-			remindAt = '';
-			open = false;
-			toast.success(kind === 'reminder' ? 'Pendi will nudge you.' : 'On your plate.');
-		} catch {
-			toast.error("Couldn't save that.");
-		} finally {
-			saving = false;
-		}
-	}
+	/** A reminder set for a time already gone by is allowed — the server's sweep
+	 *  delivers anything due at or before now — so this says what will happen
+	 *  rather than moving the time or blocking the save.
+	 *
+	 *  It re-reads the clock whenever the field changes, which is exactly when
+	 *  the answer can change for the person: it is a note about what they just
+	 *  typed, not a countdown. */
+	const remindingInThePast = $derived(
+		$formData.kind === 'reminder' && isPast($formData.remindAt, new Date())
+	);
 </script>
 
 <ResponsiveModal bind:open title="Quick add" description="Catch it now, place it later.">
-	<form
-		class="space-y-3 px-2 pt-2"
-		onsubmit={(e) => {
-			e.preventDefault();
-			void submit();
-		}}
-	>
-		<Tabs.Root value={kind} onValueChange={(v) => (kind = v as typeof kind)}>
+	<form method="POST" use:enhance class="space-y-3 px-2 pt-2">
+		<Tabs.Root
+			value={$formData.kind}
+			onValueChange={(v) => ($formData.kind = v as typeof $formData.kind)}
+		>
 			<!-- min-h (not h): the list base pins h-8 behind a group modifier that
 			     tailwind-merge can't override, and min-height wins over it. 44px floor. -->
 			<Tabs.List class="grid min-h-11 w-full grid-cols-3">
@@ -104,22 +125,38 @@
 			</Tabs.List>
 		</Tabs.Root>
 
-		<Input bind:value={title} {placeholder} aria-label="What to capture" />
+		<Form.Field {form} name="title">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="sr-only">What to capture</Form.Label>
+					<Input {...props} bind:value={$formData.title} {placeholder} />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 
-		{#if kind === 'reminder'}
-			<div class="space-y-1">
-				<Label for="quick-capture-remind-at" class="text-xs text-muted-foreground">
-					Remind me at
-				</Label>
-				<Input id="quick-capture-remind-at" type="datetime-local" bind:value={remindAt} />
-			</div>
-		{:else if kind === 'event'}
+		{#if $formData.kind === 'reminder'}
+			<Form.Field {form} name="remindAt">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs text-muted-foreground">Remind me at</Form.Label>
+						<Input {...props} type="datetime-local" bind:value={$formData.remindAt} />
+					{/snippet}
+				</Form.Control>
+				{#if remindingInThePast}
+					<Form.Description
+						>That time has gone by, so Pendi will nudge you shortly.</Form.Description
+					>
+				{/if}
+				<Form.FieldErrors />
+			</Form.Field>
+		{:else if $formData.kind === 'event'}
 			<p class="text-xs text-muted-foreground">Opens today's plan with this ready to place.</p>
 		{/if}
 
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-			<Button type="submit" disabled={!canSubmit}>{saving ? 'Saving…' : submitLabel}</Button>
+			<Form.Button disabled={$submitting}>{$submitting ? 'Saving…' : submitLabel}</Form.Button>
 		</div>
 	</form>
 </ResponsiveModal>
