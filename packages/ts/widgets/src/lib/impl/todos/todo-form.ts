@@ -32,6 +32,61 @@ export const todoFormError: z.core.$ZodErrorMap = (issue) => {
 	return undefined;
 };
 
+// ── The two time boxes: a wall clock on screen, an instant on the wire ───────
+//
+// A `datetime-local` input shows a WALL CLOCK — `2026-08-12T14:00` means two in
+// the afternoon WHERE THE PERSON IS — while `remindAt` and `notBefore` travel as
+// UTC instants. The editor used to read the box with `new Date(v)` (which reads
+// it as local, correctly) but FILL it by slicing the stored string
+// (`'2026-08-12T08:30:00.000Z'.slice(0, 16)`), which is the UTC wall clock. The
+// two directions therefore disagreed by the offset: east of Greenwich a reminder
+// set for 14:00 opened showing 08:30, and moving it to the next day without
+// touching the time box wrote 08:30 back — somebody's reminder moved hours by
+// itself, which is the silent repair this whole file exists to stop. Quick
+// capture, which creates these same to-dos, has always converted properly, so
+// this was also two editors of one to-do that did not agree about its time.
+//
+// Kept here rather than in the component so both directions can be tested, and
+// so they can only ever change together.
+
+/** The shape a `datetime-local` box produces. The test is not decoration:
+ *  `new Date('2026')` is a valid date to JavaScript, so "did it parse" alone
+ *  would let a stray year through as a reminder for the first of January. */
+const LOCAL_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** A stored instant as the wall clock the box should show. Empty for a time
+ *  that is absent or unreadable — a box has nothing to say about either. */
+export function localDateTimeOf(iso?: string | null): string {
+	if (!iso) return '';
+	const at = new Date(iso);
+	if (Number.isNaN(at.getTime())) return '';
+	return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+/**
+ * What the box holds as the instant it means, or `null` when it isn't a time at
+ * all — where `null` reaches the field's own "there is no time here" branch
+ * rather than throwing. `new Date('nonsense').toISOString()` raises a
+ * RangeError, and it used to do so inside a bound setter, which is the one place
+ * a throw has nowhere to go.
+ */
+export function isoFromLocalDateTime(value: string): string | null {
+	const raw = value.trim();
+	if (!LOCAL_DATETIME.test(raw)) return null;
+	const at = new Date(raw);
+	if (Number.isNaN(at.getTime())) return null;
+	// V8 falls back to a lenient parse when the strict one fails, and that parse
+	// ROLLS OVER: `2026-02-31T10:00` comes back as the third of March. Reading the
+	// day back refuses a date that does not exist instead of quietly moving
+	// somebody's reminder to a different one. The DAY only: on the morning the
+	// clocks go forward there is a wall-clock hour that never happens, and every
+	// date library resolves it to the hour after rather than refusing it.
+	return localDateTimeOf(at.toISOString()).slice(0, 10) === raw.slice(0, 10)
+		? at.toISOString()
+		: null;
+}
+
 /**
  * What the editor holds while it is being filled in.
  *

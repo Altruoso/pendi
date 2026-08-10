@@ -29,6 +29,8 @@
 	import { ChevronDown, ListTree, X } from '@lucide/svelte';
 	import {
 		TodoForm,
+		isoFromLocalDateTime,
+		localDateTimeOf,
 		offersEmailReminder,
 		todoDraft,
 		todoFormError,
@@ -90,12 +92,6 @@
 	const steps = $derived($formData.subtasks);
 	let newStep = $state('');
 	let breakdownOpen = $state(false);
-
-	/** The instant a `datetime-local` box shows, and the instant it means. Both
-	 *  directions are the ones this editor already used; keeping the STORED value
-	 *  in the form (rather than the sliced display string) is what stops an
-	 *  untouched reminder being re-derived — and moved — on every save. */
-	const asLocalInput = (iso?: string | null) => (iso ? iso.slice(0, 16) : '');
 
 	// Seed the form once per open (keyed by which to-do), so typing never re-seeds.
 	let seededFor: string | null = null;
@@ -212,16 +208,17 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label class="text-xs font-medium text-muted-foreground">Remind me</Form.Label>
-						<!-- Emptying this on an EXISTING to-do is `null`, which removes the
-						     reminder. On a new one there is nothing to remove, so it stays
-						     absent — the two are different statements on the wire. -->
+						<!-- The box speaks wall clock and the wire speaks instants, so both
+						     directions go through the pair in `todo-form.ts` rather than one
+						     of them slicing. Emptying this on an EXISTING to-do is `null`,
+						     which removes the reminder. On a new one there is nothing to
+						     remove, so it stays absent — different statements on the wire. -->
 						<Input
 							{...props}
 							type="datetime-local"
 							bind:value={
-								() => asLocalInput($formData.remindAt),
-								(v) =>
-									($formData.remindAt = v ? new Date(v).toISOString() : todo ? null : undefined)
+								() => localDateTimeOf($formData.remindAt),
+								(v) => ($formData.remindAt = isoFromLocalDateTime(v) ?? (todo ? null : undefined))
 							}
 						/>
 					{/snippet}
@@ -250,8 +247,8 @@
 						{...props}
 						type="datetime-local"
 						bind:value={
-							() => asLocalInput($formData.notBefore),
-							(v) => ($formData.notBefore = v ? new Date(v).toISOString() : undefined)
+							() => localDateTimeOf($formData.notBefore),
+							(v) => ($formData.notBefore = isoFromLocalDateTime(v) ?? undefined)
 						}
 					/>
 				{/snippet}

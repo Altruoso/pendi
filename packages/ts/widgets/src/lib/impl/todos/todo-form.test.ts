@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Todo } from '@pendi/types';
 import {
 	TodoForm,
+	isoFromLocalDateTime,
+	localDateTimeOf,
 	offersEmailReminder,
 	todoDraft,
 	todoFormError,
@@ -148,6 +150,65 @@ describe('the reminder', () => {
 
 	it('clears nothing when an existing to-do never had one', () => {
 		expect(todoFormSeed(todo()).remindAt).toBe(null);
+	});
+});
+
+describe('the time boxes: a wall clock on screen, an instant on the wire', () => {
+	// Pinned east of Greenwich for the whole block. At UTC the wall clock and the
+	// wire's own text happen to coincide, which is exactly why slicing the stored
+	// string looked right for as long as it did — a test that ran only there
+	// would pass against the bug.
+	const ambient = process.env.TZ;
+	beforeAll(() => {
+		process.env.TZ = 'Asia/Kolkata';
+	});
+	afterAll(() => {
+		if (ambient === undefined) delete process.env.TZ;
+		else process.env.TZ = ambient;
+	});
+
+	it('shows the wall clock the person set, not the UTC one', () => {
+		// Two in the afternoon in Kolkata is 08:30 the same morning in UTC. The box
+		// has to say 14:00; slicing the stored string says 08:30.
+		expect(localDateTimeOf('2026-08-12T08:30:00.000Z')).toBe('2026-08-12T14:00');
+		expect('2026-08-12T08:30:00.000Z'.slice(0, 16)).not.toBe(
+			localDateTimeOf('2026-08-12T08:30:00.000Z')
+		);
+	});
+
+	it('round-trips an instant through the box unchanged', () => {
+		const stored = '2026-08-12T08:30:00.000Z';
+		expect(isoFromLocalDateTime(localDateTimeOf(stored))).toBe(stored);
+	});
+
+	it('keeps the time when only the day is changed', () => {
+		// The failure this pair fixes: the person opens a reminder set for 14:00,
+		// moves it to the next day, and never touches the time box.
+		const stored = '2026-08-12T08:30:00.000Z';
+		const moved = '2026-08-13' + localDateTimeOf(stored).slice(10);
+		expect(isoFromLocalDateTime(moved)).toBe('2026-08-13T08:30:00.000Z');
+		expect(localDateTimeOf(isoFromLocalDateTime(moved))).toBe('2026-08-13T14:00');
+	});
+
+	it('has nothing to show for an absent or unreadable time', () => {
+		expect(localDateTimeOf(undefined)).toBe('');
+		expect(localDateTimeOf(null)).toBe('');
+		expect(localDateTimeOf('')).toBe('');
+		expect(localDateTimeOf('not a time')).toBe('');
+	});
+
+	it('refuses a box that does not hold a time, instead of throwing', () => {
+		// `new Date('not a time').toISOString()` raises a RangeError, and it used to
+		// do so inside a bound setter, where a throw has nowhere to go.
+		expect(isoFromLocalDateTime('not a time')).toBe(null);
+		expect(isoFromLocalDateTime('')).toBe(null);
+		// A bare year parses to a real Date, so "did it parse" is not the question.
+		expect(isoFromLocalDateTime('2026')).toBe(null);
+	});
+
+	it('refuses a day that does not exist rather than rolling it over', () => {
+		// V8's lenient parse turns the 31st of February into the 3rd of March.
+		expect(isoFromLocalDateTime('2026-02-31T10:00')).toBe(null);
 	});
 });
 
