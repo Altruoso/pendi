@@ -123,6 +123,11 @@
 			? 'You'
 			: firstName(comparison.members.find((m) => m.user.id === userId)?.user.name ?? 'Someone');
 
+	// `unit` and `goal` are this member's own completion criterion, resolved
+	// server-side and passed through untouched — the chart needs both to draw a
+	// fraction-mode axis where 8 of 12 cups sits at the height 3 of 8 litres does.
+	// The same map as the full view's, field for field: a card and a page showing
+	// one person's line differently is two answers to one question.
 	const chartSeries = $derived(
 		(res?.series ?? []).map((s) => ({
 			userId: s.userId,
@@ -132,7 +137,9 @@
 			counts: s.counts,
 			typical: s.typical,
 			total: s.total,
-			aboveAxis: s.aboveAxis
+			aboveAxis: s.aboveAxis,
+			unit: s.unit,
+			goal: s.goal
 		}))
 	);
 
@@ -329,7 +336,13 @@
 
 <!-- One modal for all three moments. Word for word the same as the full view's
      two — a person meets this act on a card and again on the page, and it has to
-     be one act either way, not two that almost agree. -->
+     be one act either way, not two that almost agree.
+     What binding SHARES is not said here: the picker says it, once, under the
+     list, for every door into contributing. These describe the MOMENT, and the
+     description that used to say "only this tracker's daily numbers are shared"
+     stopped being true when a tracker's unit and target started travelling with
+     them — a sentence four surfaces repeat is a sentence that goes stale in
+     three of them. -->
 <BindTrackerModal
 	bind:open={pickOpen}
 	title={pending
@@ -338,10 +351,10 @@
 			? `Put a tracker into “${comparison.name}”`
 			: `Your tracker for “${comparison.name}”`}
 	description={pending
-		? "Only this tracker's daily numbers are shared. You can change it later, or step out any time."
+		? 'You can change it later, or step out any time.'
 		: watchingOnly
-			? "You'll be comparing alongside them from now on. Only this tracker's daily numbers are shared."
-			: "Only this tracker's daily numbers are shared. Change it whenever you like."}
+			? "You'll be comparing alongside them from now on."
+			: 'Change it whenever you like.'}
 	initialTrackerId={mine?.trackerId}
 	confirmLabel={pending || watchingOnly ? "I'm in" : 'Save'}
 	{busy}

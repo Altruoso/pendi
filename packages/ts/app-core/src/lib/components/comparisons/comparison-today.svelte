@@ -12,26 +12,36 @@
 	// Three rules this surface exists to keep:
 	//
 	//  - **Nobody is ranked.** Rows are the server's member order, never sorted by
-	//    value, and every bar is scaled to the SAME reference so the picture is
-	//    "how far along against the thing we're looking at" and never "who is
-	//    winning". That reference is the shared goal when the group agreed on one
-	//    a day can be measured against, and otherwise the group's own ordinary
-	//    day — never anybody's largest number, which would be a leaderboard
-	//    however it is drawn. `todayReference` holds the whole argument for why a
-	//    median can carry this and a maximum cannot, and why a goal of zero is an
-	//    agreement rather than a scale.
+	//    value, and every bar is scaled to its OWN person's criterion — their
+	//    resolved goal, or an ordinary day among the people counting in the same
+	//    unit. So "8 of 12 cups" sits above "3 of 8 litres" and each sentence is
+	//    true of the person who owns it. What makes the column readable is that
+	//    the GEOMETRY is shared even though the denominators are not: the headroom
+	//    is fixed, so the reference lands at the same place on every track and the
+	//    picture is "how far through your own day are you", never "who is ahead".
+	//    `todayReference` holds the whole argument for why a median can carry the
+	//    fallback and a maximum cannot, why the electorate is per-unit, and why a
+	//    goal of zero is a statement rather than a scale.
 	//  - **A watcher is doing something generous.** They read as watching along,
 	//    never as a participant with an empty bar and never as a shortfall.
 	//  - **Absence is absence.** An un-logged day is "Nothing yet", not a zero and
-	//    not a judgement; the day is not over.
+	//    not a judgement; the day is not over. It is never "0 of 12 cups" either —
+	//    at 7am that is a small accusation about a day that has not happened.
 	import type { Snippet } from 'svelte';
-	import { isComparisonWatcher, type PublicUser, type TrackerComparison } from '@pendi/types';
+	import {
+		isComparisonWatcher,
+		type ComparisonMemberSeries,
+		type PublicUser,
+		type TrackerComparison
+	} from '@pendi/types';
 	import { comparisons } from '$lib/comparisons.svelte.js';
 	import {
+		memberUnit,
 		seriesColors,
 		todayBar,
 		todayReference,
-		todayWindowStart
+		todayWindowStart,
+		type TodayReference
 	} from '$lib/comparison-view.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
@@ -79,39 +89,66 @@
 	 *  participant can still be absent from `series` — it is capped, and it is
 	 *  per-viewer — and that is a gap to say NOTHING about, not a zero. */
 	const seriesFor = (userId: string) => res?.series.find((s) => s.userId === userId);
-	/** Today's value — the last day of the window, read straight out of `counts`
-	 *  rather than fetched separately. Undefined for a day with no log, which is
-	 *  never the same thing as a logged zero. */
-	const valueOf = (userId: string): number | undefined => seriesFor(userId)?.counts[today];
 
-	const withUnit = (n: number) => `${n}${comparison.unit ? ` ${comparison.unit}` : ''}`;
+	/** A number said in the unit it was counted in. The unit is per member now, so
+	 *  it is always passed in rather than read off the comparison: printing 3
+	 *  litres as "3 cups" is the one mistake this whole shape exists to make
+	 *  unreachable. */
+	const withUnit = (n: number, unit: string | undefined) => `${n}${unit ? ` ${unit}` : ''}`;
 
 	/**
-	 * What every row here is drawn against — the shared goal, or, when the group
-	 * agreed on none they can measure against, their own ordinary day.
+	 * What ONE row is drawn against — that member's own resolved goal, or, when
+	 * they have none, an ordinary day among the people counting in their unit.
 	 *
-	 * Derived ONCE from the response and never per row: a bar scaled to something
-	 * of its own would be a meter that happens to sit near other meters, and
-	 * reading down the column would say nothing true at all.
+	 * Per row, deliberately. A single group-wide reference imposed one unit and
+	 * one denominator on everybody, which stopped being true the moment members
+	 * started carrying criteria of their own: it printed somebody's litres against
+	 * the group's twelve cups. The column still reads as a column because the
+	 * geometry is shared — the headroom is fixed, so every reference lands at the
+	 * same place on every track — while each sentence belongs to its own person.
 	 *
 	 * **All three channels of a row key off this one value — the words, the
-	 * geometry and the label — and never off `comparison.target` directly.** A
-	 * goal of ZERO is why: it is a real agreement (`target: 0`, an abstinence or
-	 * reduction group) that no bar can be scaled to, so `todayReference` falls
-	 * through to the ordinary day. Branch the text on the target instead and the
-	 * row says "3 of 0 cigarettes" over a bar measuring something else entirely,
-	 * with the screen reader announcing a third thing again.
+	 * geometry and the aria-label — and never off `comparison.target` or
+	 * `comparison.unit`.** A goal of ZERO is why for the first: it is a real thing
+	 * to have set (an abstinence or reduction goal), it cannot be a denominator,
+	 * and the reference falls through to the ordinary day. Branch the text on a
+	 * target instead and a row says "3 of 0 cigarettes" over a bar measuring
+	 * something else entirely, with the screen reader announcing a third thing
+	 * again — and label it with the shared unit and Sam's 3 litres is announced as
+	 * 3 cups.
+	 *
+	 * Called once per row, and each call walks the response's series to find that
+	 * row's unit-mates — quadratic in the member count, and deliberately left
+	 * that way. The series is capped at fifty and the compact card draws a
+	 * handful, so the whole page is a few thousand comparisons of two strings;
+	 * memoising it would trade that for a cache whose invalidation is one more
+	 * thing to get wrong on a surface whose entire job is not to lie.
 	 */
-	const reference = $derived(todayReference(comparison.target, res?.series));
+	const referenceFor = (s: ComparisonMemberSeries | undefined): TodayReference | undefined =>
+		todayReference(s, res?.series, comparison.unit);
 
-	/** The bar said out loud, in the same terms it is drawn in. The ordinary-day
-	 *  case names the reference because nothing on the track marks it — sighted
-	 *  readers see where the solid stops, and this is that fact in words. */
-	function barLabel(name: string, value: number): string {
-		if (!reference) return `${name}: ${withUnit(value)} today`;
-		return reference.kind === 'goal'
-			? `${name}: ${value} of ${withUnit(reference.value)} today`
-			: `${name}: ${withUnit(value)} today; an ordinary day here is about ${withUnit(reference.value)}`;
+	/**
+	 * The bar said out loud, in the same terms it is drawn in — the same number,
+	 * the same denominator and the same unit a sighted reader gets.
+	 *
+	 * The ordinary-day case names the reference because nothing on the track marks
+	 * it: sighted readers see where the solid stops, and this is that fact in
+	 * words. "Here" means among the people counting the same way, which is the
+	 * only group the number was taken over.
+	 */
+	function barLabel(
+		name: string,
+		value: number,
+		unit: string | undefined,
+		ref: TodayReference | undefined
+	): string {
+		if (!ref) return `${name}: ${withUnit(value, unit)} today`;
+		return ref.kind === 'goal'
+			? `${name}: ${value} of ${withUnit(ref.value, unit)} today`
+			: `${name}: ${withUnit(value, unit)} today; an ordinary day here is about ${withUnit(
+					ref.value,
+					unit
+				)}`;
 	}
 
 	const shown = $derived(
@@ -124,11 +161,23 @@
 	{#each shown as m (m.user.id)}
 		{@const isMe = m.user.id === currentUserId}
 		{@const watching = isComparisonWatcher(m.kind)}
-		{@const value =
-			m.status === 'accepted' && !watching && m.hasBound ? valueOf(m.user.id) : undefined}
+		<!-- This member's own numbers and their own criterion. A pending invitee, a
+		     watcher and somebody who has not bound anything all have none, and a row
+		     with no series says nothing about numbers at all. -->
+		{@const s =
+			m.status === 'accepted' && !watching && m.hasBound ? seriesFor(m.user.id) : undefined}
+		<!-- Today's value — the last day of the window, read straight out of
+		     `counts` rather than fetched separately. Undefined for a day with no
+		     log, which is never the same thing as a logged zero. -->
+		{@const value = s?.counts[today]}
+		{@const ref = referenceFor(s)}
+		<!-- The unit this row speaks, read off the reference so the words, the
+		     geometry and the label cannot drift; `memberUnit` is the same answer for
+		     a row that has no reference to read it from. -->
+		{@const unit = ref?.unit ?? memberUnit(s, comparison.unit)}
 		<!-- No value, no bar: an un-logged day is a gap, and an empty track would
 		     state a measurement nobody made. The words say it instead. -->
-		{@const bar = value === undefined ? null : todayBar(value, reference)}
+		{@const bar = value === undefined ? null : todayBar(value, ref)}
 		<div class="flex items-center gap-2.5">
 			<AvatarChip user={m.user} class="size-8 shrink-0" />
 			<div class="min-w-0 flex-1">
@@ -152,14 +201,20 @@
 							Watching along
 						{:else if !m.hasBound}
 							No tracker in yet
-						{:else if res === undefined || !seriesFor(m.user.id)}
+						{:else if res === undefined || !s}
 							&nbsp;
 						{:else if value === undefined}
+							<!-- Never "0 of 12 cups": a day with nothing in it yet is a day
+							     that has not happened, not a day that fell short of anything. -->
 							Nothing yet
-						{:else if reference?.kind === 'goal'}
-							{value} of {withUnit(reference.value)}
+						{:else if ref?.kind === 'goal'}
+							{value} of {withUnit(ref.value, unit)}
 						{:else}
-							{withUnit(value)}
+							<!-- No goal of their own and none the group's default reaches: a
+							     plain number in their own unit. A different KIND of row, not
+							     an emptier one — and never "no goal yet", which would make
+							     having one the expected state. -->
+							{withUnit(value, unit)}
 						{/if}
 					</span>
 				</div>
@@ -171,7 +226,7 @@
 						data-slot="meter-track"
 						class="relative mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
 						role="img"
-						aria-label={barLabel(nameOf(m.user), value)}
+						aria-label={barLabel(nameOf(m.user), value, unit, ref)}
 					>
 						<!-- Up to the reference: solid. -->
 						<div
@@ -190,12 +245,15 @@
 							></div>
 						{/if}
 						{#if bar.kind === 'goal'}
-							<!-- The goal line, and ONLY for a real goal. The group's ordinary
-							     day is a scale, not something anybody agreed to; drawing a tick
-							     at it would invent a target out of what people happen to do,
-							     which is the one reading this surface must not offer. Where the
-							     solid stops is where it sits, and it sits at the same place on
-							     every row, so the column still lines up. -->
+							<!-- The goal line, and ONLY for a real goal — this member's own.
+							     An ordinary day is a scale, not something anybody set; drawing
+							     a tick at it would invent a target out of what people happen to
+							     do, which is the one reading this surface must not offer. So a
+							     row with no goal is visibly a DIFFERENT kind of row rather than
+							     an emptier one, and nothing marks it as missing anything.
+							     Where the solid stops is where the tick sits, and the fixed
+							     headroom puts that at the same place on every row, so the
+							     column lines up even though the denominators do not. -->
 							<div
 								class="absolute inset-y-0 w-px opacity-70"
 								style="background: {colors[m.user.id]}; left: {bar.referencePct}%"
