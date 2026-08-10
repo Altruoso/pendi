@@ -135,6 +135,20 @@ describe('cadenceIssues', () => {
 		expect(cadenceIssues(fields({ shape: 'volume', everyNDays: -3, days: [] }))).toEqual([]);
 	});
 
+	// ── The length ceiling the input used to hide ────────────────────────────
+	it('refuses a title past the ceiling, against the title field itself', () => {
+		// The input carries no `maxlength` any more, so the 161st character reaches
+		// the schema instead of vanishing as it is typed (and a long paste arrives
+		// whole rather than being silently cut). This is what has to catch it — and
+		// catch it AT `title`, because the `Form.FieldErrors` under that input is
+		// the only thing between a long paste and a submit that does nothing.
+		expect(paths(fields({ title: 'a'.repeat(161) }))).toEqual(['title']);
+		expect(cadenceIssues(fields({ title: 'a'.repeat(160) }))).toEqual([]);
+		// And judged on the TRIMMED title, because that is the one being sent: a
+		// paste that only runs long on whitespace is not too long.
+		expect(cadenceIssues(fields({ title: `${'a'.repeat(160)}    ` }))).toEqual([]);
+	});
+
 	// ── Copy for the refusals zod words as a parser ──────────────────────────
 	it('asks for a name rather than counting characters', () => {
 		expect(messageAt(fields({ title: '   ' }), 'title')).toBe('Give it a name.');
