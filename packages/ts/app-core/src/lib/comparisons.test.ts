@@ -519,40 +519,52 @@ describe('todayReference', () => {
 	});
 
 	it('reads a member whose bound tracker was deleted as an ordinary quiet row', () => {
-		// The API leaves such a member OUT of the chart's "does everybody have a
-		// goal" vote, so the band can be in fraction mode while this one row's
-		// `goal` is absent — the server's answer, not a gap. On the wire they are
-		// empty counts, `typical: 0`, and whatever unit the comparison itself
-		// names (a deleted tracker contributes none of its own).
-		const gone = memberSeries('gone', {}, { unit: 'cups' });
+		// Having nothing of their own, they fall through `memberCriterion`'s rule 4
+		// with vacuous compatibility and take the comparison's own unit and target.
+		// So the wire gives them empty counts, `typical: 0`, and the shared default
+		// — which means a deleted tracker does NOT imply an absent goal, and BOTH
+		// branches are exercised here rather than only the tidy one.
 		const sam = memberSeries('sam', { [TODAY]: 8, '2026-08-08': 8 }, { unit: 'cups', goal: 12 });
-		const series = [gone, sam];
 
-		// No goal to be a denominator, so nothing can read "of undefined" — and no
-		// value today, so the row never asks for a bar in the first place.
-		expect(gone.goal).toBeUndefined();
-		expect(gone.counts[TODAY]).toBeUndefined();
-		const ref = todayReference(gone, series, 'cups');
-		expect(ref?.kind).not.toBe('goal');
-		// Whatever they are drawn against is a real number or nothing at all —
-		// never a NaN that would draw a bar of the wrong length in silence.
-		if (ref) expect(Number.isFinite(ref.value) && ref.value > 0).toBe(true);
-		// They keep their unit, so the row is quiet rather than stripped.
-		expect(ref?.unit).toBe('cups');
+		// Branch 1 — a comparison that sets no shared target. No goal to be a
+		// denominator, so nothing can read "of undefined".
+		const goneNoDefault = memberSeries('gone', {}, { unit: 'cups' });
+		const noDefault = [goneNoDefault, sam];
+		expect(goneNoDefault.counts[TODAY]).toBeUndefined();
+		const bare = todayReference(goneNoDefault, noDefault, 'cups');
+		expect(bare?.kind).toBe('typical');
+		expect(bare?.unit).toBe('cups');
 
-		// And they are not a zero in anybody else's arithmetic: Sam is measured
-		// against Sam's own twelve, exactly as if the deleted row were not there.
-		expect(todayReference(sam, series, 'cups')).toEqual({
-			value: 12,
-			kind: 'goal',
-			unit: 'cups'
-		});
-		expect(todayReference(sam, [sam], 'cups')).toEqual(todayReference(sam, series, 'cups'));
+		// Branch 2 — a comparison that DOES set one, so the shared default reaches
+		// them and they arrive with a goal like anybody else. Detecting a deleted
+		// tracker by an absent goal would be wrong here, which is why this case is
+		// written down rather than assumed away.
+		const goneWithDefault = memberSeries('gone', {}, { unit: 'cups', goal: 10 });
+		const withDefault = [goneWithDefault, sam];
+		const defaulted = todayReference(goneWithDefault, withDefault, 'cups');
+		expect(defaulted).toEqual({ value: 10, kind: 'goal', unit: 'cups' });
 
-		// Alone with nobody else counting in cups, they have no reference at all —
-		// which is the same state as "nobody has logged anything yet", and the row
-		// already reads "Nothing yet" there.
-		expect(todayReference(gone, [gone], 'cups')).toBeUndefined();
+		// Either way the answer is finite and positive or absent — never a NaN that
+		// would draw a bar of the wrong length in silence — and either way there is
+		// no value today, so the caller asks for no bar at all and the row reads
+		// "Nothing yet" rather than "0 of 10 cups".
+		for (const ref of [bare, defaulted]) {
+			if (ref) expect(Number.isFinite(ref.value) && ref.value > 0).toBe(true);
+		}
+		expect(goneWithDefault.counts[TODAY]).toBeUndefined();
+
+		// And in neither branch are they a zero in anybody else's arithmetic: Sam is
+		// measured against Sam's own twelve, exactly as if the deleted row were not
+		// in the room.
+		const samAlone = todayReference(sam, [sam], 'cups');
+		expect(samAlone).toEqual({ value: 12, kind: 'goal', unit: 'cups' });
+		expect(todayReference(sam, noDefault, 'cups')).toEqual(samAlone);
+		expect(todayReference(sam, withDefault, 'cups')).toEqual(samAlone);
+
+		// Alone with nobody else counting in cups and no default to fall back on,
+		// they have no reference at all — the same state as "nobody has logged
+		// anything yet", where the row already reads "Nothing yet".
+		expect(todayReference(goneNoDefault, [goneNoDefault], 'cups')).toBeUndefined();
 	});
 
 	it('exists whenever this member has a value today, so a logged day always gets a bar', () => {

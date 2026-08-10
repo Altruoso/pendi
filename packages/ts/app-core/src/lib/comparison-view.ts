@@ -426,17 +426,30 @@ export function memberUnit(
  * in it, and they are the only positive vote in it. The same sentence covers
  * the one-participant comparison it always did.
  *
- * **A member whose bound tracker was DELETED arrives with no goal, empty counts
- * and a `typical` of 0, and that is an ordinary quiet row.** The chart's mode
- * gate leaves them out of its "does everybody have a goal" vote, so the band can
- * be in fraction mode while this one member's `goal` is absent — which is the
- * server's answer and not a gap to paper over. Here it needs no branch at all:
- * absent goal falls to the ordinary-day path, a `typical` of 0 is filtered out
- * of every electorate including their own, and no value today means the caller
- * never asks for a bar. Nothing divides by an absent goal and nothing prints
- * "of undefined" — the row reads "Nothing yet", the same words it would show at
- * 7am, because the person is still a member in good standing and their row must
- * not read as an error or as a setup they failed to finish.
+ * **A member whose bound tracker was DELETED arrives with empty counts, a
+ * `typical` of 0, and no criterion of their own — the shared default, where one
+ * is set — and that is an ordinary quiet row.** `memberCriterion`'s rule 4 is
+ * the whole of it: having nothing of their own, they fall through with vacuous
+ * compatibility and get whatever the comparison's own `unit` and `target`
+ * resolve to, which is exactly what every member got before criteria were
+ * resolved per person. So "deleted" does NOT imply "no goal", and nothing may
+ * detect one by the other: in a comparison that sets a shared target, such a
+ * member arrives WITH a goal, and code written to the opposite reading is wrong
+ * against the type one import away.
+ *
+ * Both branches land in the same place here, and neither needs one. With no
+ * goal, the ordinary-day path takes over and a `typical` of 0 is filtered out of
+ * every electorate including their own. With the shared default, the goal is
+ * returned as any other goal is. Either way there is no value today, so the
+ * caller never asks for a bar at all — nothing divides by an absent goal and
+ * nothing prints "of undefined", and the row reads "Nothing yet", the same words
+ * it would show at 7am, because the person is still a member in good standing
+ * and their row must not read as an error or as a setup they failed to finish.
+ *
+ * The chart's mode gate is a separate question with a separate answer: it leaves
+ * such a member out of its "does everybody have a goal" vote, so the band can be
+ * in fraction mode while this row's `goal` is absent. That is the server's
+ * answer and not a gap to paper over.
  *
  * That is the same robust PHILOSOPHY `robustBand` draws the chart with — a
  * median, never a mean and never a maximum — over a deliberately DIFFERENT
