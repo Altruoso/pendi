@@ -4,16 +4,22 @@
  *
  * ## What was missing
  *
- * `auth.svelte.ts` used to reject with a bare `new Error(error.message ?? …)`.
- * That throws away the two fields Better Auth actually hands back — the HTTP
- * `status` and the machine `code` — and it is the same pair `PendiApiError`
- * carries for every other call in the app. {@link errorMessage} reads a caught
- * value's `.status` and `.detail` by DUCK TYPE rather than by class, precisely
- * so an error can come from anywhere and still be read; the auth store was the
- * one producer in the app not filling them in, so its errors reached that helper
- * as anonymous `Error`s and only its shape rules could apply. Rule 4 — *no text
- * that arrived with a 5xx* — had nothing to test against, so a gateway's or a
- * self-hosted API's JSON `message` on a 502 was shown verbatim.
+ * Twenty of the store's twenty-one throw sites rejected with a bare
+ * `new Error(error.message ?? …)`. That throws away the two fields Better Auth
+ * actually hands back — the HTTP `status` and the machine `code` — and it is the
+ * same pair `PendiApiError` carries for every other call in the app.
+ * {@link errorMessage} reads a caught value's `.status` and `.detail` by DUCK
+ * TYPE rather than by class, precisely so an error can come from anywhere and
+ * still be read; the auth store was the one producer in the app not filling them
+ * in, so its errors reached that helper as anonymous `Error`s and only its shape
+ * rules could apply. Rule 4 — *no text that arrived with a 5xx* — had nothing to
+ * test against, so a gateway's or a self-hosted API's JSON `message` on a 502 was
+ * shown verbatim.
+ *
+ * The twenty-first is `login()`, which already attached `status` and `code` —
+ * just not `detail`. It is the exception to everything below, and it is stated
+ * rather than glossed over, because a proof that overstates its own premise is
+ * weaker than one that names its exceptions.
  *
  * Filling the fields in is therefore not a new convention: it is the auth store
  * finally speaking the one this codebase already had.
@@ -25,9 +31,35 @@
  * be. `errorMessage` reads `detail` first, so the text it now considers is the
  * same text it considered before, run through the same rules 1–3 (opens with a
  * letter or digit, names no route, is not a status phrase) — plus rule 4, which
- * it could not reach before. The set of strings that can reach a person is
- * therefore a strict SUBSET of the set that could reach one before this module
- * existed: nothing new becomes visible, and 5xx-borne text stops being.
+ * it could not reach before. For those twenty sites the set of strings that can
+ * reach a person is therefore a strict SUBSET of the set that could reach one
+ * before: nothing new becomes visible, and 5xx-borne text stops being.
+ *
+ * ## The two places that is NOT the whole story
+ *
+ * Both are deliberate, both are argued, and both are pinned in
+ * `auth-error.test.ts` rather than left as prose.
+ *
+ * 1. **`login()` widens rather than narrows.** Carrying a status but no `detail`
+ *    put it on `errorMessage`'s "response-borne with nothing to say" branch,
+ *    which returns the caller's fallback for every status. Adding `detail` moves
+ *    it onto the ordinary branch, so a 4xx reason can now pass where nothing
+ *    could before. Not a disclosure: no surface routes a login rejection through
+ *    `errorMessage` (`login.svelte` reads `status`/`code` and writes its own
+ *    deliberately ambiguous sentence, touching neither `message` nor `detail`),
+ *    and the newly-passable strings carry no enumeration signal in any case —
+ *    sign-in answers `INVALID_EMAIL_OR_PASSWORD` at 401 for an unknown address
+ *    and a wrong password alike.
+ * 2. **The subset argument assumes no auth string opens with the API prefix.**
+ *    The old statusless path ran `message.replace(API_PREFIX, …)` before the
+ *    shape rules; the `detail` path does not strip. So a string beginning
+ *    `"Pendi API 400 x: {…}"` would now be judged whole where its stripped tail
+ *    was judged before, and could pass where it once failed. Unreachable rather
+ *    than handled: that prefix is constructed by `@pendi/client` when it wraps a
+ *    response, and nothing on an auth path goes through it — Better Auth writes
+ *    its own corpus, the two raw-`fetch` routes read a Nest-authored
+ *    `body.message`, and the rest is hardcoded copy in this repo. Recorded so the
+ *    "always" is known to rest on that fact rather than on nothing.
  *
  * The one place a string is deliberately SUBSTITUTED rather than passed through
  * is {@link signupReason}, and its disclosure is argued where it stands.
