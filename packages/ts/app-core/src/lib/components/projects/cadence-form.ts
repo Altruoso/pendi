@@ -63,8 +63,25 @@ export type CadenceFormData = z.infer<typeof CadenceFields>;
  * Wording for the refusals whose zod default describes the parser rather than
  * the person ("Too small: expected string to have >=1 characters"). The layer
  * that applies it is shared — `form-copy.ts` — so this form and its siblings
- * cannot end up voicing the same kind of refusal two different ways. Bounds keep
- * zod's own wording, as every other superform surface in this app does.
+ * cannot end up voicing the same kind of refusal two different ways.
+ *
+ * What is NOT covered here, stated plainly rather than left to be discovered:
+ * the four numeric bounds on the recurrence arms (`minutesPerPeriod` 5–175200,
+ * `periodDays` 1–365, `minutesPerOccurrence` 5–1440, `everyNDays` 1–365) and
+ * `title`'s 160-character ceiling still answer in zod's own words, because
+ * `say()` returns `issue.message` for any code it has no entry for. Every one of
+ * them is reachable by typing — these are plain number inputs with no clamp — so
+ * "Too big: expected number to be <=175200" is a sentence a person can actually
+ * meet here.
+ *
+ * That is a gap, not a policy. The sibling surfaces that compose their own
+ * schema (`exam-plan-payload`, `time-slice-payload`, `comparison-forms`) all
+ * write a sentence for every bound a person can reach, and this form should
+ * read the same way; it cannot borrow theirs, because a bound message and a
+ * `CopyMap` entry are two different mechanisms, which is the shared vocabulary
+ * a foundation pass owes both. `title`'s ceiling could take `cappedCopy` today —
+ * it is left with the others so the four numbers and the one length are fixed as
+ * one voice rather than one of five moving on its own.
  */
 const COPY: CopyMap = {
 	'title:too_small': 'Give it a name.',
