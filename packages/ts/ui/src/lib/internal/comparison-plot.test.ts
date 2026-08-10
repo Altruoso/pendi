@@ -176,18 +176,51 @@ describe('resolveAxis · which of the two axes, and how tall', () => {
 	});
 
 	it('falls back to values when NOBODY is drawable, rather than on a vacuous vote', () => {
-		// Zero drawable members means zero goals in play, and an absent goal means
-		// there is nothing to be a fraction OF. The normalisation fraction mode
-		// describes could not have happened over an empty set, and the stamp's one
-		// visible consequence would be a 1.0 "finished day" line referring to
-		// nobody. `every` alone answers true here, which is why the gate asks for a
-		// non-empty drawn set explicitly rather than letting the answer fall out.
+		// The normalisation fraction mode describes could not have happened over an
+		// empty set, and the stamp's one visible consequence would be a 1.0
+		// "finished day" line with no finished day under it. `every` alone answers
+		// true here, which is why the gate asks for a non-empty drawn set explicitly
+		// rather than letting the answer fall out.
 		const axis = resolveAxis({
 			band: { axisMax: 1.25, axis: 'fraction' },
 			series: [deleted, deleted]
 		});
 		expect(axis.fraction).toBe(false);
 		expect(axis.goalLine).toBe(false);
+	});
+
+	it('reads value on a fraction band where everybody holds a goal but nobody has logged', () => {
+		// The `length > 0` check is a LIVE path, not a defensive one, because the
+		// server counts a different set: its gate asks whether a member's bound
+		// TRACKER is there, and this one asks whether they have DAYS. Everybody's
+		// tracker live and carrying a goal with nothing logged inside this window
+		// satisfies the server's gate and not this one, so an ordinary payload
+		// arrives stamped `fraction` with nothing to draw.
+		//
+		// Both answers are right about their own question and the divergence is
+		// harmless, which is the part worth pinning: with no line on the plot the
+		// two axes are indistinguishable, and `bandDrawable` stays false so none of
+		// the band's normalised numbers can be painted as raw amounts.
+		const idleWithGoal = (goal: number) => ({ goal, counts: {} });
+		const axis = resolveAxis({
+			band: { axisMax: 1.25, axis: 'fraction' },
+			series: [idleWithGoal(12), idleWithGoal(8)]
+		});
+		expect(axis.fraction).toBe(false);
+		expect(axis.goalLine).toBe(false);
+		expect(axis.bandDrawable).toBe(false);
+	});
+
+	it('still enters fraction mode when only SOME members have logged', () => {
+		// The other side of the same line, and the common case of it: one person
+		// logging while a goal-carrying teammate has a quiet week must not drop the
+		// whole chart off the fraction axis.
+		const axis = resolveAxis({
+			band: { axisMax: 1.25, axis: 'fraction' },
+			series: [logging(12), { goal: 8, counts: {} }]
+		});
+		expect(axis.fraction).toBe(true);
+		expect(axis.goalLine).toBe(true);
 	});
 
 	it('falls back to values on an empty chart', () => {

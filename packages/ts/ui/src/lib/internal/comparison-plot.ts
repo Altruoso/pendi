@@ -223,17 +223,30 @@ export interface PlotAxis {
  * normalised numbers as raw amounts.
  *
  * **The vacuous case — nobody drawable — is `value`, and that is a decision
- * rather than a fallout.** Zero drawable members means zero goals in play, and
- * `ComparisonMemberSeries.goal` is explicit that an absent goal means there is
- * nothing to be a fraction OF; `ComparisonBand` describes fraction mode as each
+ * rather than a fallout.** `ComparisonBand` describes fraction mode as each
  * contributor's days divided by their own goal, a normalisation that did not and
- * could not happen over an empty set; and the stamp's one renderer-visible
- * consequence would be a 1.0 "finished day" line referring to nobody.
- * `ComparisonAxis` names value mode the fallback for exactly "no goal to be a
- * fraction of", and none at all is the maximal case of that. The foundation's
- * own gate requires a non-empty drawn set, so a well-formed payload should not
- * present this at all; the explicit `length > 0` is what makes the chart's
- * answer right rather than accidental if one ever does.
+ * could not happen over an empty set, and the stamp's one renderer-visible
+ * consequence would be a 1.0 "finished day" line with no finished day under it.
+ * `ComparisonAxis` names value mode the fallback for "no goal to be a fraction
+ * of", and nothing to draw is the furthest case of it.
+ *
+ * **`length > 0` is a LIVE path, not a defensive one, because the server counts
+ * a different set.** The API's gate asks whether a member's bound TRACKER is
+ * still there; this one asks whether they have DAYS. Days require a tracker that
+ * exists and could be read, so the set gated on here is a SUBSET of the one the
+ * server gated on — which is what keeps the disagreement one-directional and so
+ * keeps the veto safe. The two come apart on an ordinary payload: everybody's
+ * tracker live and carrying a goal, and nobody having logged inside this window.
+ * The server stamps `fraction` on that quite correctly — it has goals, and an
+ * axis that could not accommodate the day somebody logs tomorrow would have to
+ * move the moment they did — and the chart still has nothing to draw and reads
+ * `value`.
+ *
+ * That divergence is not a fault to repair on either side. With no line on the
+ * plot the two axes are indistinguishable, `bandDrawable` is already false for
+ * any fraction band so none of its normalised numbers can be painted as raw
+ * amounts, and `value` is the reading that declines to label a goal line on a
+ * chart where nobody has a day.
  *
  * Gate on the series the chart was GIVEN, never on the ones currently visible.
  * The band arrives computed and is never re-derived from who is toggled on, so
