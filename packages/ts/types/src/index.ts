@@ -7309,6 +7309,18 @@ export type IapValidateRequest = z.infer<typeof IapValidateRequest>;
 /** Deep-link payload carried with a push (all values are strings — FCM/APNs/Web
  *  Push only allow string data). Drives tap routing on every client. */
 export const PushNotificationData = z.object({
+  // Not alphabetical: this list and {@link NotificationCategory} run in the
+  // same relative order, so the two can be read side by side when checking
+  // that a notice deep-links to the thing whose opt-out it obeys. (They are
+  // not one-to-one in either direction — `circleMessages` shares the `message`
+  // kind, `friendAccepted` shares the `friendRequests` category — but nothing
+  // crosses over another entry, and `billing` is last in both.)
+  //
+  // A receiver must treat this as an OPEN set: it is a closed `z.enum`, so a
+  // kind added after a client shipped fails `PushNotificationData.parse`, and
+  // the clients accordingly route off a plain string bag with a default branch
+  // rather than parsing. Adding a value here is safe precisely because of that;
+  // making a receiver parse this schema would end it.
   kind: z.enum([
     "message",
     "friendRequest",
@@ -7321,6 +7333,15 @@ export const PushNotificationData = z.object({
     "planBlock",
     "dayBrief",
     "mediaRelease",
+    // Somebody invited you into a tracker comparison, or answered an
+    // invitation of yours. TAP TARGET — this sentence is the contract two
+    // separately-written routers implement, `deepLinkForPush` in
+    // `@pendi/app-core` and its hand-mirrored twin `deepLinkPath` in
+    // `apps/pendi/web/static/service-worker.js` (plain JS, so no typecheck
+    // will ever tell you the two disagree): open
+    // `/social/compare/<entityId>`, falling back to `/social` when no
+    // `entityId` travelled.
+    "comparison",
     "billing",
   ]),
   conversationId: z.string().optional(),
@@ -7328,8 +7349,10 @@ export const PushNotificationData = z.object({
   actorId: z.string().optional(),
   storyId: z.string().optional(),
   projectId: z.string().optional(),
-  /** Meetup, hangout, or the plan block a notice is about, so a tap lands on
-   *  the thing itself rather than the tab it lives in. */
+  /** The thing a notice is about — a meetup, a hangout, a plan block, or a
+   *  comparison — so a tap lands on it rather than on the tab it lives in.
+   *  `kind` says which of those it is and where it opens; a router that cannot
+   *  place it (or gets none) falls back to that kind's list surface. */
   entityId: z.string().optional(),
   /** Local date (YYYY-MM-DD) a day-scoped notice belongs to. */
   date: z.string().optional(),
