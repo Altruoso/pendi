@@ -314,7 +314,11 @@
 					<Form.Label>
 						Notes <span class="text-muted-foreground">(optional)</span>
 					</Form.Label>
-					<Textarea {...props} bind:value={$formData.note} rows={2} maxlength={500} />
+					<!-- No `maxlength`: a hard stop is invisible while typing and silently
+					     truncates a paste. `CreateProjectStepRequest.note` owns the bound,
+					     the submit above refuses while the form is invalid, and the errors
+					     below say so. -->
+					<Textarea {...props} bind:value={$formData.note} rows={2} />
 				{/snippet}
 			</Form.Control>
 			<Form.FieldErrors />

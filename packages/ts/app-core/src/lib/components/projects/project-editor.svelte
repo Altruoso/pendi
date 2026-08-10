@@ -398,11 +398,14 @@
 					<Form.Label>
 						A line about it <span class="text-muted-foreground">(optional)</span>
 					</Form.Label>
+					<!-- No `maxlength`: a hard stop is invisible while typing and silently
+					     truncates a paste. `CreateProjectRequest.description` owns the
+					     bound, the submit refuses while the form is invalid, and the field
+					     errors below (plus the line above the button) say so. -->
 					<Textarea
 						{...props}
 						bind:value={$formData.description}
 						rows={2}
-						maxlength={1000}
 						placeholder="What done looks like, why it matters…"
 					/>
 				{/snippet}
