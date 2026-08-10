@@ -6,13 +6,15 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
-	import { Check, Sparkles, Sprout, User, Focus, UtensilsCrossed } from '@lucide/svelte';
+	import { Check, Info, Sparkles, Sprout, User, Focus, UtensilsCrossed } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { autosaveStep, unsavedNotice } from '$lib/profile-form-guard.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { lifeSignal } from '$lib/life-signal.svelte.js';
@@ -75,20 +77,50 @@
 	// practices) writes into this one shared form; a debounced quiet save then
 	// persists the whole profile after each change, so an add/edit just sticks with
 	// no "Save" button to hunt for. `seededSnap` is the last-persisted shape: we
-	// never save the initial seed or an unchanged form, and transient invalid
-	// states are skipped silently (the fields surface their own inline errors).
+	// never save the initial seed or an unchanged form.
+	//
+	// The profile saves as ONE row, so a single invalid value anywhere holds the
+	// whole tab — and that is exactly why it can never be swallowed. An invalid
+	// form paints its errors (so the offending field says so where it happened)
+	// and raises `blockedNotice`, which names the section and stays up until the
+	// value is fixed. Saving a trimmed-down "valid part" instead would be the
+	// same data loss with a reassuring label on it.
 	let autoState = $state<'idle' | 'saving' | 'saved'>('idle');
+	/** Non-null while the profile will not validate — the whole tab is unsaved,
+	 *  and this says so and says where. Outranks the Saving…/Saved flash. */
+	let blockedNotice = $state<string | null>(null);
 	let seededSnap: string | null = null;
 	let inflight = false;
 	let savedFlashTimer: ReturnType<typeof setTimeout> | undefined;
 
 	async function autosave() {
 		if (inflight) return;
-		const r = await form.validateForm({ update: false });
-		if (!r.valid) return;
 		const data = $state.snapshot($formData) as OnboardingProfile;
 		const snap = JSON.stringify(data);
-		if (snap === seededSnap) return;
+		// Validate WITHOUT updating first: on the happy path superforms would write
+		// the parsed result back into $formData, which would re-arm this effect.
+		const r = await form.validateForm({ update: false });
+		const step = autosaveStep({ snapshot: snap, lastSaved: seededSnap, valid: r.valid });
+		if (step === 'skip') {
+			blockedNotice = null;
+			return;
+		}
+		if (step === 'block') {
+			// Now paint them: `update: true` forces every error into $errors, which is
+			// what makes the inline <Form.FieldErrors> appear on fields the user never
+			// touched (a note added by a tap, a break committed from a modal).
+			// `focusOnError` off — this runs mid-typing, not on a submit.
+			await form.validateForm({ update: true, focusOnError: false });
+			// Drop any pending "Saved" so the two never show together.
+			clearTimeout(savedFlashTimer);
+			autoState = 'idle';
+			// The `??` is the floor, not a formality: "invalid with nothing to point
+			// at" must still say the tab is unsaved rather than fall silent again.
+			blockedNotice =
+				unsavedNotice(r.errors) ?? 'Not saved yet — something in your profile needs a look.';
+			return;
+		}
+		blockedNotice = null;
 		inflight = true;
 		autoState = 'saving';
 		try {
@@ -98,9 +130,9 @@
 			autoState = 'saved';
 			clearTimeout(savedFlashTimer);
 			savedFlashTimer = setTimeout(() => (autoState = 'idle'), 2000);
-		} catch {
+		} catch (e) {
 			autoState = 'idle';
-			toast.error("Couldn't save just now. We'll keep trying.");
+			toast.error(errorMessage(e, "Couldn't save just now. We'll keep trying."));
 		} finally {
 			inflight = false;
 		}
@@ -112,7 +144,13 @@
 	$effect(() => {
 		const snap = JSON.stringify($state.snapshot($formData));
 		if (seededSnap === null) return;
-		if (snap === seededSnap) return;
+		if (snap === seededSnap) {
+			// Back at the last-saved shape — they undid the edit that wouldn't
+			// validate. Cleared HERE because autosave never runs on this branch, and
+			// a notice that outlives the problem is its own kind of lie.
+			blockedNotice = null;
+			return;
+		}
 		const t = setTimeout(() => void autosave(), 800);
 		return () => clearTimeout(t);
 	});
@@ -327,10 +365,29 @@
 
 			<!-- Quiet autosave feedback — the calm replacement for a Save button.
 			     The reserved row disappears on the chat tab (that height belongs
-			     to the conversation). -->
+			     to the conversation).
+
+			     When a value won't validate, the profile saves as one row so NOTHING
+			     on the tab is saved; the notice outranks the Saving…/Saved flash and
+			     turns sticky, because the section it names may be scrolled far away
+			     and the tab must never look saved while it isn't. It sticks under
+			     whatever in-flow chrome the shell renders above the page, the same
+			     offset every viewport-anchored surface subtracts. -->
 			{#if tab.value !== 'pendi'}
-				<div class="mt-2 flex h-4 items-center justify-end" aria-live="polite">
-					{#if tab.value !== 'reflect' && autoState !== 'idle'}
+				<div
+					class="mt-2 flex min-h-4 items-center justify-end {blockedNotice
+						? 'sticky top-[calc(env(safe-area-inset-top)+var(--app-chrome-top,0px))] z-10'
+						: ''}"
+					aria-live="polite"
+				>
+					{#if tab.value !== 'reflect' && blockedNotice}
+						<span
+							class="flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1 text-xs text-foreground shadow-sm ring-1 ring-border"
+						>
+							<Info class="size-3.5 shrink-0 text-muted-foreground" />
+							{blockedNotice}
+						</span>
+					{:else if tab.value !== 'reflect' && autoState !== 'idle'}
 						<span class="flex items-center gap-1 text-xs text-muted-foreground">
 							{#if autoState === 'saving'}
 								Saving…

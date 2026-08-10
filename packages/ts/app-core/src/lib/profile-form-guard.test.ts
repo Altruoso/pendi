@@ -1,0 +1,277 @@
+import { describe, expect, it } from 'vitest';
+// The `/server` entry, not the root one: the root re-exports SuperDebug.svelte,
+// which a plain node test run cannot load. `superValidate` is the same function
+// the client's `validateForm` runs, and returns the same `errors` tree.
+import { superValidate } from 'sveltekit-superforms/server';
+import { zod4 } from 'sveltekit-superforms/adapters';
+import type { z } from 'zod';
+import { Essentials, OnboardingProfile, Understanding } from '@pendi/types';
+import type { Commitment, DayBreak, OnboardingProfile as Profile } from '@pendi/types';
+import {
+	BREAK_CAP,
+	NOTE_CAP,
+	autosaveStep,
+	capNotice,
+	draftNoteError,
+	errorPaths,
+	listCap,
+	unsavedNotice
+} from './profile-form-guard.js';
+
+/**
+ * The Life tab edits ONE profile superform and saves the profile as ONE row, so
+ * a single value that will not parse takes the whole tab's autosave down with
+ * it. These tests cover the two halves of never losing an edit to that: keeping
+ * a list off the ceiling that would make it unsavable, and — when something IS
+ * invalid — turning the failure into a sentence that names where it is.
+ *
+ * The cap tests deliberately do not assert against a number typed here. They
+ * ask the SCHEMA what it accepts and require the guard's answer to match it at
+ * every length, so a guard that is off by one (or a schema that moves) fails
+ * rather than agreeing with a hardcoded twin.
+ */
+
+const A_NOTE = { id: 'n1', text: 'Runs hot before noon.', at: '2026-08-01T09:00:00Z' };
+const A_BREAK: DayBreak = { id: 'b1', label: 'Coffee', kind: 'drink', anchor: 'morning' };
+const A_COMMITMENT: Commitment = {
+	id: 'c1',
+	type: 'work',
+	label: 'Work',
+	days: ['MO'],
+	start: '09:00',
+	end: '17:00',
+	commuteMin: 0
+};
+
+/** A profile that parses, so each case below fails for exactly one reason. */
+const VALID_PROFILE: Profile = {
+	name: 'Ada',
+	age: 34,
+	sex: 'female',
+	wake: '07:00',
+	sleep: '23:00',
+	location: { label: 'Lisbon' },
+	amenities: [],
+	commitments: [],
+	goals: [],
+	essentials: { breaks: [A_BREAK] }
+};
+
+/**
+ * `superValidate` is typed against Zod's INPUT type, where every `z.preprocess`
+ * field (`at`, the legacy meal anchors) reads as a required `unknown`. The
+ * fixtures are written in the stored/output shape the app actually holds — a
+ * legitimate input — so the cast is the round trip, not a silenced error.
+ */
+const validate = (p: Profile) =>
+	superValidate(p as Partial<z.input<typeof OnboardingProfile>>, zod4(OnboardingProfile));
+
+const notes = (n: number) => Array.from({ length: n }, (_, i) => ({ ...A_NOTE, id: `n${i}` }));
+const breaks = (n: number): DayBreak[] =>
+	Array.from({ length: n }, (_, i) => ({ ...A_BREAK, id: `b${i}` }));
+
+describe('listCap', () => {
+	it('reads the ceiling off the live schemas', () => {
+		// Pinned to the schema's own numbers: if Zod's shape moves under
+		// `listCap`, this fails here rather than silently returning "no cap" and
+		// letting an unsavable 41st note through in the app.
+		expect(NOTE_CAP).toBe(40);
+		expect(BREAK_CAP).toBe(12);
+		expect(listCap(Understanding.shape.notes)).toBe(40);
+		expect(listCap(Essentials.shape.breaks)).toBe(12);
+	});
+
+	it('has no ceiling to report for something that is not a capped list', () => {
+		expect(listCap(OnboardingProfile.shape.name)).toBeUndefined();
+		expect(listCap(OnboardingProfile.shape.commitments)).toBeUndefined();
+		expect(listCap(undefined)).toBeUndefined();
+		expect(listCap({ nonsense: true })).toBeUndefined();
+	});
+});
+
+describe('capNotice', () => {
+	it('permits exactly the lengths the schema still accepts — notes', () => {
+		for (let n = 0; n <= NOTE_CAP! + 2; n++) {
+			const oneMoreParses = Understanding.safeParse({ notes: notes(n + 1) }).success;
+			expect({ n, allowed: capNotice(n, NOTE_CAP, 'notes') === null }).toEqual({
+				n,
+				allowed: oneMoreParses
+			});
+		}
+	});
+
+	it('permits exactly the lengths the schema still accepts — breaks', () => {
+		for (let n = 0; n <= BREAK_CAP! + 2; n++) {
+			const oneMoreParses = Essentials.safeParse({ breaks: breaks(n + 1) }).success;
+			expect({ n, allowed: capNotice(n, BREAK_CAP, 'breaks') === null }).toEqual({
+				n,
+				allowed: oneMoreParses
+			});
+		}
+	});
+
+	it('states the ceiling and the way out, so the disabled control is not a dead one', () => {
+		expect(capNotice(40, 40, 'notes')).toBe('Up to 40 notes here — remove one to add another.');
+		expect(capNotice(12, 12, 'breaks')).toBe('Up to 12 breaks here — remove one to add another.');
+	});
+
+	it('never blocks when the ceiling could not be read', () => {
+		expect(capNotice(0, undefined, 'notes')).toBeNull();
+		expect(capNotice(9999, undefined, 'notes')).toBeNull();
+	});
+});
+
+describe('autosaveStep', () => {
+	const S = 'changed';
+	const LAST = 'saved';
+
+	it('saves a changed, valid form', () => {
+		expect(autosaveStep({ snapshot: S, lastSaved: LAST, valid: true })).toBe('save');
+	});
+
+	it('never treats an invalid form as nothing-to-save — the data loss itself', () => {
+		expect(autosaveStep({ snapshot: S, lastSaved: LAST, valid: false })).toBe('block');
+		// Including before anything has ever been persisted.
+		expect(autosaveStep({ snapshot: S, lastSaved: null, valid: false })).toBe('block');
+	});
+
+	it('skips an unchanged form, valid or not', () => {
+		// Equal to what is already stored: there is nothing to persist and nothing
+		// to warn about, whatever the schema thinks of the stored row.
+		expect(autosaveStep({ snapshot: S, lastSaved: S, valid: true })).toBe('skip');
+		expect(autosaveStep({ snapshot: S, lastSaved: S, valid: false })).toBe('skip');
+	});
+
+	it('leaves no changed-and-invalid input that resolves to save or skip', () => {
+		for (const lastSaved of [null, LAST, '']) {
+			for (const valid of [true, false]) {
+				expect(autosaveStep({ snapshot: S, lastSaved, valid })).toBe(valid ? 'save' : 'block');
+			}
+		}
+	});
+});
+
+describe('draftNoteError', () => {
+	it('refuses a note with no words — the tap that used to commit an unsavable row', () => {
+		for (const empty of ['', ' ', '\t', '\n  \n']) {
+			expect(draftNoteError(empty)).toBe('A note needs a few words before it can be saved.');
+			// And the schema agrees about what it would have produced.
+			expect(Understanding.safeParse({ notes: [{ ...A_NOTE, text: empty.trim() }] }).success).toBe(
+				false
+			);
+		}
+	});
+
+	it('accepts a note that has them', () => {
+		expect(draftNoteError('Runs hot before noon.')).toBeNull();
+		expect(draftNoteError('  x  ')).toBeNull();
+	});
+});
+
+describe('errorPaths', () => {
+	it('finds nothing in a clean tree', () => {
+		expect(errorPaths(undefined)).toEqual([]);
+		expect(errorPaths({})).toEqual([]);
+		// An empty message list is not an error.
+		expect(errorPaths({ name: [] })).toEqual([]);
+		expect(errorPaths({ understanding: { notes: [] } })).toEqual([]);
+	});
+
+	it('reports leaves, nested leaves, array indexes and object-level errors', () => {
+		expect(errorPaths({ name: ['Required'] })).toEqual(['name']);
+		expect(errorPaths({ essentials: { breaks: { _errors: ['Too big'] } } })).toEqual([
+			'essentials.breaks._errors'
+		]);
+		// Superforms indexes array members; holes (valid members) are skipped.
+		const sparse: unknown[] = [];
+		sparse[2] = { text: ['Too small'] };
+		expect(errorPaths({ understanding: { notes: sparse } })).toEqual([
+			'understanding.notes.2.text'
+		]);
+	});
+});
+
+describe('unsavedNotice', () => {
+	it('says nothing when nothing is wrong', () => {
+		expect(unsavedNotice(undefined)).toBeNull();
+		expect(unsavedNotice({})).toBeNull();
+		expect(unsavedNotice({ understanding: { notes: [] } })).toBeNull();
+	});
+
+	it('names the section the error is in', () => {
+		expect(unsavedNotice({ understanding: { notes: [{ text: ['Too small'] }] } })).toBe(
+			"Not saved yet — Pendi's read on you has an unfinished edit."
+		);
+		expect(unsavedNotice({ essentials: { breaks: { _errors: ['Too big'] } } })).toBe(
+			'Not saved yet — Breaks has an unfinished edit.'
+		);
+		expect(unsavedNotice({ commitments: [{ label: ['Too small'] }] })).toBe(
+			'Not saved yet — Commitments has an unfinished edit.'
+		);
+	});
+
+	it('points at Settings for a field this tab cannot edit', () => {
+		expect(unsavedNotice({ dob: ['Enter a date of birth'] })).toBe(
+			'Not saved yet — your profile details need a look in Settings.'
+		);
+	});
+
+	it('prefers a section the user can reach from here over one they cannot', () => {
+		// `dob` sorts first in the schema, but pointing at Settings while an empty
+		// note sits two sections down would be true and useless.
+		expect(
+			unsavedNotice({
+				dob: ['Enter a date of birth'],
+				understanding: { notes: [{ text: ['Too small'] }] }
+			})
+		).toBe("Not saved yet — Pendi's read on you has an unfinished edit.");
+	});
+});
+
+describe('the failures this exists to catch, through real superforms validation', () => {
+	// Not hand-written error trees: these run the same validation the Life tab
+	// runs and feed its actual output to the notice, so the two can't drift.
+
+	it('an empty note — the tap that used to kill the tab silently', async () => {
+		const v = await validate({
+			...VALID_PROFILE,
+			understanding: { notes: [{ ...A_NOTE, text: '' }] }
+		});
+		expect(v.valid).toBe(false);
+		expect(unsavedNotice(v.errors)).toBe(
+			"Not saved yet — Pendi's read on you has an unfinished edit."
+		);
+	});
+
+	it('a 13th break — the cap nothing used to enforce', async () => {
+		const v = await validate({
+			...VALID_PROFILE,
+			essentials: { breaks: breaks(BREAK_CAP! + 1) }
+		});
+		expect(v.valid).toBe(false);
+		expect(unsavedNotice(v.errors)).toBe('Not saved yet — Breaks has an unfinished edit.');
+	});
+
+	it('a 41st note — the other cap nothing used to enforce', async () => {
+		const v = await validate({ ...VALID_PROFILE, understanding: { notes: notes(NOTE_CAP! + 1) } });
+		expect(v.valid).toBe(false);
+		expect(unsavedNotice(v.errors)).toBe(
+			"Not saved yet — Pendi's read on you has an unfinished edit."
+		);
+	});
+
+	it('a fractional commute — the stepper accepts it, the schema does not', async () => {
+		const v = await validate({
+			...VALID_PROFILE,
+			commitments: [{ ...A_COMMITMENT, commuteMin: 12.5 }]
+		});
+		expect(v.valid).toBe(false);
+		expect(unsavedNotice(v.errors)).toBe('Not saved yet — Commitments has an unfinished edit.');
+	});
+
+	it('says nothing about a profile that saves cleanly', async () => {
+		const v = await validate(VALID_PROFILE);
+		expect(v.valid).toBe(true);
+		expect(unsavedNotice(v.errors)).toBeNull();
+	});
+});
