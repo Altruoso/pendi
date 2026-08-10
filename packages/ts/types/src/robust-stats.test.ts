@@ -574,6 +574,12 @@ describe("fractionBand", () => {
     expect(linePct([2, 2, 2])).toBe(45); // twice over, routinely
     expect(linePct([3, 3, 3])).toBe(30);
     expect(linePct([10, 10, 10])).toBe(9);
+    // The FORMULA itself, not just its rounded projections. Integer percent
+    // absorbs a small change to the headroom: at 0.11 the 2x row is 45.045% and
+    // at 0.12 it is 44.64%, both of which still print as 45, so the rows above
+    // would keep passing while the literal `1.1` in the doc's
+    // `max(1.1 · h, 1.25)` went stale. This is the assertion that falsifies it.
+    expect(fractionBand([2, 2, 2]).axisMax).toBeCloseTo(2.2, 10);
     // …and the alternative it was chosen over: pinning the axis at 1.25 would
     // put every one of those overshooting members off-scale, every day.
     expect(fractionBand([2, 2, 2]).hasOutliers).toBe(false);

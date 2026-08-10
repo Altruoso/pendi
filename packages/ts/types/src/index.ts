@@ -8462,8 +8462,11 @@ export type ComparisonAxis = z.infer<typeof ComparisonAxis>;
  * This is what makes a shared axis of goal-fractions safe at all, and the
  * argument is worth having in front of you before somebody adds the tick.
  * Fractions equalise people whose goals are wildly different sizes: somebody
- * whose goal is two glasses draws a full bar for two glasses, beside somebody
- * whose eight-glass day draws the same height. That is only harmless because
+ * whose goal is two glasses draws a bar as tall for two glasses as somebody
+ * whose eight-glass day draws for eight. (As tall, never FULL — at their goal
+ * a bar reaches the 1.0 line, which is 80% of the axis or lower, and the
+ * headroom above it is the whole of `GOAL_HEADROOM_SCALE`.) That is only
+ * harmless because
  * the height buys nothing and every printed number stays raw and in its owner's
  * own unit ({@link ComparisonAxis}) — "2 cups" next to "8 cups" is legible, and
  * a reader can see for themselves what each person's day was. Pay something out
