@@ -47,6 +47,31 @@ const STATUS_PHRASES = new Set([
 ]);
 
 /**
+ * A token that begins with `/` — a URL path. No sentence in Pendi's voice
+ * contains one; a web framework's own 404 always does.
+ *
+ * This app installs no exception filter (`main.ts` sets a global prefix and
+ * nothing else), so an unmatched route is answered by Nest's built-in handler:
+ * `throw new NotFoundException(\`Cannot ${method} ${url}\`)`, where `url` is
+ * Express's `originalUrl` — the `/api` prefix and the query string included. The
+ * client parses that JSON body and sets `detail` to
+ * `"Cannot GET /api/tracker-comparison/c1"`, which opens with a letter, is not a
+ * status phrase, and arrived with a 404. Every other rule here waves it through.
+ *
+ * It is not a hypothetical shape: a web deploy or a store binary one version
+ * ahead of the API it talks to calls routes that do not exist yet — the normal
+ * state of a rollout for a few minutes, and of a self-hosted API for much
+ * longer. The status line is not the only wire detail worth refusing; the route
+ * is the other, and this is the rule that makes the promise true.
+ *
+ * Anchored at a token boundary so it means "a path", not "a slash": the API's
+ * own "from/to must be YYYY-MM-DD" and a tail like "…a working RSS/Atom feed"
+ * keep their slash mid-word and pass. Checked across the whole corpus — exactly
+ * one authored message contains a slash, and it is that one.
+ */
+const PATH_TOKEN = /(?:^|\s)\//;
+
+/**
  * Error names the JS RUNTIME authors, never our product. A failed `fetch`
  * throws `TypeError("Failed to fetch")` and the client does not wrap it; an
  * aborted one throws a `DOMException` named `AbortError` ("The operation was
@@ -82,7 +107,7 @@ const RUNTIME_ERROR_NAMES = new Set([
  *
  * A WHITELIST, deliberately: text passes only by looking like a sentence
  * somebody wrote, because the ways a failed call can hand us machine output are
- * open-ended and the ways it can hand us prose are not. Three rules:
+ * open-ended and the ways it can hand us prose are not. Four rules:
  *
  *  1. **It opens with a letter or a digit.** That one shape test stops every
  *     serialized body at once: a validation array (`[{"code":…`), an object
@@ -90,11 +115,21 @@ const RUNTIME_ERROR_NAMES = new Set([
  *     returns for a 5xx in front of pendi.io (`<!DOCTYPE html>…`, which the
  *     client copies into the message 300 characters at a time) all open with
  *     punctuation. Every hand-written exception message in the API opens with a
- *     letter, so the rule costs the real corpus nothing — checked across it,
- *     along with rule 2.
- *  2. **It is not a status phrase** — see {@link STATUS_PHRASES}. No authored
+ *     letter, so the rule costs the real corpus nothing — checked across all 130
+ *     of them, along with rules 2 and 3.
+ *
+ *     The digit stays admitted on purpose. Nothing in the corpus opens with one
+ *     today, but "3 photos could not be saved" is an ordinary thing to write and
+ *     five tracks are about to write messages. The digit-leading machine strings
+ *     worth fearing — Go's `404 page not found`, a bare `502 Bad Gateway` — are
+ *     all PLAIN-TEXT bodies, and {@link errorMessage} refuses those by where
+ *     they came from rather than by how they start, which is the stronger test:
+ *     it holds for `error code: 1015` too, and that one opens with a letter.
+ *  2. **It does not name a route** — see {@link PATH_TOKEN}. This is what stops
+ *     our own framework's 404, the one body that satisfies every other rule.
+ *  3. **It is not a status phrase** — see {@link STATUS_PHRASES}. No authored
  *     message in the API is one.
- *  3. **The response was not a 5xx.** A server-side failure has no reason a
+ *  4. **The response was not a 5xx.** A server-side failure has no reason a
  *     person can act on, and the text arriving with one is as likely to have
  *     been written by a proxy as by us. This does also refuse the few reasons
  *     the API itself authors at 503 ("Uploads are not available"); the caller's
@@ -102,12 +137,13 @@ const RUNTIME_ERROR_NAMES = new Set([
  *     interstitial hole for good rather than one status at a time.
  *
  * A caller passing no `status` (an ordinary `Error`, which carries none) gets
- * rules 1 and 2.
+ * rules 1 to 3.
  */
 function readable(text: string | undefined, status?: number): string | null {
 	const t = text?.trim();
 	if (!t) return null;
 	if (!/^[\p{L}\p{N}]/u.test(t)) return null;
+	if (PATH_TOKEN.test(t)) return null;
 	if (STATUS_PHRASES.has(t.toLowerCase())) return null;
 	if (status !== undefined && status >= 500) return null;
 	return t;
@@ -139,8 +175,10 @@ function statusOf(e: unknown): number | undefined {
  * What it refuses is the other half of the job, and it is a whitelist rather
  * than a list of known-bad strings: see {@link readable} for the shape a
  * sentence has to have, and {@link RUNTIME_ERROR_NAMES} for the errors the
- * platform wrote rather than us. Anything that fails either test never reaches
- * a person — the caller's own sentence does.
+ * platform wrote rather than us. One refusal is not about shape at all — a
+ * response-borne error with no `detail` has only a raw body slice left in its
+ * message, which the branch below explains. Anything that fails any of those
+ * never reaches a person — the caller's own sentence does.
  *
  * Duck-typed on `.detail` rather than `instanceof PendiApiError` on purpose: an
  * error can cross a module-registry boundary and stop matching the class while
@@ -162,7 +200,26 @@ export function errorMessage(e: unknown, fallback: string): string {
 	}
 	if (e instanceof Error) {
 		if (RUNTIME_ERROR_NAMES.has(e.name)) return fallback;
-		return readable(e.message.replace(API_PREFIX, ''), status) ?? fallback;
+		// Reaching here WITH a status means the error came from a response and
+		// still carries no string `detail` — and the client leaves `detail` unset
+		// only when the body handed it no `message` to read: a body that wasn't
+		// JSON, JSON without the field, or no body at all. In the first two it puts
+		// the body's own first 300 characters in the message instead (`apiError`),
+		// and the third leaves the tail empty. So the tail here is a raw body slice
+		// by CONSTRUCTION, not by guess, and refusing the branch wholesale keeps us
+		// out of the business of recognising each proxy's dialect one at a time:
+		// Cloudflare's `error code: 1015` on a 429 opens with a letter, Go's
+		// `404 page not found` with a digit, and neither is a status phrase.
+		//
+		// This is also why `PendiAiError` — a status with no `detail` — falls back
+		// here. That is the right answer, not a casualty: every surface branches on
+		// it by class first and writes copy pointing at the manual path, which a
+		// generic toast of the server's sentence would quietly bypass.
+		//
+		// A rethrown or cross-realm `Error` carries no status, so the case this
+		// branch exists for — wire text that lost its class — still gets read.
+		if (status !== undefined) return fallback;
+		return readable(e.message.replace(API_PREFIX, '')) ?? fallback;
 	}
 	return fallback;
 }

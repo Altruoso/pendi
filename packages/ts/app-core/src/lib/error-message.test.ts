@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PendiApiError } from '@pendi/client';
+import { AI_QUOTA_EXCEEDED, PendiAiError, PendiApiError } from '@pendi/client';
 import { errorMessage } from './error-message.js';
 import { ServerRequiredError } from './api.js';
 
@@ -14,14 +14,20 @@ import { ServerRequiredError } from './api.js';
  *
  * The other half is refusing to speak when there is nothing sayable, and that
  * half is the one worth testing hard: a Nest `BadRequestException(zodError
- * .issues)` arrives as a serialized array, a Cloudflare 5xx arrives as HTML, a
- * no-argument guard arrives as the bare word "Forbidden", and a dropped
- * connection never reaches the server at all. Each is machine output, and each
- * is worse in a toast than the sentence the surface already wrote.
+ * .issues)` arrives as a serialized array, a Cloudflare 5xx arrives as HTML and
+ * its 429 as a line of plain text, a no-argument guard arrives as the bare word
+ * "Forbidden", our own framework answers an unmatched route by reading the route
+ * back, and a dropped connection never reaches the server at all. Each is
+ * machine output, and each is worse in a toast than the sentence the surface
+ * already wrote.
  *
  * Every server string quoted below is a real one, grepped out of
- * `apps/pendi/api/src`. A fixture that invents warmer copy than the API
- * actually sends is testing a product that does not exist.
+ * `apps/pendi/api/src` or produced verbatim by a named piece of infrastructure.
+ * A fixture that invents warmer copy than the API actually sends is testing a
+ * product that does not exist. The one deliberately invented fixture — the
+ * count-leading reason, which the corpus has no example of yet — says so where
+ * it stands, because pinning a rule against a shape nobody has written yet is
+ * the whole reason that test exists.
  */
 describe('errorMessage', () => {
 	it('prefers the server reason over the wire message', () => {
@@ -107,6 +113,73 @@ describe('errorMessage', () => {
 		expect(out).not.toMatch(/</);
 	});
 
+	it('falls back on our own framework 404, which is the route read back', () => {
+		// The one machine body that satisfies every other rule. This app installs
+		// no exception filter, so an unmatched route is answered by Nest's built-in
+		// `NotFoundException(`Cannot ${method} ${url}`)` — `url` is Express's
+		// `originalUrl`, so the `/api` prefix and the query string come with it.
+		// That body IS authored JSON, so it arrives as a `detail`: it opens with a
+		// letter, is not a status phrase, and came with a 404.
+		//
+		// Version skew makes it ordinary rather than exotic — a web deploy or a
+		// store binary one version ahead of the API calls routes that do not exist
+		// yet, which is every rollout for a few minutes and a self-hosted API for
+		// much longer.
+		const e = new PendiApiError(
+			404,
+			'Pendi API 404 Not Found for /tracker-comparison/c1: Cannot GET /api/tracker-comparison/c1',
+			{ detail: 'Cannot GET /api/tracker-comparison/c1' }
+		);
+		const out = errorMessage(e, "Couldn't do that just now.");
+		expect(out).toBe("Couldn't do that just now.");
+		expect(out).not.toMatch(/tracker-comparison/);
+	});
+
+	it('refuses the route even on an error that lost its class on the way', () => {
+		// The carrier rule further down cannot reach this one: a rethrown Error
+		// carries no `status`, so the tail is read. Which is what makes the path
+		// rule load-bearing on its own rather than a second lock on one door.
+		const e = new Error(
+			'Pendi API 404 Not Found for /rhythms/r1: Cannot PATCH /api/rhythms/r1?day=2026-08-10'
+		);
+		const out = errorMessage(e, "Couldn't do that just now.");
+		expect(out).toBe("Couldn't do that just now.");
+		expect(out).not.toMatch(/rhythms/);
+	});
+
+	it('falls back on a plain-text 4xx body, whoever wrote it', () => {
+		// Neither of these is JSON, so the client finds no `message` to read and
+		// copies the body into the wire message instead — which means the tail is a
+		// raw body slice by construction. Shape alone would not catch them:
+		// Cloudflare's rate-limit body (pendi.io sits behind it) opens with a
+		// letter, Go's default 404 opens with a digit, neither names a route, and
+		// neither is a whole status phrase. Where it came from is the tell.
+		const cloudflare = new PendiApiError(
+			429,
+			'Pendi API 429 Too Many Requests for /ai/chat: error code: 1015'
+		);
+		expect(errorMessage(cloudflare, 'Give it a moment and try again.')).toBe(
+			'Give it a moment and try again.'
+		);
+		const upstream = new PendiApiError(
+			404,
+			'Pendi API 404 Not Found for /tracker: 404 page not found'
+		);
+		expect(errorMessage(upstream, "Couldn't do that just now.")).toBe("Couldn't do that just now.");
+	});
+
+	it('falls back on an AI-gate error rather than speaking over its surface', () => {
+		// `PendiAiError` carries a status and no `detail`, so the rule above refuses
+		// it too. Deliberate, not collateral: every surface branches on the class
+		// first and writes copy that points at the manual path ("Add them by hand;
+		// the schedule works the same"), which a generic toast of the server's
+		// sentence would quietly bypass.
+		const e = new PendiAiError(AI_QUOTA_EXCEEDED, 429, 'Monthly AI budget exhausted');
+		expect(errorMessage(e, 'Add them by hand; the schedule works the same.')).toBe(
+			'Add them by hand; the schedule works the same.'
+		);
+	});
+
 	it('falls back on a no-argument guard, whose reason is the status read aloud', () => {
 		// `auth.guard.ts` throws `new UnauthorizedException()`; `adult.guard.ts`
 		// throws `new ForbiddenException()`. Nest fills the body with the status
@@ -153,6 +226,37 @@ describe('errorMessage', () => {
 	it('falls back when the response carried no reason at all', () => {
 		const e = new PendiApiError(404, 'Pendi API 404 Not Found for /tracker');
 		expect(errorMessage(e, "Couldn't do that just now.")).toBe("Couldn't do that just now.");
+	});
+
+	// ── What the refusals must not cost ──────────────────────────────────────
+	// A whitelist earns its keep by what it still admits. These two pin the
+	// deliberate edges of the shape rules, both checked against the API's 130
+	// hand-written messages.
+
+	it('keeps a slash that is part of a word', () => {
+		// The path rule is anchored at a token boundary, not on the character.
+		// Exactly one authored message in the API contains a slash and this is it;
+		// a message tail can carry one too ("a working RSS/Atom feed").
+		const e = new PendiApiError(
+			400,
+			'Pendi API 400 Bad Request for /trackers/x/series: from/to must be YYYY-MM-DD',
+			{ detail: 'from/to must be YYYY-MM-DD' }
+		);
+		expect(errorMessage(e, 'fallback')).toBe('from/to must be YYYY-MM-DD');
+	});
+
+	it('keeps a reason that opens with a count', () => {
+		// Invented on purpose — no message in the corpus opens with a digit yet,
+		// which is exactly why the rule has to be DECIDED rather than observed. A
+		// count is an ordinary way to open a refusal, and the digit-leading machine
+		// text a letter-first rule would have bought is plain-text body text,
+		// already refused above by where it came from.
+		const e = new PendiApiError(
+			400,
+			'Pendi API 400 Bad Request for /library/media: 3 photos could not be saved',
+			{ detail: '3 photos could not be saved' }
+		);
+		expect(errorMessage(e, 'fallback')).toBe('3 photos could not be saved');
 	});
 
 	// ── Ordinary errors ──────────────────────────────────────────────────────

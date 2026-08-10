@@ -1011,7 +1011,9 @@ export class CirclesService {
     targetId: string,
   ): Promise<AvatarResult | null> {
     if (!(await this.canSeeUser(viewerId, targetId))) {
-      throw new ForbiddenException('Not allowed');
+      throw new ForbiddenException(
+        'Photos are shared with friends and circle-mates.',
+      );
     }
     const stored = await this.avatars.get(targetId);
     if (stored) return stored;
