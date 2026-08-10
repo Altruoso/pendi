@@ -1076,6 +1076,12 @@ describe('TrackerComparisonsService', () => {
     expect(w.pushes).toHaveLength(1);
     expect(w.pushes[0].ids).toEqual([FRIEND]);
     expect(w.pushes[0].category).toBe('comparisons');
+    // The kind is what a tap routes on, and it is not the category: both
+    // routers send `comparison` + `entityId` to `/social/compare/<id>`, while
+    // `planTogether` — which these two pushes used to say — lands on `/social`.
+    // Pin both halves of the pair, or the id can go on travelling under a kind
+    // nothing routes to the comparison.
+    expect(w.pushes[0].payload.data.kind).toBe('comparison');
     expect(w.pushes[0].payload.data.entityId).toBe(cmp.id);
 
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
@@ -1083,6 +1089,8 @@ describe('TrackerComparisonsService', () => {
     expect(w.pushes).toHaveLength(2);
     expect(w.pushes[1].ids).toEqual([OWNER]);
     expect(w.pushes[1].category).toBe('comparisons');
+    expect(w.pushes[1].payload.data.kind).toBe('comparison');
+    expect(w.pushes[1].payload.data.entityId).toBe(cmp.id);
   });
 
   it('refuses to start a comparison with somebody you blocked, even if the friendship survived', async () => {

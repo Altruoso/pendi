@@ -49,7 +49,13 @@
 		listTrackerGroups: () => trackerState.groups(),
 		createTrackerGroup: (input) => trackerState.createGroup(input),
 		updateTrackerGroup: (id, patch) => trackerState.updateGroup(id, patch),
-		deleteTrackerGroup: (id) => trackerState.removeGroup(id)
+		deleteTrackerGroup: (id) => trackerState.removeGroup(id),
+		// The row below already says which trackers a goal travels out of; the editor
+		// this row opens is where the goal is actually changed, so it gets the same
+		// count and says the same thing beside the field. `sharedIn` is declared
+		// further down (it needs `canShare`) and is only ever READ from here, when the
+		// editor renders — never while this object is being built.
+		countTrackerComparisons: (id) => sharedIn.get(id) ?? 0
 	};
 
 	function sourceLabel(t: Tracker): string {
@@ -148,7 +154,9 @@
 	 * "8 of 12 cups" (see `Tracker.target` in `@pendi/types`). Editing a number
 	 * here is therefore sometimes editing what a group sees, and a surface with no
 	 * comparison anywhere in it will surprise somebody with that. The row says so
-	 * beside the tracker it is true of.
+	 * beside the tracker it is true of, and the same count rides into the editor
+	 * (`countTrackerComparisons` on the ctx above) so the goal FIELD says it too —
+	 * the row is where you notice, the field is where you change it.
 	 *
 	 * Read only where comparisons can exist at all: a single-device profile has no
 	 * friends, circles or comparisons, and asking for a list would be a request

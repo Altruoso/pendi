@@ -1096,14 +1096,7 @@ export class TrackerComparisonsService {
             ? 'Pick one of your own trackers whenever you are ready.'
             : 'Nothing of yours to log — you would just be seeing how it goes.',
           data: {
-            // NOTE: `PushNotificationData.kind` has no comparison value — the
-            // foundation added the CATEGORY but not the deep-link kind, and
-            // @pendi/types is frozen for this wave. `planTogether` is the
-            // nearest true thing (another person inviting you into something
-            // shared) and lands the tap on the social surface. See the hand-off
-            // note: a follow-up should add a `comparison` kind and route it to
-            // the comparison itself.
-            kind: 'planTogether',
+            kind: 'comparison',
             actorId,
             entityId: row.id,
             collapseKey: `comparison-invite-${row.id}`,
@@ -1150,8 +1143,7 @@ export class TrackerComparisonsService {
             ? 'Their days show up alongside yours now.'
             : 'They are following along now.',
           data: {
-            // Same frozen-enum note as the invite above.
-            kind: 'planTogether',
+            kind: 'comparison',
             actorId,
             entityId: row.id,
             collapseKey: `comparison-joined-${row.id}-${actorId}`,
