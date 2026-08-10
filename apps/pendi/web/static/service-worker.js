@@ -124,6 +124,10 @@ function deepLinkPath(data) {
 			// Land ON the block: the Your-day surface for its date, scrolled and
 			// pulsed to the block itself. Mirrors app-core's deepLinkForPush.
 			return planBlockPath(data);
+		case 'comparison':
+			// Open the comparison the notice is about. Without an id there is no
+			// page to open, so fall back to the surface that lists them.
+			return data.entityId ? '/social/compare/' + data.entityId : '/social';
 		default:
 			return '/';
 	}
