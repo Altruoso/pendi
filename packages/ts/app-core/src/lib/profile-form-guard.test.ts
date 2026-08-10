@@ -5,11 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { superValidate } from 'sveltekit-superforms/server';
 import { zod4 } from 'sveltekit-superforms/adapters';
 import type { z } from 'zod';
-import { Essentials, OnboardingProfile, Understanding } from '@pendi/types';
+import {
+	DayBreak as DayBreakSchema,
+	Essentials,
+	OnboardingProfile,
+	Understanding,
+	UnderstandingNote
+} from '@pendi/types';
 import type { Commitment, DayBreak, OnboardingProfile as Profile } from '@pendi/types';
 import {
 	AUTOSAVE_DEBOUNCE_MS,
 	BREAK_CAP,
+	BreakDraft,
 	NOTE_CAP,
 	type AutosaveStatus,
 	autosaveStep,
@@ -20,6 +27,7 @@ import {
 	listCap,
 	unsavedNotice
 } from './profile-form-guard.js';
+import { tooLong } from './text-bounds.js';
 
 /**
  * The Life tab edits ONE profile superform and saves the profile as ONE row, so
@@ -168,6 +176,119 @@ describe('draftNoteError', () => {
 	it('accepts a note that has them', () => {
 		expect(draftNoteError('Runs hot before noon.')).toBeNull();
 		expect(draftNoteError('  x  ')).toBeNull();
+	});
+
+	// The `maxlength={200}` that used to make this unreachable was removed with
+	// the other hard stops on this tab — rightly, since it truncates a paste in
+	// silence. But nothing replaced it: a 300-character note passed this guard,
+	// joined `$formData`, and stopped the ENTIRE Life tab saving from a section
+	// the person had already scrolled past. The ceiling has to be enforced
+	// wherever the hard stop was removed, or removing it is just moving the loss.
+	it('refuses a note past the ceiling, where the words can still be edited', () => {
+		const max = UnderstandingNote.shape.text.maxLength;
+		expect(max).not.toBeNull();
+		const over = 'x'.repeat(max! + 1);
+		expect(draftNoteError(over)).toBe(tooLong('note', max!));
+		// And the profile would indeed have refused it — this is the row that
+		// would have taken the tab down.
+		expect(Understanding.safeParse({ notes: [{ ...A_NOTE, text: over }] }).success).toBe(false);
+	});
+
+	it('accepts a note exactly at the ceiling, and judges the trimmed text', () => {
+		const max = UnderstandingNote.shape.text.maxLength!;
+		const exact = 'x'.repeat(max);
+		expect(draftNoteError(exact)).toBeNull();
+		expect(Understanding.safeParse({ notes: [{ ...A_NOTE, text: exact }] }).success).toBe(true);
+		// `commitNote` pushes the TRIMMED text, so the guard must judge that and
+		// not the raw string — otherwise it refuses a note the profile takes.
+		expect(draftNoteError(`  ${exact}  `)).toBeNull();
+		expect(Understanding.safeParse({ notes: [{ ...A_NOTE, text: exact }] }).success).toBe(true);
+	});
+
+	it('speaks the same sentence as the other Life-tab forms', () => {
+		// Not a restatement of the copy — the point is that this guard and the
+		// exam/committed-time name fields resolve to ONE sentence, so softening it
+		// later is one edit rather than three.
+		const max = UnderstandingNote.shape.text.maxLength!;
+		expect(draftNoteError('x'.repeat(max + 1))).toBe(tooLong('note', max));
+		expect(draftNoteError('x'.repeat(max + 1))).not.toMatch(/Too big|expected string/);
+	});
+});
+
+describe('BreakDraft', () => {
+	/** The least a break can be and still parse. */
+	const A_BREAK = { id: 'b1', label: 'Coffee' };
+	const labelIssues = (input: Record<string, unknown>) => {
+		const r = BreakDraft.safeParse(input);
+		return r.success
+			? []
+			: r.error.issues.filter((i) => i.path[0] === 'label').map((i) => i.message);
+	};
+
+	it('answers an empty name in Pendi’s words, and says it exactly once', () => {
+		// The pipe is what makes this ONE message. Layered onto `DayBreak.label`
+		// instead, zod 4 runs both checks — our sentence would render underneath
+		// "Too small: expected string to have >=1 characters", which is worse than
+		// either alone.
+		const msgs = labelIssues({ ...A_BREAK, label: '' });
+		expect(msgs).toHaveLength(1);
+		expect(msgs[0]).not.toMatch(/Too small|expected string/);
+	});
+
+	it('answers a name past the ceiling with the shared sentence, once', () => {
+		const max = DayBreakSchema.shape.label.maxLength;
+		expect(max).not.toBeNull();
+		const msgs = labelIssues({ ...A_BREAK, label: 'x'.repeat(max! + 1) });
+		expect(msgs).toEqual([tooLong('name', max!)]);
+	});
+
+	it('takes a name exactly at the ceiling, and trims before judging', () => {
+		const max = DayBreakSchema.shape.label.maxLength!;
+		const exact = 'x'.repeat(max);
+		expect(BreakDraft.safeParse({ ...A_BREAK, label: exact }).success).toBe(true);
+		// Trimmed first, so whitespace neither pushes a good name over the edge…
+		const padded = BreakDraft.safeParse({ ...A_BREAK, label: `  ${exact}  ` });
+		expect(padded.success).toBe(true);
+		if (padded.success) expect(padded.data.label).toBe(exact);
+		// …nor passes off as a name.
+		expect(labelIssues({ ...A_BREAK, label: '   ' })).toHaveLength(1);
+	});
+
+	it('changes the label field and nothing else about a break', () => {
+		// The extend replaces one field; every other bound is still the entity's,
+		// so the modal cannot come to accept a break the profile would refuse.
+		for (const bad of [
+			{ ...A_BREAK, durationMin: 4 },
+			{ ...A_BREAK, durationMin: 181 },
+			{ ...A_BREAK, caffeineMg: 601 },
+			{ ...A_BREAK, id: '' },
+			{ ...A_BREAK, kind: 'feast' }
+		]) {
+			expect(BreakDraft.safeParse(bad).success).toBe(false);
+			expect(DayBreakSchema.safeParse(bad).success).toBe(false);
+		}
+		// And a good one parses to the same thing under both.
+		const good = { ...A_BREAK, kind: 'drink' as const, caffeineMg: 130, durationMin: 15 };
+		expect(BreakDraft.safeParse(good)).toEqual(DayBreakSchema.safeParse(good));
+	});
+
+	it('accepts everything the entity accepts, so the draft can never be the narrower gate', () => {
+		// Anything `DayBreak` takes with a already-trimmed label, `BreakDraft` must
+		// take too — the draft exists to say the refusals better, not to add any.
+		for (const b of [
+			A_BREAK,
+			{ ...A_BREAK, at: '09:30', anchor: 'morning' as const },
+			{ ...A_BREAK, skip: true },
+			{ ...A_BREAK, durationMin: 5 },
+			{ ...A_BREAK, durationMin: 180 },
+			{ ...A_BREAK, kind: 'drink' as const, caffeineMg: 0 },
+			{ ...A_BREAK, kind: 'drink' as const, caffeineMg: 600 },
+			{ ...A_BREAK, label: 'x' },
+			{ ...A_BREAK, id: 'y'.repeat(64) }
+		]) {
+			expect(DayBreakSchema.safeParse(b).success).toBe(true);
+			expect(BreakDraft.safeParse(b).success).toBe(true);
+		}
 	});
 });
 

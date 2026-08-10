@@ -35,7 +35,7 @@
 	import Stepper from '@pendi/ui/stepper';
 	import TimeField from '@pendi/ui/time-field';
 	import { formatClock } from '$lib/time-format.js';
-	import { BREAK_CAP, capNotice } from '$lib/profile-form-guard.js';
+	import { BREAK_CAP, BreakDraft, capNotice } from '$lib/profile-form-guard.js';
 
 	let { form }: { form: SuperForm<OnboardingProfile> } = $props();
 	const { form: formData } = form;
@@ -96,11 +96,17 @@
 
 	// The draft's own form. Seed FIRST (`defaults(data, adapter)`) — reversed, the
 	// seed is read as options and silently dropped.
-	const draftForm = superForm(defaults(BLANK, zod4(DayBreak)), {
+	//
+	// `BreakDraft` is `DayBreak` with the label's refusals put into words; every
+	// other bound is the entity's, untouched. Without it the one free-text field
+	// in this modal answered a long paste with "Too big: expected string to have
+	// <=40 characters", two taps away from the exam and committed-time modals on
+	// this same tab saying it in Pendi's.
+	const draftForm = superForm(defaults(BLANK, zod4(BreakDraft)), {
 		SPA: true,
 		resetForm: false,
 		dataType: 'json',
-		validators: zod4Client(DayBreak),
+		validators: zod4Client(BreakDraft),
 		onUpdate({ form: f }) {
 			if (!f.valid) return;
 			commit(f.data);

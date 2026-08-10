@@ -5,6 +5,12 @@
 //
 //   • `capNotice` keeps a list from crossing the schema's own ceiling, so the
 //     "add" affordance says why instead of quietly committing an unsavable row.
+//   • `draftNoteError` and `BreakDraft` are the two DRAFT surfaces on this tab —
+//     a note being composed, a break being added or edited. Both judge a value
+//     before it can join the shared form, which is what stops one bad row over
+//     here from holding every other section's edits over there. Both read their
+//     bounds off the schema that enforces them and say a refusal in the words
+//     the tab's other forms use, so nobody meets zod's voice mid-sentence.
 //   • `unsavedNotice` turns a validation failure into a sentence naming WHERE it
 //     is, so a save that cannot happen never looks like a save that happened.
 //   • `createProfileAutosave` owns the whole timeline the page used to keep in
@@ -15,7 +21,12 @@
 // All of it lives outside the components so it can be tested directly — and the
 // autosave especially, because the edit it loses is lost across several ticks
 // and no snapshot of any single one of them looks wrong.
-import { Essentials, Understanding } from '@pendi/types';
+import { z } from 'zod';
+import { DayBreak, Essentials, Understanding, UnderstandingNote } from '@pendi/types';
+// Relative, not `$lib/…`: this package's vitest resolves that alias for Svelte
+// files only, so a plain module reaching for it here compiles and then fails at
+// test time.
+import { capped, tooLong } from './text-bounds.js';
 
 /** The shape of the Zod pieces we introspect, without importing Zod's internals. */
 type SchemaLike = {
@@ -99,14 +110,59 @@ export function autosaveStep(opts: {
 /**
  * Why a would-be note can't join the profile yet, or `null` when it can.
  *
- * A note with no words fails `UnderstandingNote.text.min(1)`, and because the
- * profile persists as one row that one blank row stops the entire Life tab
- * saving. So the draft is refused here, where the person is looking, instead of
- * being committed and blocking a save three sections away.
+ * A note with no words fails `UnderstandingNote.text.min(1)` and one that runs
+ * past the ceiling fails its `.max()`. Because the profile persists as one row,
+ * EITHER would stop the entire Life tab saving from a row three sections away.
+ * So both are refused here, where the person is looking and while the words are
+ * still in a field they can edit, instead of being committed and blocking a save
+ * somewhere they would have to go hunting for.
+ *
+ * Both bounds are asked of the TRIMMED text, because that is what `commitNote`
+ * actually pushes into the profile: judging the raw string would refuse a note
+ * the profile would have taken, over whitespace nobody typed on purpose.
+ *
+ * The ceiling is read off the schema that enforces it rather than restated, and
+ * said with the sentence the exam and committed-time forms already use for a
+ * name that runs long — the same kind of field, on the same tab, in one voice.
  */
 export function draftNoteError(text: string): string | null {
-	return text.trim() ? null : 'A note needs a few words before it can be saved.';
+	const trimmed = text.trim();
+	if (!trimmed) return 'A note needs a few words before it can be saved.';
+	const max = UnderstandingNote.shape.text.maxLength;
+	return max !== null && trimmed.length > max ? tooLong('note', max) : null;
 }
+
+/**
+ * What a break is called, as the add/edit draft judges it.
+ *
+ * Out here rather than inline in `breaks-fields.svelte` for the reason the exam
+ * and committed-time forms keep their bounded fields in modules: this package's
+ * vitest mounts nothing, so a sentence written inside a `.svelte` file is a
+ * sentence no test can hold to account.
+ *
+ * Three stages, and the order is the whole of it — `.trim()`, so the value
+ * judged is the value committed; then this form's own words; then a `.pipe()`
+ * into `DayBreak.label` itself, unchanged and unrestated. Piped rather than
+ * layered because zod 4 checks do not abort: a friendly `.min(1)` laid on top of
+ * the entity's own would put BOTH sentences under the field, ours beneath
+ * "Too small: expected string to have >=1 characters".
+ */
+export const BreakLabelField = capped(
+	z.string().trim().min(1, 'Give it a name — “Coffee”, “Lunch”, “Step outside”.'),
+	DayBreak.shape.label,
+	'name'
+).pipe(DayBreak.shape.label);
+
+/**
+ * The add/edit break modal's own schema: `DayBreak` with its label field given
+ * words, and nothing else about the entity restated.
+ *
+ * The modal validates a self-contained draft and writes back only once it holds
+ * (see `breaks-fields.svelte`), which is what keeps a half-typed break from
+ * stopping the whole tab saving. This is that draft's contract, kept beside the
+ * field so the two cannot drift.
+ */
+export const BreakDraft = DayBreak.extend({ label: BreakLabelField });
 
 /**
  * Every path in a superforms `ValidationErrors` tree that actually carries an
