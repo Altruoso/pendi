@@ -903,21 +903,35 @@ describe('placeAvatars', () => {
 	const height = 200;
 	const box = { width, height, size };
 
+	// Both helpers find the first violation and assert ONCE, rather than calling
+	// `expect` per face. The sweeps below run ~12k layouts and ~70k faces, and an
+	// expect() per face made the containment sweep take 15s on a CI runner — over
+	// vitest's 5s default, while passing on a faster laptop. The cases checked are
+	// identical either way; only the assertion count changes. The message carries
+	// the offending numbers, so a failure is no harder to read than it was.
 	const noOverlap = (faces: { cx: number; cy: number }[], s = size) => {
-		for (let i = 0; i < faces.length; i++)
-			for (let j = i + 1; j < faces.length; j++)
-				expect(
-					Math.abs(faces[i].cx - faces[j].cx) >= s || Math.abs(faces[i].cy - faces[j].cy) >= s
-				).toBe(true);
+		let bad: string | null = null;
+		for (let i = 0; i < faces.length && !bad; i++)
+			for (let j = i + 1; j < faces.length && !bad; j++)
+				if (!(Math.abs(faces[i].cx - faces[j].cx) >= s || Math.abs(faces[i].cy - faces[j].cy) >= s))
+					bad = `faces ${i} (${faces[i].cx}, ${faces[i].cy}) and ${j} (${faces[j].cx}, ${faces[j].cy}) overlap at size ${s}`;
+		expect(bad).toBeNull();
 	};
 	/** Every pixel of every face inside the plot. The invariant that must not bend. */
 	const inside = (faces: { cx: number; cy: number }[], s = size, h = height) => {
+		let bad: string | null = null;
 		for (const f of faces) {
-			expect(f.cy - s / 2).toBeGreaterThanOrEqual(0);
-			expect(f.cy + s / 2).toBeLessThanOrEqual(h);
-			expect(f.cx - s / 2).toBeGreaterThanOrEqual(0);
-			expect(f.cx + s / 2).toBeLessThanOrEqual(width);
+			if (
+				!(f.cy - s / 2 >= 0) ||
+				!(f.cy + s / 2 <= h) ||
+				!(f.cx - s / 2 >= 0) ||
+				!(f.cx + s / 2 <= width)
+			) {
+				bad = `face at (${f.cx}, ${f.cy}) size ${s} escapes the ${width}x${h} plot`;
+				break;
+			}
 		}
+		expect(bad).toBeNull();
 	};
 
 	// The sweep the three property tests below share. Anchors are clamped into
