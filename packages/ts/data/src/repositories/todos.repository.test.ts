@@ -340,10 +340,7 @@ describe("TodoRepository.createFor — the same derivation at the other door", (
 
   it("ignores a completedAt handed to the create door", async () => {
     const { r, calls } = repo([[row()]]);
-    await r.createFor(
-      "u1",
-      draft({ completedAt: "1999-01-01T00:00:00.000Z" }),
-    );
+    await r.createFor("u1", draft({ completedAt: "1999-01-01T00:00:00.000Z" }));
     // Open, so no stamp — and certainly not the one the caller invented.
     expect(created(calls)).not.toHaveProperty("completedAt");
   });
