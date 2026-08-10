@@ -5,6 +5,9 @@ import type {
 	PublicUser,
 	TrackerComparison
 } from '@pendi/types';
+// The server's own median, so the fixtures below compute a member's `typical`
+// with the same arithmetic the API does rather than with numbers picked to pass.
+import { median } from '@pendi/types';
 // Imported through the package entry point, not by relative path, so this test
 // exercises the same resolution the app does — an export map that stopped
 // publishing the palette would fail here rather than at somebody's build.
@@ -12,7 +15,6 @@ import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/compariso
 import {
 	COMPARISON_PALETTE,
 	contributingIds,
-	goalBar,
 	inCircle,
 	invitedAs,
 	isOwnedBy,
@@ -25,6 +27,10 @@ import {
 	pendingFor,
 	reconcileList,
 	seriesColors,
+	todayBar,
+	todayReference,
+	todayWindowStart,
+	TODAY_WINDOW_DAYS,
 	viewerRow,
 	withFriend,
 	withWhomLabel
@@ -270,58 +276,224 @@ describe('invitedAs / isWatchingOnly / needsATracker', () => {
 	});
 });
 
-describe('goalBar', () => {
-	it('has nothing to draw against without a goal', () => {
-		expect(goalBar(3, undefined)).toBeNull();
+/**
+ * One member's slice of a series response, computed the way the API computes it:
+ * `typical` is the median of their POSITIVE days in the window (a comparison's
+ * `counts` never carry a non-positive day — the service drops them, because an
+ * un-logged day is absence, not a measured zero).
+ */
+const memberSeries = (counts: Record<string, number>) => ({
+	counts,
+	typical: median(Object.values(counts))
+});
+
+/** The last day of the window these rows read, which is always today. */
+const TODAY = '2026-08-09';
+
+describe('todayWindowStart', () => {
+	it('opens a fortnight that ends on the day it was given', () => {
+		// Inclusive of both ends, so the count of days is the constant itself — and
+		// today is INSIDE it, which is what lets one response carry both today's
+		// value and the history that says what an ordinary day looks like.
+		expect(TODAY_WINDOW_DAYS).toBe(14);
+		expect(todayWindowStart(TODAY)).toBe('2026-07-27');
+		expect(todayWindowStart('2026-03-01')).toBe('2026-02-16');
+	});
+});
+
+describe('todayReference', () => {
+	it('is the shared goal whenever the group agreed on one', () => {
+		// The goal outranks everything the members happen to have logged: it is the
+		// number they chose to look at, so nobody else's morning is in the answer.
+		expect(todayReference(8, [{ typical: 2 }, { typical: 30 }])).toEqual({
+			value: 8,
+			kind: 'goal'
+		});
 	});
 
-	it('has nothing to draw against a goal of zero, either', () => {
+	it("is the group's own ordinary day when they agreed on none", () => {
+		expect(todayReference(undefined, [{ typical: 4 }, { typical: 6 }, { typical: 8 }])).toEqual({
+			value: 6,
+			kind: 'typical'
+		});
+	});
+
+	it('leaves out the people who logged nothing, rather than counting them as zero', () => {
+		// `typical: 0` means "nothing to say", not "an ordinary day of zero".
+		// Counting those would drag the reference toward the floor and quietly
+		// stretch everybody else's bar — absence read as a low score.
+		expect(todayReference(undefined, [{ typical: 6 }, { typical: 0 }, { typical: 0 }])).toEqual({
+			value: 6,
+			kind: 'typical'
+		});
+	});
+
+	it("is never the group's maximum — one enormous logger cannot move it", () => {
+		// The property that keeps this from being a leaderboard. Scaling to the
+		// largest value would put the reference at 200 and draw everybody else's
+		// six as the floor of the row; the median does not move at all.
+		const ordinary = [{ typical: 6 }, { typical: 6 }, { typical: 6 }];
+		expect(todayReference(undefined, ordinary)?.value).toBe(6);
+		expect(todayReference(undefined, [...ordinary, { typical: 200 }])?.value).toBe(6);
+	});
+
+	it("is one person's own ordinary day when they are the only one logging", () => {
+		// One participant and any number of watchers is a first-class arrangement,
+		// and the group's ordinary day is that person's — which is the same
+		// statement, not a special case.
+		expect(todayReference(undefined, [{ typical: 5 }, { typical: 0 }])).toEqual({
+			value: 5,
+			kind: 'typical'
+		});
+	});
+
+	it('has nothing to offer a comparison where nobody has logged anything yet', () => {
+		expect(todayReference(undefined, [{ typical: 0 }, { typical: 0 }])).toBeUndefined();
+		expect(todayReference(undefined, [])).toBeUndefined();
+		// Before the response lands there is nothing to read either.
+		expect(todayReference(undefined, undefined)).toBeUndefined();
+	});
+
+	it('falls back to the ordinary day for a goal of zero', () => {
 		// `target: 0` is a real statement — a goal of zero, distinct from having
-		// none — but every possible day is past it, so a bar toward it would say
-		// only that. The plain count says more, and is what the caller falls back
-		// to. Zero is NOT treated as "no goal was set": both simply have no bar.
-		expect(goalBar(0, 0)).toBeNull();
-		expect(goalBar(5, 0)).toBeNull();
+		// none, and exactly what a reduction or abstinence group agrees on — but
+		// every possible day is already past it, so it can scale nothing. The day
+		// still gets the bar it earned.
+		//
+		// The `kind` is the load-bearing half of the answer: the row reads its
+		// WORDS off it too, so "3 of 0 cigarettes" over a bar drawn against
+		// something else is unreachable rather than merely unlikely.
+		expect(todayReference(0, [{ typical: 6 }])).toEqual({ value: 6, kind: 'typical' });
+		expect(todayReference(0, [{ typical: 0 }])).toBeUndefined();
 	});
 
-	it('puts the goal at the same place on every row', () => {
-		// The fixed headroom is what makes the rows comparable to the GOAL without
-		// making them a ranking of each other: nobody's number moves anybody's tick.
-		const a = goalBar(1, 8);
-		const b = goalBar(40, 8);
-		expect(a?.targetPct).toBe(b?.targetPct);
-		expect(a?.targetPct).toBeCloseTo(80, 6);
+	it('exists whenever anybody has a value today, so a logged day always gets a bar', () => {
+		// The invariant the whole design rests on: the window ENDS today, so a
+		// value today IS a positive day inside it and therefore a positive
+		// `typical`. "Nobody has any history" and "somebody logged today" cannot
+		// both be true, which is why the no-reference case never strands a row that
+		// had something to show.
+		const windows: Record<string, number>[][] = [
+			[{}, {}],
+			[{ [TODAY]: 4 }, {}],
+			[{ '2026-08-01': 3, '2026-08-05': 5 }, {}],
+			[{ '2026-08-01': 3, [TODAY]: 4 }, { [TODAY]: 9 }]
+		];
+		const logged = windows.map((w) => {
+			const series = w.map(memberSeries);
+			const anyToday = series.some((s) => s.counts[TODAY] !== undefined);
+			if (anyToday) expect(todayReference(undefined, series)).toBeDefined();
+			return anyToday;
+		});
+		// Both branches are actually exercised — otherwise the loop above proves
+		// nothing.
+		expect(logged).toContain(true);
+		expect(logged).toContain(false);
+		// And the one case with no history at all has no reference AND nothing to
+		// draw: every row of it reads "Nothing yet".
+		expect(todayReference(undefined, windows[0].map(memberSeries))).toBeUndefined();
+	});
+});
+
+describe('todayBar', () => {
+	const goal = { value: 8, kind: 'goal' } as const;
+	const typical = { value: 6, kind: 'typical' } as const;
+
+	it('has nothing to draw without a reference', () => {
+		expect(todayBar(3, undefined)).toBeNull();
+		// A reference that could not scale anything is the same answer.
+		expect(todayBar(3, { value: 0, kind: 'typical' })).toBeNull();
 	});
 
-	it('fills to the goal and no further, then goes hollow', () => {
-		const half = goalBar(4, 8);
+	it('puts the reference at the same place on every row', () => {
+		// The fixed headroom is what makes the rows comparable to the REFERENCE
+		// without making them a ranking of each other: nobody's number moves
+		// anybody else's geometry.
+		const a = todayBar(1, goal);
+		const b = todayBar(40, goal);
+		expect(a?.referencePct).toBe(b?.referencePct);
+		expect(a?.referencePct).toBeCloseTo(80, 6);
+		expect(todayBar(1, typical)?.referencePct).toBeCloseTo(80, 6);
+	});
+
+	it('fills to the reference and no further, then goes hollow', () => {
+		const half = todayBar(4, goal);
 		expect(half?.fillPct).toBeCloseTo(40, 6);
 		expect(half?.overPct).toBe(0);
 
-		const exact = goalBar(8, 8);
+		const exact = todayBar(8, goal);
 		expect(exact?.fillPct).toBeCloseTo(80, 6);
 		expect(exact?.overPct).toBe(0);
 
-		const over = goalBar(9, 8);
-		// The solid part STOPS at the goal; the extra is the hollow stretch.
+		const over = todayBar(9, goal);
+		// The solid part STOPS at the reference; the extra is the hollow stretch.
 		expect(over?.fillPct).toBeCloseTo(80, 6);
 		expect(over?.overPct).toBeCloseTo(10, 6);
 		expect(over?.clamped).toBe(false);
+	});
+
+	it('draws a day past the ordinary one exactly as it draws a day past a goal', () => {
+		// Same geometry, because past-the-reference is an observation either way.
+		// The only difference is `kind`, which is what tells the row whether there
+		// is a line anybody agreed to and can be marked.
+		const past = todayBar(9, { value: 6, kind: 'typical' });
+		expect(past?.fillPct).toBeCloseTo(80, 6);
+		expect(past?.overPct).toBeCloseTo(20, 6);
+		expect(past?.kind).toBe('typical');
+		expect(todayBar(9, { value: 6, kind: 'goal' })?.kind).toBe('goal');
 	});
 
 	it('clamps an enormous morning instead of rescaling the row', () => {
 		// The chart's own rule, brought down to one row: one huge value must not
 		// squash everybody else's ordinary one into the floor. The number beside
 		// the bar is where the real value is always readable.
-		const huge = goalBar(400, 8);
+		const huge = todayBar(400, goal);
 		expect(huge?.clamped).toBe(true);
 		expect((huge?.fillPct ?? 0) + (huge?.overPct ?? 0)).toBeCloseTo(100, 6);
 	});
 
 	it('never draws below empty', () => {
-		expect(goalBar(0, 8)?.fillPct).toBe(0);
-		expect(goalBar(-5, 8)?.fillPct).toBe(0);
-		expect(goalBar(-5, 8)?.overPct).toBe(0);
+		expect(todayBar(0, goal)?.fillPct).toBe(0);
+		expect(todayBar(-5, goal)?.fillPct).toBe(0);
+		expect(todayBar(-5, goal)?.overPct).toBe(0);
+	});
+
+	it('draws everybody the same when everybody logged the same', () => {
+		// Nobody is full, nobody is at the floor, and no row is privileged — which
+		// is what "how is today going" looks like when the answer is "the usual".
+		const ref = todayReference(undefined, [{ typical: 6 }, { typical: 6 }, { typical: 6 }]);
+		const bars = [6, 6, 6].map((v) => todayBar(v, ref));
+		expect(bars[0]).toEqual(bars[1]);
+		expect(bars[1]).toEqual(bars[2]);
+		expect(bars[0]?.fillPct).toBeCloseTo(80, 6);
+		expect(bars[0]?.overPct).toBe(0);
+		expect(bars[0]?.clamped).toBe(false);
+	});
+
+	it("does not make the day's highest logger full just for being highest", () => {
+		// The difference between a scale and a ranking. Two people, one logging a
+		// little more: with the group's maximum as the reference the higher bar
+		// would be full every single day by construction. Against the middle it is
+		// simply a little longer.
+		const ref = todayReference(undefined, [{ typical: 6 }, { typical: 7 }]);
+		expect(ref?.value).toBe(6.5);
+		const higher = todayBar(7, ref);
+		expect(higher?.clamped).toBe(false);
+		expect((higher?.fillPct ?? 0) + (higher?.overPct ?? 0)).toBeLessThan(100);
+		expect(higher?.fillPct).toBeGreaterThan(todayBar(6, ref)?.fillPct ?? 0);
+	});
+
+	it("lets one person be far above without touching anybody else's row", () => {
+		const ordinary = [{ typical: 6 }, { typical: 6 }, { typical: 6 }];
+		const withHeavy = todayReference(undefined, [...ordinary, { typical: 20 }]);
+		// The three ordinary days draw identically whether or not the twenty is in
+		// the room — the reference did not move to meet it.
+		expect(todayBar(6, withHeavy)).toEqual(todayBar(6, todayReference(undefined, ordinary)));
+		const heavy = todayBar(20, withHeavy);
+		expect(heavy?.clamped).toBe(true);
+		// Clamped and hollow-tipped, never a badge: the reading beside the bar is
+		// where the real twenty is said.
+		expect(heavy?.overPct).toBeGreaterThan(0);
 	});
 });
 

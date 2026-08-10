@@ -1,5 +1,5 @@
 <script lang="ts">
-	// "Watch a tracker together" — the one create surface, reached from a friend's
+	// "Track something together" — the one create surface, reached from a friend's
 	// page, a circle's page, or straight off a tracker you already keep. The
 	// audience is fixed when you arrive from a relationship and picked here when
 	// you arrive from a tracker; everything else is the same form, filling
@@ -184,7 +184,7 @@
 				name: name.trim(),
 				unit: unit.trim() || undefined,
 				emoji: emoji || undefined,
-				// Absent means the group is simply watching, with nothing to fall
+				// Absent means the group is simply tracking, with nothing to fall
 				// short of. A typed 0 is a goal of zero and is kept as one.
 				target: goal === null || !Number.isFinite(goal) ? undefined : Math.max(0, goal),
 				trackerId: picked,
@@ -206,7 +206,7 @@
 
 <ResponsiveModal
 	bind:open
-	title="Watch a tracker together"
+	title="Track something together"
 	description="One thing to keep an eye on, day by day."
 	class="sm:max-w-md"
 >
@@ -264,7 +264,11 @@
 		</div>
 
 		<div class="space-y-1.5">
-			<Label for="cmp-name" class="text-xs">What you're watching</Label>
+			<!-- "Tracking" for the thing, "watching" only for the person who puts
+			     nothing in. This label names the metric, so it tracks. Mirrored
+			     field-for-field by the edit form in `pages/comparison.svelte` — the two
+			     are the same fields twice and have to read as one form. -->
+			<Label for="cmp-name" class="text-xs">What you're tracking</Label>
 			<div class="flex gap-2">
 				<EmojiPicker
 					value={emoji}
@@ -301,7 +305,7 @@
 			</div>
 		</div>
 		<p class="text-xs text-muted-foreground">
-			A goal draws one line across everyone's days. Leave it empty to just watch — your own
+			A goal draws one line across everyone's days. Leave it empty to just track — your own
 			tracker's goal stays yours either way.
 		</p>
 
