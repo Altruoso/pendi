@@ -26,8 +26,11 @@
 	import {
 		ACT1_FIELDS,
 		ACT1_STEPS,
-		finishStop,
+		finishRefusal,
+		missingAnswer,
+		missingAnswerOn,
 		subFor,
+		type Act1Requirement,
 		type WizardStop
 	} from './onboarding-wizard-nav.js';
 
@@ -160,15 +163,21 @@
 	// the person takes, so it never outlives the thing it is about.
 	let finishError = $state('');
 
+	/** Paint an unanswered question on the field that asks it. */
+	function paint(missing: Act1Requirement) {
+		$errors[missing.field] = [missing.message];
+	}
+
 	async function next() {
 		finishError = '';
 		if (act === 1) {
 			// Validate just THIS micro-step's fields — one question, one answer,
-			// one gentle error at a time.
-			// `dob` is optional in the schema (legacy profiles lack it); require it
-			// explicitly here so an empty picker can't slip through.
-			if (ACT1_STEPS[sub - 1].gates.includes('dob') && !$formData.dob) {
-				$errors.dob = ['Please enter your date of birth.'];
+			// one gentle error at a time. What the schema won't refuse on its own
+			// (an empty `dob`, optional there for legacy profiles) is asked for by
+			// ACT1_REQUIRED, which Finish reads too, so the two gates can't drift.
+			const missingHere = missingAnswerOn(sub, $formData);
+			if (missingHere) {
+				paint(missingHere);
 				return;
 			}
 			const subResults = await Promise.all(ACT1_STEPS[sub - 1].gates.map((f) => validate(f)));
@@ -187,9 +196,10 @@
 				// Record acceptance now; the final save picks it up via takePendingConsent().
 				setPendingConsent(consentNow());
 			}
-			if (!$formData.dob) {
-				$errors.dob = ['Please enter your date of birth.'];
-				sub = subFor('dob');
+			const missing = missingAnswer($formData);
+			if (missing) {
+				paint(missing);
+				sub = subFor(missing.field);
 				return;
 			}
 			const results = await Promise.all(ACT1_FIELDS.map((f) => validate(f)));
@@ -260,6 +270,13 @@
 	// said in one sentence and the person is put on the screen that owns the
 	// offending field — the same answer, now on the wizard's own path instead of
 	// only on the two that a shell supplies.
+	//
+	// It asks ACT1_REQUIRED the same question Continue asks, too. The schema is
+	// the looser of the two (an empty `dob` parses, for the legacy profiles that
+	// carry only `age`), so a save gated on the schema alone would accept what
+	// Continue refuses — and "you cannot reach the last act without one" is a
+	// property of walking through act 1, not of the wizard: `initialAct` is a
+	// supported way in, and it skips that gate entirely.
 	async function finish() {
 		if (checking || $submitting) return;
 		finishError = '';
@@ -269,7 +286,19 @@
 			// `update: true` paints every error, including on fields the person never
 			// touched, so the screen they land on says what is wrong.
 			const result = await form.validateForm({ update: true });
-			if (!result.valid) stop = finishStop(result.errors, actCount);
+			const refusal = finishRefusal({
+				valid: result.valid,
+				errors: result.errors,
+				data: $formData,
+				actCount
+			});
+			if (refusal) {
+				// An unanswered question has no schema error to paint, and the validate
+				// above has just repainted every field from the schema — so this goes
+				// after it, never before.
+				if (refusal.missing) paint(refusal.missing);
+				stop = refusal.stop;
+			}
 		} finally {
 			checking = false;
 		}
