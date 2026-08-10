@@ -75,6 +75,7 @@
 		type ContentBox
 	} from '../../sizes.js';
 	import TodoEditor from './todo-editor.svelte';
+	import type { TodoDraft } from './todo-form.js';
 	import { lineCount, textWidth, type TextFace } from './text-fit.js';
 
 	let { ctx, editing, size }: WidgetProps = $props();
@@ -183,22 +184,11 @@
 		editorTodo = t;
 		editorOpen = true;
 	}
-	function saveEditor(
-		data: {
-			title: string;
-			deadline?: string;
-			/** `null` = cleared by the user; absent = unchanged. */
-			remindAt?: string | null;
-			priority: number;
-			notBefore?: string;
-			emailReminder: boolean;
-			firstStep?: string;
-			ifThen?: string;
-			subtasks?: { id?: string; title: string; done: boolean }[];
-			appeal?: import('@pendi/types').TaskAppeal;
-		},
-		existing: Todo | null
-	) {
+	/** The editor validated this against the same DTOs these ports carry, so this
+	 *  is a routing step and nothing else — the only thing it decides is which
+	 *  port the draft goes to, and that a `null` reminder (the user cleared it)
+	 *  is meaningless on a to-do that does not exist yet. */
+	function saveEditor(data: TodoDraft, existing: Todo | null) {
 		if (existing) {
 			ctx.todos.update(existing, {
 				title: data.title,

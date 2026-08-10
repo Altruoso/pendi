@@ -41,9 +41,11 @@
 		type PublicUser,
 		type UpdateComparisonRequest
 	} from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { Button } from '@pendi/ui/button';
+	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
-	import { Label } from '@pendi/ui/label';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import Loader from '@pendi/ui/loader';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
@@ -55,7 +57,9 @@
 	import { parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
+	import { comparisonEditPatch, EditComparisonForm, INVITE_MAX } from '$lib/comparison-forms.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import {
 		invitedAs,
 		isOwnedBy,
@@ -194,43 +198,57 @@
 	});
 
 	// ── Owner: rename, re-emoji, re-unit, move or REMOVE the shared goal ───────
+	//
+	// `EditComparisonForm` and the merge it is sent as both live in
+	// `comparison-forms.ts`, beside the create form's schema — they are the same
+	// fields twice, and a form that validates one way while its sibling validates
+	// another is how two surfaces for one thing drift apart. What a save MEANS
+	// (absent leaves, `null` clears, `0` is a goal of zero) is argued there too,
+	// where it can be tested.
 	let editOpen = $state(false);
-	let editName = $state('');
-	let editUnit = $state('');
-	let editEmoji = $state<string | undefined>(undefined);
-	let editGoal = $state<number | null>(null);
-	let savingEdit = $state(false);
+
+	function editSeed() {
+		return {
+			name: comparison?.name ?? '',
+			unit: comparison?.unit ?? '',
+			// `undefined` is this field's one spelling of "there isn't one", both
+			// for a comparison that never had a goal and for a box the steward has
+			// just emptied. It used to be `null` on the way in and `undefined` on
+			// the way out, which left "Clear the default" offering to clear a field
+			// that was already clear.
+			emoji: comparison?.emoji,
+			target: comparison?.target
+		};
+	}
+
+	const editForm = superForm(defaults(editSeed(), zod4(EditComparisonForm)), {
+		SPA: true,
+		resetForm: false,
+		validators: zod4Client(EditComparisonForm),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			try {
+				const patch: UpdateComparisonRequest = comparisonEditPatch(f.data);
+				await comparisons.update(id, patch);
+				editOpen = false;
+			} catch (e) {
+				toast.error(errorMessage(e, "Couldn't save that just now."));
+			}
+		}
+	});
+	const {
+		form: editData,
+		enhance: editEnhance,
+		submitting: savingEdit,
+		reset: resetEdit
+	} = editForm;
 
 	function openEdit() {
 		if (!comparison) return;
-		editName = comparison.name;
-		editUnit = comparison.unit ?? '';
-		editEmoji = comparison.emoji;
-		editGoal = comparison.target ?? null;
+		// A form that remembers an abandoned draft offers it back as if it were a
+		// decision, so every opening starts from what is actually stored.
+		resetEdit({ data: editSeed() });
 		editOpen = true;
-	}
-
-	async function saveEdit() {
-		if (!comparison || !editName.trim()) return;
-		savingEdit = true;
-		try {
-			// Absent leaves the stored value alone and `null` CLEARS it, so an
-			// emptied field has to send null explicitly — otherwise a group that
-			// decides to stop measuring itself against a number is stuck with it.
-			// `0` is never the eraser: it is a goal of zero, and it is kept as one.
-			const patch: UpdateComparisonRequest = {
-				name: editName.trim(),
-				unit: editUnit.trim() || null,
-				emoji: editEmoji || null,
-				target: editGoal === null || !Number.isFinite(editGoal) ? null : Math.max(0, editGoal)
-			};
-			await comparisons.update(id, patch);
-			editOpen = false;
-		} catch {
-			toast.error("Couldn't save that just now.");
-		} finally {
-			savingEdit = false;
-		}
 	}
 
 	// ── Owner: invite more of the circle in ────────────────────────────────────
@@ -244,6 +262,29 @@
 	const inviteAs = $derived<ComparisonMemberKind>(
 		inviteKind === 'watch' ? 'watcher' : 'participant'
 	);
+
+	/**
+	 * The list stops at the ceiling one invitation may name (`INVITE_MAX`, read
+	 * off the request in `comparison-forms.ts`). `userIds` is `.min(1).max(50)`:
+	 * the minimum is kept by the Send button, and the maximum was kept nowhere,
+	 * so in a circle with more than fifty uninvited members a steward could tick
+	 * fifty-one and meet a plain refusal.
+	 *
+	 * It gets a bounded list rather than a form harness, and that is a judgement
+	 * about where the answer belongs. Nothing in this modal is typed: the ids
+	 * come from the candidate list and the kind comes from a two-item control, so
+	 * the only invalid thing here is a COUNT, and a count has no input under
+	 * which a field error could sit. Putting the ceiling on the checkboxes says
+	 * it at the moment somebody is choosing, which is the only moment they are
+	 * looking — and it is not silent repair, because nothing they picked is
+	 * discarded or altered; the list simply stops, in the sentence below, and
+	 * says what to do about it.
+	 *
+	 * `undefined` means no ceiling is known, and is read as no ceiling: a page
+	 * that could not reflect the number lets the server do the refusing rather
+	 * than inventing a limit of its own.
+	 */
+	const inviteAtCap = $derived(INVITE_MAX !== undefined && chosen.length >= INVITE_MAX);
 
 	async function openInvite() {
 		if (!comparison?.audienceId) return;
@@ -263,8 +304,8 @@
 			await comparisons.invite(id, { userIds: chosen, inviteAs });
 			toast.success(chosen.length === 1 ? 'Offer sent.' : `${chosen.length} offers sent.`);
 			inviteOpen = false;
-		} catch {
-			toast.error("Couldn't send those just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't send those just now."));
 		} finally {
 			inviting = false;
 		}
@@ -285,8 +326,8 @@
 			await comparisons.accept(id, trackerId ? { trackerId } : {});
 			acceptOpen = false;
 			toast.success(trackerId ? "You're in 🧡" : "You're watching along 🧡");
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			accepting = false;
 		}
@@ -296,8 +337,8 @@
 		try {
 			await comparisons.decline(id);
 			void goto(resolve('/social'), { replaceState: true });
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 
@@ -320,8 +361,8 @@
 			await comparisons.bind(id, { trackerId });
 			rebindOpen = false;
 			toast.success(wasWatching ? "You're comparing alongside them now 🧡" : 'Tracker set.');
-		} catch {
-			toast.error("Couldn't change that just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't change that just now."));
 		} finally {
 			rebinding = false;
 		}
@@ -331,8 +372,8 @@
 		try {
 			await comparisons.leave(id);
 			void goto(resolve('/social'), { replaceState: true });
-		} catch {
-			toast.error("Couldn't step out just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't step out just now."));
 		}
 	}
 
@@ -340,8 +381,8 @@
 		try {
 			await comparisons.remove(id);
 			void goto(resolve('/social'), { replaceState: true });
-		} catch {
-			toast.error("Couldn't delete that just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't delete that just now."));
 		}
 	}
 </script>
@@ -589,34 +630,63 @@
 		description="Everyone sees this name, unit and goal — your own tracker keeps its own."
 		class="sm:max-w-md"
 	>
-		<div class="space-y-4">
-			<div class="space-y-1.5">
-				<Label for="cmp-edit-name" class="text-xs">What you're tracking</Label>
-				<div class="flex gap-2">
-					<EmojiPicker
-						value={editEmoji}
-						onSelect={(e) => (editEmoji = e)}
-						title="Pick an emoji for this"
-					/>
-					<Input id="cmp-edit-name" bind:value={editName} maxlength={80} />
-				</div>
-			</div>
+		<form method="POST" use:editEnhance class="space-y-4">
+			<Form.Field form={editForm} name="name" class="space-y-1.5">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs">What you're tracking</Form.Label>
+						<div class="flex gap-2">
+							<EmojiPicker
+								value={$editData.emoji}
+								onSelect={(e) => ($editData.emoji = e)}
+								title="Pick an emoji for this"
+							/>
+							<!-- No `maxlength` on any free-text field here, for the reason
+							     spelled out on the create form's name input: a hard stop is
+							     invisible while typing and silent truncation on a paste. The
+							     schema takes the whole paste and says it is a little long. -->
+							<Input {...props} bind:value={$editData.name} />
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 			<div class="grid grid-cols-2 gap-2">
-				<div class="space-y-1.5">
-					<Label for="cmp-edit-unit" class="text-xs">Unit</Label>
-					<Input id="cmp-edit-unit" bind:value={editUnit} maxlength={24} placeholder="glasses" />
-				</div>
-				<div class="space-y-1.5">
-					<Label for="cmp-edit-goal" class="text-xs">Shared daily goal</Label>
-					<Input
-						id="cmp-edit-goal"
-						type="number"
-						min="0"
-						step="any"
-						bind:value={editGoal}
-						placeholder="—"
-					/>
-				</div>
+				<Form.Field form={editForm} name="unit" class="space-y-1.5">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs">Unit</Form.Label>
+							<Input {...props} bind:value={$editData.unit} placeholder="glasses" />
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
+				<Form.Field form={editForm} name="target" class="space-y-1.5">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs">Shared daily goal</Form.Label>
+							<!-- An emptied number input hands back `null`, which is neither a
+							     goal nor the absence of one; `undefined` is how this field
+							     spells "no shared default", on the way in and on the way out
+							     alike. Nothing else is normalised — a typed negative reaches
+							     the validator and comes back as a field error, because
+							     clamping it to 0 would silently swap it for a goal OF zero,
+							     which is a real and different statement. -->
+							<Input
+								{...props}
+								type="number"
+								step="any"
+								bind:value={
+									() => $editData.target,
+									(v) =>
+										($editData.target = typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+								}
+								placeholder="—"
+							/>
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
 			</div>
 			<!-- What clearing this actually removes is the DEFAULT, and this form must
 			     not promise more. A member measured against a goal on their own
@@ -629,26 +699,26 @@
 					A default for anyone whose own tracker sets no goal — where somebody has one, theirs
 					counts. Empty means the group is simply tracking.
 				</p>
-				{#if editGoal !== null}
+				{#if $editData.target !== undefined}
 					<Button
 						size="sm"
 						variant="ghost"
 						class="shrink-0 text-muted-foreground"
-						onclick={() => (editGoal = null)}
+						onclick={() => ($editData.target = undefined)}
 					>
 						Clear the default
 					</Button>
 				{/if}
 			</div>
 			<div class="flex justify-end gap-2">
-				<Button variant="ghost" onclick={() => (editOpen = false)} disabled={savingEdit}>
+				<Button variant="ghost" onclick={() => (editOpen = false)} disabled={$savingEdit}>
 					Cancel
 				</Button>
-				<Button disabled={savingEdit || !editName.trim()} onclick={saveEdit}>
-					{savingEdit ? 'Saving…' : 'Save'}
-				</Button>
+				<Form.Button disabled={$savingEdit}>
+					{$savingEdit ? 'Saving…' : 'Save'}
+				</Form.Button>
 			</div>
-		</div>
+		</form>
 	</ResponsiveModal>
 
 	<!-- Invite more of the circle (owner, circle scope) -->
@@ -686,11 +756,16 @@
 			{:else if candidates.length}
 				<div class="max-h-56 space-y-1.5 overflow-y-auto scroll-fade-y [--scroll-fade:8px]">
 					{#each candidates as u (u.id)}
+						{@const picked = chosen.includes(u.id)}
+						{@const held = inviteAtCap && !picked}
 						<label
-							class="flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 hover:bg-muted/60"
+							class="flex items-center gap-2.5 rounded-lg border p-2.5 {held
+								? 'opacity-50'
+								: 'cursor-pointer hover:bg-muted/60'}"
 						>
 							<Checkbox
-								checked={chosen.includes(u.id)}
+								checked={picked}
+								disabled={held}
 								onCheckedChange={(v) =>
 									(chosen = v ? [...chosen, u.id] : chosen.filter((x) => x !== u.id))}
 							/>
@@ -699,6 +774,19 @@
 						</label>
 					{/each}
 				</div>
+				{#if inviteAtCap}
+					<!-- Said where the choosing happens, and said as a next step rather
+					     than a refusal: nothing already ticked is touched, and the rest
+					     of the circle is one more invitation away.
+					     `role="status"` because for somebody who cannot see the rows dim,
+					     this sentence is the ONLY cue: the unticked checkboxes go
+					     disabled at the same moment, which takes them out of the tab
+					     order, so without an announcement the list simply stops answering
+					     and never says why. -->
+					<p role="status" class="text-xs text-muted-foreground">
+						That's {INVITE_MAX} — as many as one invitation can name. Send these, then invite the rest.
+					</p>
+				{/if}
 			{:else}
 				<p class="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
 					Everyone in the circle has already been offered this one.

@@ -10,8 +10,20 @@
 	//   • HOW it's shown here (representation + span).
 	// Ambient signals can fold MANY sources (specific refs, a reusable group, or a
 	// dynamic "any of a kind" filter) by an operator — the "family" / "any anime" cases.
+	//
+	// The tracker's own definition is a real form: it validates against the same
+	// DTOs the ports take (`tracker-form.ts`), so a name the server would refuse
+	// is refused HERE, on the field, and a daily goal can finally be REMOVED —
+	// emptying it sends the update's `null`, where it used to send `undefined`,
+	// which under merge semantics meant "leave it exactly as it was". The
+	// placement itself (which tracker, which view, which span) is not part of that
+	// form: it is this widget's own config, not the tracker's.
+	import { untrack } from 'svelte';
+	import { superForm } from 'sveltekit-superforms';
+	import { zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Collapsible from '@pendi/ui/collapsible';
+	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import EmojiPicker from '@pendi/ui/emoji-picker';
@@ -29,7 +41,6 @@
 	} from '@lucide/svelte';
 	import {
 		MediaKind,
-		type CreateTrackerRequest,
 		type TrackerAggregate,
 		type TrackerSignalDef,
 		type TrackerSignalSpec,
@@ -38,6 +49,14 @@
 	} from '@pendi/types';
 	import type { TrackerCtx } from '../../types.js';
 	import { HEAT_COLORS, baseColor } from './palette.js';
+	import {
+		TrackerForm,
+		trackerCreatePayload,
+		trackerFormDefaults,
+		trackerFormError,
+		trackerFormSeed,
+		trackerUpdatePayload
+	} from './tracker-form.js';
 	import GroupManager from './group-manager.svelte';
 
 	let {
@@ -80,22 +99,55 @@
 		{ v: 'max', l: 'Peak' }
 	];
 
-	// ── placement config ──
+	// ── placement config (this widget's, not the tracker's — so not in the form) ──
 	let pickedId = $state<string | null>(null);
 	let view = $state('heatmap');
 	let span = $state('quarter');
 
-	// ── tracker-entity form (create or edit) ──
+	// ── the tracker entity's own form (create or edit) ──
+	// Seeded DATA-FIRST from the tracker being edited: `zod4(TrackerForm).defaults`
+	// is `{ target: null }` (superforms defaults every nullable field to null), so
+	// a form built from the bare schema would submit a CLEAR for a goal nobody
+	// touched. `trackerFormDefaults` is the one place that call is written.
+	const form = superForm(trackerFormDefaults(null), {
+		SPA: true,
+		dataType: 'json',
+		resetForm: false,
+		validators: zod4Client(TrackerForm, { error: trackerFormError }),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			saveError = '';
+			// An ambient tracker's unit is the catalog signal's, which is reference
+			// data rather than something the form owns.
+			const signalUnit = signalDef?.unit;
+			try {
+				if (showForm || !pickedId) {
+					const t = await ctx.createTracker?.(trackerCreatePayload(f.data, signalUnit));
+					if (!t) {
+						saveError = "That didn't save. Give it another go in a moment.";
+						return;
+					}
+					pickedId = t.id;
+					seededFor = t.id;
+					showForm = false;
+				} else {
+					await ctx.updateTracker?.(pickedId, trackerUpdatePayload(f.data, signalUnit));
+				}
+			} catch {
+				saveError = "That didn't save. Give it another go in a moment.";
+				return;
+			}
+			if (!pickedId) return;
+			onsave?.({ trackerId: pickedId, view, span });
+			open = false;
+		}
+	});
+	const { form: formData, errors, enhance, submitting, reset } = form;
+
 	let showForm = $state(false); // true while creating a new tracker
-	let surface = $state<TrackerSource>('derived');
-	let fName = $state('');
-	let fEmoji = $state('📊');
-	let fColor = $state('clementine');
-	let fUnit = $state('');
-	// The shared `Input type="number"` coerces its bound value to `number | undefined`
-	// (empty → undefined), so this is a number, never a string — treat it as one.
-	let fTarget = $state<number | undefined>(undefined);
-	// derived-signal form
+	/** The surface, read straight off the form so there is one copy of it. */
+	const surface = $derived($formData.source ?? 'derived');
+	// derived-signal form (the picker chips — inputs to the signal, not fields of it)
 	let sSystem = $state<TrackerSystem>('plan');
 	let sMetric = $state('personalMin');
 	let include = $state<'all' | 'specific' | 'group' | 'filter'>('all');
@@ -103,9 +155,12 @@
 	let sGroupId = $state<string | undefined>(undefined);
 	let sFilterKind = $state<string>('anime');
 	let sFold = $state<TrackerAggregate>('sum');
-	let busy = $state(false);
 	let settingsOpen = $state(false);
 	let groupsOpen = $state(false);
+	/** A port that refused the write. Widgets can't read a server's reason (that
+	 *  would need a new WidgetContext callback), so this says what is true and no
+	 *  more, rather than leaving the modal open in silence the way it used to. */
+	let saveError = $state('');
 
 	// ── loaded reference data ──
 	let catalog = $state<TrackerSignalDef[]>([]);
@@ -128,8 +183,11 @@
 	);
 	// A derived signal must resolve to SOMETHING. A signal narrowed to "specific"
 	// with no refs (or a group/filter left unset) derives an empty series, and a
-	// needsRef signal can't run whole-system at all — block the save until the
-	// selection is real. Manual/external surfaces are always valid here.
+	// needsRef signal can't run whole-system at all. Manual/external surfaces are
+	// always valid here. This predicate decides whether the form CARRIES a signal
+	// at all; `TrackerForm` turns its absence on a derived tracker into a field
+	// error, so an unresolved pick is now explained rather than silently sitting
+	// behind a Save button that won't press.
 	const signalValid = $derived.by(() => {
 		if (surface !== 'derived') return true;
 		if (!signalDef) return false;
@@ -145,11 +203,18 @@
 	// that unit, so we show none rather than mislabel it. Empty when there isn't one.
 	const foldChangesUnit = $derived(canFold && (sFold === 'any' || sFold === 'distinct'));
 	const effectiveUnit = $derived(
-		surface !== 'derived' ? fUnit.trim() : foldChangesUnit ? '' : (signalDef?.unit ?? '')
+		surface !== 'derived'
+			? ($formData.unit ?? '').trim()
+			: foldChangesUnit
+				? ''
+				: (signalDef?.unit ?? '')
 	);
-	// What the "daily goal" field actually does, in plain language (shown on the info hint).
+	// What the "daily goal" field actually does, in plain language (shown on the
+	// info hint). Blank and `0` are both available and they are not the same
+	// answer — the only other place that says so is the validator's message for a
+	// negative number, which most people will never see.
 	const goalHint = $derived(
-		`Optional. The number you're aiming to reach each day${effectiveUnit ? `, in ${effectiveUnit}` : ''}. Leave it blank to just watch the trend over time.`
+		`Optional. The number you're aiming to reach each day${effectiveUnit ? `, in ${effectiveUnit}` : ''}. Leave it blank to just watch the trend over time, or set 0 when “none today” is the goal.`
 	);
 	// How many comparisons this tracker's numbers already reach, so the goal field
 	// can say so where the number is actually changed — this editor carries no
@@ -192,9 +257,22 @@
 			.finally(() => (loadingRefs = false));
 	});
 
+	// The signal the chips currently describe, mirrored into the form so the
+	// schema can require one of a derived tracker and the payload builder stays
+	// pure. Written through `untrack` so reading `$formData` to set it doesn't
+	// make this effect depend on the rest of the form.
+	$effect(() => {
+		const next = surface === 'derived' && signalValid ? buildSignal() : undefined;
+		untrack(() => {
+			if (JSON.stringify($formData.signal ?? null) !== JSON.stringify(next ?? null))
+				$formData.signal = next;
+		});
+	});
+
 	function seed() {
 		seededFor = null;
 		settingsOpen = false;
+		saveError = '';
 		if (manage) {
 			// Standalone editor (Life › You listing): edit the given tracker, or a
 			// blank create form. No placement picker / view / span here.
@@ -223,12 +301,7 @@
 		if (!t || showForm) return;
 		if (seededFor === t.id) return;
 		seededFor = t.id;
-		surface = t.source;
-		fName = t.name;
-		fEmoji = t.emoji ?? '📊';
-		fColor = t.color ?? 'clementine';
-		fUnit = t.unit ?? '';
-		fTarget = t.target ?? undefined;
+		reset({ data: trackerFormSeed(t) });
 		seedSignalFrom(t.signal);
 	});
 
@@ -260,12 +333,11 @@
 	function startNew() {
 		showForm = true;
 		pickedId = null;
-		surface = 'derived';
-		fName = '';
-		fEmoji = '📊';
-		fColor = 'clementine';
-		fUnit = '';
-		fTarget = undefined;
+		// Cleared too, so picking the tracker that was just open re-seeds the form
+		// from it instead of leaving the blank create state standing.
+		seededFor = null;
+		saveError = '';
+		reset({ data: trackerFormSeed(null) });
 		seedSignalFrom(undefined);
 		refsForSystem = null;
 	}
@@ -277,7 +349,7 @@
 		sRefs = [];
 		sGroupId = undefined;
 		sFold = 'sum';
-		if (!fName.trim()) fName = def.label;
+		if (!$formData.name.trim()) $formData.name = def.label;
 		refsForSystem = null;
 	}
 
@@ -309,61 +381,6 @@
 		return { system: sSystem, metric: sMetric, aggregate: 'sum' };
 	}
 
-	function formPayload(): CreateTrackerRequest {
-		const target = fTarget == null ? undefined : Math.max(0, fTarget);
-		const base: CreateTrackerRequest = {
-			name: fName.trim() || signalDef?.label || 'Tracker',
-			emoji: fEmoji || undefined,
-			color: fColor,
-			source: surface,
-			target: Number.isFinite(target) ? target : undefined
-		};
-		if (surface === 'derived') {
-			base.signal = buildSignal();
-			base.unit = signalDef?.unit || undefined;
-		} else {
-			base.unit = fUnit.trim() || undefined;
-		}
-		return base;
-	}
-
-	async function commitForm(): Promise<string | null> {
-		if (busy) return pickedId;
-		const payload = formPayload();
-		if (!payload.name) return null;
-		busy = true;
-		try {
-			if (showForm || !pickedId) {
-				const t = await ctx.createTracker?.(payload);
-				if (t) {
-					pickedId = t.id;
-					showForm = false;
-					return t.id;
-				}
-				return null;
-			}
-			await ctx.updateTracker?.(pickedId, {
-				name: payload.name,
-				emoji: payload.emoji,
-				color: payload.color,
-				unit: payload.unit,
-				source: payload.source,
-				signal: surface === 'derived' ? payload.signal : undefined,
-				target: payload.target
-			});
-			return pickedId;
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function save() {
-		const id = await commitForm();
-		if (!id) return;
-		onsave?.({ trackerId: id, view, span });
-		open = false;
-	}
-
 	async function del() {
 		if (!pickedId || !ctx.deleteTracker) return;
 		if (
@@ -371,7 +388,12 @@
 			!window.confirm('Delete this tracker and all its history?')
 		)
 			return;
-		await ctx.deleteTracker(pickedId);
+		try {
+			await ctx.deleteTracker(pickedId);
+		} catch {
+			saveError = "That didn't delete. Give it another go in a moment.";
+			return;
+		}
 		pickedId = null;
 		seededFor = null;
 		if (manage) {
@@ -400,7 +422,7 @@
 	</div>
 {/snippet}
 
-{#snippet form()}
+{#snippet fields()}
 	<!-- Surface -->
 	<div class="space-y-1.5">
 		<span class="text-[11px] font-medium text-muted-foreground">How is it tracked</span>
@@ -412,7 +434,7 @@
 						'flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors',
 						surface === s.v ? 'border-primary bg-primary/10' : 'hover:bg-muted/60'
 					)}
-					onclick={() => (surface = s.v)}
+					onclick={() => ($formData.source = s.v)}
 				>
 					<span class="text-sm font-medium">{s.l}</span>
 					<span class="text-[11px] text-muted-foreground">{s.hint}</span>
@@ -441,6 +463,11 @@
 						<option value={`${def.system}:${def.metric}`}>{def.label}</option>
 					{/each}
 				</select>
+			{/if}
+			<!-- "Pick some" with nothing picked used to be a Save button that simply
+			     wouldn't press. It says what is missing now. -->
+			{#if $errors.signal?._errors?.length}
+				<p class="text-xs text-destructive">{$errors.signal._errors[0]}</p>
 			{/if}
 		</div>
 
@@ -593,35 +620,72 @@
 
 	<!-- Name / icon / color (all surfaces) -->
 	<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-		<div class="space-y-1.5 sm:col-span-2">
-			<span class="text-[11px] font-medium text-muted-foreground">Name</span>
-			<Input bind:value={fName} placeholder="What are you tracking?" />
-		</div>
+		<Form.Field {form} name="name" class="space-y-1.5 sm:col-span-2">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-[11px] font-medium text-muted-foreground">Name</Form.Label>
+					<Input {...props} bind:value={$formData.name} placeholder="What are you tracking?" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors class="text-xs" />
+		</Form.Field>
 		<div class="space-y-1.5">
 			<span class="text-[11px] font-medium text-muted-foreground">Icon</span>
-			<EmojiPicker value={fEmoji} onSelect={(e) => (fEmoji = e)} placeholder="📊" />
+			<EmojiPicker
+				value={$formData.emoji ?? ''}
+				onSelect={(e) => ($formData.emoji = e)}
+				placeholder="📊"
+			/>
 		</div>
 		<div class="space-y-1.5">
 			<span class="text-[11px] font-medium text-muted-foreground">Color</span>
-			{@render colorSwatches(fColor, (k) => (fColor = k))}
+			{@render colorSwatches($formData.color ?? '', (k) => ($formData.color = k))}
 		</div>
 		{#if surface !== 'derived'}
-			<div class="space-y-1.5">
-				<span class="text-[11px] font-medium text-muted-foreground">Unit (optional)</span>
-				<Input bind:value={fUnit} placeholder="episodes, hours…" />
-			</div>
+			<Form.Field {form} name="unit" class="space-y-1.5">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-[11px] font-medium text-muted-foreground">
+							Unit (optional)
+						</Form.Label>
+						<Input {...props} bind:value={$formData.unit} placeholder="episodes, hours…" />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors class="text-xs" />
+			</Form.Field>
 		{/if}
-		<div class="space-y-1.5">
-			<div class="flex items-center gap-1">
-				<span class="text-[11px] font-medium text-muted-foreground">Daily goal (optional)</span>
-				<InfoHint label="What is a daily goal?" text={goalHint} />
-			</div>
-			<div class="flex items-center gap-2">
-				<Input type="number" min="0" bind:value={fTarget} placeholder="e.g. 2" class="flex-1" />
-				{#if effectiveUnit}
-					<span class="shrink-0 text-xs text-muted-foreground">{effectiveUnit}</span>
-				{/if}
-			</div>
+		<Form.Field {form} name="target" class="space-y-1.5">
+			<Form.Control>
+				{#snippet children({ props })}
+					<div class="flex items-center gap-1">
+						<Form.Label class="text-[11px] font-medium text-muted-foreground">
+							Daily goal (optional)
+						</Form.Label>
+						<InfoHint label="What is a daily goal?" text={goalHint} />
+					</div>
+					<div class="flex items-center gap-2">
+						<!-- Empty is `null`, which REMOVES the goal — the whole point of the
+						     field being nullable. `0` is a goal OF zero and stays `0`; a
+						     negative stays negative for the validator to refuse, because
+						     clamping it would invent an abstinence goal nobody typed. -->
+						<Input
+							{...props}
+							type="number"
+							min="0"
+							bind:value={
+								() => $formData.target ?? undefined,
+								(v) => ($formData.target = typeof v === 'number' && Number.isFinite(v) ? v : null)
+							}
+							placeholder="e.g. 2"
+							class="flex-1"
+						/>
+						{#if effectiveUnit}
+							<span class="shrink-0 text-xs text-muted-foreground">{effectiveUnit}</span>
+						{/if}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors class="text-xs" />
 			{#if comparisonCount > 0}
 				<!-- The same fact the tracker picker states when somebody first agrees to a
 				     comparison, and the Life › You row repeats — met a third time, here at
@@ -635,7 +699,7 @@
 					is shared, with the tracker's daily numbers and unit — never its name.
 				</p>
 			{/if}
-		</div>
+		</Form.Field>
 	</div>
 {/snippet}
 
@@ -646,11 +710,11 @@
 		? 'A tracker surfaces something worth watching each day. Log it yourself or draw it from your activity.'
 		: 'Show something that matters each day. Pick what to track and how it appears here.'}
 >
-	<div class="space-y-5">
+	<form method="POST" use:enhance class="space-y-5">
 		{#if manage}
 			<!-- Standalone editor: just the tracker's definition (no placement chrome). -->
 			<section class="space-y-3">
-				{@render form()}
+				{@render fields()}
 				{#if pickedId && !showForm && ctx.deleteTracker}
 					<div class="flex justify-start pt-1">
 						<Button
@@ -704,7 +768,7 @@
 			<!-- New tracker form -->
 			{#if showForm}
 				<section class="space-y-3 rounded-xl border bg-muted/30 p-3">
-					{@render form()}
+					{@render fields()}
 				</section>
 			{/if}
 
@@ -759,7 +823,7 @@
 					</Collapsible.Trigger>
 					<Collapsible.Content>
 						<div class="space-y-3 pt-3">
-							{@render form()}
+							{@render fields()}
 							<div class="flex justify-between pt-1">
 								<Button
 									variant="ghost"
@@ -776,16 +840,13 @@
 			{/if}
 		{/if}
 
+		{#if saveError}<p class="text-sm text-destructive" role="alert">{saveError}</p>{/if}
+
 		<div class="flex justify-end gap-2 pt-1">
 			<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-			<Button
-				onclick={save}
-				disabled={busy ||
-					(!pickedId && !showForm) ||
-					((showForm || manage) && surface === 'derived' && !signalValid)}>Save</Button
-			>
+			<Form.Button disabled={$submitting || (!pickedId && !showForm)}>Save</Form.Button>
 		</div>
-	</div>
+	</form>
 </ResponsiveModal>
 
 <GroupManager bind:open={groupsOpen} {ctx} />

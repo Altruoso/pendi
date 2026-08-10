@@ -1,0 +1,272 @@
+import { describe, expect, it } from 'vitest';
+import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+import type { ProjectCadenceRecurrence } from '@pendi/types';
+import {
+	CadenceForm,
+	cadenceIssues,
+	createRequestOf,
+	parseCreateRequest,
+	parseUpdateRequest,
+	recurrenceOf,
+	seedFrom,
+	updateRequestOf,
+	type CadenceFormData
+} from './cadence-form.js';
+
+/** A form that is valid on every arm, so each test changes exactly one thing. */
+function fields(over: Partial<CadenceFormData> = {}): CadenceFormData {
+	return {
+		title: 'The weekly changelog',
+		shape: 'volume',
+		minutesPerPeriod: 120,
+		periodDays: 14,
+		days: ['MO'],
+		minutesPerOccurrence: 45,
+		everyNDays: 3,
+		from: undefined,
+		to: undefined,
+		...over
+	};
+}
+
+const paths = (d: CadenceFormData) => cadenceIssues(d).map((i) => i.path.join('.'));
+const messageAt = (d: CadenceFormData, path: string) =>
+	cadenceIssues(d).find((i) => i.path.join('.') === path)?.message;
+
+describe('recurrenceOf', () => {
+	it('assembles the arm the shape names, and only that arm', () => {
+		expect(recurrenceOf(fields({ shape: 'volume' }))).toEqual({
+			kind: 'volume',
+			minutesPerPeriod: 120,
+			periodDays: 14
+		});
+		expect(recurrenceOf(fields({ shape: 'weekdays', days: ['MO', 'TH'] }))).toEqual({
+			kind: 'weekdays',
+			days: ['MO', 'TH'],
+			minutesPerOccurrence: 45
+		});
+		expect(recurrenceOf(fields({ shape: 'interval' }))).toEqual({
+			kind: 'interval',
+			everyNDays: 3,
+			minutesPerOccurrence: 45
+		});
+	});
+
+	it('carries the fields through untouched, invalid ones included', () => {
+		// The assembly does not judge — `cadenceIssues` does, on the result. A
+		// filter here would hide a bad value from the parse instead of reporting it.
+		expect(recurrenceOf(fields({ shape: 'interval', everyNDays: -3 }))).toEqual({
+			kind: 'interval',
+			everyNDays: -3,
+			minutesPerOccurrence: 45
+		});
+	});
+});
+
+describe('cadenceIssues', () => {
+	it('passes a well-formed form on every arm', () => {
+		expect(cadenceIssues(fields({ shape: 'volume' }))).toEqual([]);
+		expect(cadenceIssues(fields({ shape: 'weekdays' }))).toEqual([]);
+		expect(cadenceIssues(fields({ shape: 'interval' }))).toEqual([]);
+	});
+
+	// ── The holes the hand-rolled guard left open ────────────────────────────
+	it('refuses a negative interval, which `!everyNDays` waved through', () => {
+		expect(paths(fields({ shape: 'interval', everyNDays: -3 }))).toEqual(['everyNDays']);
+	});
+
+	it('refuses a fractional interval', () => {
+		expect(paths(fields({ shape: 'interval', everyNDays: 2.5 }))).toEqual(['everyNDays']);
+	});
+
+	it('refuses an interval past a year', () => {
+		expect(paths(fields({ shape: 'interval', everyNDays: 400 }))).toEqual(['everyNDays']);
+	});
+
+	it('refuses a period past a year, which `periodDays < 1` waved through', () => {
+		expect(paths(fields({ shape: 'volume', periodDays: 400 }))).toEqual(['periodDays']);
+	});
+
+	it('refuses a fractional period', () => {
+		expect(paths(fields({ shape: 'volume', periodDays: 1.5 }))).toEqual(['periodDays']);
+	});
+
+	it('refuses a zero period, and says the volume no longer fits it either', () => {
+		// Both are true at once and both are shown: a period of nothing is out of
+		// bounds AND holds none of the 120 minutes still sitting in the other field.
+		expect(paths(fields({ shape: 'volume', periodDays: 0 }))).toEqual([
+			'periodDays',
+			'minutesPerPeriod'
+		]);
+	});
+
+	it('refuses minutes outside the occurrence bounds', () => {
+		expect(paths(fields({ shape: 'weekdays', minutesPerOccurrence: 4 }))).toEqual([
+			'minutesPerOccurrence'
+		]);
+		expect(paths(fields({ shape: 'weekdays', minutesPerOccurrence: 1441 }))).toEqual([
+			'minutesPerOccurrence'
+		]);
+	});
+
+	it('refuses a day code the union does not know, against the picker itself', () => {
+		// Not `days.0` — there is no per-day input, so an issue addressed there
+		// would refuse the submit while showing nothing.
+		expect(paths(fields({ shape: 'weekdays', days: ['FUNDAY'] }))).toEqual(['days']);
+	});
+
+	// ── The rule that was duplicated, now read from the schema ───────────────
+	it("says a volume that does not fit its period, in the schema's own words", () => {
+		const d = fields({ shape: 'volume', minutesPerPeriod: 20_000, periodDays: 1 });
+		expect(messageAt(d, 'minutesPerPeriod')).toBe('That is more time than the period holds.');
+	});
+
+	it('allows a volume that exactly fills its period', () => {
+		expect(
+			cadenceIssues(fields({ shape: 'volume', minutesPerPeriod: 1440, periodDays: 1 }))
+		).toEqual([]);
+	});
+
+	// ── Only the arm on screen is judged ─────────────────────────────────────
+	it('ignores a bad value belonging to an arm the person is not filling in', () => {
+		// Typed under "every so many days", then switched to the volume form: the
+		// number is off screen, so refusing the submit over it would be a dead
+		// button with its complaint two arms away.
+		expect(cadenceIssues(fields({ shape: 'volume', everyNDays: -3, days: [] }))).toEqual([]);
+	});
+
+	// ── Copy for the refusals zod words as a parser ──────────────────────────
+	it('asks for a name rather than counting characters', () => {
+		expect(messageAt(fields({ title: '   ' }), 'title')).toBe('Give it a name.');
+	});
+
+	it('asks for a day rather than counting array items', () => {
+		expect(messageAt(fields({ shape: 'weekdays', days: [] }), 'days')).toBe(
+			'Pick at least one day.'
+		);
+	});
+
+	it('asks an empty number field to be filled in', () => {
+		expect(messageAt(fields({ shape: 'volume', periodDays: undefined }), 'periodDays')).toBe(
+			'Fill this in.'
+		);
+	});
+
+	// ── The window, which the schema cannot hold ─────────────────────────────
+	it('refuses a stop before the start', () => {
+		const d = fields({ from: '2026-08-10', to: '2026-08-01' });
+		expect(messageAt(d, 'to')).toBe('The stop date comes before the start.');
+	});
+
+	it('allows a window that starts and stops on the same day', () => {
+		expect(cadenceIssues(fields({ from: '2026-08-10', to: '2026-08-10' }))).toEqual([]);
+	});
+
+	it('allows a half-open window', () => {
+		expect(cadenceIssues(fields({ from: '2026-08-10' }))).toEqual([]);
+		expect(cadenceIssues(fields({ to: '2026-08-10' }))).toEqual([]);
+	});
+});
+
+describe('requests', () => {
+	it('sends the trimmed title and the project it belongs to', () => {
+		const parsed = parseCreateRequest(fields({ title: '  Weekly tidy  ' }), 'proj1');
+		expect(parsed.success && parsed.data).toEqual({
+			projectId: 'proj1',
+			title: 'Weekly tidy',
+			recurrence: { kind: 'volume', minutesPerPeriod: 120, periodDays: 14 }
+		});
+	});
+
+	it('omits an unset window on create rather than sending nulls', () => {
+		expect(createRequestOf(fields(), 'proj1')).not.toHaveProperty('from');
+		expect(createRequestOf(fields(), 'proj1')).not.toHaveProperty('to');
+	});
+
+	it('clears a STORED window with an explicit null, since the update merges', () => {
+		const payload = updateRequestOf(fields({ from: undefined, to: undefined }), {
+			from: '2026-08-01',
+			to: '2026-08-31'
+		});
+		expect(payload).toMatchObject({ from: null, to: null });
+	});
+
+	it('omits the window when there was nothing stored to erase', () => {
+		const payload = updateRequestOf(fields(), { from: undefined, to: undefined });
+		expect(payload).not.toHaveProperty('from');
+		expect(payload).not.toHaveProperty('to');
+	});
+
+	it('parses the update against the wire shape, nulls included', () => {
+		const parsed = parseUpdateRequest(fields({ from: '2026-08-02' }), { from: '2026-08-01' });
+		expect(parsed.success && parsed.data).toEqual({
+			title: 'The weekly changelog',
+			recurrence: { kind: 'volume', minutesPerPeriod: 120, periodDays: 14 },
+			from: '2026-08-02'
+		});
+	});
+
+	it('refuses to build a request the form should have caught', () => {
+		expect(parseCreateRequest(fields({ shape: 'interval', everyNDays: -3 }), 'proj1').success).toBe(
+			false
+		);
+	});
+});
+
+describe('seedFrom', () => {
+	it('preselects the volume arm for a new cadence', () => {
+		expect(seedFrom(null).shape).toBe('volume');
+	});
+
+	it('round-trips a stored row back through the assembly unchanged', () => {
+		const arms: ProjectCadenceRecurrence[] = [
+			{ kind: 'volume', minutesPerPeriod: 480, periodDays: 14 },
+			{ kind: 'weekdays', days: ['MO', 'WE'], minutesPerOccurrence: 30 },
+			{ kind: 'interval', everyNDays: 10, minutesPerOccurrence: 60 }
+		];
+		for (const recurrence of arms) {
+			const row = {
+				id: 'c1',
+				projectId: 'p1',
+				title: 'Standing review',
+				recurrence,
+				from: '2026-08-01',
+				to: '2026-08-31',
+				archived: false,
+				createdAt: '2026-08-01T00:00:00.000Z'
+			};
+			const seeded = seedFrom(row);
+			expect(cadenceIssues(seeded)).toEqual([]);
+			expect(recurrenceOf(seeded)).toEqual(recurrence);
+			expect(parseUpdateRequest(seeded, row).success).toBe(true);
+		}
+	});
+});
+
+describe('the schema behind the fields', () => {
+	it('reports the same issues the assembly does, on the same paths', () => {
+		const bad = fields({ shape: 'interval', everyNDays: -3, title: '' });
+		const parsed = CadenceForm.safeParse(bad);
+		expect(parsed.success).toBe(false);
+		const seen = parsed.success ? [] : parsed.error.issues.map((i) => i.path.join('.'));
+		expect(new Set(seen)).toEqual(new Set(paths(bad)));
+	});
+
+	it('accepts a form with nothing wrong with it', () => {
+		expect(CadenceForm.safeParse(fields()).success).toBe(true);
+	});
+
+	// A schema carrying a check has to survive superforms' JSON-Schema
+	// introspection, and that failure is a THROW at component setup — invisible
+	// to `svelte-check`, and it takes the editor with it.
+	it('survives the superforms adapters it is handed to', async () => {
+		expect(zod4(CadenceForm).defaults).toMatchObject({ shape: 'volume' });
+		const result = await zod4Client(CadenceForm).validate(
+			fields({ shape: 'interval', everyNDays: -3 }) as never
+		);
+		expect(result.success).toBe(false);
+		expect(result.success ? [] : result.issues.map((i) => i.path?.join('.'))).toEqual([
+			'everyNDays'
+		]);
+	});
+});
