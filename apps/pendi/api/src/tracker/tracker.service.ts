@@ -38,11 +38,19 @@ export class TrackerService {
   ) {}
 
   /**
-   * Every comparison this tracker feeds hears that its numbers moved.
+   * Every comparison this tracker feeds hears that it moved.
    *
-   * Called after each write that changes what a member's series says, and never
-   * awaited: the fan-out is a courtesy to other people's charts, and the log
-   * itself must land whether or not it succeeds. {@link
+   * Called after each write that changes what a member's series SAYS — a logged
+   * day, a re-pointed signal, a deleted tracker — **or what it MEANS.** That
+   * second half is not a nicety: this tracker's `unit` and `target` resolve its
+   * owner's completion criterion in every comparison it is bound to
+   * (`memberCriterion` in @pendi/types), so moving a goal here moves the
+   * denominator everybody else's chart draws this person against, and can take
+   * the whole chart between its two axes without a single number changing. See
+   * {@link Tracker.target}, which states the same widening from the form's side.
+   *
+   * Never awaited: the fan-out is a courtesy to other people's charts, and the
+   * log itself must land whether or not it succeeds. {@link
    * ComparisonFanoutService.trackerChanged} swallows its own failures for the
    * same reason.
    */
@@ -137,8 +145,19 @@ export class TrackerService {
     }
     // A new series is the obvious case; a new SIGNAL is the quiet one — a
     // derived tracker's days are computed from its spec, so re-pointing the
-    // spec rewrites every day of it at once.
-    if (data || signal !== undefined) this.announce(userId, id);
+    // spec rewrites every day of it at once. `unit` and `target` are the
+    // quietest of all: they touch no day, and they change what every watching
+    // comparison measures this member against, up to and including which axis
+    // the whole chart is drawn on. A rename or a colour still says nothing
+    // about anybody's days and still stays silent.
+    if (
+      data ||
+      signal !== undefined ||
+      meta.unit !== undefined ||
+      meta.target !== undefined
+    ) {
+      this.announce(userId, id);
+    }
     return trackerWithSignal(current);
   }
 
