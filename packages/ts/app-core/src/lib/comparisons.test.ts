@@ -356,8 +356,13 @@ describe('todayReference', () => {
 
 	it('falls back to the ordinary day for a goal of zero', () => {
 		// `target: 0` is a real statement — a goal of zero, distinct from having
-		// none — but every possible day is already past it, so it can scale
-		// nothing. The day still gets the bar it earned.
+		// none, and exactly what a reduction or abstinence group agrees on — but
+		// every possible day is already past it, so it can scale nothing. The day
+		// still gets the bar it earned.
+		//
+		// The `kind` is the load-bearing half of the answer: the row reads its
+		// WORDS off it too, so "3 of 0 cigarettes" over a bar drawn against
+		// something else is unreachable rather than merely unlikely.
 		expect(todayReference(0, [{ typical: 6 }])).toEqual({ value: 6, kind: 'typical' });
 		expect(todayReference(0, [{ typical: 0 }])).toBeUndefined();
 	});

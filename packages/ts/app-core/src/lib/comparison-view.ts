@@ -340,9 +340,24 @@ export interface TodayReference {
  *
  * **With no goal the reference is the group's own ordinary day** — the median of
  * the members' `typical` values, each of which is itself the median of that
- * person's positive days in the window. It is the same robust idea `robustBand`
- * centres the chart on, so Today and Looking back tell one story rather than
- * two. Three properties it has that the obvious alternative does not:
+ * person's positive days in the window.
+ *
+ * That is the same robust PHILOSOPHY `robustBand` draws the chart with — a
+ * median, never a mean and never a maximum — over a deliberately DIFFERENT
+ * sample, and the two must not be conflated. The chart bands the
+ * per-(person, day) cloud, which weights people by how often they log; this
+ * counts each person once. `ComparisonBand`'s own doc says so: banding the
+ * typicals instead draws a materially different picture. Somebody logging twenty
+ * every day among people logging six sporadically pulls the cloud's centre up
+ * toward twenty and leaves this reference at six.
+ *
+ * So `band.center` is NOT a shortcut to reach for here, even though it arrives
+ * in the same response. One vote per person is the right sample for a surface
+ * that draws one ROW per person — otherwise the most prolific logger quietly
+ * sets the scale everybody else's morning is read against, which is the ranking
+ * this whole surface exists to avoid.
+ *
+ * Three properties this reference has that the obvious alternative does not:
  *
  *  - **It is not a ranking.** The group's largest value is the one reference
  *    this must never use: it makes the day's highest logger full BY
@@ -368,9 +383,16 @@ export interface TodayReference {
  * "Nothing yet" and no bar was ever going to be drawn.
  *
  * A goal of zero is a real thing to have agreed on (`target: 0`, distinct from
- * having none) but every possible day is already past it, so it is no reference
- * at all and the group's ordinary day is used instead — a day still gets the bar
+ * having none — a reduction or abstinence group agrees on exactly that, and both
+ * forms will send it) but every possible day is already past it, so it can scale
+ * nothing and the group's ordinary day is used instead. A day still gets the bar
  * it earned rather than being stranded by a goal nobody can fall short of.
+ *
+ * **Which makes the returned `kind`, not the `target` that went in, the thing a
+ * row says its words from.** Branch the reading beside the bar on the target and
+ * a zero-goal row prints "3 of 0 cigarettes" above a bar measured against
+ * something else and a screen-reader label describing a third thing again. One
+ * reference in, three channels agreeing out.
  */
 export function todayReference(
 	target: number | undefined,

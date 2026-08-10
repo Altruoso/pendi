@@ -14,10 +14,12 @@
 	//  - **Nobody is ranked.** Rows are the server's member order, never sorted by
 	//    value, and every bar is scaled to the SAME reference so the picture is
 	//    "how far along against the thing we're looking at" and never "who is
-	//    winning". That reference is the shared goal when the group set one, and
-	//    otherwise the group's own ordinary day — never anybody's largest number,
-	//    which would be a leaderboard however it is drawn. `todayReference` holds
-	//    the whole argument for why a median can carry this and a maximum cannot.
+	//    winning". That reference is the shared goal when the group agreed on one
+	//    a day can be measured against, and otherwise the group's own ordinary
+	//    day — never anybody's largest number, which would be a leaderboard
+	//    however it is drawn. `todayReference` holds the whole argument for why a
+	//    median can carry this and a maximum cannot, and why a goal of zero is an
+	//    agreement rather than a scale.
 	//  - **A watcher is doing something generous.** They read as watching along,
 	//    never as a participant with an empty bar and never as a shortfall.
 	//  - **Absence is absence.** An un-logged day is "Nothing yet", not a zero and
@@ -84,12 +86,33 @@
 
 	const withUnit = (n: number) => `${n}${comparison.unit ? ` ${comparison.unit}` : ''}`;
 
-	/** What every row here is drawn against — the shared goal, or, when the group
-	 *  agreed on none, their own ordinary day. Derived ONCE from the response and
-	 *  never per row: a bar scaled to something of its own would be a meter that
-	 *  happens to sit near other meters, and reading down the column would say
-	 *  nothing true at all. */
+	/**
+	 * What every row here is drawn against — the shared goal, or, when the group
+	 * agreed on none they can measure against, their own ordinary day.
+	 *
+	 * Derived ONCE from the response and never per row: a bar scaled to something
+	 * of its own would be a meter that happens to sit near other meters, and
+	 * reading down the column would say nothing true at all.
+	 *
+	 * **All three channels of a row key off this one value — the words, the
+	 * geometry and the label — and never off `comparison.target` directly.** A
+	 * goal of ZERO is why: it is a real agreement (`target: 0`, an abstinence or
+	 * reduction group) that no bar can be scaled to, so `todayReference` falls
+	 * through to the ordinary day. Branch the text on the target instead and the
+	 * row says "3 of 0 cigarettes" over a bar measuring something else entirely,
+	 * with the screen reader announcing a third thing again.
+	 */
 	const reference = $derived(todayReference(comparison.target, res?.series));
+
+	/** The bar said out loud, in the same terms it is drawn in. The ordinary-day
+	 *  case names the reference because nothing on the track marks it — sighted
+	 *  readers see where the solid stops, and this is that fact in words. */
+	function barLabel(name: string, value: number): string {
+		if (!reference) return `${name}: ${withUnit(value)} today`;
+		return reference.kind === 'goal'
+			? `${name}: ${value} of ${withUnit(reference.value)} today`
+			: `${name}: ${withUnit(value)} today; an ordinary day here is about ${withUnit(reference.value)}`;
+	}
 
 	const shown = $derived(
 		limit === undefined ? comparison.members : comparison.members.slice(0, limit)
@@ -133,8 +156,8 @@
 							&nbsp;
 						{:else if value === undefined}
 							Nothing yet
-						{:else if comparison.target !== undefined}
-							{value} of {withUnit(comparison.target)}
+						{:else if reference?.kind === 'goal'}
+							{value} of {withUnit(reference.value)}
 						{:else}
 							{withUnit(value)}
 						{/if}
@@ -148,9 +171,7 @@
 						data-slot="meter-track"
 						class="relative mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
 						role="img"
-						aria-label={bar.kind === 'goal'
-							? `${nameOf(m.user)}: ${value} of ${withUnit(comparison.target ?? 0)} today`
-							: `${nameOf(m.user)}: ${withUnit(value)} today; an ordinary day here is about ${withUnit(reference?.value ?? 0)}`}
+						aria-label={barLabel(nameOf(m.user), value)}
 					>
 						<!-- Up to the reference: solid. -->
 						<div
