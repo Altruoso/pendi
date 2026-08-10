@@ -7333,12 +7333,13 @@ export const PushNotificationData = z.object({
     "planBlock",
     "dayBrief",
     "mediaRelease",
-    // Somebody invited you into a tracker comparison, or answered an
-    // invitation of yours. TAP TARGET — this sentence is the contract two
-    // separately-written routers implement, `deepLinkForPush` in
-    // `@pendi/app-core` and its hand-mirrored twin `deepLinkPath` in
-    // `apps/pendi/web/static/service-worker.js` (plain JS, so no typecheck
-    // will ever tell you the two disagree): open
+    // Somebody invited you into a tracker comparison, or joined one of yours.
+    // (A join notifies the current steward, who is not necessarily whoever
+    // sent the invitation — stewardship passes.) TAP TARGET — this sentence
+    // is the contract two separately-written routers implement,
+    // `deepLinkForPush` in `@pendi/app-core` and its hand-mirrored twin
+    // `deepLinkPath` in `apps/pendi/web/static/service-worker.js` (plain JS,
+    // so no typecheck will ever tell you the two disagree): open
     // `/social/compare/<entityId>`, falling back to `/social` when no
     // `entityId` travelled.
     "comparison",
@@ -7349,10 +7350,18 @@ export const PushNotificationData = z.object({
   actorId: z.string().optional(),
   storyId: z.string().optional(),
   projectId: z.string().optional(),
-  /** The thing a notice is about — a meetup, a hangout, a plan block, or a
-   *  comparison — so a tap lands on it rather than on the tab it lives in.
-   *  `kind` says which of those it is and where it opens; a router that cannot
-   *  place it (or gets none) falls back to that kind's list surface. */
+  /** The thing a notice is about — a meetup, a hangout, a plan block, a
+   *  reminder, or a comparison — so a tap can land on it rather than on the
+   *  tab it lives in. `kind` says which of those it is and where it opens; a
+   *  router that cannot place it (or gets none) falls back to that kind's list
+   *  surface.
+   *
+   *  NOT every kind's routers read it yet, so "can land" is deliberate: a
+   *  `reminder` ships its id here, but both routers send `reminder` to
+   *  `/todos` unconditionally and never look. That is a tap worth landing one
+   *  day (the reminder's own text is the whole message, so the list is a fair
+   *  place to arrive meanwhile) — it is NOT dead weight to strip on an audit
+   *  of the string bag, which would foreclose the fix. */
   entityId: z.string().optional(),
   /** Local date (YYYY-MM-DD) a day-scoped notice belongs to. */
   date: z.string().optional(),
