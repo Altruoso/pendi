@@ -431,6 +431,13 @@
 				{#if res === undefined}
 					<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
 				{:else if res}
+					<!-- The label names who is actually PLOTTED, which is the people
+					     contributing a series — a watcher has none, so "everyone watching"
+					     named precisely the members absent from this chart, and a screen
+					     reader got the membership exactly inverted. "Putting one in" is the
+					     phrase the rest of the feature already uses for contributing. The
+					     member list right below is where every member appears, watchers
+					     included, and it says so in its own words. -->
 					<ComparisonChart
 						series={chartSeries}
 						band={res.band}
@@ -439,7 +446,7 @@
 						to={res.to}
 						unit={comparison.unit}
 						target={comparison.target}
-						ariaLabel={`${comparison.name} per day for everyone watching, last ${windowDays} days`}
+						ariaLabel={`${comparison.name} per day for everyone putting one in, last ${windowDays} days`}
 						class="h-56"
 					/>
 				{/if}
