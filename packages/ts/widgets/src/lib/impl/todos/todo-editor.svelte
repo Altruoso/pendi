@@ -7,16 +7,27 @@
 	// "Break it down" is the manual activation scaffold (docs/ATTENTION_STYLE.md):
 	// subtask checklist + a tiny first step + an if-then plan. AI may only prefill
 	// these same fields; the user's edit always wins.
+	//
+	// WHERE THE FORM LIVES, AND WHY IT IS HERE. The widget owns the WRITE
+	// (`ctx.todos.add` / `ctx.todos.update`) but this component owns every input,
+	// and both to-do ports return `void` — so a parent-side form could learn
+	// nothing a child-side one can't, while costing the fields their form. So the
+	// superForm sits with the fields: it validates against `TodoForm` (composed
+	// from the same DTOs the ports and the chat tools use) and hands the widget a
+	// checked draft. A step longer than the 200 the server allows is now said
+	// here, on the step, instead of vanishing into a fire-and-forget save.
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import type { TaskAppeal, Todo } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Collapsible from '@pendi/ui/collapsible';
+	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { ChevronDown, ListTree, X } from '@lucide/svelte';
-
-	type SubtaskDraft = { id?: string; title: string; done: boolean };
+	import { TodoForm, todoDraft, todoFormError, todoFormSeed, type TodoDraft } from './todo-form.js';
 
 	let {
 		open = $bindable(false),
@@ -25,24 +36,8 @@
 	}: {
 		open?: boolean;
 		todo?: Todo | null;
-		onSave: (
-			data: {
-				title: string;
-				deadline?: string;
-				/** `null` = the user CLEARED the time. Distinct from absent, which
-				 *  means unchanged: sending undefined for a cleared field left the
-				 *  reminder standing and it fired anyway. */
-				remindAt?: string | null;
-				priority: number;
-				notBefore?: string;
-				emailReminder: boolean;
-				firstStep?: string;
-				ifThen?: string;
-				subtasks?: SubtaskDraft[];
-				appeal?: TaskAppeal;
-			},
-			existing: Todo | null
-		) => void;
+		/** A draft that has already passed the same schema the API enforces. */
+		onSave: (data: TodoDraft, existing: Todo | null) => void;
 	} = $props();
 
 	const PRIORITIES = [
@@ -72,18 +67,28 @@
 		}
 	];
 
-	let title = $state('');
-	let deadline = $state('');
-	let remindAt = $state('');
-	let priority = $state(2);
-	let notBefore = $state('');
-	let email = $state(false);
-	let firstStep = $state('');
-	let ifThen = $state('');
-	let subtasks = $state<SubtaskDraft[]>([]);
-	let appeal = $state<TaskAppeal | undefined>(undefined);
+	const form = superForm(defaults(todoFormSeed(null), zod4(TodoForm)), {
+		SPA: true,
+		dataType: 'json',
+		resetForm: false,
+		validators: zod4Client(TodoForm, { error: todoFormError }),
+		onUpdate({ form: f }) {
+			if (!f.valid) return;
+			onSave(todoDraft(f.data, !!todo), todo);
+			open = false;
+		}
+	});
+	const { form: formData, errors, enhance, submitting, reset } = form;
+
+	const steps = $derived($formData.subtasks);
 	let newStep = $state('');
 	let breakdownOpen = $state(false);
+
+	/** The instant a `datetime-local` box shows, and the instant it means. Both
+	 *  directions are the ones this editor already used; keeping the STORED value
+	 *  in the form (rather than the sliced display string) is what stops an
+	 *  untouched reminder being re-derived — and moved — on every save. */
+	const asLocalInput = (iso?: string | null) => (iso ? iso.slice(0, 16) : '');
 
 	// Seed the form once per open (keyed by which to-do), so typing never re-seeds.
 	let seededFor: string | null = null;
@@ -95,16 +100,7 @@
 		const key = todo?.id ?? '__new__';
 		if (seededFor === key) return;
 		seededFor = key;
-		title = todo?.title ?? '';
-		deadline = todo?.deadline ?? '';
-		remindAt = todo?.remindAt ? todo.remindAt.slice(0, 16) : '';
-		priority = todo?.priority ?? 2;
-		notBefore = todo?.notBefore ? todo.notBefore.slice(0, 16) : '';
-		email = false;
-		firstStep = todo?.firstStep ?? '';
-		ifThen = todo?.ifThen ?? '';
-		subtasks = (todo?.subtasks ?? []).map((s) => ({ ...s }));
-		appeal = todo?.appeal;
+		reset({ data: todoFormSeed(todo) });
 		newStep = '';
 		// The scaffold starts folded (plain block first, upgrade second) but opens
 		// itself when this to-do already carries one.
@@ -113,36 +109,12 @@
 
 	function addStep() {
 		const t = newStep.trim();
-		if (!t || subtasks.length >= 20) return;
-		subtasks = [...subtasks, { title: t, done: false }];
+		if (!t || steps.length >= 20) return;
+		$formData.subtasks = [...steps, { title: t, done: false }];
 		newStep = '';
 	}
 	function removeStep(i: number) {
-		subtasks = subtasks.filter((_, idx) => idx !== i);
-	}
-
-	function save() {
-		const t = title.trim();
-		if (!t) return;
-		const steps = subtasks.map((s) => ({ ...s, title: s.title.trim() })).filter((s) => s.title);
-		onSave(
-			{
-				title: t,
-				deadline: deadline || undefined,
-				// Editing an existing to-do with the field emptied is an explicit
-				// clear; on a NEW to-do there is nothing to clear, so leave it absent.
-				remindAt: remindAt ? new Date(remindAt).toISOString() : todo ? null : undefined,
-				priority,
-				notBefore: notBefore ? new Date(notBefore).toISOString() : undefined,
-				emailReminder: email,
-				firstStep: firstStep.trim() || undefined,
-				ifThen: ifThen.trim() || undefined,
-				subtasks: steps.length ? steps : undefined,
-				appeal
-			},
-			todo
-		);
-		open = false;
+		$formData.subtasks = steps.filter((_, idx) => idx !== i);
 	}
 </script>
 
@@ -151,84 +123,135 @@
 	title={todo ? 'Edit to-do' : 'New to-do'}
 	description="Set a deadline, a reminder, and a priority. P0 is most important."
 >
-	<div class="space-y-4">
-		<div class="space-y-1.5">
-			<label for="todo-title" class="text-xs font-medium text-muted-foreground"
-				>What needs doing</label
-			>
-			<Input
-				id="todo-title"
-				bind:value={title}
-				placeholder="Register for CAT"
-				onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && save()}
-			/>
-		</div>
+	<form method="POST" use:enhance class="space-y-4">
+		<Form.Field {form} name="title" class="space-y-1.5">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-xs font-medium text-muted-foreground">
+						What needs doing
+					</Form.Label>
+					<Input {...props} bind:value={$formData.title} placeholder="Register for CAT" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors class="text-xs" />
+		</Form.Field>
 
-		<div class="space-y-1.5">
-			<span class="text-xs font-medium text-muted-foreground">Priority</span>
-			<div class="flex gap-1.5">
-				{#each PRIORITIES as op (op.p)}
-					<button
-						type="button"
-						data-on={priority === op.p}
-						class={`flex-1 rounded-lg border py-1.5 text-center text-sm font-medium transition-colors hover:bg-muted/60 ${op.cls}`}
-						onclick={() => (priority = op.p)}
-					>
-						{op.label}
-						<span class="block text-[10px] font-normal opacity-80">{op.hint}</span>
-					</button>
-				{/each}
-			</div>
-		</div>
+		<Form.Field {form} name="priority" class="space-y-1.5">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-xs font-medium text-muted-foreground">Priority</Form.Label>
+					<div class="flex gap-1.5" {...props}>
+						{#each PRIORITIES as op (op.p)}
+							<button
+								type="button"
+								data-on={$formData.priority === op.p}
+								aria-pressed={$formData.priority === op.p}
+								class={`flex-1 rounded-lg border py-1.5 text-center text-sm font-medium transition-colors hover:bg-muted/60 ${op.cls}`}
+								onclick={() => ($formData.priority = op.p)}
+							>
+								{op.label}
+								<span class="block text-[10px] font-normal opacity-80">{op.hint}</span>
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors class="text-xs" />
+		</Form.Field>
 
-		<div class="space-y-1.5">
-			<span class="text-xs font-medium text-muted-foreground">How is it for you? (optional)</span>
-			<div class="flex gap-1.5">
-				{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
-					{@const on = appeal === a.v}
-					<button
-						type="button"
-						aria-pressed={on}
-						class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
-							? 'border-primary/50 bg-primary/10 font-medium'
-							: 'text-muted-foreground hover:bg-muted'}"
-						onclick={() => (appeal = on ? undefined : (a.v as TaskAppeal))}
-					>
-						{a.l}
-					</button>
-				{/each}
-			</div>
-		</div>
+		<Form.Field {form} name="appeal" class="space-y-1.5">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-xs font-medium text-muted-foreground">
+						How is it for you? (optional)
+					</Form.Label>
+					<div class="flex gap-1.5" {...props}>
+						{#each [{ v: 'dread', l: 'Not my thing' }, { v: 'love', l: 'Love it' }] as a (a.v)}
+							{@const on = $formData.appeal === a.v}
+							<button
+								type="button"
+								aria-pressed={on}
+								class="rounded-full border px-2.5 py-1 text-xs transition-colors {on
+									? 'border-primary/50 bg-primary/10 font-medium'
+									: 'text-muted-foreground hover:bg-muted'}"
+								onclick={() => ($formData.appeal = on ? undefined : (a.v as TaskAppeal))}
+							>
+								{a.l}
+							</button>
+						{/each}
+					</div>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors class="text-xs" />
+		</Form.Field>
 
 		<div class="grid grid-cols-2 gap-3">
-			<div class="space-y-1.5">
-				<label for="todo-deadline" class="text-xs font-medium text-muted-foreground">Deadline</label
-				>
-				<Input id="todo-deadline" type="date" bind:value={deadline} />
-			</div>
-			<div class="space-y-1.5">
-				<label for="todo-remind" class="text-xs font-medium text-muted-foreground">Remind me</label>
-				<Input id="todo-remind" type="datetime-local" bind:value={remindAt} />
-			</div>
+			<Form.Field {form} name="deadline" class="space-y-1.5">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs font-medium text-muted-foreground">Deadline</Form.Label>
+						<Input
+							{...props}
+							type="date"
+							bind:value={
+								() => $formData.deadline ?? '', (v) => ($formData.deadline = v || undefined)
+							}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors class="text-xs" />
+			</Form.Field>
+			<Form.Field {form} name="remindAt" class="space-y-1.5">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs font-medium text-muted-foreground">Remind me</Form.Label>
+						<!-- Emptying this on an EXISTING to-do is `null`, which removes the
+						     reminder. On a new one there is nothing to remove, so it stays
+						     absent — the two are different statements on the wire. -->
+						<Input
+							{...props}
+							type="datetime-local"
+							bind:value={
+								() => asLocalInput($formData.remindAt),
+								(v) =>
+									($formData.remindAt = v ? new Date(v).toISOString() : todo ? null : undefined)
+							}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors class="text-xs" />
+			</Form.Field>
 		</div>
 
-		{#if remindAt}
+		{#if $formData.remindAt}
 			<label class="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
 				<span>Also email me</span>
-				<Switch bind:checked={email} />
+				<Switch bind:checked={$formData.emailReminder} />
 			</label>
 		{/if}
 
-		<div class="space-y-1.5">
-			<label for="todo-notbefore" class="text-xs font-medium text-muted-foreground"
-				>Don't show before</label
-			>
-			<Input id="todo-notbefore" type="datetime-local" bind:value={notBefore} />
-			<p class="text-[11px] text-muted-foreground">
+		<Form.Field {form} name="notBefore" class="space-y-1.5">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-xs font-medium text-muted-foreground">
+						Don't show before
+					</Form.Label>
+					<Input
+						{...props}
+						type="datetime-local"
+						bind:value={
+							() => asLocalInput($formData.notBefore),
+							(v) => ($formData.notBefore = v ? new Date(v).toISOString() : undefined)
+						}
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.Description class="text-[11px] text-muted-foreground">
 				Keep it off your recommendations until then (e.g. registration opens). It can still be P0
 				the moment it does.
-			</p>
-		</div>
+			</Form.Description>
+			<Form.FieldErrors class="text-xs" />
+		</Form.Field>
 
 		<!-- Break it down: the manual activation scaffold. Folded by default so a
 		     quick to-do stays quick; opens itself when one already exists. -->
@@ -239,11 +262,9 @@
 				<ListTree class="size-4 text-muted-foreground" />
 				<span class="flex-1 text-left">
 					Break it down
-					{#if !breakdownOpen && (subtasks.length || firstStep || ifThen)}
+					{#if !breakdownOpen && (steps.length || $formData.firstStep || $formData.ifThen)}
 						<span class="text-muted-foreground">
-							· {subtasks.length
-								? `${subtasks.filter((s) => s.done).length}/${subtasks.length}`
-								: 'set'}
+							· {steps.length ? `${steps.filter((s) => s.done).length}/${steps.length}` : 'set'}
 						</span>
 					{:else if !breakdownOpen}
 						<span class="font-normal text-muted-foreground">(optional)</span>
@@ -257,17 +278,17 @@
 			</Collapsible.Trigger>
 			<Collapsible.Content>
 				<div class="space-y-4 pt-3">
-					{#if subtasks.length}
+					{#if steps.length}
 						<ul class="space-y-1.5">
-							{#each subtasks as s, i (s.id ?? `draft-${i}`)}
+							{#each steps as s, i (s.id ?? `draft-${i}`)}
 								<li class="flex items-center gap-2">
 									<Checkbox
 										checked={s.done}
-										onCheckedChange={(v) => (subtasks[i] = { ...s, done: Boolean(v) })}
+										onCheckedChange={(v) => ($formData.subtasks[i].done = Boolean(v))}
 										aria-label={`Done: ${s.title}`}
 									/>
 									<Input
-										bind:value={subtasks[i].title}
+										bind:value={$formData.subtasks[i].title}
 										class="h-8 flex-1"
 										aria-label={`Step ${i + 1}`}
 									/>
@@ -281,10 +302,16 @@
 										<X class="size-3.5" />
 									</Button>
 								</li>
+								{#if $errors.subtasks?.[i]?.title?.length}
+									<li class="text-xs text-destructive">{$errors.subtasks[i].title?.[0]}</li>
+								{/if}
 							{/each}
 						</ul>
+						{#if $errors.subtasks?._errors?.length}
+							<p class="text-xs text-destructive">{$errors.subtasks._errors[0]}</p>
+						{/if}
 					{/if}
-					{#if subtasks.length < 20}
+					{#if steps.length < 20}
 						<div class="flex gap-2">
 							<Input
 								bind:value={newStep}
@@ -310,40 +337,51 @@
 						</div>
 					{/if}
 
-					<div class="space-y-1.5">
-						<label for="todo-first-step" class="text-xs font-medium text-muted-foreground"
-							>The first two minutes</label
-						>
-						<Input
-							id="todo-first-step"
-							bind:value={firstStep}
-							maxlength={200}
-							placeholder="Open the doc and write one sentence"
-						/>
-					</div>
+					<Form.Field {form} name="firstStep" class="space-y-1.5">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label class="text-xs font-medium text-muted-foreground">
+									The first two minutes
+								</Form.Label>
+								<!-- No `maxlength`: a pasted paragraph that the browser silently
+								     truncates is the same silent repair as a clamped number. The
+								     schema's own limit says so instead. -->
+								<Input
+									{...props}
+									bind:value={$formData.firstStep}
+									placeholder="Open the doc and write one sentence"
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.FieldErrors class="text-xs" />
+					</Form.Field>
 
-					<div class="space-y-1.5">
-						<label for="todo-if-then" class="text-xs font-medium text-muted-foreground"
-							>When ___, I will ___</label
-						>
-						<Input
-							id="todo-if-then"
-							bind:value={ifThen}
-							maxlength={240}
-							placeholder="When I finish lunch, I will open the file"
-						/>
-						<p class="text-[11px] text-muted-foreground">
+					<Form.Field {form} name="ifThen" class="space-y-1.5">
+						<Form.Control>
+							{#snippet children({ props })}
+								<Form.Label class="text-xs font-medium text-muted-foreground">
+									When ___, I will ___
+								</Form.Label>
+								<Input
+									{...props}
+									bind:value={$formData.ifThen}
+									placeholder="When I finish lunch, I will open the file"
+								/>
+							{/snippet}
+						</Form.Control>
+						<Form.Description class="text-[11px] text-muted-foreground">
 							Tie the start to a moment you'll actually notice: a time, a place, or the thing you do
 							right before.
-						</p>
-					</div>
+						</Form.Description>
+						<Form.FieldErrors class="text-xs" />
+					</Form.Field>
 				</div>
 			</Collapsible.Content>
 		</Collapsible.Root>
 
 		<div class="flex justify-end gap-2 pt-1">
 			<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-			<Button onclick={save} disabled={!title.trim()}>{todo ? 'Save' : 'Add to-do'}</Button>
+			<Form.Button disabled={$submitting}>{todo ? 'Save' : 'Add to-do'}</Form.Button>
 		</div>
-	</div>
+	</form>
 </ResponsiveModal>
