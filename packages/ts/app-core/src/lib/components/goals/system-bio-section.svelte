@@ -9,7 +9,12 @@
 	// follow: a new note is composed in a draft below and only joins the profile
 	// once it has words (an empty one fails `UnderstandingNote.text.min(1)`), and
 	// every field that CAN go invalid renders its own error.
-	import { tick } from 'svelte';
+	//
+	// Composing in a draft is the one place this tab asks for a button, so the
+	// button is not the only way through it: a draft with words in it is kept when
+	// focus leaves the field and when the section is closed, and only Cancel or
+	// Escape throws it away.
+	import { onDestroy, tick } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
 	import * as Form from '@pendi/ui/form';
@@ -53,6 +58,8 @@
 	let draft = $state('');
 	let draftError = $state('');
 	let draftEl = $state<HTMLInputElement | null>(null);
+	/** Claimed by Cancel's pointerdown, which lands BEFORE the input's blur. */
+	let discarding = false;
 
 	function startNote() {
 		if (capReason) return;
@@ -71,6 +78,7 @@
 		composing = false;
 		draft = '';
 		draftError = '';
+		discarding = false;
 	}
 	function commitNote() {
 		const problem = draftNoteError(draft);
@@ -101,19 +109,45 @@
 			cancelNote();
 		}
 	}
+	// The rest of this tab promises that an edit just sticks, and the draft is the
+	// one surface on it with a button to press — so pressing it must not be the
+	// only way to keep what you typed. Words in the draft are kept when focus
+	// leaves the field, and again if the section is collapsed or the tab switched
+	// out from under it. Cancel and Escape stay the way to throw them away, and an
+	// empty draft is left exactly as it is, so tapping Add still explains itself
+	// rather than quietly closing.
+	function keepDraft() {
+		if (composing && draft.trim()) commitNote();
+	}
+	function onDraftBlur() {
+		// Cancel blurs this input on its way to being clicked — and Safari never
+		// moves focus to a button at all, so `relatedTarget` cannot be asked.
+		// Its pointerdown has already claimed the tap; honour that and stand down.
+		if (discarding) {
+			discarding = false;
+			return;
+		}
+		keepDraft();
+	}
+	// Collapsing the section or leaving the sub-tab destroys this component with
+	// the field still focused, and removing a focused element fires no blur.
+	onDestroy(keepDraft);
 	function removeNote(id: string) {
 		if (!$formData.understanding) return;
 		$formData.understanding.notes = $formData.understanding.notes.filter((n) => n.id !== id);
 	}
 </script>
 
+<!-- The reason renders under the header below, but this button stays put when the
+     section is collapsed and that line is not on screen to read — so it carries
+     the reason itself rather than going quietly dead. -->
 {#snippet addBtn()}
 	<Button
 		type="button"
 		variant="outline"
 		size="sm"
 		class="shrink-0"
-		aria-label="Add a note"
+		aria-label={capReason ? `Add a note. ${capReason}` : 'Add a note'}
 		disabled={!!capReason}
 		onclick={startNote}
 	>
@@ -130,6 +164,12 @@
 	{#snippet actions()}
 		{@render addBtn()}
 	{/snippet}
+
+	<!-- Directly under the header, because that is where "Add note" is: a reason
+	     for a disabled control forty rows below it is a reason nobody reads. -->
+	{#if capReason}
+		<p class="mb-3 text-xs text-muted-foreground">{capReason}</p>
+	{/if}
 
 	{#if !aiAvailable}
 		<p class="mb-3 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
@@ -153,7 +193,6 @@
 					value={$formData.understanding?.summary ?? ''}
 					oninput={(e) => setSummary(e.currentTarget.value)}
 					rows={4}
-					maxlength={1200}
 					placeholder="How Pendi sees you, in a few lines…"
 					aria-label="Pendi's summary of you"
 				/>
@@ -173,7 +212,6 @@
 									{...props}
 									bind:value={note.text}
 									class="h-9"
-									maxlength={200}
 									aria-label="Note {note.category ?? ''}"
 								/>
 							{/snippet}
@@ -202,25 +240,28 @@
 					bind:ref={draftEl}
 					bind:value={draft}
 					class="h-9"
-					maxlength={200}
 					placeholder="Something worth remembering about you…"
 					aria-label="New note"
 					aria-invalid={draftError ? 'true' : undefined}
 					oninput={() => (draftError = '')}
 					onkeydown={onDraftKey}
+					onblur={onDraftBlur}
 				/>
 				{#if draftError}
 					<p class="text-sm font-medium text-destructive">{draftError}</p>
 				{/if}
 			</div>
 			<Button type="button" size="sm" class="h-9 shrink-0" onclick={commitNote}>Add</Button>
-			<Button type="button" variant="ghost" size="sm" class="h-9 shrink-0" onclick={cancelNote}>
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				class="h-9 shrink-0"
+				onpointerdown={() => (discarding = true)}
+				onclick={cancelNote}
+			>
 				Cancel
 			</Button>
 		</div>
-	{/if}
-
-	{#if capReason}
-		<p class="mt-3 text-xs text-muted-foreground">{capReason}</p>
 	{/if}
 </LifeSection>

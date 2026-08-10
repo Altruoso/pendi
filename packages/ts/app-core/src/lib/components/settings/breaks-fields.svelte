@@ -237,7 +237,10 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label>What is it</Form.Label>
-					<Input {...props} bind:value={$draft.label} placeholder="Coffee" maxlength={40} />
+					<!-- No `maxlength`: a hard stop is invisible while typing and silently
+					     truncates a paste. `DayBreak.label` owns the bound, the draft
+					     refuses to commit until it holds, and the error says so. -->
+					<Input {...props} bind:value={$draft.label} placeholder="Coffee" />
 				{/snippet}
 			</Form.Control>
 			<Form.FieldErrors />

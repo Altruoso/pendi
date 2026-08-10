@@ -1,14 +1,20 @@
 // The Life tab edits ONE `OnboardingProfile` superform shared by every section
 // on it, and the whole profile is saved as a unit. That makes a single invalid
 // value a tab-wide event: nothing can be persisted until it is valid again. The
-// two jobs here are the two halves of never losing an edit to that —
+// jobs here are the halves of never losing an edit to that —
 //
 //   • `capNotice` keeps a list from crossing the schema's own ceiling, so the
 //     "add" affordance says why instead of quietly committing an unsavable row.
 //   • `unsavedNotice` turns a validation failure into a sentence naming WHERE it
 //     is, so a save that cannot happen never looks like a save that happened.
+//   • `createProfileAutosave` owns the whole timeline the page used to keep in
+//     local variables: the debounce, the three-way decision, the one save
+//     allowed on the wire, and the pass that has to follow it when the form
+//     moved while it was out there.
 //
-// Both are pure and live outside the components so they can be tested directly.
+// All of it lives outside the components so it can be tested directly — and the
+// autosave especially, because the edit it loses is lost across several ticks
+// and no snapshot of any single one of them looks wrong.
 import { Essentials, Understanding } from '@pendi/types';
 
 /** The shape of the Zod pieces we introspect, without importing Zod's internals. */
@@ -155,4 +161,156 @@ export function unsavedNotice(errors: unknown): string | null {
 	return section
 		? `Not saved yet — ${section} has an unfinished edit.`
 		: 'Not saved yet — your profile details need a look in Settings.';
+}
+
+/** How long a burst of edits coalesces before a save runs. */
+export const AUTOSAVE_DEBOUNCE_MS = 800;
+
+/** The quiet feedback the tab shows in place of a Save button. */
+export type AutosaveStatus = 'idle' | 'saving' | 'saved';
+
+/** Said when the form will not validate and nothing in it can be pointed at. */
+const BLOCKED_FALLBACK = 'Not saved yet — something in your profile needs a look.';
+
+export type ProfileAutosaveDeps<T> = {
+	/** The live form: the value to persist, and the string every comparison uses. */
+	read: () => { data: T; snapshot: string };
+	/**
+	 * Validate the live form. `paint: false` must NOT write anything back — a
+	 * write-back would read as a fresh edit and re-arm the debounce forever;
+	 * `paint: true` forces every error into the form's error store, which is what
+	 * makes a field the person never touched say so.
+	 */
+	validate: (paint: boolean) => Promise<{ valid: boolean; errors: unknown }>;
+	/** Persist the profile. Rejecting means nothing was persisted. */
+	save: (data: T) => Promise<void>;
+	/** What actually landed, once it has. */
+	onSaved: (data: T) => void;
+	onStatus: (status: AutosaveStatus) => void;
+	/** The sticky "this tab is not saving, and here is where" line, or `null`. */
+	onBlocked: (notice: string | null) => void;
+	/** A save that rejected. The next edit tries again. */
+	onError: (e: unknown) => void;
+};
+
+/**
+ * The Life tab's autosave. Feed it every shape the form takes (`notify`) and
+ * the shape it was seeded to (`seed`); it decides when to run, what the run
+ * means, and how the page should read while it happens.
+ *
+ * The rule it exists to hold: **every shape the form reaches gets a pass.** Not
+ * "gets a save" — an invalid shape gets a block, an unchanged one gets nothing —
+ * but nothing may be dropped without a decision. The old page-local version had
+ * a fourth outcome sitting above the three: a pass that arrived while a save was
+ * on the wire returned at the door and was never rescheduled, so an edit made
+ * during a slow save (trivially reachable on a phone) went to the floor with no
+ * notice, no painted errors and no pending save. `finally` below is the whole
+ * repair, and the reason this moved out of the component at all: the failure
+ * spans several ticks, so only a test that can drive them catches it coming back.
+ */
+export function createProfileAutosave<T>(deps: ProfileAutosaveDeps<T>) {
+	/** The last shape actually persisted; `null` until the profile is seeded. */
+	let lastSaved: string | null = null;
+	/** True only across the network call — never across validation. */
+	let saving = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	function arm() {
+		clearTimeout(timer);
+		timer = setTimeout(() => void pass(), AUTOSAVE_DEBOUNCE_MS);
+	}
+
+	async function pass(): Promise<void> {
+		// A save is already out. Standing down here is only safe because the
+		// `finally` below re-arms when the form moved while it was out; without
+		// that this line IS the data loss, because the debounce that scheduled
+		// this pass has already fired and nothing else is coming.
+		if (saving) return;
+		const { data, snapshot } = deps.read();
+		const r = await deps.validate(false);
+		const step = autosaveStep({ snapshot, lastSaved, valid: r.valid });
+		if (step === 'skip') {
+			deps.onBlocked(null);
+			return;
+		}
+		if (step === 'block') {
+			// Now paint them, so the offending field speaks where it happened.
+			await deps.validate(true);
+			// Drop any pending "Saved" so the two never show together.
+			deps.onStatus('idle');
+			// The `??` is the floor, not a formality: "invalid with nothing to point
+			// at" must still say the tab is unsaved rather than fall silent again.
+			deps.onBlocked(unsavedNotice(r.errors) ?? BLOCKED_FALLBACK);
+			return;
+		}
+		deps.onBlocked(null);
+		saving = true;
+		deps.onStatus('saving');
+		try {
+			await deps.save(data);
+			lastSaved = snapshot;
+			deps.onSaved(data);
+			deps.onStatus('saved');
+		} catch (e) {
+			deps.onStatus('idle');
+			deps.onError(e);
+		} finally {
+			saving = false;
+			// Anything edited while that was out fired its debounce into the early
+			// return above, so this is the only thing that will ever pick it up.
+			//
+			// It compares against the snapshot THIS pass attempted, never against
+			// `lastSaved`. On a rejected save `lastSaved` is still the older shape,
+			// so re-arming off that would re-send a failing request forever with
+			// nobody touching the keyboard. Against `attempted`, a re-arm requires
+			// an edit that landed during the window — so the chain is exactly as
+			// long as the person keeps typing, and stops when they stop.
+			if (deps.read().snapshot !== snapshot) arm();
+		}
+	}
+
+	return {
+		/**
+		 * The form now holds this shape. Restarts the debounce, which is what
+		 * coalesces a burst of typing into one save; an unchanged or pre-seed shape
+		 * schedules nothing.
+		 */
+		notify(snapshot: string): void {
+			clearTimeout(timer);
+			timer = undefined;
+			// Before the seed there is nothing to compare to, and the seed is not an edit.
+			if (lastSaved === null) return;
+			if (snapshot === lastSaved) {
+				// Back at the last-saved shape — they undid the edit that would not
+				// validate. Cleared HERE because no pass runs on this branch, and a
+				// notice that outlives the problem is its own kind of lie.
+				deps.onBlocked(null);
+				return;
+			}
+			arm();
+		},
+		/**
+		 * Take this shape as the baseline — the profile as loaded, or as reseeded
+		 * from the server. Any pass pending for the shape it replaces is dropped
+		 * with it.
+		 */
+		seed(snapshot: string): void {
+			clearTimeout(timer);
+			timer = undefined;
+			lastSaved = snapshot;
+		},
+		/** The last shape actually persisted; `null` before the first seed. */
+		get lastSaved(): string | null {
+			return lastSaved;
+		},
+		/** True only while a save is on the wire — a reseed must not land mid-save. */
+		get saving(): boolean {
+			return saving;
+		},
+		/** Teardown: forget the pending pass rather than firing it into a dead form. */
+		dispose(): void {
+			clearTimeout(timer);
+			timer = undefined;
+		}
+	};
 }

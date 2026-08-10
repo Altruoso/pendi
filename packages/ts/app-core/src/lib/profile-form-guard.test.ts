@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // The `/server` entry, not the root one: the root re-exports SuperDebug.svelte,
 // which a plain node test run cannot load. `superValidate` is the same function
 // the client's `validateForm` runs, and returns the same `errors` tree.
@@ -8,10 +8,13 @@ import type { z } from 'zod';
 import { Essentials, OnboardingProfile, Understanding } from '@pendi/types';
 import type { Commitment, DayBreak, OnboardingProfile as Profile } from '@pendi/types';
 import {
+	AUTOSAVE_DEBOUNCE_MS,
 	BREAK_CAP,
 	NOTE_CAP,
+	type AutosaveStatus,
 	autosaveStep,
 	capNotice,
+	createProfileAutosave,
 	draftNoteError,
 	errorPaths,
 	listCap,
@@ -273,5 +276,208 @@ describe('the failures this exists to catch, through real superforms validation'
 		const v = await validate(VALID_PROFILE);
 		expect(v.valid).toBe(true);
 		expect(unsavedNotice(v.errors)).toBeNull();
+	});
+});
+
+/**
+ * A stand-in for the Life tab: one string for the whole form, a validator the
+ * test can flip, and a save the test holds open on the wire for as long as it
+ * likes. `edit()` is the page's `$effect` — the only thing that hands a new
+ * shape over — so nothing here can schedule a pass the real page wouldn't.
+ */
+function lifeTab() {
+	let shape = 'seed';
+	let valid = true;
+	const saved: string[] = [];
+	const status: AutosaveStatus[] = [];
+	const blocked: (string | null)[] = [];
+	const errors: unknown[] = [];
+	let land: ((ok: boolean) => void) | null = null;
+
+	const auto = createProfileAutosave<string>({
+		read: () => ({ data: shape, snapshot: shape }),
+		validate: async () => ({
+			valid,
+			// The shape of a real superforms failure, so the notice under test is
+			// the one the page would actually show.
+			errors: valid ? {} : { understanding: { notes: [{ text: ['Too small'] }] } }
+		}),
+		save: (data) =>
+			new Promise<void>((resolve, reject) => {
+				saved.push(data);
+				land = (ok) => (ok ? resolve() : reject(new Error('offline')));
+			}),
+		onSaved: () => {},
+		onStatus: (s) => status.push(s),
+		onBlocked: (n) => blocked.push(n),
+		onError: (e) => errors.push(e)
+	});
+	auto.seed(shape);
+
+	/** Drain the promise chain a pass runs through (validate → save → finally). */
+	const flush = async () => {
+		for (let i = 0; i < 8; i++) await Promise.resolve();
+	};
+	return {
+		auto,
+		saved,
+		status,
+		blocked,
+		errors,
+		/** Type something. */
+		edit(next: string) {
+			shape = next;
+			auto.notify(shape);
+		},
+		/** What the schema will say about the form from now on. */
+		setValid(v: boolean) {
+			valid = v;
+		},
+		/** Let the debounce fire, and the pass it starts run as far as it can. */
+		async debounce(windows = 1) {
+			await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS * windows);
+			await flush();
+		},
+		/** The save on the wire lands (or fails). */
+		async settle(ok = true) {
+			land?.(ok);
+			land = null;
+			await flush();
+		},
+		/** True only while a save is out. */
+		get saving() {
+			return auto.saving;
+		}
+	};
+}
+
+describe('createProfileAutosave', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	it('never saves the shape it was seeded with', async () => {
+		const t = lifeTab();
+		await t.debounce(20);
+		expect(t.saved).toEqual([]);
+		expect(t.status).toEqual([]);
+	});
+
+	it('coalesces a burst of typing into one save', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS - 1);
+		t.edit('ab');
+		await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS - 1);
+		t.edit('abc');
+		expect(t.saved).toEqual([]);
+		await t.debounce();
+		expect(t.saved).toEqual(['abc']);
+	});
+
+	it('a save cannot swallow an edit made while it was on the wire', async () => {
+		// THE failure this whole thing exists to stop, in its last hiding place:
+		// the save window. A pass that arrives while one is out stands down at the
+		// door — correctly, one save at a time — and the debounce that scheduled it
+		// has already fired, so unless the finished save re-arms, that edit is on
+		// the floor: unsaved, unpainted, unmentioned, and gone at the next reload.
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		expect(t.saved).toEqual(['a']);
+		expect(t.saving).toBe(true);
+
+		t.edit('b'); // typed during the save …
+		await t.debounce(); // … and its debounce fires INSIDE the window
+		expect(t.saved).toEqual(['a']); // stood down, as designed
+
+		await t.settle(); // save A lands
+		await t.debounce(); // the re-arm's own debounce
+		expect(t.saved).toEqual(['a', 'b']);
+
+		await t.settle(); // and B lands too
+		expect(t.saving).toBe(false);
+		expect(t.status).toEqual(['saving', 'saved', 'saving', 'saved']);
+	});
+
+	it('and if that edit will not validate, it says so instead of saving it', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		t.setValid(false);
+		t.edit('emptied a note');
+		await t.debounce();
+		await t.settle();
+		await t.debounce();
+		expect(t.saved).toEqual(['a']);
+		expect(t.blocked.at(-1)).toBe("Not saved yet — Pendi's read on you has an unfinished edit.");
+	});
+
+	it('re-arms for the edit and then stops — a failing save is not retried forever', async () => {
+		// The re-arm compares against the shape THIS pass attempted, not the last
+		// one persisted. Off `lastSaved`, a rejected save would re-arm on its own
+		// failure and re-send forever with nobody touching the keyboard.
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		await t.settle(false); // A fails, and nothing was typed meanwhile
+		await t.debounce(20);
+		expect(t.saved).toEqual(['a']); // exactly one attempt
+		expect(t.errors).toHaveLength(1);
+		expect(t.status).toEqual(['saving', 'idle']);
+	});
+
+	it('a failed save still carries the edit that landed during it — once', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		t.edit('b');
+		await t.debounce();
+		await t.settle(false); // A fails, but B was typed while it was out
+		await t.debounce();
+		expect(t.saved).toEqual(['a', 'b']); // B still gets its pass
+		await t.settle(false); // and when B fails too …
+		await t.debounce(20);
+		expect(t.saved).toEqual(['a', 'b']); // … the chain ends there
+	});
+
+	it('does not re-run when nothing changed while the save was out', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		await t.settle();
+		await t.debounce(20);
+		expect(t.saved).toEqual(['a']);
+		expect(t.status).toEqual(['saving', 'saved']);
+	});
+
+	it('an invalid form blocks, and reverting the edit clears the notice', async () => {
+		const t = lifeTab();
+		t.setValid(false);
+		t.edit('a');
+		await t.debounce();
+		expect(t.saved).toEqual([]);
+		expect(t.blocked.at(-1)).toBe("Not saved yet — Pendi's read on you has an unfinished edit.");
+		// Undoing it back to the seeded shape: nothing to save, nothing to warn about.
+		t.edit('seed');
+		expect(t.blocked.at(-1)).toBeNull();
+		await t.debounce(20);
+		expect(t.saved).toEqual([]);
+	});
+
+	it('a reseed becomes the new baseline, and drops the pass meant for the old one', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		t.auto.seed('a'); // the server's shape, taken while the debounce was pending
+		await t.debounce(20);
+		expect(t.saved).toEqual([]);
+		expect(t.auto.lastSaved).toBe('a');
+	});
+
+	it('teardown drops the pending pass rather than firing it into a dead form', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		t.auto.dispose();
+		await t.debounce(20);
+		expect(t.saved).toEqual([]);
 	});
 });
