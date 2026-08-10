@@ -186,7 +186,12 @@ export interface WidgetContext {
 		focusCount: number;
 		/** Add a to-do; `opts` carries the same deadline / reminder time / priority
 		 *  the to-dos page sets (a reminder is created server-side when `remindAt`),
-		 *  plus the activation scaffold (first step / if-then / subtasks). */
+		 *  plus the estimate, the notes and the activation scaffold (first step /
+		 *  if-then / subtasks).
+		 *
+		 *  Nothing here is nullable, and that is not an oversight: `null` means
+		 *  "take this off", and a to-do that does not exist yet has nothing to take
+		 *  anything off of. The clears live on {@link update}. */
 		add: (
 			title: string,
 			opts?: {
@@ -194,6 +199,8 @@ export interface WidgetContext {
 				remindAt?: string;
 				priority?: number;
 				notBefore?: string;
+				notes?: string;
+				estimatedMin?: number;
 				emailReminder?: boolean;
 				firstStep?: string;
 				ifThen?: string;
@@ -201,17 +208,32 @@ export interface WidgetContext {
 				appeal?: TaskAppeal;
 			}
 		) => void;
-		/** Patch an existing to-do (deadline / reminder time / priority / notBefore /
-		 *  title / first step / if-then / subtasks). */
+		/**
+		 * Patch an existing to-do (title / deadline / reminder time / priority /
+		 * notBefore / notes / estimate / first step / if-then / subtasks).
+		 *
+		 * **Absent leaves it, `null` REMOVES it, a value replaces it** — the write
+		 * is a MERGE the whole way down, so an optional-only field is a field
+		 * somebody can set and never take back off. That is the shape
+		 * {@link UpdateTodoRequest} settled on, and this port is the narrow part of
+		 * the pipe between the editor and it: a field spelled `string` here can be
+		 * cleared through chat and not through the form, which is the same gate in
+		 * the other direction.
+		 *
+		 * `priority` is pointedly NOT nullable — an absent priority already IS the
+		 * default (P2), so there is no removed state to reach.
+		 */
 		update: (
 			todo: Todo,
 			patch: {
-				deadline?: string;
+				deadline?: string | null;
 				/** `null` = the user cleared the time, which drops the linked
 				 *  reminder; absent means unchanged. */
 				remindAt?: string | null;
 				priority?: number;
-				notBefore?: string;
+				notBefore?: string | null;
+				notes?: string | null;
+				estimatedMin?: number | null;
 				title?: string;
 				firstStep?: string;
 				ifThen?: string;

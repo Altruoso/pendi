@@ -14,17 +14,20 @@
 // with no second schema and no cast — and the request types have since learned to
 // say "take this off" (`null`) for every to-do field a person can empty.
 //
-// So what still separates the two doors is no longer the schema. It is the WIDGET
-// PORT this form's draft travels through: `WidgetContext.todos.add` / `.update`
-// (`../../types.ts`) each enumerate their own field list, and app-core's
-// `todosData` enumerates it again behind them. Neither list carries `notes` or
-// `estimatedMin`, and both spell `deadline` / `notBefore` as a bare `string`
-// where the DTO now spells them `string | null`. Hence today's asymmetry, in both
-// directions: the chat can write two fields this form has no control for, and
-// clear two that this form can only ever set. Every one of those four closes in
-// the port — widening this file's schema first would only build controls whose
-// values are dropped one layer down, which is the failure {@link
+// The widget port those drafts travel through (`../../types.ts`) has since been
+// widened to match, in both directions: it carries `notes` and `estimatedMin`,
+// which the chat could write and this form had no controls for, and it spells
+// every clearable field `T | null`, so a box somebody empties here says the same
+// thing chat says. That order mattered — controls first would have been controls
+// whose values are dropped one layer down, which is the failure {@link
 // offersEmailReminder} exists to document.
+//
+// What is STILL asymmetric, and deliberately: `firstStep`, `ifThen` and `appeal`
+// are clearable in the DTO and not in the port, so emptying one of those three
+// leaves the stored value standing. The editor writes them and `update_todo` does
+// not, so no capability sits behind the LLM either way — but a person can set
+// them and not take them back off, and that is the same bug the clearable-fields
+// pass was written to end.
 import { z } from 'zod';
 import { CreateTodoRequest, DEFAULT_PRIORITY, UpdateTodoRequest, type Todo } from '@pendi/types';
 
@@ -100,18 +103,41 @@ export function isoFromLocalDateTime(value: string): string | null {
 }
 
 /**
+ * What an emptied control MEANS on the wire.
+ *
+ * `null` on an EDIT — take this off — and absent on a CREATE, which has nothing
+ * to take off. Absent is what a merge patch reads as "I didn't touch this", so a
+ * field somebody visibly emptied has to say `null` or the removal is a gesture
+ * the server never hears; that is {@link UpdateTodoRequest}'s whole subject.
+ *
+ * An empty STRING is an emptied box. A `0` is not: it is a number somebody
+ * typed, and the schema gets to refuse it out loud rather than this quietly
+ * reading it as a clear. (`estimatedMin` starts at 5, so 0 is always wrong —
+ * "wrong" and "removed" are different answers and the person deserves the one
+ * they meant.)
+ *
+ * Shared by the bound setters in the editor and by {@link todoDraft}, so the box
+ * and the payload cannot come to different conclusions about the same blank.
+ */
+export function emptied<T extends string | number>(
+	value: T | null | undefined,
+	editing: boolean
+): T | null | undefined {
+	const gone = value === undefined || value === null || value === '';
+	return gone ? (editing ? null : undefined) : value;
+}
+
+/**
  * What the editor holds while it is being filled in.
  *
- * `remindAt` takes the UPDATE side's nullable shape, for exactly the reason
- * {@link UpdateTodoRequest.remindAt} documents: `.optional()` alone cannot say
- * "the person cleared the reminder time", so emptying the field left the linked
- * reminder standing and it fired anyway. `null` means remove it.
+ * The clearable fields take the UPDATE side's nullable shape, for exactly the
+ * reason {@link UpdateTodoRequest} documents: `.optional()` alone cannot say
+ * "the person cleared this", so emptying the reminder left it standing and it
+ * fired anyway. `null` means remove it.
  */
 export const TodoForm = CreateTodoRequest.pick({
 	title: true,
-	deadline: true,
 	priority: true,
-	notBefore: true,
 	emailReminder: true,
 	firstStep: true,
 	ifThen: true,
@@ -120,6 +146,10 @@ export const TodoForm = CreateTodoRequest.pick({
 })
 	.extend({
 		remindAt: UpdateTodoRequest.shape.remindAt,
+		deadline: UpdateTodoRequest.shape.deadline,
+		notBefore: UpdateTodoRequest.shape.notBefore,
+		notes: UpdateTodoRequest.shape.notes,
+		estimatedMin: UpdateTodoRequest.shape.estimatedMin,
 		// The same element schema and the same cap, only always PRESENT: the
 		// editor indexes into this list to render it, and an absent-vs-empty
 		// distinction it has no way to show is a distinction it should not carry.
@@ -150,11 +180,21 @@ export const TodoForm = CreateTodoRequest.pick({
 export type TodoFormData = z.infer<typeof TodoForm>;
 
 /**
- * What the editor hands back: the create DTO's fields, with `remindAt` widened
- * to the update side's nullable clear. One object serves both ports because
- * only an EDIT can carry `null` — a new to-do has no reminder to remove.
+ * What the editor hands back: the create DTO's fields, with every field a person
+ * can EMPTY widened to the update side's nullable clear. One object serves both
+ * ports because only an EDIT can carry `null` — a new to-do has nothing to
+ * remove, so {@link todoDraft} sends absence there instead.
  */
-export type TodoDraft = Omit<CreateTodoRequest, 'remindAt'> & { remindAt?: string | null };
+export type TodoDraft = Omit<
+	CreateTodoRequest,
+	'remindAt' | 'deadline' | 'notBefore' | 'notes' | 'estimatedMin'
+> & {
+	remindAt?: string | null;
+	deadline?: string | null;
+	notBefore?: string | null;
+	notes?: string | null;
+	estimatedMin?: number | null;
+};
 
 /**
  * The editor's starting data — from the to-do being edited, or blank for a new
@@ -167,14 +207,18 @@ export type TodoDraft = Omit<CreateTodoRequest, 'remindAt'> & { remindAt?: strin
  * than re-derived from the local-time box it is displayed in.
  */
 export function todoFormSeed(todo?: Todo | null): TodoFormData {
+	// An existing to-do with an empty field starts at `null`, which removes
+	// nothing; a NEW one has no such field to speak about at all. Same rule for
+	// every clearable box, via the same helper the setters use.
+	const seed = <T extends string | number>(value: T | undefined) => emptied(value, !!todo);
 	return {
 		title: todo?.title ?? '',
-		deadline: todo?.deadline,
-		// An existing to-do with no reminder starts at `null`, which removes
-		// nothing; a NEW one has no reminder to speak about at all.
-		remindAt: todo?.remindAt ?? (todo ? null : undefined),
+		deadline: seed(todo?.deadline),
+		remindAt: seed(todo?.remindAt),
 		priority: todo?.priority ?? DEFAULT_PRIORITY,
-		notBefore: todo?.notBefore,
+		notBefore: seed(todo?.notBefore),
+		notes: seed(todo?.notes),
+		estimatedMin: seed(todo?.estimatedMin),
 		// Never seeded from the to-do: the update port carries no email flag, so
 		// there is nothing an edit could send back and nothing it should show.
 		// {@link offersEmailReminder} is the other half — the editor asks the
@@ -214,12 +258,17 @@ export function todoDraft(data: TodoFormData, editing: boolean): TodoDraft {
 	const subtasks = data.subtasks.map((s) => ({ ...s, title: s.title.trim() }));
 	return {
 		title: data.title.trim(),
-		deadline: data.deadline || undefined,
-		// Editing with the field emptied is an explicit clear; on a NEW to-do
-		// there is nothing to clear, so leave it absent.
-		remindAt: data.remindAt ?? (editing ? null : undefined),
+		// Editing with the box emptied is an explicit clear; on a NEW to-do there
+		// is nothing to clear, so leave it absent. `|| undefined` used to be the
+		// whole of this line, which sent "unchanged" for every removal but the
+		// reminder's — the clear reached the wire as an absent key and the stored
+		// value outlived the gesture that removed it.
+		deadline: emptied(data.deadline, editing),
+		remindAt: emptied(data.remindAt, editing),
 		priority: data.priority ?? DEFAULT_PRIORITY,
-		notBefore: data.notBefore || undefined,
+		notBefore: emptied(data.notBefore, editing),
+		notes: emptied(data.notes?.trim(), editing),
+		estimatedMin: emptied(data.estimatedMin, editing),
 		emailReminder: data.emailReminder,
 		firstStep: data.firstStep?.trim() || undefined,
 		ifThen: data.ifThen?.trim() || undefined,

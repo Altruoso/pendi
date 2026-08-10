@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Todo } from '@pendi/types';
 import {
 	TodoForm,
+	emptied,
 	isoFromLocalDateTime,
 	localDateTimeOf,
 	offersEmailReminder,
@@ -256,6 +257,148 @@ describe('the scaffold text', () => {
 	it('travels trimmed, and absent when it is only spaces', () => {
 		expect(todoDraft(form({ firstStep: '  Open the doc ' }), false).firstStep).toBe('Open the doc');
 		expect(todoDraft(form({ ifThen: '   ' }), false).ifThen).toBeUndefined();
+	});
+});
+
+describe('an emptied box', () => {
+	// The one rule every clearable control shares, tested once where it lives
+	// rather than five times where it is used.
+	it('is a REMOVAL on an edit and an absence on a create', () => {
+		expect(emptied('', true)).toBe(null);
+		expect(emptied('', false)).toBeUndefined();
+		expect(emptied(undefined, true)).toBe(null);
+		expect(emptied(null, true)).toBe(null);
+		expect(emptied(undefined, false)).toBeUndefined();
+	});
+
+	it('leaves a real answer alone', () => {
+		expect(emptied('2026-09-01', true)).toBe('2026-09-01');
+		expect(emptied(30, true)).toBe(30);
+	});
+
+	it('does not read a zero as an empty box', () => {
+		// `0` is a number somebody typed, and the schema refuses it out loud
+		// (`estimatedMin` starts at 5). "Wrong" and "removed" are different
+		// answers, and a falsy check would silently give the second.
+		expect(emptied(0, true)).toBe(0);
+		expect(emptied(0, false)).toBe(0);
+	});
+});
+
+describe('the notes', () => {
+	it('are seeded from the to-do, and start blank on a new one', () => {
+		expect(todoFormSeed(todo({ notes: 'Photo under 100kb' })).notes).toBe('Photo under 100kb');
+		expect(todoFormSeed(null).notes).toBeUndefined();
+		// An existing to-do with no notes starts at `null`, which removes nothing.
+		expect(todoFormSeed(todo()).notes).toBe(null);
+	});
+
+	it('travel trimmed, and are REMOVED when an edit empties them', () => {
+		expect(todoDraft(form({ notes: '  Bring ID ' }), true).notes).toBe('Bring ID');
+		expect(todoDraft(form({ notes: '' }), true).notes).toBe(null);
+		expect(todoDraft(form({ notes: '   ' }), true).notes).toBe(null);
+		expect(todoDraft(form({ notes: undefined }), true).notes).toBe(null);
+	});
+
+	it('are simply absent on a new to-do, which has none to remove', () => {
+		expect(todoDraft(form({ notes: '' }), false).notes).toBeUndefined();
+		expect(todoDraft(form({ notes: 'Bring ID' }), false).notes).toBe('Bring ID');
+	});
+});
+
+describe('the estimate', () => {
+	it('rejects one outside the 5–480 the server enforces, and a fractional minute', () => {
+		expect(issuePaths(form({ estimatedMin: 4 }))).toContain('estimatedMin');
+		expect(issuePaths(form({ estimatedMin: 481 }))).toContain('estimatedMin');
+		expect(issuePaths(form({ estimatedMin: 30.5 }))).toContain('estimatedMin');
+		expect(issuePaths(form({ estimatedMin: 5 }))).toEqual([]);
+		expect(issuePaths(form({ estimatedMin: 480 }))).toEqual([]);
+	});
+
+	it('is restated exactly on an untouched edit', () => {
+		const seeded = todoFormSeed(todo({ estimatedMin: 45 }));
+		expect(seeded.estimatedMin).toBe(45);
+		expect(todoDraft(seeded, true).estimatedMin).toBe(45);
+	});
+
+	it('is REMOVED when an edit empties it', () => {
+		// The shared `Input type="number"` coerces an emptied box to `undefined`,
+		// which on the wire means "unchanged" — so this is the whole of whether a
+		// person can take an estimate back off.
+		expect(todoDraft(form({ estimatedMin: undefined }), true).estimatedMin).toBe(null);
+		expect(todoDraft(form({ estimatedMin: null }), true).estimatedMin).toBe(null);
+	});
+
+	it('is simply absent on a new to-do, which has none to remove', () => {
+		expect(todoFormSeed(null).estimatedMin).toBeUndefined();
+		expect(todoDraft(form({ estimatedMin: undefined }), false).estimatedMin).toBeUndefined();
+	});
+});
+
+describe('the deadline and the not-before gate', () => {
+	it('are REMOVED when an edit empties them', () => {
+		// Chat could clear both and the form could only ever set them, which is the
+		// same gate as a missing control pointed the other way.
+		expect(todoDraft(form({ deadline: '' }), true).deadline).toBe(null);
+		expect(todoDraft(form({ deadline: undefined }), true).deadline).toBe(null);
+		expect(todoDraft(form({ notBefore: '' }), true).notBefore).toBe(null);
+		expect(todoDraft(form({ notBefore: undefined }), true).notBefore).toBe(null);
+	});
+
+	it('travel unchanged when they hold a real answer', () => {
+		expect(todoDraft(form({ deadline: '2026-09-01' }), true).deadline).toBe('2026-09-01');
+		expect(todoDraft(form({ notBefore: REMIND }), true).notBefore).toBe(REMIND);
+	});
+
+	it('are simply absent on a new to-do, which has nothing to remove', () => {
+		expect(todoDraft(form({ deadline: '' }), false).deadline).toBeUndefined();
+		expect(todoDraft(form({ notBefore: '' }), false).notBefore).toBeUndefined();
+		expect(todoFormSeed(null).deadline).toBeUndefined();
+		expect(todoFormSeed(null).notBefore).toBeUndefined();
+	});
+
+	it('are seeded from the to-do, and clear nothing when it never had one', () => {
+		expect(todoFormSeed(todo({ deadline: '2026-09-01' })).deadline).toBe('2026-09-01');
+		expect(todoFormSeed(todo()).deadline).toBe(null);
+		expect(todoFormSeed(todo()).notBefore).toBe(null);
+	});
+});
+
+describe('the controls the tool used to have to itself', () => {
+	it('are in the template, bound to the fields the draft carries', () => {
+		// A scan rather than a behaviour, for the reason the email switch's own
+		// guard is scanned: the way this regresses is a deleted block in a
+		// `.svelte` file, and the package has no component-rendering harness (every
+		// test here is pure logic; there is no DOM environment). The payload above
+		// proves what the fields MEAN; this proves a person can reach them.
+		const src = readFileSync('src/lib/impl/todos/todo-editor.svelte', 'utf8');
+		expect(src).toContain('$formData.notes');
+		expect(src).toContain('$formData.estimatedMin');
+		expect(src).toContain('name="notes"');
+		expect(src).toContain('name="estimatedMin"');
+	});
+
+	it('put no `maxlength` on any box on the form', () => {
+		// House rule: a hard stop is invisible while typing and truncates a paste
+		// in silence. The schema refuses and the form says so.
+		//
+		// The ATTRIBUTE, not the word — the file talks about `maxlength` twice in
+		// comments explaining why it isn't here, and a scan that cannot tell the
+		// prose from the markup fails on the sentence that documents the rule.
+		const src = readFileSync('src/lib/impl/todos/todo-editor.svelte', 'utf8');
+		expect(src).not.toMatch(/maxlength\s*=/i);
+	});
+
+	it('leave the estimate in the open rather than behind the fold', () => {
+		// It is the field the planner reads ("find me a slot … (~30 min)"), so it
+		// sits with the deadline and the reminder. A control nobody can find is not
+		// the manual path the rule asks for.
+		const src = readFileSync('src/lib/impl/todos/todo-editor.svelte', 'utf8');
+		const estimate = src.indexOf('name="estimatedMin"');
+		const firstFold = src.indexOf('<Collapsible.Root');
+		expect(estimate).toBeGreaterThan(-1);
+		expect(firstFold).toBeGreaterThan(-1);
+		expect(estimate).toBeLessThan(firstFold);
 	});
 });
 
