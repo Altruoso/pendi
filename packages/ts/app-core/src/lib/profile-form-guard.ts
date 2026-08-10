@@ -213,7 +213,27 @@ export function createProfileAutosave<T>(deps: ProfileAutosaveDeps<T>) {
 	let lastSaved: string | null = null;
 	/** True only across the network call — never across validation. */
 	let saving = false;
+	/** Set by `dispose()`: the page is gone, so stop speaking to it. */
+	let disposed = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	// Every callback into the component goes through these. Once the page is torn
+	// down its `autoState` and `blockedNotice` are variables nobody renders, an
+	// error store nobody reads, and a toast that would land on whatever page the
+	// person opened instead. So after `dispose` nothing is painted or announced on
+	// their behalf. The SAVE is deliberately not gated the same way — see `dispose`.
+	const status = (s: AutosaveStatus) => {
+		if (!disposed) deps.onStatus(s);
+	};
+	const blocked = (notice: string | null) => {
+		if (!disposed) deps.onBlocked(notice);
+	};
+	const landed = (data: T) => {
+		if (!disposed) deps.onSaved(data);
+	};
+	const failed = (e: unknown) => {
+		if (!disposed) deps.onError(e);
+	};
 
 	function arm() {
 		clearTimeout(timer);
@@ -230,30 +250,31 @@ export function createProfileAutosave<T>(deps: ProfileAutosaveDeps<T>) {
 		const r = await deps.validate(false);
 		const step = autosaveStep({ snapshot, lastSaved, valid: r.valid });
 		if (step === 'skip') {
-			deps.onBlocked(null);
+			blocked(null);
 			return;
 		}
 		if (step === 'block') {
-			// Now paint them, so the offending field speaks where it happened.
-			await deps.validate(true);
+			// Now paint them, so the offending field speaks where it happened —
+			// unless there is no longer a field to speak on.
+			if (!disposed) await deps.validate(true);
 			// Drop any pending "Saved" so the two never show together.
-			deps.onStatus('idle');
+			status('idle');
 			// The `??` is the floor, not a formality: "invalid with nothing to point
 			// at" must still say the tab is unsaved rather than fall silent again.
-			deps.onBlocked(unsavedNotice(r.errors) ?? BLOCKED_FALLBACK);
+			blocked(unsavedNotice(r.errors) ?? BLOCKED_FALLBACK);
 			return;
 		}
-		deps.onBlocked(null);
+		blocked(null);
 		saving = true;
-		deps.onStatus('saving');
+		status('saving');
 		try {
 			await deps.save(data);
 			lastSaved = snapshot;
-			deps.onSaved(data);
-			deps.onStatus('saved');
+			landed(data);
+			status('saved');
 		} catch (e) {
-			deps.onStatus('idle');
-			deps.onError(e);
+			status('idle');
+			failed(e);
 		} finally {
 			saving = false;
 			// Anything edited while that was out fired its debounce into the early
@@ -284,7 +305,7 @@ export function createProfileAutosave<T>(deps: ProfileAutosaveDeps<T>) {
 				// Back at the last-saved shape — they undid the edit that would not
 				// validate. Cleared HERE because no pass runs on this branch, and a
 				// notice that outlives the problem is its own kind of lie.
-				deps.onBlocked(null);
+				blocked(null);
 				return;
 			}
 			arm();
@@ -307,8 +328,23 @@ export function createProfileAutosave<T>(deps: ProfileAutosaveDeps<T>) {
 		get saving(): boolean {
 			return saving;
 		},
-		/** Teardown: forget the pending pass rather than firing it into a dead form. */
+		/**
+		 * The page is gone. Cancels a pass that has not started yet, and stops every
+		 * callback into the component: nothing paints into a form nobody is looking
+		 * at, and no "Couldn't save just now" lands on the page they moved to.
+		 *
+		 * It does NOT cancel a save already on the wire, or the ONE follow-up that
+		 * save owes to an edit typed while it was out — that write can therefore
+		 * land a second or so after they leave, and this is a choice rather than an
+		 * oversight. The alternative reads tidier and costs more: those words are
+		 * the person's whether or not they navigated away in the moment it took to
+		 * store them, and dropping them at unmount would be the same silent loss
+		 * this whole thing exists to remove, through a door nobody would think to
+		 * check. The chain still cannot run on: with the page gone nothing edits the
+		 * form again, so the follow-up finds nothing changed and arms nothing.
+		 */
 		dispose(): void {
+			disposed = true;
 			clearTimeout(timer);
 			timer = undefined;
 		}

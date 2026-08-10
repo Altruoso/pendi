@@ -292,22 +292,27 @@ function lifeTab() {
 	const status: AutosaveStatus[] = [];
 	const blocked: (string | null)[] = [];
 	const errors: unknown[] = [];
+	const painted: boolean[] = [];
+	const landedBack: string[] = [];
 	let land: ((ok: boolean) => void) | null = null;
 
 	const auto = createProfileAutosave<string>({
 		read: () => ({ data: shape, snapshot: shape }),
-		validate: async () => ({
-			valid,
-			// The shape of a real superforms failure, so the notice under test is
-			// the one the page would actually show.
-			errors: valid ? {} : { understanding: { notes: [{ text: ['Too small'] }] } }
-		}),
+		validate: async (paint) => {
+			painted.push(paint);
+			return {
+				valid,
+				// The shape of a real superforms failure, so the notice under test is
+				// the one the page would actually show.
+				errors: valid ? {} : { understanding: { notes: [{ text: ['Too small'] }] } }
+			};
+		},
 		save: (data) =>
 			new Promise<void>((resolve, reject) => {
 				saved.push(data);
 				land = (ok) => (ok ? resolve() : reject(new Error('offline')));
 			}),
-		onSaved: () => {},
+		onSaved: (d) => landedBack.push(d),
 		onStatus: (s) => status.push(s),
 		onBlocked: (n) => blocked.push(n),
 		onError: (e) => errors.push(e)
@@ -324,6 +329,12 @@ function lifeTab() {
 		status,
 		blocked,
 		errors,
+		painted,
+		landedBack,
+		/** Everything the runner has said to the page, however it said it. */
+		get spoken() {
+			return status.length + blocked.length + errors.length + landedBack.length;
+		},
 		/** Type something. */
 		edit(next: string) {
 			shape = next;
@@ -473,11 +484,67 @@ describe('createProfileAutosave', () => {
 		expect(t.auto.lastSaved).toBe('a');
 	});
 
-	it('teardown drops the pending pass rather than firing it into a dead form', async () => {
+	it('teardown drops a pass that had not started', async () => {
 		const t = lifeTab();
 		t.edit('a');
 		t.auto.dispose();
 		await t.debounce(20);
 		expect(t.saved).toEqual([]);
+	});
+
+	it('teardown does not drop the edit a save on the wire still owes a pass', async () => {
+		// Leaving the page a second after typing is not consent to lose what you
+		// typed. The save under way finishes and its follow-up still runs, so the
+		// words land — deliberately, and documented on `dispose` as such.
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		t.edit('b'); // typed during the save …
+		await t.debounce(); // … stood down at the door
+		t.auto.dispose(); // … and now they navigate away
+		await t.settle(); // A lands
+		await t.debounce(); // the follow-up settles B
+		expect(t.saved).toEqual(['a', 'b']);
+	});
+
+	it('but it stops talking to the page it no longer has', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		t.edit('b');
+		await t.debounce();
+		t.auto.dispose();
+		const spoken = t.spoken;
+		await t.settle();
+		await t.debounce();
+		expect(t.saved).toEqual(['a', 'b']); // the write still happened …
+		expect(t.spoken).toBe(spoken); // … and nothing was painted for it
+	});
+
+	it('and a save that fails after they leave does not toast on the page they are on now', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		t.auto.dispose();
+		await t.settle(false);
+		await t.debounce(20);
+		expect(t.errors).toEqual([]);
+		expect(t.saved).toEqual(['a']); // and no retry chases them either
+	});
+
+	it('never paints errors into a form nobody is looking at', async () => {
+		const t = lifeTab();
+		t.edit('a');
+		await t.debounce();
+		t.setValid(false);
+		t.edit('emptied a note'); // invalid, typed during the save
+		await t.debounce();
+		t.auto.dispose();
+		await t.settle();
+		await t.debounce();
+		expect(t.saved).toEqual(['a']); // nothing invalid was written
+		// The deciding pass still runs; the painting one has nowhere to paint.
+		expect(t.painted).not.toContain(true);
+		expect(t.blocked.at(-1)).toBeNull();
 	});
 });
