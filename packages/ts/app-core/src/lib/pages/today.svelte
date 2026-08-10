@@ -64,6 +64,8 @@
 	import { treeLibrary } from '$lib/tree-library.svelte.js';
 	import { treeState } from '$lib/tree-state.svelte.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
+	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { boundTrackerCounts } from '$lib/comparison-view.js';
 	import {
 		consumePendingGrowFallback,
 		consumePendingTree,
@@ -318,6 +320,12 @@
 		}
 	});
 
+	/** Whether comparisons are a thing this profile can have at all — the same gate
+	 *  the Life › You trackers listing uses, for the same reason: a standalone
+	 *  profile has nobody to compare with, so the question is never asked rather
+	 *  than asked and answered "none". */
+	const canCompare = $derived(runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted');
+
 	const widgetCtx = $derived.by(
 		(): WidgetContext => ({
 			// Never hand widgets a plan for a DIFFERENT day: while a day switch is
@@ -369,6 +377,20 @@
 			createTracker: (input) => trackerState.create(input),
 			updateTracker: (id, patch) => trackerState.updateMeta(id, patch),
 			deleteTracker: (id) => trackerState.remove(id),
+			// The tracker widget's config edits the tracker's own goal, and a bound
+			// tracker sends that goal to everyone in the comparison it is bound to.
+			// That editor carries no comparison context of its own, so hand it the
+			// count and it says so beside the field — the same port the Life › You
+			// trackers listing wires to the same reading.
+			//
+			// Read INSIDE the call, never beside it: `comparisons.list()` starts the
+			// lazy first fetch, and hoisting it into a `$derived` here would make
+			// every Today load ask for a list only the tracker editor ever reads.
+			// Behind `canCompare` a standalone profile answers 0 without asking —
+			// that is a fact there and not a guess, since it has no friends, circles
+			// or comparisons for a tracker to be bound into.
+			countTrackerComparisons: (id) =>
+				canCompare ? (boundTrackerCounts(comparisons.list(), auth.user?.id ?? '').get(id) ?? 0) : 0,
 			logTracker: (id, date, delta) => trackerState.bump(id, date, delta),
 			setTrackerCount: (id, date, value) => trackerState.setCount(id, date, value),
 			setTrackerData: (id, data) => trackerState.setData(id, data),

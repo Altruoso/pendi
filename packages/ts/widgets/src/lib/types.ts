@@ -292,6 +292,32 @@ export interface WidgetContext {
 	createTracker?: (input: CreateTrackerRequest) => Promise<Tracker | null>;
 	/** Patch tracker meta (name/unit/color/target/source…). Immediate, not debounced. */
 	updateTracker?: (id: string, patch: UpdateTrackerRequest) => Promise<void>;
+	/**
+	 * How many of the viewer's comparisons this tracker's numbers already reach —
+	 * the answer to "is editing this tracker's goal also editing what a group
+	 * sees". 0 when it reaches none.
+	 *
+	 * Binding a tracker to a comparison shares its daily numbers, its unit and its
+	 * GOAL with everyone in that comparison — never its name. Consent for that is
+	 * gathered once, where the binding happens, so the editor does not ask again;
+	 * it states the same fact beside the goal field, at the moment somebody
+	 * changes the number. The editor is otherwise a surface with no comparison
+	 * anywhere in it, which is exactly why the reminder has to be brought TO it.
+	 *
+	 * A COUNT, deliberately — never the comparisons themselves. This package draws
+	 * trackers and must not learn what a comparison is; a number is the whole of
+	 * what the line needs, and it keeps the shape of one from leaking in here.
+	 *
+	 * **Absent means "say nothing", never "not shared".** Optional precisely so a
+	 * host that cannot answer — the gallery harness, or any surface with no
+	 * comparison store to read — may leave it off, and a false reassurance is worse
+	 * here than silence: the line renders only on a POSITIVE count, so no surface
+	 * can ever claim a tracker is private on a port nobody wired. A host answering 0
+	 * and a host answering nothing therefore look identical on screen, which is the
+	 * intended reading and the reason the return type is a plain number rather than
+	 * a loader's `number | undefined` — the distinction would decide nothing.
+	 */
+	countTrackerComparisons?: (id: string) => number;
 	/** Delete a tracker (and its series). */
 	deleteTracker?: (id: string) => Promise<void>;
 	/** Add `delta` (default +1) to a day's value (default today). Optimistic +
@@ -417,6 +443,7 @@ export type TrackerCtx = Pick<
 	| 'listTrackers'
 	| 'createTracker'
 	| 'updateTracker'
+	| 'countTrackerComparisons'
 	| 'deleteTracker'
 	| 'getTrackerSeries'
 	| 'listTrackerSignals'

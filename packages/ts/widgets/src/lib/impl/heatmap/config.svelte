@@ -151,6 +151,16 @@
 	const goalHint = $derived(
 		`Optional. The number you're aiming to reach each day${effectiveUnit ? `, in ${effectiveUnit}` : ''}. Leave it blank to just watch the trend over time.`
 	);
+	// How many comparisons this tracker's numbers already reach, so the goal field
+	// can say so where the number is actually changed — this editor carries no
+	// comparison context of its own, and the goal travels out of it (see
+	// WidgetContext.countTrackerComparisons). Only ever asked about a SAVED tracker:
+	// a form still being filled in is bound to nothing. A host that can't answer
+	// leaves the port off and this stays 0, which renders nothing at all rather than
+	// a claim that the tracker is private.
+	const comparisonCount = $derived(
+		pickedId && !showForm ? (ctx.countTrackerComparisons?.(pickedId) ?? 0) : 0
+	);
 
 	let wasOpen = false;
 	$effect(() => {
@@ -612,6 +622,19 @@
 					<span class="shrink-0 text-xs text-muted-foreground">{effectiveUnit}</span>
 				{/if}
 			</div>
+			{#if comparisonCount > 0}
+				<!-- The same fact the tracker picker states when somebody first agrees to a
+				     comparison, and the Life › You row repeats — met a third time, here at
+				     the field the goal is actually typed into. Nothing else on this editor
+				     mentions a comparison, so without this line a person changes what a
+				     group sees while reading a form that never said so. It informs; it does
+				     not warn — no icon, no caution colour, no suggestion that editing your
+				     own goal is a mistake. -->
+				<p class="text-[11px] text-muted-foreground">
+					In {comparisonCount === 1 ? 'a comparison' : `${comparisonCount} comparisons`}: this goal
+					is shared, with the tracker's daily numbers and unit — never its name.
+				</p>
+			{/if}
 		</div>
 	</div>
 {/snippet}
