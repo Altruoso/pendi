@@ -1,5 +1,6 @@
 import type { AuthProviders, User } from '@pendi/types';
 import { getAuthClient, getToken, clearToken } from './auth-client.js';
+import { authError, signupReason } from './auth-error.js';
 import { setToken } from './token.js';
 import { runtime } from './runtime.js';
 import { notifications } from './notifications.svelte.js';
@@ -82,7 +83,26 @@ export interface SocialConnection {
 	avatar: string | null;
 }
 
-/** Reactive auth state for the web app (account required), backed by Better Auth. */
+/**
+ * Reactive auth state for the web app (account required), backed by Better Auth.
+ *
+ * **Every method here rejects with an {@link AuthError}** — an `Error` carrying
+ * `status`, `code` and `detail`, the same three fields `PendiApiError` carries,
+ * so `errorMessage` can apply its provenance rules (no 5xx text, no status
+ * phrase) to an auth failure exactly as it does to an API one. `detail` is
+ * always identical to `message`, which is what makes routing these through
+ * `errorMessage` unable to reveal anything a raw `.message` did not. See
+ * auth-error.ts for the argument; every throw site below goes through
+ * `authError` so the contract cannot be half-true.
+ *
+ * The two exceptions are deliberate: `VerificationRetryLater` (a typed
+ * control-flow signal the poll loop catches by class, never shown to anyone),
+ * and a dropped connection — `@better-fetch` does not catch a rejecting `fetch`,
+ * so a network failure or an abort propagates out of the client UNWRAPPED, as a
+ * real `TypeError` / `AbortError`. That is why it is already refused by
+ * `errorMessage`'s `RUNTIME_ERROR_NAMES` and must stay unwrapped: re-wrapping it
+ * would erase the `.name` that refusal keys on.
+ */
 class AuthStore {
 	user = $state<User | null>(null);
 	/** Whether the signed-in user's email is verified. `null` until a session
@@ -196,7 +216,10 @@ class AuthStore {
 		// would otherwise be polled against the wrong signup.
 		clearVerificationClaim();
 		const { data, error } = await getAuthClient().signUp.email(input);
-		if (error || !data) throw new Error(error?.message ?? 'Could not create account');
+		// `signupReason` swaps Better Auth's "User already exists. Use another
+		// email." for Pendi's — same fact, opposite advice. See auth-error.ts.
+		if (error || !data)
+			throw authError(signupReason(error, 'Could not create account'), error ?? undefined);
 		if (getToken()) {
 			this.adopt(data.user);
 			return true;
@@ -237,7 +260,8 @@ class AuthStore {
 				Number.isFinite(header) && header > 0 ? header * 1000 : undefined
 			);
 		}
-		if (!res.ok) throw new Error(`Verification check failed (${res.status})`);
+		if (!res.ok)
+			throw authError(`Verification check failed (${res.status})`, { status: res.status });
 		const data = (await res.json()) as {
 			status?: VerificationClaimStatus;
 			session?: { token?: string };
@@ -265,23 +289,20 @@ class AuthStore {
 	/** Re-send the verification email (e.g. from the onboarding gate). */
 	async resendVerification(email: string): Promise<void> {
 		const { error } = await getAuthClient().sendVerificationEmail({ email, callbackURL: '/' });
-		if (error) throw new Error(error.message ?? 'Could not resend the verification email');
+		if (error) throw authError(error.message ?? 'Could not resend the verification email', error);
 	}
 
 	async login(input: LoginInput): Promise<void> {
 		const { data, error } = await getAuthClient().signIn.email(input);
-		if (error || !data) {
-			// Preserve the HTTP status + error code so callers can tell rejected
-			// credentials (401/403) from an unverified email (403 +
-			// EMAIL_NOT_VERIFIED) from a server/connection problem (404, 5xx, network).
-			const e = new Error(error?.message ?? 'Invalid email or password') as Error & {
-				status?: number;
-				code?: string;
-			};
-			e.status = error?.status;
-			e.code = error?.code;
-			throw e;
-		}
+		// The status + code are what let `login.svelte` tell rejected credentials
+		// (401/403) from an unverified email (403 + EMAIL_NOT_VERIFIED) from a
+		// server/connection problem (404, 5xx, network) — and write its own
+		// deliberately vague sentence for the first, rather than repeating
+		// whatever the server said. That page reads NEITHER `message` nor
+		// `detail`, on purpose: this is the one surface where the reason IS the
+		// disclosure.
+		if (error || !data)
+			throw authError(error?.message ?? 'Invalid email or password', error ?? undefined);
 		this.adopt(data.user);
 	}
 
@@ -320,7 +341,7 @@ class AuthStore {
 	 *  the current password for confirmation. */
 	async deleteAccount(password: string): Promise<void> {
 		const { error } = await getAuthClient().deleteUser({ password });
-		if (error) throw new Error(error.message ?? 'Could not delete account');
+		if (error) throw authError(error.message ?? 'Could not delete account', error);
 		clearToken();
 		this.user = null;
 		// Same cross-account hazard as logout: never leave this account's store
@@ -350,15 +371,17 @@ class AuthStore {
 		});
 		if (!res.ok) {
 			let message = 'Could not delete account.';
+			let code: string | undefined;
 			try {
 				const body = (await res.json()) as { message?: string; code?: string };
+				code = body.code;
 				if (body.code === 'SESSION_NOT_FRESH' || body.code === 'SESSION_EXPIRED')
 					message = 'For security, please sign in again, then delete your account.';
 				else if (body.message) message = body.message;
 			} catch {
 				// non-JSON error body — keep the default message
 			}
-			throw new Error(message);
+			throw authError(message, { status: res.status, code });
 		}
 		clearToken();
 		this.user = null;
@@ -377,13 +400,13 @@ class AuthStore {
 			email,
 			redirectTo: `${location.origin}/reset`
 		});
-		if (error) throw new Error(error.message ?? 'Could not send reset email');
+		if (error) throw authError(error.message ?? 'Could not send reset email', error);
 	}
 
 	/** Complete a reset using the token from the email link. */
 	async resetPassword(newPassword: string, token: string): Promise<void> {
 		const { error } = await getAuthClient().resetPassword({ newPassword, token });
-		if (error) throw new Error(error.message ?? 'Could not reset password');
+		if (error) throw authError(error.message ?? 'Could not reset password', error);
 	}
 
 	/**
@@ -413,8 +436,8 @@ class AuthStore {
 				errorCallbackURL: this.bridgeCallback(scheme),
 				disableRedirect: true
 			});
-			if (error) throw new Error(this.socialError(friendly, error));
-			if (!data?.url) throw new Error(`Could not start ${friendly} sign-in.`);
+			if (error) throw authError(this.socialError(friendly, error), error);
+			if (!data?.url) throw authError(`Could not start ${friendly} sign-in.`);
 			await open(data.url);
 			return;
 		}
@@ -430,7 +453,7 @@ class AuthStore {
 			// of Better Auth's default error page.
 			errorCallbackURL: this.bridgeCallback(`${origin}/auth/callback`)
 		});
-		if (error) throw new Error(this.socialError(friendly, error));
+		if (error) throw authError(this.socialError(friendly, error), error);
 	}
 
 	/** Start "Continue with Discord". */
@@ -472,8 +495,8 @@ class AuthStore {
 				callbackURL: this.bridgeCallback(`pendi://auth/callback?link=1&provider=${provider}`),
 				disableRedirect: true
 			});
-			if (error) throw new Error(this.socialError(friendly, error));
-			if (!data?.url) throw new Error(`Could not start ${friendly} linking.`);
+			if (error) throw authError(this.socialError(friendly, error), error);
+			if (!data?.url) throw authError(`Could not start ${friendly} linking.`);
 			await open(data.url);
 			return;
 		}
@@ -481,7 +504,7 @@ class AuthStore {
 			provider,
 			callbackURL: `${location.origin}/settings/account?linked=${provider}`
 		});
-		if (error) throw new Error(this.socialError(friendly, error));
+		if (error) throw authError(this.socialError(friendly, error), error);
 	}
 
 	/** Link Discord to the signed-in account. */
@@ -548,7 +571,7 @@ class AuthStore {
 	 *  for email/password, `discord` for a linked Discord login). */
 	async listLinkedAccounts(): Promise<{ providerId: string; accountId: string }[]> {
 		const { data, error } = await getAuthClient().listAccounts();
-		if (error) throw new Error(error.message ?? 'Could not load linked accounts');
+		if (error) throw authError(error.message ?? 'Could not load linked accounts', error);
 		return (data ?? []).map((a) => ({ providerId: a.providerId, accountId: a.accountId }));
 	}
 
@@ -618,7 +641,7 @@ class AuthStore {
 			providerId: provider,
 			accountId
 		});
-		if (error) throw new Error(error.message ?? `Could not disconnect ${friendly}`);
+		if (error) throw authError(error.message ?? `Could not disconnect ${friendly}`, error);
 	}
 
 	/** Unlink the Discord login from the current account. */
@@ -658,15 +681,17 @@ class AuthStore {
 		});
 		if (!res.ok) {
 			let message = 'Could not set a password.';
+			let code: string | undefined;
 			try {
 				const body = (await res.json()) as { message?: string; code?: string };
+				code = body.code;
 				if (body.code === 'SESSION_NOT_FRESH' || body.code === 'SESSION_EXPIRED')
 					message = 'For security, please sign in again, then set your password.';
 				else if (body.message) message = body.message;
 			} catch {
 				// non-JSON error body — keep the default message
 			}
-			throw new Error(message);
+			throw authError(message, { status: res.status, code });
 		}
 	}
 }
