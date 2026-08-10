@@ -624,7 +624,9 @@
 			// project owner can change this."), and `errorMessage` is what digs that
 			// sentence out of a `PendiApiError` while refusing the wire text — status
 			// line, route and all — that used to arrive here as `e.message`. Every
-			// catch below reads the same way; the fallbacks live in `projects-copy.ts`.
+			// catch below that used to show `e.message` reads this way now, and its
+			// fallback lives in `projects-copy.ts`. The catches that never carried a
+			// description — unchain, assign, the project save — keep their own line.
 			toast.error(errorMessage(e, STEP_ERROR.moveStart));
 		}
 	}

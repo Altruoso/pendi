@@ -34,7 +34,7 @@ export const STEP_ERROR = {
 	/** The "Finish by" modal — setting a step's target date, or clearing it. */
 	finishDate: "Couldn't change that finish date just now.",
 	/** The "Minutes on …" modal — pinning one day's minutes, or unpinning them. */
-	dayMinutes: "Couldn't set that day's minutes just now.",
+	dayMinutes: "Couldn't change that day's minutes just now.",
 	/** "Back on it" — dropping one of a step's declared break periods. */
 	endBreak: "Couldn't end that break just now.",
 	/** Dragging a bar's far edge, which declares new effort for the step. */
