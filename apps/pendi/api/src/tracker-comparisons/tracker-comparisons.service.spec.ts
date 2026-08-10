@@ -222,10 +222,17 @@ function build(seed: Seed = {}) {
       (circles.get(cid) ?? []).map((user) => ({ circle: cid, user })),
     ),
   };
+  // Reads that FAIL, as opposed to rows that are not there. The repository
+  // answers a missing row with `null` and never throws for it, so a throw here
+  // is the infrastructure case and nothing else.
+  const unreadable = new Set<string>();
   const trackersRepo = {
-    get: jest.fn(
-      async (uid: string, tid: string) => trackers.get(`${uid}~${tid}`) ?? null,
-    ),
+    get: jest.fn(async (uid: string, tid: string) => {
+      if (unreadable.has(`${uid}~${tid}`)) {
+        throw new Error('surreal is having a moment');
+      }
+      return trackers.get(`${uid}~${tid}`) ?? null;
+    }),
   };
   const trackerService = {
     series: jest.fn(
@@ -330,6 +337,12 @@ function build(seed: Seed = {}) {
       const t = trackers.get(`${uid}~${tid}`);
       if (t) trackers.set(`${uid}~${tid}`, { ...t, ...meta });
     },
+    /** Make one tracker's read THROW, the way a database having a moment does.
+     *  Not the same event as deleting it, and the chart must not confuse the
+     *  two. */
+    breakRead: (uid: string, tid: string) => unreadable.add(`${uid}~${tid}`),
+    /** …and the moment it passes. */
+    healRead: (uid: string, tid: string) => unreadable.delete(`${uid}~${tid}`),
     /** Log a day onto somebody's tracker — the one event that must never move
      *  which axis the chart is drawn on. */
     log: (uid: string, tid: string, day: string, value: number) => {
@@ -1589,13 +1602,15 @@ describe('TrackerComparisonsService', () => {
     expect(chart.outlierPoints).toEqual([]);
   });
 
-  it('draws an honest empty chart when every bound tracker has been deleted', async () => {
+  it('stamps values, not fractions, when every bound tracker has been deleted', async () => {
     // Everybody is a member, nobody is drawable, and the gate's "does this
-    // person hold the chart in values" question has nobody left to ask. Pinned
-    // because it is the one place the rule answers vacuously, and a vacuous
-    // answer should be a decision somebody made rather than one nobody noticed:
-    // the chart is empty either way, so what matters is that it stays drawable
-    // and says nothing about anyone.
+    // person hold the chart in values" question has nobody left to ask. The
+    // stamp is the whole point of this test — without asserting it the case
+    // passes under either answer, and this one is a truth claim: no goal was
+    // resolved for anybody and nothing was divided by anything, so calling the
+    // result fractions of each contributor's own day would describe a
+    // computation that did not happen and put a 1.0 finished-day line on the
+    // chart referring to nobody.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -1619,6 +1634,10 @@ describe('TrackerComparisonsService', () => {
       '2026-08-07',
       0,
     );
+    expect(chart.band.axis).toBe('value');
+    // Nobody's goal survived the deletions, which is why the stamp above is the
+    // honest one: there is nothing here to be a fraction of.
+    expect(chart.series.every((s) => s.goal === undefined)).toBe(true);
     // Still both of them, still in the comparison — losing a tracker is not
     // leaving one.
     expect(chart.series.map((s) => s.userId).sort()).toEqual(
@@ -1628,6 +1647,72 @@ describe('TrackerComparisonsService', () => {
     expect(chart.series.every((s) => s.aboveAxis === false)).toBe(true);
     expect(chart.band.axisMax).toBeGreaterThan(0);
     expect(chart.outlierPoints).toEqual([]);
+  });
+
+  it('does not let a failed tracker read reinterpret the whole chart', async () => {
+    // A read that THREW is a fact about a database, not about whether this
+    // person has a goal — their tracker may be sitting there with one on it.
+    // Counting it as a deletion would drop them from the axis vote, so one
+    // transient error would change what every height on the chart MEANS for
+    // that response and change it back on the next, with nothing to show for
+    // it. A misdrawn line recovers; a silently reinterpreted axis does not
+    // announce itself.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 12 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 8 } },
+      },
+      trackerMeta: {
+        [`${OWNER}~t-owner`]: { unit: 'cups', target: 12 },
+        [`${FRIEND}~t-friend`]: { unit: 'litres', target: 8 },
+      },
+    });
+    // The comparison carries a shared pair, which is what makes the two
+    // failures distinguishable at all: a member the server BELIEVES has no
+    // tracker takes that pair as their criterion, so an implementation that
+    // resolves one for an unreachable tracker would hand them a goal of 10 and
+    // put the chart straight back into fractions on somebody's guess.
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ unit: 'cups', target: 10 }) as never,
+    );
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+
+    const window = ['2026-08-01', '2026-08-07'] as const;
+    expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
+      'fraction',
+    );
+
+    w.breakRead(FRIEND, 't-friend');
+
+    const during = await w.svc.series(OWNER, cmp.id, ...window, 0);
+    expect(during.band.axis).toBe('value');
+    // They are still in the picture, with nothing to show and — this is the
+    // part that matters — no criterion invented on their behalf.
+    const theirs = during.series.find((s) => s.userId === FRIEND);
+    expect(theirs?.counts).toEqual({});
+    expect(theirs?.goal).toBeUndefined();
+    expect(theirs?.unit).toBeUndefined();
+    expect(theirs?.aboveAxis).toBe(false);
+
+    // And it is transient: the next read puts the chart back exactly as it was.
+    w.healRead(FRIEND, 't-friend');
+    expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
+      'fraction',
+    );
+
+    // The contrast that makes the distinction load-bearing. The same member,
+    // the same empty series, deleted rather than unreachable: now the server
+    // KNOWS they have nothing of their own, so the shared pair is honestly
+    // theirs and they are out of the vote entirely — opposite answer, opposite
+    // axis, from a series that looks identical.
+    w.trackers.delete(`${FRIEND}~t-friend`);
+    const after = await w.svc.series(OWNER, cmp.id, ...window, 0);
+    expect(after.band.axis).toBe('fraction');
+    const gone = after.series.find((s) => s.userId === FRIEND);
+    expect(gone?.counts).toEqual({});
+    expect([gone?.unit, gone?.goal]).toEqual(['cups', 10]);
   });
 
   it('normalises each member by their own goal before deciding what is off-scale', async () => {

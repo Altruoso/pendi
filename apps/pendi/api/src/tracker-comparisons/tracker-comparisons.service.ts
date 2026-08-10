@@ -527,13 +527,15 @@ export class TrackerComparisonsService {
    *
    * **Every member carries their OWN completion criterion, and the chart has
    * two axes because of it.** `memberCriterion` resolves each participant's
-   * `unit` and `goal` from the tracker they bound — never re-derived here, and
-   * never re-derived by a client. When every DRAWABLE participant has a goal,
-   * the cloud is normalised by each contributor's own goal and the band comes
-   * back stamped `fraction`, so eight of twelve cups and three of eight litres
-   * are the same height and neither was converted into the other. Otherwise it
-   * is `value`, exactly as it always was: somebody who has set no goal is not
-   * dropped from the picture so the rest can have a tidier axis.
+   * `unit` and `goal` from the tracker they bound, falling back to the
+   * comparison's shared pair where their own tracker names none — never
+   * re-derived here, and never re-derived by a client. When there is at least
+   * one DRAWABLE participant and every one of them has a goal, the cloud is
+   * normalised by each contributor's own goal and the band comes back stamped
+   * `fraction`, so eight of twelve cups and three of eight litres are the same
+   * height and neither was converted into the other. Otherwise it is `value`,
+   * exactly as it always was: somebody who has set no goal is not dropped from
+   * the picture so the rest can have a tidier axis.
    *
    * "Drawable" excludes a participant whose bound tracker no longer EXISTS.
    * They have an empty series forever, so holding the whole group in value mode
@@ -544,6 +546,15 @@ export class TrackerComparisonsService {
    * consequence is worth stating, because it is the property that keeps a chart
    * from lurching under people: the axis can change on a membership, a binding
    * or a goal — never on somebody logging.
+   *
+   * **With NOBODY drawable the stamp is `value`, and that is a truth claim
+   * rather than a safety one.** A comparison whose every bound tracker has been
+   * deleted has no goals anywhere — nothing was divided by anything, so calling
+   * the result fractions of each contributor's own day would describe a
+   * computation that did not happen, and the 1.0 finished-day line a renderer
+   * draws from it would refer to nobody. `ComparisonAxis` names value mode the
+   * fallback for exactly "no goal to be a fraction of"; no goals at all is the
+   * furthest case of it, not an exception to it.
    *
    * **And the axis is PER-VIEWER, exactly as the band is**, for exactly the
    * same reason: the participant set is. A block hides a goal-less member from
@@ -598,38 +609,50 @@ export class TrackerComparisonsService {
     );
 
     const series: ComparisonMemberSeries[] = participants.map((m, i) => {
-      const days = readings[i].counts;
-      const values = Object.values(days);
+      const found = readings[i];
+      const values = Object.values(found.counts);
       // `memberCriterion` is the whole rule and this is its only call site: a
       // second derivation anywhere — here, in a client, in a row renderer —
       // would be a second answer to "what is this person's day".
-      const { unit, goal } = memberCriterion(
-        readings[i].tracker,
-        ctx.comparison,
-      );
+      //
+      // It is not asked at all about a tracker that could not be READ. Its
+      // deleted-tracker rule hands out the shared default, which is the right
+      // answer for a tracker that is genuinely gone and a guess dressed as an
+      // answer for one that is simply unreachable this second — their real
+      // target may be sitting on it. Absent is the honest wire for that.
+      const criterion: { unit?: string; goal?: number } =
+        found.tracker === 'unreadable'
+          ? {}
+          : memberCriterion(
+              found.tracker === 'deleted' ? null : found.tracker,
+              ctx.comparison,
+            );
       return {
         userId: m.user,
-        counts: days,
+        counts: found.counts,
         typical: median(values),
         total: values.reduce((sum, v) => sum + v, 0),
         // Filled in below: it is a comparison against the band, which does not
         // exist until every member has been read.
         aboveAxis: false,
-        ...(unit !== undefined ? { unit } : {}),
-        ...(goal !== undefined ? { goal } : {}),
+        ...(criterion.unit !== undefined ? { unit: criterion.unit } : {}),
+        ...(criterion.goal !== undefined ? { goal: criterion.goal } : {}),
       };
     });
 
     // WHICH AXIS — see the method doc. All-or-nothing, and value mode is the
     // fallback: one member without a goal of their own takes the whole chart
-    // back to raw numbers rather than being left out of it. A member whose
-    // bound tracker is GONE is not drawable and cannot hold the group, which is
-    // the one exception and the reason the reading carries the tracker at all.
+    // back to raw numbers rather than being left out of it.
+    //
+    // Only a member whose tracker is GONE sits outside this vote. A tracker
+    // that could not be READ leaves its owner in it with nothing to offer —
+    // which is a vote for value mode, and deliberately so: a transient database
+    // hiccup on one member's read must not reinterpret the whole axis for one
+    // response and put it back on the next. A misdrawn line recovers; a chart
+    // that silently changed what its heights MEAN does not announce itself.
+    const drawable = series.filter((_, i) => readings[i].tracker !== 'deleted');
     const fraction =
-      series.length > 0 &&
-      series.every(
-        (s, i) => readings[i].tracker === null || s.goal !== undefined,
-      );
+      drawable.length > 0 && drawable.every((s) => s.goal !== undefined);
 
     // The band is fitted to the per-(member, day) CLOUD, not to the members'
     // typicals: one enormous day must not rescale everyone's ordinary one into
@@ -694,11 +717,18 @@ export class TrackerComparisonsService {
    *
    * **The tracker comes back WITH the days because two decisions need it and
    * neither is worth a second read.** Its `unit` and `target` resolve this
-   * member's completion criterion ({@link memberCriterion}), and whether it
-   * exists at all decides whether they are DRAWABLE — a member whose tracker is
+   * member's completion criterion ({@link memberCriterion}), and whether it is
+   * there at all decides whether they are DRAWABLE — a member whose tracker is
    * gone has an empty series forever and does not get to hold the whole chart
-   * in value mode. `null` is exactly that case, and it is the truth rather than
-   * an error: they are still in the comparison, with nothing to show.
+   * in value mode.
+   *
+   * **A tracker that is MISSING and a read that FAILED are different answers,
+   * and this is the method that has to tell them apart.** The repository
+   * returns `null` for a row that is not there without throwing, so a throw is
+   * infrastructure and nothing else. Both leave the member with nothing to
+   * show — that much was always true and is not an error — but only the first
+   * is knowledge about them. See {@link MemberReading}, and {@link series} for
+   * what the axis does with each.
    *
    * `derived` trackers go through {@link TrackerService.series}, which is what
    * makes a comparison built on rhythms, media or messages work at all —
@@ -714,8 +744,9 @@ export class TrackerComparisonsService {
   ): Promise<MemberReading> {
     const tracker = await this.trackers
       .get(userId, trackerId)
-      .catch(() => null);
-    if (!tracker) return { tracker: null, counts: {} };
+      .then((t) => t ?? ('deleted' as const))
+      .catch(() => 'unreadable' as const);
+    if (typeof tracker === 'string') return { tracker, counts: {} };
     const raw =
       tracker.source === 'derived'
         ? await this.trackerService
@@ -1186,18 +1217,32 @@ export function stewardOf(
 
 /**
  * What one participant's bound tracker yielded: their positive days in the
- * window, and the tracker itself — `null` when it has since been deleted.
+ * window, and the tracker itself — or which of the two ways it was not there.
  *
  * The tracker is kept rather than reduced to a criterion on the spot because
  * two separate questions are asked of it, and only one of them is the
  * criterion: {@link memberCriterion} reads its `unit` and `target`, and the
- * axis gate reads whether it EXISTS. Collapsing it early would leave the gate
+ * axis gate reads whether it is there. Collapsing it early would leave the gate
  * unable to tell "no goal, tracker gone" from "no goal, tracker right here",
  * which are opposite answers about whether this member holds the chart in value
  * mode.
+ *
+ * **`'deleted'` and `'unreadable'` are separate values because the axis treats
+ * them as opposites, and one of them is not a fact about the member at all.**
+ *
+ *  - `'deleted'` — the tracker is not there. A settled state, and the member is
+ *    out of the axis vote: an empty series forever must not hold a group in
+ *    value mode.
+ *  - `'unreadable'` — the READ failed. That is a fact about a database, and it
+ *    says nothing about whether this person has a goal; their tracker may be
+ *    sitting there with one on it. Treating it as `'deleted'` would let one
+ *    transient error drop them from the vote and reinterpret the whole chart's
+ *    geometry for that response, silently and only that once. So they stay in
+ *    the vote with no criterion resolved, which fails toward the axis that
+ *    claims less.
  */
 interface MemberReading {
-  tracker: { unit?: string; target?: number } | null;
+  tracker: { unit?: string; target?: number } | 'deleted' | 'unreadable';
   counts: Record<string, number>;
 }
 
