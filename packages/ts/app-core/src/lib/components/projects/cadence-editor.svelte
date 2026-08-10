@@ -145,12 +145,12 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<Form.Label class="text-xs text-muted-foreground">What is it?</Form.Label>
-					<Input
-						{...props}
-						bind:value={$formData.title}
-						maxlength={160}
-						placeholder="The weekly changelog"
-					/>
+					<!-- No `maxlength`: a hard stop is invisible while typing and silently
+					     truncates a paste. `ProjectCadence.title` owns the 160-character
+					     bound, `cadenceIssues` asks the wire schema for it against the
+					     trimmed title that is actually sent, and the refusal arrives under
+					     this field rather than as a submit that does nothing. -->
+					<Input {...props} bind:value={$formData.title} placeholder="The weekly changelog" />
 				{/snippet}
 			</Form.Control>
 			<Form.FieldErrors />

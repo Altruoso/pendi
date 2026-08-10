@@ -7,14 +7,42 @@
 // form accepts is exactly what the API accepts, limits included, and a rule the
 // server adds cannot go unsaid here.
 //
-// That binds the form to the SERVER, and to nothing else: `update_todo` does
-// not consume these DTOs — it declares its own input schema and casts past the
-// request type — so the two paths can still drift, and today they do (the tool
-// clears `deadline` and `notBefore` with an explicit `null`; the DTO has no way
-// to say it, so this form cannot offer it). Reconciling that means changing the
-// shared request types, which is not this file's to change.
+// That binds the form to the SERVER, and to nothing else. It used to bind it to
+// rather less: `update_todo` declared its own input schema and cast past the
+// request type, so the chat door and this one could drift field by field. They
+// share one vocabulary now — the tool PICKS its patch out of `UpdateTodoRequest`,
+// with no second schema and no cast — and the request types have since learned to
+// say "take this off" (`null`) for every to-do field a person can empty.
+//
+// The widget port those drafts travel through (`../../types.ts`) has since been
+// widened to match, in both directions: it carries `notes` and `estimatedMin`,
+// which the chat could write and this form had no controls for, and it spells
+// every clearable field `T | null`, so a box somebody empties here says the same
+// thing chat says. That order mattered — controls first would have been controls
+// whose values are dropped one layer down, which is the failure {@link
+// offersEmailReminder} exists to document.
+//
+// Nine gestures on this form remove something, and all nine now reach the
+// server. Eight say `null` — the reminder, the deadline, the not-before gate,
+// the notes, the estimate, the first step, the if-then, the appeal chip. The
+// ninth is `subtasks`, which says `[]` instead: an empty list already means
+// "none left", so {@link UpdateTodoRequest} leaves it merely optional and a
+// nullable would be a second spelling of one thing. Different word, same
+// promise — absence never means removal on a merge.
+//
+// What is STILL asymmetric: `update_todo` writes none of the scaffold (first
+// step, if-then, subtasks), the appeal chips, or the create-time email flag.
+// That is not a gate — the rule asks that a capability have a manual door, and
+// those five have one. `goalLabel` is neither side's: the plate's hobby menu
+// owns the link to a goal.
 import { z } from 'zod';
-import { CreateTodoRequest, DEFAULT_PRIORITY, UpdateTodoRequest, type Todo } from '@pendi/types';
+import {
+	CreateTodoRequest,
+	DEFAULT_PRIORITY,
+	UpdateTodoRequest,
+	type TaskAppeal,
+	type Todo
+} from '@pendi/types';
 
 /** Said by the schema for a value of only spaces and by {@link todoFormError}
  *  for an empty one — the same mistake, so the same sentence. */
@@ -88,26 +116,55 @@ export function isoFromLocalDateTime(value: string): string | null {
 }
 
 /**
+ * What an emptied control MEANS on the wire.
+ *
+ * `null` on an EDIT — take this off — and absent on a CREATE, which has nothing
+ * to take off. Absent is what a merge patch reads as "I didn't touch this", so a
+ * field somebody visibly emptied has to say `null` or the removal is a gesture
+ * the server never hears; that is {@link UpdateTodoRequest}'s whole subject.
+ *
+ * An empty STRING is an emptied box. A `0` is not: it is a number somebody
+ * typed, and the schema gets to refuse it out loud rather than this quietly
+ * reading it as a clear. (`estimatedMin` starts at 5, so 0 is always wrong —
+ * "wrong" and "removed" are different answers and the person deserves the one
+ * they meant.)
+ *
+ * Shared by the bound setters in the editor and by {@link todoDraft}, so the box
+ * and the payload cannot come to different conclusions about the same blank.
+ */
+export function emptied<T extends string | number>(
+	value: T | null | undefined,
+	editing: boolean
+): T | null | undefined {
+	const gone = value === undefined || value === null || value === '';
+	return gone ? (editing ? null : undefined) : value;
+}
+
+/**
  * What the editor holds while it is being filled in.
  *
- * `remindAt` takes the UPDATE side's nullable shape, for exactly the reason
- * {@link UpdateTodoRequest.remindAt} documents: `.optional()` alone cannot say
- * "the person cleared the reminder time", so emptying the field left the linked
- * reminder standing and it fired anyway. `null` means remove it.
+ * The clearable fields take the UPDATE side's nullable shape, for exactly the
+ * reason {@link UpdateTodoRequest} documents: `.optional()` alone cannot say
+ * "the person cleared this", so emptying the reminder left it standing and it
+ * fired anyway. `null` means remove it.
  */
 export const TodoForm = CreateTodoRequest.pick({
 	title: true,
-	deadline: true,
 	priority: true,
-	notBefore: true,
 	emailReminder: true,
-	firstStep: true,
-	ifThen: true,
-	subtasks: true,
-	appeal: true
+	subtasks: true
 })
 	.extend({
 		remindAt: UpdateTodoRequest.shape.remindAt,
+		deadline: UpdateTodoRequest.shape.deadline,
+		notBefore: UpdateTodoRequest.shape.notBefore,
+		notes: UpdateTodoRequest.shape.notes,
+		estimatedMin: UpdateTodoRequest.shape.estimatedMin,
+		firstStep: UpdateTodoRequest.shape.firstStep,
+		ifThen: UpdateTodoRequest.shape.ifThen,
+		// A chip is emptied by DESELECTING it, which is the same statement an
+		// emptied box makes and needs the same `null` to travel.
+		appeal: UpdateTodoRequest.shape.appeal,
 		// The same element schema and the same cap, only always PRESENT: the
 		// editor indexes into this list to render it, and an absent-vs-empty
 		// distinction it has no way to show is a distinction it should not carry.
@@ -138,11 +195,31 @@ export const TodoForm = CreateTodoRequest.pick({
 export type TodoFormData = z.infer<typeof TodoForm>;
 
 /**
- * What the editor hands back: the create DTO's fields, with `remindAt` widened
- * to the update side's nullable clear. One object serves both ports because
- * only an EDIT can carry `null` — a new to-do has no reminder to remove.
+ * What the editor hands back: the create DTO's fields, with every field a person
+ * can EMPTY widened to the update side's nullable clear. One object serves both
+ * ports because only an EDIT can carry `null` — a new to-do has nothing to
+ * remove, so {@link todoDraft} sends absence there instead.
  */
-export type TodoDraft = Omit<CreateTodoRequest, 'remindAt'> & { remindAt?: string | null };
+export type TodoDraft = Omit<
+	CreateTodoRequest,
+	| 'remindAt'
+	| 'deadline'
+	| 'notBefore'
+	| 'notes'
+	| 'estimatedMin'
+	| 'firstStep'
+	| 'ifThen'
+	| 'appeal'
+> & {
+	remindAt?: string | null;
+	deadline?: string | null;
+	notBefore?: string | null;
+	notes?: string | null;
+	estimatedMin?: number | null;
+	firstStep?: string | null;
+	ifThen?: string | null;
+	appeal?: TaskAppeal | null;
+};
 
 /**
  * The editor's starting data — from the to-do being edited, or blank for a new
@@ -155,23 +232,27 @@ export type TodoDraft = Omit<CreateTodoRequest, 'remindAt'> & { remindAt?: strin
  * than re-derived from the local-time box it is displayed in.
  */
 export function todoFormSeed(todo?: Todo | null): TodoFormData {
+	// An existing to-do with an empty field starts at `null`, which removes
+	// nothing; a NEW one has no such field to speak about at all. Same rule for
+	// every clearable box, via the same helper the setters use.
+	const seed = <T extends string | number>(value: T | undefined) => emptied(value, !!todo);
 	return {
 		title: todo?.title ?? '',
-		deadline: todo?.deadline,
-		// An existing to-do with no reminder starts at `null`, which removes
-		// nothing; a NEW one has no reminder to speak about at all.
-		remindAt: todo?.remindAt ?? (todo ? null : undefined),
+		deadline: seed(todo?.deadline),
+		remindAt: seed(todo?.remindAt),
 		priority: todo?.priority ?? DEFAULT_PRIORITY,
-		notBefore: todo?.notBefore,
+		notBefore: seed(todo?.notBefore),
+		notes: seed(todo?.notes),
+		estimatedMin: seed(todo?.estimatedMin),
 		// Never seeded from the to-do: the update port carries no email flag, so
 		// there is nothing an edit could send back and nothing it should show.
 		// {@link offersEmailReminder} is the other half — the editor asks the
 		// question only where the answer travels.
 		emailReminder: false,
-		firstStep: todo?.firstStep,
-		ifThen: todo?.ifThen,
+		firstStep: seed(todo?.firstStep),
+		ifThen: seed(todo?.ifThen),
 		subtasks: (todo?.subtasks ?? []).map((s) => ({ ...s })),
-		appeal: todo?.appeal
+		appeal: seed(todo?.appeal)
 	};
 }
 
@@ -202,16 +283,29 @@ export function todoDraft(data: TodoFormData, editing: boolean): TodoDraft {
 	const subtasks = data.subtasks.map((s) => ({ ...s, title: s.title.trim() }));
 	return {
 		title: data.title.trim(),
-		deadline: data.deadline || undefined,
-		// Editing with the field emptied is an explicit clear; on a NEW to-do
-		// there is nothing to clear, so leave it absent.
-		remindAt: data.remindAt ?? (editing ? null : undefined),
+		// Editing with the box emptied is an explicit clear; on a NEW to-do there
+		// is nothing to clear, so leave it absent. `|| undefined` used to be the
+		// whole of this line, which sent "unchanged" for every removal but the
+		// reminder's — the clear reached the wire as an absent key and the stored
+		// value outlived the gesture that removed it.
+		deadline: emptied(data.deadline, editing),
+		remindAt: emptied(data.remindAt, editing),
 		priority: data.priority ?? DEFAULT_PRIORITY,
-		notBefore: data.notBefore || undefined,
+		notBefore: emptied(data.notBefore, editing),
+		notes: emptied(data.notes?.trim(), editing),
+		estimatedMin: emptied(data.estimatedMin, editing),
 		emailReminder: data.emailReminder,
-		firstStep: data.firstStep?.trim() || undefined,
-		ifThen: data.ifThen?.trim() || undefined,
-		subtasks: subtasks.length ? subtasks : undefined,
-		appeal: data.appeal
+		firstStep: emptied(data.firstStep?.trim(), editing),
+		ifThen: emptied(data.ifThen?.trim(), editing),
+		// The ninth clear, and the only one NOT spelled `null`: an empty list
+		// already says "none left", so {@link UpdateTodoRequest} deliberately leaves
+		// `subtasks` merely optional and `[]` is the removal. This line ignored
+		// `editing` and sent absence for both, so taking the last step off a to-do
+		// and saving put the step straight back on screen — the removal that
+		// appears to fail, one line below the eight that no longer do.
+		subtasks: subtasks.length ? subtasks : editing ? [] : undefined,
+		// A deselected chip lands here as `undefined` — the same "gone" an emptied
+		// box makes — so it needs no shape of its own.
+		appeal: emptied(data.appeal, editing)
 	};
 }

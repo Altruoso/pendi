@@ -186,8 +186,9 @@
 	}
 	/** The editor validated this against the same DTOs these ports carry, so this
 	 *  is a routing step and nothing else — the only thing it decides is which
-	 *  port the draft goes to, and that a `null` reminder (the user cleared it)
-	 *  is meaningless on a to-do that does not exist yet. */
+	 *  port the draft goes to, and that a `null` (the user cleared the box) is
+	 *  meaningless on a to-do that does not exist yet, so the create door takes
+	 *  every clear back to absence. */
 	function saveEditor(data: TodoDraft, existing: Todo | null) {
 		if (existing) {
 			ctx.todos.update(existing, {
@@ -196,6 +197,8 @@
 				remindAt: data.remindAt,
 				priority: data.priority,
 				notBefore: data.notBefore,
+				notes: data.notes,
+				estimatedMin: data.estimatedMin,
 				firstStep: data.firstStep,
 				ifThen: data.ifThen,
 				subtasks: data.subtasks,
@@ -203,15 +206,17 @@
 			});
 		} else {
 			ctx.todos.add(data.title, {
-				deadline: data.deadline,
+				deadline: data.deadline ?? undefined,
 				remindAt: data.remindAt ?? undefined,
 				priority: data.priority,
-				notBefore: data.notBefore,
+				notBefore: data.notBefore ?? undefined,
+				notes: data.notes ?? undefined,
+				estimatedMin: data.estimatedMin ?? undefined,
 				emailReminder: data.emailReminder,
-				firstStep: data.firstStep,
-				ifThen: data.ifThen,
+				firstStep: data.firstStep ?? undefined,
+				ifThen: data.ifThen ?? undefined,
 				subtasks: data.subtasks,
-				appeal: data.appeal
+				appeal: data.appeal ?? undefined
 			});
 		}
 	}

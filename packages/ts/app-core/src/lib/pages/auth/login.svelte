@@ -10,6 +10,8 @@
 	import { Input } from '@pendi/ui/input';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { PROVIDER_ERROR } from '$lib/account-copy.js';
 	import DiscordButton from '$lib/components/auth/discord-button.svelte';
 	import GoogleButton from '$lib/components/auth/google-button.svelte';
 	import GithubButton from '$lib/components/auth/github-button.svelte';
@@ -39,6 +41,14 @@
 	// Social providers are available only when the server has them configured; the
 	// auth client exposes the methods regardless, so we just try and surface any
 	// failure (PROVIDER_NOT_FOUND → a friendly "not available" message).
+	//
+	// These four catches read the reason through `errorMessage`, which the
+	// email/password branch below deliberately does NOT: nothing has named an
+	// account yet here. The flow fails while we are still asking the auth client
+	// for a consent-screen URL, before any email is typed and before the provider
+	// is contacted, so there is no "does this account exist" for a reason to give
+	// away. What a raw `e.message` DID give away is machine text — a status
+	// phrase, a route, a proxy's interstitial — and that is what stops here.
 	async function signInDiscord() {
 		error = '';
 		discordBusy = true;
@@ -46,7 +56,7 @@
 			// Web navigates the tab to Discord; native opens the system browser.
 			await auth.signInWithDiscord();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
+			error = errorMessage(e, PROVIDER_ERROR.signIn('Discord'));
 		} finally {
 			discordBusy = false;
 		}
@@ -58,7 +68,7 @@
 		try {
 			await auth.signInWithGoogle();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start Google sign-in.';
+			error = errorMessage(e, PROVIDER_ERROR.signIn('Google'));
 		} finally {
 			googleBusy = false;
 		}
@@ -70,7 +80,7 @@
 		try {
 			await auth.signInWithGitHub();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start GitHub sign-in.';
+			error = errorMessage(e, PROVIDER_ERROR.signIn('GitHub'));
 		} finally {
 			githubBusy = false;
 		}
@@ -82,7 +92,7 @@
 		try {
 			await auth.signInWithApple();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not start Apple sign-in.';
+			error = errorMessage(e, PROVIDER_ERROR.signIn('Apple'));
 		} finally {
 			appleBusy = false;
 		}

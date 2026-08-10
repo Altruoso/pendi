@@ -131,6 +131,12 @@ export interface TodosPort {
    * of. Absent leaves the stored value; `null` REMOVES it. `priority` is
    * pointedly not in the list: an absent priority IS the default, so it has no
    * removed state to reach.
+   *
+   * `completedAt` is omitted for a different reason: it is not a field anyone
+   * hands in at all. The implementation DERIVES it from the status transition
+   * (stamping on done, unsetting on re-open) and discards any that arrives, so
+   * a key here would be accepted by the type and dropped by the runtime —
+   * exactly the drift the twin above exists to prevent.
    */
   patch(
     userId: string,
@@ -146,6 +152,7 @@ export interface TodosPort {
       | "firstStep"
       | "ifThen"
       | "appeal"
+      | "completedAt"
     > & {
       /** `null` clears the reminder time AND drops the linked reminder. */
       remindAt?: string | null;

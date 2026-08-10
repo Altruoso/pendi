@@ -158,11 +158,18 @@
 						>About your life right now <span class="text-muted-foreground">(optional)</span
 						></Form.Label
 					>
+					<!-- No `maxlength`: a hard stop is invisible while typing and silently
+					     truncates a paste — and this is the field most likely to receive
+					     one. `OnboardingProfile.bio` owns the bound, and because the
+					     profile saves as one row every surface that writes it already
+					     refuses rather than trims: the Life tab paints this field's error
+					     and names its section ("About you" is in LIFE_SECTION for exactly
+					     this), and both onboarding shells validate before their one save
+					     and come back with a reason. -->
 					<Textarea
 						{...props}
 						bind:value={$formData.bio}
 						rows={2}
-						maxlength={500}
 						placeholder="Final-year med student · retired, two grandkids · running my own studio…"
 					/>
 				{/snippet}

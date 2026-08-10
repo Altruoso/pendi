@@ -23,12 +23,14 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
+	import { Textarea } from '@pendi/ui/textarea';
 	import { Button } from '@pendi/ui/button';
 	import { Switch } from '@pendi/ui/switch';
 	import { Checkbox } from '@pendi/ui/checkbox';
-	import { ChevronDown, ListTree, X } from '@lucide/svelte';
+	import { ChevronDown, ListTree, NotepadText, X } from '@lucide/svelte';
 	import {
 		TodoForm,
+		emptied,
 		isoFromLocalDateTime,
 		localDateTimeOf,
 		offersEmailReminder,
@@ -92,6 +94,7 @@
 	const steps = $derived($formData.subtasks);
 	let newStep = $state('');
 	let breakdownOpen = $state(false);
+	let notesOpen = $state(false);
 
 	// Seed the form once per open (keyed by which to-do), so typing never re-seeds.
 	let seededFor: string | null = null;
@@ -106,8 +109,11 @@
 		reset({ data: todoFormSeed(todo) });
 		newStep = '';
 		// The scaffold starts folded (plain block first, upgrade second) but opens
-		// itself when this to-do already carries one.
+		// itself when this to-do already carries one. Notes follow the same rule:
+		// folded is not hidden if the fold opens on the to-dos that have something
+		// behind it, and a note nobody can see is a note nobody will edit.
 		breakdownOpen = Boolean(todo?.firstStep || todo?.ifThen || todo?.subtasks?.length);
+		notesOpen = Boolean(todo?.notes);
 	});
 
 	function addStep() {
@@ -193,11 +199,15 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label class="text-xs font-medium text-muted-foreground">Deadline</Form.Label>
+						<!-- Emptying this on an EXISTING to-do is `null`, which takes the
+						     deadline off; on a new one there is nothing to take off, so it
+						     stays absent. `|| undefined` said "unchanged" for both, so the
+						     date somebody deleted came straight back. -->
 						<Input
 							{...props}
 							type="date"
 							bind:value={
-								() => $formData.deadline ?? '', (v) => ($formData.deadline = v || undefined)
+								() => $formData.deadline ?? '', (v) => ($formData.deadline = emptied(v, !!todo))
 							}
 						/>
 					{/snippet}
@@ -218,7 +228,37 @@
 							type="datetime-local"
 							bind:value={
 								() => localDateTimeOf($formData.remindAt),
-								(v) => ($formData.remindAt = isoFromLocalDateTime(v) ?? (todo ? null : undefined))
+								(v) => ($formData.remindAt = emptied(isoFromLocalDateTime(v), !!todo))
+							}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors class="text-xs" />
+			</Form.Field>
+			<!-- The estimate sits HERE, in the open, beside the deadline and the
+			     reminder rather than behind a fold: it is the same family (when, and
+			     how much of you it wants), and it is the one field on this form that
+			     changes what Pendi DOES — the plate offers "find me a slot before
+			     Friday for this (~30 min)" off the back of it, and the engine weighs
+			     what fits. A field the planner reads should not need finding. -->
+			<Form.Field {form} name="estimatedMin" class="space-y-1.5">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs font-medium text-muted-foreground">
+							How long? (minutes)
+						</Form.Label>
+						<!-- No `min`/`max`/`step`: the browser enforces those with a hard stop
+						     and a tooltip in its own voice, and 5–480 is the schema's to say.
+						     The shared Input coerces an emptied box to `undefined`, which
+						     `emptied` then turns into the clear an edit means by it. -->
+						<Input
+							{...props}
+							type="number"
+							inputmode="numeric"
+							placeholder="30"
+							bind:value={
+								() => $formData.estimatedMin ?? undefined,
+								(v) => ($formData.estimatedMin = emptied(v, !!todo))
 							}
 						/>
 					{/snippet}
@@ -243,12 +283,14 @@
 					<Form.Label class="text-xs font-medium text-muted-foreground">
 						Don't show before
 					</Form.Label>
+					<!-- Emptying the gate on an EXISTING to-do lets the item come back now,
+					     which is a `null` and not an absent key. -->
 					<Input
 						{...props}
 						type="datetime-local"
 						bind:value={
 							() => localDateTimeOf($formData.notBefore),
-							(v) => ($formData.notBefore = isoFromLocalDateTime(v) ?? undefined)
+							(v) => ($formData.notBefore = emptied(isoFromLocalDateTime(v), !!todo))
 						}
 					/>
 				{/snippet}
@@ -380,6 +422,56 @@
 							Tie the start to a moment you'll actually notice: a time, a place, or the thing you do
 							right before.
 						</Form.Description>
+						<Form.FieldErrors class="text-xs" />
+					</Form.Field>
+				</div>
+			</Collapsible.Content>
+		</Collapsible.Root>
+
+		<!-- Notes: the long tail, and the tallest control on the form, so it folds
+		     (DESIGN.md — group a tall modal's controls rather than letting it scroll
+		     into a wall) beside "Break it down" rather than above the buttons as a
+		     third of the page. It is a disclosure and not a hiding place: the trigger
+		     says "· written" when there is something behind it, and the fold opens
+		     itself on any to-do that already has notes. -->
+		<Collapsible.Root bind:open={notesOpen}>
+			<Collapsible.Trigger
+				class="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors hover:bg-muted/60"
+			>
+				<NotepadText class="size-4 text-muted-foreground" />
+				<span class="flex-1 text-left">
+					Notes
+					{#if !notesOpen && $formData.notes?.trim()}
+						<span class="text-muted-foreground">· written</span>
+					{:else if !notesOpen}
+						<span class="font-normal text-muted-foreground">(optional)</span>
+					{/if}
+				</span>
+				<ChevronDown
+					class="size-4 text-muted-foreground transition-transform {notesOpen ? 'rotate-180' : ''}"
+				/>
+			</Collapsible.Trigger>
+			<Collapsible.Content>
+				<div class="pt-3">
+					<Form.Field {form} name="notes" class="space-y-1.5">
+						<Form.Control>
+							{#snippet children({ props })}
+								<!-- The trigger a line above already says "Notes"; saying it twice
+								     is chrome, so the label is for assistive tech only. -->
+								<Form.Label class="sr-only">Notes</Form.Label>
+								<!-- No `maxlength` (the house rule, and the schema sets no limit
+								     here anyway): a hard stop is invisible while typing and
+								     truncates a paste in silence. Emptied on an EDIT is a clear. -->
+								<Textarea
+									{...props}
+									rows={3}
+									placeholder="Anything you'll want in front of you when you start"
+									bind:value={
+										() => $formData.notes ?? '', (v) => ($formData.notes = emptied(v, !!todo))
+									}
+								/>
+							{/snippet}
+						</Form.Control>
 						<Form.FieldErrors class="text-xs" />
 					</Form.Field>
 				</div>
