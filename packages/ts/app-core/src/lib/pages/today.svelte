@@ -384,8 +384,11 @@
 			// trackers listing wires to the same reading.
 			//
 			// Read INSIDE the call, never beside it: `comparisons.list()` starts the
-			// lazy first fetch, and hoisting it into a `$derived` here would make
-			// every Today load ask for a list only the tracker editor ever reads.
+			// lazy first fetch, so evaluating it on Today's own setup path — a plain
+			// `const` next to this ctx — would ask every Today load for a list only
+			// the tracker editor ever reads. (A `$derived` would defer it just as
+			// well, being pull-based; the closure is simply the smaller way to say
+			// it, and it keeps the fetch owned by the surface that needs it.)
 			// Behind `canCompare` a standalone profile answers 0 without asking —
 			// that is a fact there and not a guess, since it has no friends, circles
 			// or comparisons for a tracker to be bound into.
