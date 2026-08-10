@@ -7,12 +7,24 @@
 // form accepts is exactly what the API accepts, limits included, and a rule the
 // server adds cannot go unsaid here.
 //
-// That binds the form to the SERVER, and to nothing else: `update_todo` does
-// not consume these DTOs — it declares its own input schema and casts past the
-// request type — so the two paths can still drift, and today they do (the tool
-// clears `deadline` and `notBefore` with an explicit `null`; the DTO has no way
-// to say it, so this form cannot offer it). Reconciling that means changing the
-// shared request types, which is not this file's to change.
+// That binds the form to the SERVER, and to nothing else. It used to bind it to
+// rather less: `update_todo` declared its own input schema and cast past the
+// request type, so the chat door and this one could drift field by field. They
+// share one vocabulary now — the tool PICKS its patch out of `UpdateTodoRequest`,
+// with no second schema and no cast — and the request types have since learned to
+// say "take this off" (`null`) for every to-do field a person can empty.
+//
+// So what still separates the two doors is no longer the schema. It is the WIDGET
+// PORT this form's draft travels through: `WidgetContext.todos.add` / `.update`
+// (`../../types.ts`) each enumerate their own field list, and app-core's
+// `todosData` enumerates it again behind them. Neither list carries `notes` or
+// `estimatedMin`, and both spell `deadline` / `notBefore` as a bare `string`
+// where the DTO now spells them `string | null`. Hence today's asymmetry, in both
+// directions: the chat can write two fields this form has no control for, and
+// clear two that this form can only ever set. Every one of those four closes in
+// the port — widening this file's schema first would only build controls whose
+// values are dropped one layer down, which is the failure {@link
+// offersEmailReminder} exists to document.
 import { z } from 'zod';
 import { CreateTodoRequest, DEFAULT_PRIORITY, UpdateTodoRequest, type Todo } from '@pendi/types';
 
