@@ -349,8 +349,15 @@
 						<!-- The tile is 80px square, so a long reason is clipped by the
 						     tile's own `overflow-hidden`. `title` recovers the tail for a
 						     pointer, and only for a pointer — a tooltip is unreachable by
-						     touch, which is where a chat composer mostly lives, so the
-						     sentence below is written short for the box it lands in. -->
+						     touch, which is where a chat composer mostly lives.
+						     The two sentences that land here are NOT written short for the
+						     box: at 56 and 63 characters they are the longest in
+						     `SOCIAL_FALLBACK`, in its smallest container. That is the trade
+						     social-copy.ts argues for — the tile's only control is the ✕, so
+						     the sentence names THAT instead of offering a "try again" the
+						     surface cannot do, and naming it costs more words than it saves.
+						     So the clip is real on touch, and the reason to accept it is the
+						     sentence being right rather than the sentence being short. -->
 						<div
 							class="absolute inset-0 flex items-center justify-center bg-destructive/70 p-1 text-center"
 							title={s.error}
