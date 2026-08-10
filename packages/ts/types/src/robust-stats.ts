@@ -187,13 +187,21 @@ const DEFAULT_MIN_SPAN = 1;
  * mirrors value mode, where `axisMax` has always grown to fit the ordinary
  * values and let `target` fall where it falls — one rule, two units.
  *
- * The same number as the Today rows' bar headroom in app-core's
- * `comparison-view.ts`, and exported so the two CAN converge on one geometry.
- * They do not yet: that file still carries its own `BAR_HEADROOM = 1.25`, so
- * today these are two constants that agree rather than one that is shared, and
- * re-pointing it here is owed work. A meter row and a chart line that disagree
- * about where "my whole day" sits are two answers to one question on the same
- * screen, and two literals are how that starts.
+ * **ONE constant, shared rather than restated.** The Today rows' bar headroom
+ * IS this export — `todayBar` in app-core's `comparison-view.ts` imports it —
+ * so a meter row and a chart line cannot drift apart about where "my whole day"
+ * sits. That is why it is exported at all: two literals typed to agree on the
+ * day they are written are still two things somebody can move one of, and a row
+ * and a line giving different answers to one question on the same screen is the
+ * failure this prevents by construction rather than by vigilance.
+ *
+ * They share the NUMBER, not the whole geometry, and the difference is exactly
+ * the table above. A row's reference tick is fixed at 1/1.25 = 80% of its
+ * track, always, because a row is scaled to its own reference and to nothing
+ * else. A chart's goal line STARTS at that same 80% and descends from there as
+ * the axis grows past this floor to cover ordinary values. So the two agree in
+ * the floor case and separate when a group routinely overshoots — which is the
+ * axis doing its job, not a misalignment to be repaired by pinning either one.
  */
 export const GOAL_HEADROOM_SCALE = 1.25;
 
