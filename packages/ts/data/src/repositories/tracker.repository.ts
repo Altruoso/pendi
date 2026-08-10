@@ -4,6 +4,19 @@ import { BaseRepository } from "../base.repository";
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /**
+ * A tracker meta patch, plus the one field that must be able to say "cleared".
+ *
+ * `target` is re-declared rather than intersected, for the reason `TodoPatch`
+ * spells out next door: an intersection would narrow `number | null` straight
+ * back to `number`, which is the whole bug. Absent leaves the stored goal;
+ * `null` removes it (see {@link TrackerRepository.patch}).
+ */
+export type TrackerMetaPatch = Omit<
+  Partial<Omit<Tracker, "id" | "data" | "signal">>,
+  "target"
+> & { target?: number | null };
+
+/**
  * User-defined trackers — a named metric plus its whole dated series in ONE
  * `data` blob (`counts[YYYY-MM-DD] = n`). One row per tracker; every dashboard
  * placement that points at the tracker id shares the same live series (the app
@@ -43,14 +56,30 @@ export class TrackerRepository extends BaseRepository {
     return parsed.success ? parsed.data : null;
   }
 
-  /** Merge flat meta fields (name/unit/color/target/…). NEVER pass `data` or
-   *  `signal` here — MERGE can't delete a nested key, so a MERGEd signal would keep
-   *  a stale `groupId`/`sources` when switching source shapes. Use {@link setData}
-   *  for the series and {@link setSignal} (which SETs) for the spec. */
+  /**
+   * Merge flat meta fields (name/unit/color/target/…). NEVER pass `data` or
+   * `signal` here — MERGE can't delete a nested key, so a MERGEd signal would keep
+   * a stale `groupId`/`sources` when switching source shapes. Use {@link setData}
+   * for the series and {@link setSignal} (which SETs) for the spec.
+   *
+   * An absent key leaves the stored value alone; an explicit `target: null`
+   * CLEARS the daily goal, which is what `UpdateTrackerRequest.target`'s
+   * nullability maps onto. The mechanism is the house one, documented on
+   * `cohesion.repository.ts` and used verbatim by
+   * `TrackerComparisonRepository.patch` for the very same field on the
+   * comparison side: MERGE cannot remove a key, but it CAN store a null, and
+   * `plain()` strips nulls on read — so a nulled goal comes back absent and
+   * `Tracker.parse` sees exactly what "no goal" has always looked like.
+   *
+   * A second `SET target = NONE` statement would erase the key outright, and it
+   * was not chosen: it would split one save into two writes, so a rename that
+   * also cleared the goal could half-land. Nothing reads a tracker row except
+   * through {@link get}/{@link listByUser}, and both go through `plain()`.
+   */
   async patch(
     userId: string,
     id: string,
-    meta: Partial<Omit<Tracker, "id" | "data" | "signal">>,
+    meta: TrackerMetaPatch,
   ): Promise<Tracker | null> {
     await this.db.query(
       `UPDATE tracker MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,

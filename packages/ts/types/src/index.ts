@@ -5676,7 +5676,10 @@ export const FetchedFeed = z.object({
 });
 export type FetchedFeed = z.infer<typeof FetchedFeed>;
 
-/** A reader folder (user-scoped, ordered). */
+/** A reader folder (user-scoped, ordered). `name` is deliberately unbounded on
+ *  the ENTITY so any stored row still parses; the length rule lives on the
+ *  write shape ({@link CreateReaderFolderRequest}), which is where it can be
+ *  enforced without retroactively rejecting somebody's existing folder. */
 export const ReaderFolder = z.object({
   id: z.string(),
   name: z.string(),
@@ -5690,6 +5693,43 @@ export const ReaderState = z.object({
   subs: z.array(FeedSubscription).default([]),
 });
 export type ReaderState = z.infer<typeof ReaderState>;
+
+/**
+ * Subscribe to a feed by URL — the reader's one create path.
+ *
+ * `url` is a URL and not a bare string because the SERVER dereferences it: an
+ * unparseable address survives the form, crosses the network, and comes back as
+ * an opaque failure the person has to guess at, when the field itself could
+ * have said so. `folderId` absent means the top level.
+ *
+ * Written to be usable from a plain function, not only from a `<form>`: the
+ * reader's native iOS rows submit with no DOM form anywhere in the path, so the
+ * validation has to sit in the shared submit rather than in the markup.
+ */
+export const SubscribeFeedRequest = z.object({
+  url: z.url(),
+  folderId: z.string().optional(),
+});
+export type SubscribeFeedRequest = z.infer<typeof SubscribeFeedRequest>;
+
+/**
+ * Name a reader folder — and the same shape a RENAME sends. The reader's folder
+ * dialog is one form serving both, so they share one schema and cannot drift
+ * into disagreeing about what a folder may be called.
+ *
+ * `max(80)` is not invented here. It is the bound the API has enforced on this
+ * exact field all along, and it is what every other user-typed name in this
+ * file settles on ({@link Tracker.name}, {@link TrackerGroup.name}). Trimmed
+ * before the length check, so a name of nothing but spaces is empty rather than
+ * valid — and so the trimming the callers already do by hand happens once, in
+ * the shape.
+ */
+export const CreateReaderFolderRequest = z.object({
+  name: z.string().trim().min(1).max(80),
+});
+export type CreateReaderFolderRequest = z.infer<
+  typeof CreateReaderFolderRequest
+>;
 
 // ── Journal (per-day rich entry) ─────────────────────────────────────────────
 
@@ -6148,6 +6188,14 @@ export const Tracker = z.object({
    * The comparison's own shared target is a DEFAULT, never a write: nothing in
    * a comparison edits this field, and this field edits nothing in a comparison
    * (see {@link TrackerComparison.target}).
+   *
+   * **Absent and `0` are different statements, and a form must not blur them.**
+   * Absent is "no goal" — no ceiling on the heatmap, no nudge, and (in a
+   * comparison) no criterion, so the row shows a bare number. `0` is a goal OF
+   * zero: a real, deliberate target that a logged day of 1 already exceeds. A
+   * negative is neither, and clamping one with `Math.max(0, …)` invents a goal
+   * of zero the user never typed — reject the input instead, so the person who
+   * meant `5` and typed `-5` is told, not silently given a goal.
    */
   target: z.number().nonnegative().optional(),
   createdAt: z.iso.datetime(),
@@ -6182,14 +6230,47 @@ export const CreateTrackerRequest = z.object({
   /** For `derived` trackers — the ambient signal(s) to surface. */
   signal: TrackerSignalSpec.optional(),
   activityMetric: z.string().max(48).optional(),
+  /** Optional daily goal. Absent is "no goal"; `0` is a goal OF zero. See
+   *  {@link Tracker.target} — same field, same rule, and the same reason a
+   *  negative must be REJECTED rather than clamped to 0. */
   target: z.number().nonnegative().optional(),
 });
 export type CreateTrackerRequest = z.infer<typeof CreateTrackerRequest>;
 
-/** Patch a tracker's meta and/or its whole series blob. `data`, when present,
- *  REPLACES the series wholesale (the deletion-safe path); meta fields merge. */
+/**
+ * Patch a tracker's meta and/or its whole series blob. `data`, when present,
+ * REPLACES the series wholesale (the deletion-safe path); meta fields merge —
+ * so **an absent meta key leaves the stored value alone.**
+ *
+ * That merge is why `target` is NULLABLE, for the same reason
+ * {@link UpdateTodoRequest.remindAt} is: `.optional()` alone cannot say "the
+ * user cleared the daily goal", because absent and cleared look identical on
+ * the wire, and the old goal quietly survived every attempt to remove it.
+ *
+ * **Absent leaves the stored goal; `null` REMOVES it; a number replaces it.**
+ * `0` is never the eraser — it is a goal of zero, which is a different
+ * statement (see {@link Tracker.target}).
+ *
+ * This is not only about the tracker's own form. A bound tracker's `target`
+ * travels to a comparison's audience as {@link ComparisonMemberSeries.goal} and
+ * resolves that member's completion criterion, so a goal that could be set but
+ * never removed would leave somebody permanently measured against a number they
+ * had stopped choosing. {@link UpdateComparisonRequest.target} spells the same
+ * rule for the comparison's own shared default.
+ *
+ * **A form built on this must SEED `target` from the tracker it is editing.**
+ * `sveltekit-superforms` infers `null` as the default for a nullable field —
+ * `zod4(UpdateTrackerRequest).defaults` is `{ target: null }` — so a form
+ * initialised from the bare schema submits a CLEAR for a goal nobody touched.
+ * `defaults(zod4(UpdateTrackerRequest), { target: tracker.target ?? null })`
+ * is correct in both directions: it restates an existing goal, and for a
+ * tracker that has none, `null` clears nothing.
+ */
 export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
   data: TrackerData.optional(),
+  // Nullability layered onto the SAME field schema, so the sign limit can never
+  // drift from the create form's.
+  target: CreateTrackerRequest.shape.target.nullable(),
 });
 export type UpdateTrackerRequest = z.infer<typeof UpdateTrackerRequest>;
 

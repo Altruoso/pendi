@@ -8,11 +8,13 @@ import {
 	type ReaderPorts
 } from '@pendi/reader';
 import type {
+	CreateReaderFolderRequest,
 	FeedItem,
 	FeedRecommendation,
 	FeedSubscription,
 	ReaderFolder,
-	ReaderState
+	ReaderState,
+	SubscribeFeedRequest
 } from '@pendi/types';
 import { LOCAL_USER } from './local-core';
 
@@ -283,7 +285,7 @@ export function makeLocalReader(repos: PendiRepositories, fetchImpl: typeof glob
 		refreshFeeds: async (): Promise<{ added: number }> => ({
 			added: await reader.refreshFor(LOCAL_USER)
 		}),
-		subscribeFeed: (url: string, folderId?: string): Promise<FeedSubscription> =>
+		subscribeFeed: ({ url, folderId }: SubscribeFeedRequest): Promise<FeedSubscription> =>
 			reader.subscribeByUrl(LOCAL_USER, url, folderId),
 		markFeedItemsRead: (guids: string[] | 'all'): Promise<void> =>
 			reader.markRead(LOCAL_USER, guids),
@@ -300,13 +302,13 @@ export function makeLocalReader(repos: PendiRepositories, fetchImpl: typeof glob
 				await repos.feedSubs.patch(LOCAL_USER, feedIds[i], { folderId, order: i });
 			}
 		},
-		createFolder: async (name: string): Promise<ReaderFolder> => {
+		createFolder: async ({ name }: CreateReaderFolderRequest): Promise<ReaderFolder> => {
 			const existing = await repos.readerFolders.listFor(LOCAL_USER);
 			const folder: ReaderFolder = { id: crypto.randomUUID(), name, order: existing.length };
 			await repos.readerFolders.upsert(LOCAL_USER, folder);
 			return folder;
 		},
-		renameFolder: (id: string, name: string): Promise<void> =>
+		renameFolder: (id: string, { name }: CreateReaderFolderRequest): Promise<void> =>
 			repos.readerFolders.patch(LOCAL_USER, id, { name }),
 		deleteFolder: async (id: string): Promise<void> => {
 			// Its feeds drop back to the top level, then the folder goes.

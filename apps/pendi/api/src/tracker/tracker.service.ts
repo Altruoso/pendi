@@ -119,9 +119,17 @@ export class TrackerService {
     });
   }
 
-  /** Patch meta (MERGE), and/or REPLACE the signal spec + the series (SET) — each
-   *  with the right SurrealDB verb so a switched group/source or a dropped day
-   *  really disappears. */
+  /**
+   * Patch meta (MERGE), and/or REPLACE the signal spec + the series (SET) — each
+   * with the right SurrealDB verb so a switched group/source or a dropped day
+   * really disappears.
+   *
+   * `target` is the one meta field that can be CLEARED: absent leaves the
+   * stored goal, an explicit `null` removes it, a number replaces it. The null
+   * travels straight through to the MERGE, which stores it, and the read strips
+   * it again — see {@link TrackerRepository.patch}. `0` is not the eraser; it is
+   * a goal of zero and is stored as one.
+   */
   async update(
     userId: string,
     id: string,
@@ -150,6 +158,12 @@ export class TrackerService {
     // comparison measures this member against, up to and including which axis
     // the whole chart is drawn on. A rename or a colour still says nothing
     // about anybody's days and still stays silent.
+    //
+    // `!== undefined` and not a truthiness check, deliberately: `target: null`
+    // is a CLEAR, and it is the loudest of the three — a member who had a
+    // criterion loses it, and their row drops out of fraction mode back to a
+    // bare number in front of everybody watching. `target: 0` is a real goal
+    // and announces for the same reason.
     if (
       data ||
       signal !== undefined ||

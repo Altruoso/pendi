@@ -81,6 +81,8 @@ import {
   FeedSubscription,
   ReaderFolder,
   ReaderState,
+  type CreateReaderFolderRequest,
+  type SubscribeFeedRequest,
   FriendEdge,
   BlockedUser,
   type CreateReportRequest,
@@ -1230,13 +1232,12 @@ export class PendiClient {
     return ReaderState.parse(await this.json(`/feeds/reader`));
   }
 
-  /** Subscribe by URL — the server validates, registers, and ingests items. */
-  async subscribeFeed(
-    url: string,
-    folderId?: string,
-  ): Promise<FeedSubscription> {
+  /** Subscribe by URL — the server validates, registers, and ingests items.
+   *  Takes the request shape rather than loose arguments so the form that fills
+   *  it and the route that accepts it are the same contract. */
+  async subscribeFeed(input: SubscribeFeedRequest): Promise<FeedSubscription> {
     return FeedSubscription.parse(
-      await this.post(`/feeds/subscriptions`, { url, folderId }),
+      await this.post(`/feeds/subscriptions`, input),
     );
   }
 
@@ -1263,12 +1264,17 @@ export class PendiClient {
     await this.postVoid(`/feeds/subscriptions/reorder`, { folderId, feedIds });
   }
 
-  async createFolder(name: string): Promise<ReaderFolder> {
-    return ReaderFolder.parse(await this.post(`/feeds/folders`, { name }));
+  async createFolder(input: CreateReaderFolderRequest): Promise<ReaderFolder> {
+    return ReaderFolder.parse(await this.post(`/feeds/folders`, input));
   }
 
-  async renameFolder(id: string, name: string): Promise<void> {
-    await this.patchVoid(`/feeds/folders/${encodeURIComponent(id)}`, { name });
+  /** A rename sends the same single field a create does — one shape, so the
+   *  two can't disagree about what a folder may be called. */
+  async renameFolder(
+    id: string,
+    input: CreateReaderFolderRequest,
+  ): Promise<void> {
+    await this.patchVoid(`/feeds/folders/${encodeURIComponent(id)}`, input);
   }
 
   async deleteFolder(id: string): Promise<void> {

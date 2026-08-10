@@ -68,7 +68,7 @@ class ReaderStore {
 
 	/** Server-validating subscribe: registers the feed and ingests its items. */
 	async subscribe(url: string, folderId?: string): Promise<ReaderSub> {
-		const created = toSub(await api.subscribeFeed(url, folderId));
+		const created = toSub(await api.subscribeFeed({ url, folderId }));
 		if (!this.isSubscribed(created.url)) this.subs = [...this.subs, created];
 		return created;
 	}
@@ -119,7 +119,7 @@ class ReaderStore {
 	// ── Folders ────────────────────────────────────────────────────────────────
 
 	async addFolder(name: string): Promise<ReaderFolder> {
-		const created = await api.createFolder(name.trim());
+		const created = await api.createFolder({ name: name.trim() });
 		const folder = { id: created.id, name: created.name };
 		this.folders = [...this.folders, folder];
 		return folder;
@@ -127,7 +127,7 @@ class ReaderStore {
 
 	renameFolder(id: string, name: string): void {
 		this.folders = this.folders.map((f) => (f.id === id ? { ...f, name: name.trim() } : f));
-		sync(api.renameFolder(id, name.trim()));
+		sync(api.renameFolder(id, { name: name.trim() }));
 	}
 
 	/** Feeds inside go back to the top level; read marks are untouched. */
