@@ -7,6 +7,8 @@
 	import { Label } from '@pendi/ui/label';
 	import { ChevronLeft, Users, UserPlus } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
 
@@ -101,7 +103,7 @@
 			}
 			phase = 'details';
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not set that up.';
+			error = errorMessage(e, SOCIAL_FALLBACK.hangoutCircle);
 		} finally {
 			resolving = false;
 		}
