@@ -344,3 +344,131 @@ adapter interface — will live in `packages/ts/bot-core`'s README, which lands
 with the package itself: `bot-core` is a publishable SDK, and its readers arrive
 from npm rather than from this repository. Until then, this document is the
 contract.
+
+## Discord portal setup
+
+Everything above is platform-agnostic. This section is the one place a brand
+name is legitimate: the steps to get `apps/discord/bot` — the reference adapter —
+actually running against a Discord application you own.
+
+### 1. Create the application
+
+[discord.com/developers/applications](https://discord.com/developers/applications)
+→ **New Application**. The name and avatar are what people see in the command
+picker and beside every reply, so they are worth a minute.
+
+**General Information** gives you the **Application ID**. It is public, it is
+what commands are registered against, and it is `DISCORD_APPLICATION_ID`.
+
+### 2. Get the token
+
+**Bot** → **Reset Token**. It is shown **once**; if you lose it, reset it again
+rather than hunting for it. This is `DISCORD_BOT_TOKEN`, and it is the whole
+application — anyone holding it _is_ your bot. It never goes in the repository,
+only in the environment.
+
+Turn **Public Bot** off unless you intend other people to install it, and leave
+all three **Privileged Gateway Intents** (presence, server members, message
+content) **off**. The bot asks for no intents at all: interactions are delivered
+regardless of them, and everything an intent would buy — reading channels,
+listing members, seeing messages it was not addressed in — is something this bot
+deliberately cannot do.
+
+### 3. Enable BOTH installation contexts
+
+**Installation** → **Installation Contexts** → tick **Guild Install** _and_
+**User Install**.
+
+The user install is the one that matters for a day planner. It attaches Pendi to
+a _person_ rather than to a server, so their commands travel with them into every
+DM and every server they are in, and nobody needs to be an admin anywhere to use
+it. The guild install stays because that is where people already are.
+
+The bot stamps `contexts` (guild, bot DM, private channel) and
+`integration_types` (both installs) onto every command it registers, so the two
+halves agree — but the portal switch is what makes the user install _offerable_
+in the first place.
+
+### 4. The install link
+
+Under **Installation** → **Install Link**, choose **Discord Provided Link**, or
+build your own:
+
+```
+https://discord.com/oauth2/authorize
+  ?client_id=<DISCORD_APPLICATION_ID>
+  &scope=applications.commands%20bot
+  &permissions=19456
+```
+
+- **`applications.commands`** is what a slash command needs. On its own it is
+  enough for the user install.
+- **`bot`** is what lets it be added to a server as a member.
+- **`permissions=19456`** is three permissions and no more:
+
+  | bit     | permission    | why                                                  |
+  | ------- | ------------- | ---------------------------------------------------- |
+  | `2048`  | Send Messages | a reply that overflows one message sends a follow-up |
+  | `16384` | Embed Links   | the cards — a focus timer, a preview                 |
+  | `1024`  | View Channel  | so a channel it was invited to is addressable at all |
+
+  It asks for no Manage, no Read Message History, no Mention Everyone. A person
+  granting this is granting the ability to answer them, and nothing else.
+
+### 5. Register the commands
+
+Nothing to do: the bot syncs on boot. It reads what Discord already holds,
+compares it with what `BOT_COMMAND_DESCRIPTORS` describes, and writes **only on a
+difference** — the registration endpoint is sharply rate-limited, and a deploy
+that changed nothing should spend nothing.
+
+While developing, set `DISCORD_DEV_GUILD_ID` to one server's id (enable Developer
+Mode in Discord, then right-click the server → Copy Server ID). Guild commands
+appear within seconds; global ones take up to an hour to propagate. Setting it
+also **clears the global set** on the next boot, so you never end up with every
+command listed twice from two different versions.
+
+To register by hand without booting the bot — after changing the dev guild, say:
+
+```sh
+pnpm --filter @pendi/discord-bot build
+pnpm --filter @pendi/discord-bot register
+```
+
+That runs the same sync, and brings up only the configuration rather than the
+gateway, so it does not briefly put a second bot online beside the real one.
+
+### 6. The environment
+
+| variable                     | required | what it is                                                                     |
+| ---------------------------- | -------- | ------------------------------------------------------------------------------ |
+| `DISCORD_BOT_TOKEN`          | yes      | the Bot tab's token. Unset ⇒ the bot idles with a health route                 |
+| `DISCORD_APPLICATION_ID`     | yes      | General Information's Application ID; what commands register against           |
+| `INTEGRATION_SERVICE_SECRET` | yes      | the shared secret above. Must match the API's, or every command apologises     |
+| `PENDI_API_URL`              | no       | the API root (`…/api`). Defaults to `http://localhost:3000/api`                |
+| `PUBLIC_URL`                 | no       | the origin the core's copy links to (plans, the app). Defaults to dev's        |
+| `RABBITMQ_URL`               | no       | the realtime bus. Absent ⇒ focus cards refresh on the next press, not on a cue |
+| `DISCORD_DEV_GUILD_ID`       | no       | register to one server, and clear the global set. Leave unset in production    |
+| `DISCORD_SKIP_COMMAND_SYNC`  | no       | `true` leaves the registered commands alone entirely                           |
+| `DISCORD_BOT_PORT`           | no       | the health route's port. Defaults to `3002`                                    |
+
+The three optional-looking ones are not interchangeable with silence:
+`INTEGRATION_SERVICE_SECRET` missing on **either** side means the service routes
+404 and no session can be minted, which the bot reports as a warm apology rather
+than a stack trace. That is the same failure an operator would otherwise diagnose
+from a 404 in a log.
+
+### What it looks like in use
+
+- **In a DM**, replies are ordinary messages: private already, scrollable
+  tomorrow, and editable by the bot indefinitely — which is what lets a focus
+  card keep updating past the fifteen minutes an interaction webhook lives.
+- **In a server**, every reply is ephemeral. Somebody's day, their to-dos and
+  their trackers are theirs, and a bot that answers a hundred people's channel by
+  default has published a life to a room.
+- **A focus card counts down without being edited.** The countdown is a Discord
+  timestamp the reader's own client renders, in the reader's own zone, so a
+  running timer costs zero requests a second and keeps counting even if the bot
+  restarts. The card is edited only when the session actually changed — paused on
+  a phone, stopped in the app — which arrives over the same event bus the web
+  app's live updates use.
