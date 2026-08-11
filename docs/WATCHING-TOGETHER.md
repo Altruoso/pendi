@@ -159,6 +159,66 @@ so they can talk about it without spoiling it. That is a POSITION. So:
   an ongoing run is the ordinary state and not a shortfall.
 - **`lastWatchedDay`** — the most recent local day the capture table saw.
 
+### What each field discloses, on the spoiler axis
+
+The tone axis ("absence is not a shortfall") is not the only one these fields sit
+on, and the second one is the whole reason the feature exists. Stated per field,
+because two of them leak along it in a way that is invisible from their names:
+
+- **`furthest`** is the spoiler frontier and is meant to be. It is the field a
+  companion asks for, and it discloses exactly one number.
+- **`completedAt` discloses more than "they finished".** Completion is gated on
+  the run being closed (`meta.releaseStatus`), so its mere PRESENCE tells a viewer
+  three episodes in that this story is over and HAS an ending — which is a
+  structural spoiler nobody typed. It cannot be withheld without gutting the
+  field, so it is named here instead.
+- **`total` publishes a run length the viewer's own row may not carry.** Learning
+  that the thing you are four chapters into runs to exactly twelve is a real, if
+  mild, disclosure about its shape, and it arrives from somebody else's snapshot.
+
+**The surface rule this implies, which the UI track inherits: a member's position
+PAST the viewer's own is revealed on ask, not at rest.** A viewer on episode 3
+opening the comparison should see that their companion is further along without
+being shown the number, with the number one deliberate tap away — the same
+courtesy a person extends in conversation. At or behind the viewer's own point
+there is nothing to protect and everything shows. This cannot be enforced by the
+wire shape, which is why it is written down: the server sends the honest numbers
+to everyone who consented, and the client is what decides when to say them out
+loud.
+
+### Nobody is ahead or behind
+
+**This is the most rankable shape this family has shipped, and it needs the
+refusal written down for that reason.** A tracker comparison makes cross-member
+numbers unpairable on purpose: `memberCriterion` will not convert between units,
+`aboveAxis` has no low-side flag because the only thing a renderer could do with
+one is characterise somebody as "behind", and a percentage is never printed. None
+of those defences survive the move to a shared title — the subject is identical
+by construction, so `furthest` and `watched` sort cleanly and the leaderboard
+writes itself unless somebody says no.
+
+So, explicitly:
+
+- **`progress` is ordered by `joinedAt`, exactly as `members` is, and must never
+  be ordered by position.** Sorting by `furthest` or `watched` is a ranking
+  whichever direction it runs, and doing it client-side is the same act one layer
+  up.
+- **No "first to finish", no "ahead of you by N", no place numbers, no podium, no
+  fastest-reader, no per-member verdict of any kind.** Two people at different
+  points in a story is the ordinary state of watching something together, not a
+  result.
+- **Nothing is paid out for `completedAt`** — no colour, badge, check, confetti or
+  completed state visible to other members. This is exactly the refusal
+  [`COMPARISONS.md`](COMPARISONS.md) makes at the tracker goal line, and for the
+  same reason: pay something out for arriving first and the group is racing, which
+  is the opposite of the thing this was built for. DESIGN.md sanctions a gentle
+  check on completion where somebody is looking at their OWN day alone; it does
+  not carry into a surface other people are reading.
+
+What a surface MAY do is show where each person is, plainly, and let a reader see
+for themselves — the same latitude the tracker chart has when it draws bars of
+different heights and calls none of them a verdict.
+
 **`watchedEpisodes` itself is deliberately NOT on the wire.** Two scalars answer
 both real questions; the full set answers far more than was asked. Exactly which
 episodes somebody skipped, or went back to, is a read of their habits that "how
@@ -223,23 +283,36 @@ discovery surface with it would hand out the reverse index of every private
 playlist in the deployment. It now says so in its own doc comment.
 
 The gated read is `TrackedMediaRepository.openCompanions(provider, externalId,
-candidateUserIds)`, and **the gate is its signature**: it cannot answer without
-being handed a candidate set, so there is no page size, offset or title that
-walks it into strangers.
+viewerUserId, candidateUserIds)`, and **the gate is its signature**: it cannot
+answer without being handed a candidate set, so there is no page size, offset or
+title that walks it into strangers.
 
-The four clauses the API must enforce:
+**It also enforces the symmetry itself**, rather than asking a service to
+remember it. The viewer rides along in the same `IN` list as the candidates, and
+if their own row for the title does not come back open the answer is empty — one
+query, no extra round trip, and the clause the whole privacy model was invented
+around is not left in a comment. That it is enforceable at all is a small piece
+of luck worth naming: the viewer's own consent lives in a `tracked_media` row, in
+the very table the method already reads.
+
+The four clauses, and who enforces each:
 
 1. **The candidate set is the viewer's ACCEPTED friendships, and nothing wider.**
    Not "everyone tracking this" filtered down — the query starts from the friend
    list, so the widest possible answer is a subset of people the viewer already
-   knows.
+   knows. **The API's**, because no repository over this table can see a
+   friendship.
 2. **Blocks are excluded in both directions, and the read fails CLOSED** — the
    same `blockedEitherWayIds` treatment `visibleMemberIds` gives a comparison. If
-   the block list cannot be read, the answer is empty.
+   the block list cannot be read, the answer is empty. **The API's**, for the
+   same reason.
 3. **Both sides must have opted in, per title** — `TrackedMedia.openToCompany`
-   on the friend's row AND on the viewer's own.
+   on the friend's row AND on the viewer's own. **`openCompanions`'s**, enforced
+   in the query itself.
 4. **The viewer must track the title**, which clause 3 already implies and which
    is stated separately because it anchors the question to something they did.
+   **`openCompanions`'s** — a viewer with no row cannot come back open, so it
+   falls out of clause 3 rather than needing its own check.
 
 **The answer carries no progress, and must never grow any.** Where somebody has
 got to is what a comparison is FOR, and a comparison is accepted before it is
@@ -287,13 +360,31 @@ Indexes, and the reasoning that is not obvious from reading them:
   Both columns are TOP-LEVEL scalars copied flat off the tracked row, because
   **SurrealDB will not use a composite index whose second column is a nested
   path** — the same denormalisation `project_step.projectId` makes.
-- `media_comparison_member_media` **must sort before**
-  `media_comparison_member_user`. The hot lookup ("this row of mine just moved —
-  who is watching it with me") binds both columns, both indexes cover a predicate
-  column, and SurrealDB breaks that tie by NAME ORDER. `"media" < "user"`, just
-  as `"tracker" < "user"` does for the tracker comparison. Rename either and the
-  planner silently starts scanning every membership row in the deployment on
-  every marked episode.
+- `media_comparison_member_user_media` on `user, media` — ONE composite, and
+  both halves of that decision are load-bearing.
+
+  **Why one index and not a pair.** The hot lookup ("this row of mine just
+  moved — who is watching it with me") binds both columns; `(user, media)` leads
+  with `user`, so the same index also serves `listByUser` and the purge's
+  `WHERE user = $uid`. A separate `media_comparison_member_user` would index a
+  prefix of this one and be maintained on every write for nothing — the call
+  `plan_conflict_decision_key` already makes.
+
+  **Why this name.** Where several indexes COVER a predicate column, the pinned
+  3.1.3 breaks the tie by taking the alphabetically **LAST** one — so a
+  composite must sort **after** the single-column `<table>_user` to be chosen at
+  all. That is the rule the rename block at the top of `schema.ts` records
+  (`pursuit_user` / `pursuit_user_media`), and `_user_media` satisfies it.
+  **`media_comparison_member_media_user` would NOT**: it sorts before `_user`,
+  and the planner would ignore it and scan.
+
+  An earlier revision of this branch had a single-column `_media` beside
+  `_user`, on the belief that the FIRST name wins. It is removed with
+  `REMOVE INDEX IF EXISTS`, the way `time_slice_container` was, because
+  `DEFINE … IF NOT EXISTS` never drops an old name. The tracker comparison's
+  membership pair has the same mis-sorted shape; that is a shipped feature and
+  its fix is ledgered separately, so `schema.ts` now carries a correction note
+  beside it rather than a quiet edit.
 
 There is deliberately **no UNIQUE constraint** stopping two comparisons over the
 same title with the same people. A friend-scope comparison stores no `audienceId`

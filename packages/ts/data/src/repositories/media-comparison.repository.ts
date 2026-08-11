@@ -34,7 +34,7 @@ import { BaseRepository } from "../base.repository";
  * rule for whoever maps these rows outward — this layer stores what it is given.
  *
  * **4. Every member SELECT lists its columns explicitly**, so a column added to
- * {@link MediaComparisonMemberRow} and not to those five lists is silently
+ * {@link MediaComparisonMemberRow} and not to those four lists is silently
  * dropped on every read — which for `kind` would turn every watcher back into a
  * participant with nothing to show for it. Add the column in both places or in
  * neither.
@@ -355,9 +355,16 @@ export class MediaComparisonMemberRepository extends BaseRepository {
    * Scoped by user as well as media even though a `tracked_media` id already
    * belongs to exactly one account: this runs on someone else's write path, and
    * a membership row that somehow named a media row its user does not own would
-   * otherwise turn one person's progress into another person's. The
-   * `media_comparison_member_media` index carries the read (it sorts before the
-   * `_user` one, which is how the planner picks it).
+   * otherwise turn one person's progress into another person's.
+   *
+   * `media_comparison_member_user_media` carries the read, as a full two-column
+   * seek. **`user` is bound first in the predicate to match the index's column
+   * order**, and the index is a single composite rather than a pair of
+   * single-column ones on purpose: on the pinned 3.1.3 the planner breaks a tie
+   * between covering indexes by taking the alphabetically LAST, so a narrow
+   * `_media` sorting before `_user` would never be chosen and this read would
+   * degrade to a scan of every row the user has plus a filter. schema.ts argues
+   * it where the index is defined.
    */
   async listByMedia(
     userId: string,
@@ -365,7 +372,7 @@ export class MediaComparisonMemberRepository extends BaseRepository {
   ): Promise<MediaComparisonMemberRow[]> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT comparison, user, media, status, role, kind, joinedAt
-         FROM media_comparison_member WHERE media = $mid AND user = $uid;`,
+         FROM media_comparison_member WHERE user = $uid AND media = $mid;`,
       { mid: mediaId, uid: userId },
     );
     return (rows ?? []).flatMap((r) => {

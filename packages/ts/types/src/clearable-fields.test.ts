@@ -8,7 +8,9 @@ import {
   ExamPlan,
   ExamSlot,
   ExamSlotInput,
+  MediaComparison,
   NotificationPrefs,
+  UpdateMediaComparisonRequest,
   UpdateExamPlanRequest,
   UpdateNotificationPrefsRequest,
   UpdateProjectMemberRequest,
@@ -443,5 +445,74 @@ describe("the ones that stay merely optional, and why", () => {
     expect(UpdateTrackedRequest.safeParse({ imageUrl: null }).success).toBe(
       false,
     );
+  });
+
+  it("UpdateTrackedRequest keeps openToCompany a plain boolean, not a clearable", () => {
+    // Absent and `false` already mean the same thing to every reader, so a
+    // third spelling would be a third state nobody needs. What matters is that
+    // `false` is REPRESENTABLE: withdrawing consent has to keep working, and a
+    // set-only flag is a privacy switch with no off.
+    expect(
+      UpdateTrackedRequest.safeParse({ openToCompany: null }).success,
+    ).toBe(false);
+    expect(UpdateTrackedRequest.parse({ openToCompany: false })).toEqual({
+      openToCompany: false,
+    });
+    expect(UpdateTrackedRequest.parse({ openToCompany: true })).toEqual({
+      openToCompany: true,
+    });
+  });
+});
+
+describe("UpdateMediaComparisonRequest — the display, and only the display", () => {
+  it("clears imageUrl with an explicit null", () => {
+    // Absent leaves the shared art alone; `null` drops it and every client
+    // falls back to whatever the viewer's own row shows. Without the clear
+    // there is no way back from a snapshot taken off a row that had bad art.
+    threeBranches(UpdateMediaComparisonRequest, "imageUrl", "https://x/y.jpg");
+  });
+
+  it("keeps title un-clearable — a comparison with no title is not one", () => {
+    expect(
+      UpdateMediaComparisonRequest.safeParse({ title: null }).success,
+    ).toBe(false);
+    expect(UpdateMediaComparisonRequest.safeParse({ title: "" }).success).toBe(
+      false,
+    );
+    expect(UpdateMediaComparisonRequest.parse({ title: "Frieren" }).title).toBe(
+      "Frieren",
+    );
+  });
+
+  it("borrows the entity's own field schemas rather than restating them", () => {
+    // Same object on both doors, so a bound can never drift between what a
+    // comparison stores and what an edit accepts.
+    expect(UpdateMediaComparisonRequest.shape.title.unwrap()).toBe(
+      MediaComparison.shape.title,
+    );
+  });
+
+  /**
+   * The load-bearing absence. A steward may refresh what the group READS and
+   * nothing about WHAT is being compared: repointing a comparison at a
+   * different title would retarget every other member's consent at something
+   * they never agreed to watch, exactly as swapping its audience would.
+   */
+  it("cannot patch the title's identity, by any spelling", () => {
+    for (const field of ["mediaKind", "provider", "externalId", "url"]) {
+      expect(
+        field in UpdateMediaComparisonRequest.shape,
+        `UpdateMediaComparisonRequest must not expose ${field}`,
+      ).toBe(false);
+    }
+    // Zod strips unknown keys rather than throwing, so the proof that it is
+    // unpatchable is that the key does not survive the parse into the payload
+    // a service would spread into a MERGE.
+    const parsed = UpdateMediaComparisonRequest.parse({
+      title: "Frieren",
+      provider: "anilist",
+      externalId: "999",
+    }) as Record<string, unknown>;
+    expect(parsed).toEqual({ title: "Frieren" });
   });
 });

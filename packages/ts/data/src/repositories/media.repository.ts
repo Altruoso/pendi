@@ -179,32 +179,55 @@ export class TrackedMediaRepository extends BaseRepository {
    * the viewer already knows. Contrast {@link usersTracking}, which asks the same
    * question of the whole deployment and must never reach a person.
    *
-   * Two clauses belong to the CALLER and are not enforceable here: that the
-   * candidates really are accepted, unblocked friends, and that the VIEWER'S OWN
-   * row for this title is also `openToCompany` — the disclosure is symmetric, so
-   * nobody learns what is on somebody's playlist without being findable on it
-   * themselves. `MediaCompanionsResponse` in `@pendi/types` states all four
-   * clauses together.
+   * **The SYMMETRY is enforced here too, not left to the caller.** The viewer is
+   * put into the same `IN` list as the candidates, and if their OWN row for this
+   * title does not come back `openToCompany = true` the answer is empty — nobody
+   * learns what is on somebody's playlist without being findable on it
+   * themselves. It costs no extra query, and it is the clause the whole privacy
+   * model was invented around, so it does not belong in a comment asking someone
+   * else to remember it. That the viewer's own row is a `tracked_media` row in
+   * the very table this method already reads is what makes it enforceable at
+   * all.
    *
-   * Leads with `user IN`, which is the leading column of `tracked_media_unique`,
-   * so the bounded friend list drives the read instead of a scan of every row
-   * that ever named this title. `user` is matched as a plain id STRING because
-   * that is the only form the single write choke (`track`) produces — the same
-   * assumption `usersTracking` makes when it skips anything else.
+   * ONE clause is genuinely the caller's and cannot be checked from here: that
+   * `candidateUserIds` really are the viewer's accepted, unblocked friends. This
+   * method cannot see a friendship or a block. `MediaCompanionsResponse` in
+   * `@pendi/types` states all four clauses together.
+   *
+   * On the plan: the bounded id list drives the read rather than a scan of every
+   * row that ever named this title — the planner answers `user IN $uids` as a
+   * UNION of per-candidate `tracked_media_user` seeks (verified on the pinned
+   * 3.1.3; `tracked_media_unique` is not what serves it, despite leading with
+   * the same column). `user` is matched as a plain id STRING because that is the
+   * only form the single write choke (`track`) produces — the same assumption
+   * `usersTracking` makes when it skips anything else.
    */
   async openCompanions(
     provider: string,
     externalId: string,
+    viewerUserId: string,
     candidateUserIds: string[],
   ): Promise<string[]> {
     if (!candidateUserIds.length) return [];
+    // The viewer rides along in the same lookup, so the symmetry check costs a
+    // set membership rather than a round trip. They are excluded from the
+    // ANSWER below regardless of how they got into the candidate list.
+    const uids = [...new Set([viewerUserId, ...candidateUserIds])];
     const [rows] = await this.db.query<[Array<{ user?: unknown }>]>(
       `SELECT user FROM tracked_media
         WHERE user IN $uids AND provider = $provider AND externalId = $eid
           AND openToCompany = true;`,
-      { uids: candidateUserIds, provider, eid: externalId },
+      { uids, provider, eid: externalId },
     );
+    const open = new Set<string>();
+    for (const row of rows ?? []) {
+      if (typeof row.user === "string") open.add(row.user);
+    }
+    // Fail CLOSED, and before anything is reported: a viewer who has not opened
+    // this title (or does not track it at all) is told about nobody.
+    if (!open.has(viewerUserId)) return [];
     const allowed = new Set(candidateUserIds);
+    allowed.delete(viewerUserId);
     const out = new Set<string>();
     for (const row of rows ?? []) {
       // Re-check membership in TS as well: the predicate is the gate, and a

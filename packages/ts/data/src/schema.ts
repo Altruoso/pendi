@@ -213,10 +213,21 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- live update". Without it that question is a full scan of every
     -- membership row in the deployment, on every single log.
     --
-    -- It also sorts BEFORE tracker_comparison_member_user, which is what the
-    -- planner needs: the lookup binds the tracker AND the user, both indexes
-    -- cover a predicate column, and SurrealDB breaks that tie by NAME ORDER —
-    -- so the narrow one has to win alphabetically, and "tracker" < "user".
+    -- CORRECTION, and do not copy the shape below into a new table. This block
+    -- used to claim the narrow index "has to win alphabetically, and 'tracker' <
+    -- 'user'". That is BACKWARDS: verified on the pinned 3.1.3, where several
+    -- indexes cover a predicate column the planner takes the alphabetically LAST
+    -- one. So tracker_comparison_member_tracker sorting BEFORE
+    -- tracker_comparison_member_user means it is NEVER chosen for the two-column
+    -- lookup, which plans as a scan of the user index plus a filter -- the exact
+    -- failure the rename block near the top of this file records for
+    -- pursuit/time_slice, and the reason the fix there was a composite named to
+    -- sort AFTER (pursuit_user / pursuit_user_media).
+    --
+    -- The tracker fix is ledgered separately and deliberately NOT made here:
+    -- changing these two names is a behaviour change to a shipped feature and
+    -- belongs in its own change. media_comparison_member_user_media below is the
+    -- corrected shape; follow that one.
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_tracker ON tracker_comparison_member FIELDS tracker;
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_user ON tracker_comparison_member FIELDS user;
     -- Chat-platform links. Read two ways, both hot: by owner (the Settings
@@ -255,14 +266,30 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS media_comparison_audience ON media_comparison FIELDS audienceId;
     DEFINE INDEX IF NOT EXISTS media_comparison_title ON media_comparison FIELDS provider, externalId;
     DEFINE INDEX IF NOT EXISTS media_comparison_member_comparison ON media_comparison_member FIELDS comparison;
-    -- The (media, user) lookup: "this row of mine just moved — who is watching
-    -- it with me and needs the update". Both indexes below cover a predicate
-    -- column, and SurrealDB breaks that tie by NAME ORDER, so the narrow one has
-    -- to win alphabetically — "media" < "user", exactly as "tracker" < "user"
-    -- does for the tracker comparison. Rename either and the planner silently
-    -- starts scanning every membership row in the deployment on every marked
-    -- episode.
-    DEFINE INDEX IF NOT EXISTS media_comparison_member_media ON media_comparison_member FIELDS media;
-    DEFINE INDEX IF NOT EXISTS media_comparison_member_user ON media_comparison_member FIELDS user;
+    -- Superseded by the composite below, and removed the way time_slice_container
+    -- was. They only ever existed on a database that booted an earlier revision
+    -- of this branch -- but DEFINE ... IF NOT EXISTS never drops an old name, so
+    -- any such database still carries them: dead weight maintained on every
+    -- write. Idempotent, and safe to delete once no database predates this.
+    REMOVE INDEX IF EXISTS media_comparison_member_media ON media_comparison_member;
+    REMOVE INDEX IF EXISTS media_comparison_member_user ON media_comparison_member;
+    -- ONE composite rather than the usual single-column pair, and the NAME is
+    -- load-bearing twice over.
+    --
+    -- Why one: the hot lookup is "this row of mine just moved -- who is watching
+    -- it with me and needs the update", which binds BOTH columns. (user, media)
+    -- LEADS with user, so the same index also serves listByUser and the purge's
+    -- WHERE user = $uid, and a separate media_comparison_member_user would index
+    -- a prefix of this one and be maintained on every write for nothing -- the
+    -- call plan_conflict_decision_key already makes above.
+    --
+    -- Why this name: where several indexes COVER a predicate column, 3.1.3
+    -- breaks the tie by taking the alphabetically LAST one. So a composite must
+    -- sort AFTER the single-column <table>_user to be chosen at all, which is
+    -- exactly what the rename block near the top of this file records
+    -- (pursuit_user / pursuit_user_media). _user_media satisfies it.
+    -- media_comparison_member_media_user would NOT: it sorts BEFORE _user, and
+    -- the planner would ignore it and scan.
+    DEFINE INDEX IF NOT EXISTS media_comparison_member_user_media ON media_comparison_member FIELDS user, media;
   `);
 }

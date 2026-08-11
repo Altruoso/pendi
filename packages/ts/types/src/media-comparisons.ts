@@ -27,18 +27,14 @@ import { PublicUser } from "./social.js";
 // `isComparisonWatcher` (comparisons.ts) are the mandatory readers of the third
 // here exactly as they are there. A second enum spelling "participant | watcher"
 // for media would be the pollution AI.md warns about, and would let the two
-// features drift apart on a question they must always answer identically. The
-// four rules those types carry hold here word for word:
+// features drift apart on a question they must always answer identically.
 //
-//  1. The audience is one `scope` enum plus ONE `audienceId` — a new audience is
-//     a new value, never a new column.
-//  2. Declining or leaving DELETES the member row. There is no `declined`
-//     status to keep.
-//  3. A friend-scope comparison is readable only while the friendship is live
-//     and accepted, re-checked by the API on EVERY read — an "accepted" member
-//     row is not evidence that the relationship still exists.
-//  4. Watching is opted into exactly as contributing is: a watcher ACCEPTED an
-//     invitation, and there is no other door in.
+// **The four rules those types carry hold here word for word, and are NOT
+// restated below.** They are in comparisons.ts's own header, directly above the
+// enums this file imports, and copying them here would be the same duplication
+// the enums themselves refuse — three copies of one rule is three places for it
+// to drift, and the import list above already names where it lives. Read that
+// header, then this file for what differs.
 //
 // What is genuinely DIFFERENT from a tracker comparison, and why the rest of
 // this file exists: two members' trackers are unrelated records that merely
@@ -392,6 +388,32 @@ export type AcceptMediaComparisonRequest = z.infer<
  * `activity_counter` under `kind: "media"` keyed by the media id, which is what
  * the ordinary tracker system reads — so "episodes a day, side by side" is a
  * TRACKER comparison and does not want a second implementation here.
+ *
+ * **NOBODY HERE IS AHEAD OR BEHIND, and this shape is the most rankable one
+ * this family has ever shipped.** A tracker comparison makes cross-member
+ * numbers unpairable on purpose — `memberCriterion` refuses to convert between
+ * units, `aboveAxis` has no low-side flag because the only thing a renderer
+ * could do with one is characterise somebody as "behind", and a percentage is
+ * never printed. None of those defences apply here: the subject is identical by
+ * construction, so `furthest` and `watched` sort cleanly across members and the
+ * leaderboard writes itself unless it is refused in words. So, explicitly:
+ *
+ *  - **`progress` is ordered by `joinedAt`, exactly as `members` is, and must
+ *    NEVER be ordered by position.** Sorting this array by `furthest` or
+ *    `watched` is a ranking whichever direction it runs, and re-sorting it
+ *    client-side is the same act one layer up.
+ *  - **No "first to finish", no "ahead of you by N", no place numbers, no
+ *    podium, no fastest-reader.** Two people at different points in a story is
+ *    the ordinary state of watching something together, not a result.
+ *  - **Nothing is paid out for `completedAt`** — no colour, badge, check,
+ *    confetti or completed state visible to other members. This is exactly the
+ *    refusal COMPARISONS.md makes at the tracker goal line, for the same reason:
+ *    pay something out for arriving first and the group is now racing, and the
+ *    warm thing the feature was built for is gone.
+ *
+ * What a surface MAY do is show where each person is, plainly, and let a reader
+ * see for themselves — the same latitude the tracker chart has when it draws
+ * bars of different heights and calls none of them a verdict.
  */
 export const MediaComparisonMemberProgress = z.object({
   userId: z.string(),
@@ -475,8 +497,19 @@ export type MediaComparisonMemberProgress = z.infer<
  * join them on `userId` and never by index.** The first is everybody, watchers
  * and pending invitees included; the second is the bound accepted participants
  * alone, so expect members with no progress entry at all. Equal length proves
- * nothing — the two are ordered by different keys, and a comparison is BORN in a
- * state where they differ (one accepted creator, one pending invitee).
+ * nothing, and a comparison is BORN in a state where the two differ (one
+ * accepted creator, one pending invitee).
+ *
+ * **Both arrays are ordered by `joinedAt`** — with different tiebreakers, which
+ * is the trap: `members` breaks ties by display NAME and `progress` by USER ID,
+ * so two people who joined in the same instant sit in opposite orders in arrays
+ * of identical length, and an index zip then prints one person's name over
+ * another person's position.
+ *
+ * **`progress` is ordered by `joinedAt` and never by position** — see
+ * {@link MediaComparisonMemberProgress}, where the refusal to rank is argued.
+ * That is a contract, not an implementation detail: a client that re-sorts by
+ * `furthest` has built the leaderboard the server declined to.
  *
  * There is no window here, and no `from`/`to` to echo back: a position is not a
  * series (see {@link MediaComparisonMemberProgress}).
@@ -538,6 +571,13 @@ export type MediaCompanion = z.infer<typeof MediaCompanion>;
  *  4. **The viewer must track the title**, which clause 3 already implies (there
  *     is no row of theirs to opt in on otherwise) and which is stated separately
  *     because it is what anchors the question to something they did.
+ *
+ * **Clauses 3 and 4 are enforced by `openCompanions` itself** — it takes the
+ * viewer's id, looks their own row up in the same query, and answers with an
+ * empty list unless it comes back open. They are not a checklist for a service
+ * to remember. Clauses 1 and 2 are the API's, because no repository over this
+ * table can see a friendship or a block; they decide what goes into
+ * `candidateUserIds`.
  *
  * `provider` and `externalId` are echoed back so a late answer can be matched to
  * the title that asked for it.
