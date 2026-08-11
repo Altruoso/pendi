@@ -5,10 +5,11 @@ import { PresignedUpload } from "./media-library.js";
 import { PublicUser } from "./social.js";
 
 // ── Stories (ephemeral 24h photo/video, per-story audience ACL) ──────────────
-// A story is a photo or short video that's visible for 24h to an audience the
-// creator picks per post: all friends, specific circles, and/or specific
-// friends. Media is private S3 (presigned upload + presigned GET). Viewing is
-// authorized by resolving the audience against the viewer.
+// A photo or short video visible for 24h to an audience the creator picks PER
+// POST: all friends, specific circles, and/or specific friends. Media is
+// private S3 (presigned upload + presigned GET), and viewing is authorized by
+// resolving that audience against the viewer at read time — never by a flag on
+// the story. See docs/MESSAGING.md §"Stories".
 
 /** Allowed story media. Images render as <img>, video/mp4 as <video>. */
 export const STORY_IMAGE_MIME = [

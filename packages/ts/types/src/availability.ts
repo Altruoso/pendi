@@ -1,5 +1,8 @@
 // When someone is free: clock windows and the one merge rule, availability
 // marks, shared open hours and their grants, meetups, and a suggested plan.
+// An overlap shape lives with the relationship it describes: the circle-wide
+// `CircleFreeWindow` is here, the pairwise `MutualFreeWindow` in social.ts
+// beside the friend edge. See docs/MESSAGING.md §"Availability".
 
 import { z } from "zod";
 import { ClockTime, Weekday } from "./core.js";
@@ -7,10 +10,9 @@ import { CreateProjectStepInline } from "./projects.js";
 import { PublicUser } from "./social.js";
 
 // ── Clock windows: the one merge rule, shared by the server and the graph ────
-//
-// A stretch of one day, as two `ClockTime`s. `ClockTime` is zero-padded 24-hour
-// "HH:MM", so LEXICOGRAPHIC order is chronological order and every comparison
-// below is a plain string compare — no parsing, no Date, no timezone.
+// `ClockTime` is zero-padded 24-hour "HH:MM", so LEXICOGRAPHIC order is
+// chronological order and every comparison below is a plain string compare —
+// no parsing, no Date, no timezone.
 
 /** A stretch of one calendar day, wall-clock. Half-open: `start` is covered,
  *  `end` is not, so 09:00–12:00 and 12:00–14:00 touch without overlapping. */
@@ -29,16 +31,13 @@ export function isOrderedClockWindow(w: ClockWindow): boolean {
  * 09:00–14:00; so is 09:00–12:00 plus 12:00–14:00, because a seam between two
  * abutting windows is a line the user never drew.
  *
- * ONE implementation on purpose. The server runs this before every write (its
- * answer is the truth) and the graph runs it to paint the same result before
- * the round trip lands. Two copies would drift, and the drift would show as
- * the UI rendering a merge the server did not perform — invisible until a
- * refetch silently rearranged someone's day.
- *
  * Total: windows that cover nothing (`end <= start`) are dropped rather than
  * throwing, so a caller can never persist a backwards window. Inputs are
  * assumed to be well-formed `ClockTime` — the request schema and the database
  * are the two sources, and both are already constrained to it.
+ *
+ * ONE implementation on purpose, run by both the server and the graph — see
+ * docs/MESSAGING.md §"Clock windows and the one merge rule".
  */
 export function mergeClockWindows(
   windows: readonly ClockWindow[],
@@ -60,8 +59,8 @@ export function mergeClockWindows(
   const out: ClockWindow[] = [];
   for (const w of sorted) {
     const last = out[out.length - 1];
-    // Sorted by start, so `w.start <= last.end` covers both cases at once:
-    // overlapping (strictly less) and merely touching (equal).
+    // Sorted by start, so `w.start <= last.end` catches both overlap (<) and
+    // mere touching (=).
     if (last && w.start <= last.end) {
       if (w.end > last.end) last.end = w.end;
     } else {
@@ -74,36 +73,28 @@ export function mergeClockWindows(
 /** A hand-marked "I'm free here" window — the availability graph's one shape.
  *  Purely manual (the whole point: no computed free/busy behind it), shown to
  *  the friends/circle-mates the surface already connects you to. `user` is the
- *  id; the surfaces showing marks already hold the PublicUsers (the friend
- *  edge, the circle's members).
+ *  id; the surfaces showing marks already hold the PublicUsers.
  *
- *  A user may mark SEVERAL windows on one date. Every server write re-merges
- *  the date through `mergeClockWindows`, so what comes back is normally
- *  disjoint and non-touching per person. RENDER WHAT YOU ARE GIVEN rather than
- *  assuming it: there is no unique index behind that, and two writes racing on
- *  one date are not serialized (see `saveWindow` in the marks repository), so a
+ *  RENDER WHAT YOU ARE GIVEN. A user may mark several windows on one date and
+ *  every write re-merges them, but nothing indexes that and two writes racing
+ *  on one date are not serialized (`saveWindow` in the marks repository), so a
  *  read can catch one person's windows overlapping. It self-corrects on the
- *  next write to that date; a UI that divides by "windows can't overlap" would
- *  not.
+ *  next write; a UI that divides by "windows can't overlap" would not.
+ *  See docs/MESSAGING.md §"Marks: drawn, not computed".
  */
 export const AvailabilityMark = z.object({
   /**
-   * OPAQUE, server-assigned handle for one drawn window. Never parse it and
-   * never assume it encodes anything: rows written before multi-window support
-   * derive it from the old composite `[user, date]` record id and DO encode
-   * both, rows written since derive it from a random record id and encode
-   * neither. It identifies a window only in combination with its owner — the
-   * server scopes every write by the caller's user id as well.
+   * OPAQUE, server-assigned handle for one drawn window. Never parse it: rows
+   * predating multi-window support derive it from the old composite
+   * `[user, date]` record id and DO encode both, newer rows encode neither. It
+   * identifies a window only in combination with its owner — the server scopes
+   * every write by the caller's user id as well.
    *
-   * ABSENT means "this is not a persisted mark". The computed free-time layer
+   * ABSENT means "this is not a persisted mark": the computed free-time layer
    * (`getAvailabilityFree`) reuses this shape for schedule-derived segments,
-   * which nobody drew and nothing can update or delete. Every row from the
-   * marks endpoint carries one — see `SavedAvailabilityMark`.
-   *
-   * Absent is the ONLY way to say that: `.min(1)`, so `""` is not a third
-   * state. Every id-bearing schema here agrees, because a UI asks "is this
-   * addressable?" with whichever of `m.id !== undefined`, `m.id != null` and
-   * `if (m.id)` came to hand, and `""` answers those three differently.
+   * which nobody drew and nothing can update or delete. Absent is the ONLY way
+   * to say that — `.min(1)`, so `""` is not a third state. See
+   * docs/MESSAGING.md §"Opaque ids and the empty-string trap".
    */
   id: z.string().min(1).optional(),
   user: z.string(),
@@ -115,14 +106,9 @@ export type AvailabilityMark = z.infer<typeof AvailabilityMark>;
 
 /** A mark as the marks endpoint returns it: persisted, and therefore always
  *  addressable. Use this wherever a row must be editable/deletable, so a
- *  computed segment (no id) can't be handed to a delete by mistake.
- *
- *  `.min(1)`, matching both DTOs on the other half of the contract. Required-
- *  but-possibly-empty would be a guard with a hole in exactly the shape it
- *  guards against: `""` would parse here, render a bar, and then be refused by
- *  `DeleteAvailabilityMarkRequest` — a mark the user can see and cannot
- *  delete, which is the failure this type exists to make impossible. Extended
- *  off the UNREFINED `AvailabilityMark`, so no `.omit()`/`.partial()` trap. */
+ *  computed segment (no id) can't be handed to a delete by mistake. `.min(1)`,
+ *  matching both DTOs on the other half of the contract. Extended off the
+ *  UNREFINED `AvailabilityMark`, so no `.omit()`/`.partial()` trap. */
 export const SavedAvailabilityMark = AvailabilityMark.extend({
   id: z.string().min(1),
 });
@@ -133,20 +119,15 @@ export type SavedAvailabilityMark = z.infer<typeof SavedAvailabilityMark>;
  *  `id` absent = create a new window on that date. `id` present = re-draw THAT
  *  window (a move, a resize) — including onto a different `date`, which moves
  *  it rather than cloning it. Either way the server merges the result into the
- *  date's existing windows, so a drag across a neighbour yields one wider
- *  window rather than two overlapping bars, and its answer — not the client's
- *  optimistic mirror of it — is the truth. An `id` that names no window at all
- *  is treated as a create: the id says which window is being edited, it is not
- *  a lock, and a stale one must not throw away the user's drag.
+ *  date's existing windows and ITS answer, not the client's optimistic mirror,
+ *  is the truth. An `id` that names no window at all is treated as a create:
+ *  the id says which window is being edited, it is not a lock, and a stale one
+ *  must not throw away the user's drag.
  */
 export const SaveAvailabilityMarkRequest = z
   .object({
-    /** `.min(1)` deliberately, matching `DeleteAvailabilityMarkRequest`: an id
-     *  is either absent or a non-empty opaque token, and the two halves of the
-     *  same contract must not disagree about which. Without it `""` parses,
-     *  and a server then has to decide for itself whether the empty string
-     *  means "create" or "edit the window called ''" — two readings of one
-     *  value, in code that has no reason to hold both. */
+    /** `.min(1)`, matching `DeleteAvailabilityMarkRequest`: absent, or a
+     *  non-empty opaque token — never `""`. */
     id: z.string().min(1).optional(),
     date: z.iso.date(),
     start: ClockTime,
@@ -222,11 +203,11 @@ export type ProposeMeetupRequest = z.infer<typeof ProposeMeetupRequest>;
 
 /**
  * A window when I'm open to hang out. `kind:"weekly"` repeats on `days` and is
- * my standing open hours; `kind:"once"` is a one-off offer on `date` (additive
- * on top of the weekly baseline). Set `circleId` to COMMIT (reserve) the window
- * to one circle — open to that circle, and blocked for every other circle and
- * 1:1 friend. Mutual-free matching intersects these with my real calendar gaps.
- * No overnight windows (end must be after start).
+ * my standing open hours; `kind:"once"` is a one-off offer on `date`, additive
+ * on top of that baseline. Set `circleId` to COMMIT (reserve) the window to one
+ * circle — open to it, blocked for every other circle and 1:1 friend.
+ * Mutual-free matching intersects these with my real calendar gaps. No
+ * overnight windows (end must be after start).
  */
 const availabilityWindowShape = {
   kind: z.enum(["weekly", "once"]).default("weekly"),
@@ -276,18 +257,14 @@ export type AddAvailabilityWindowRequest = z.infer<
 export const FreeGap = z.object({ start: ClockTime, end: ClockTime });
 export type FreeGap = z.infer<typeof FreeGap>;
 
-/**
- * Availability visibility is grant-based: my free/busy is visible to someone
- * only if I've granted it — to EVERYONE I'm connected to, to a specific CIRCLE
- * (its members), or to a specific PERSON. Each grant is forever or expires.
+/** Grant-based visibility: my free/busy reaches someone only if I've granted it
+ *  — to EVERYONE I'm connected to, to a CIRCLE, or to a PERSON — forever or
+ *  until it expires.
  *
- * NOT THE ONLY DOOR. `CalendarFeed.publicToken` publishes the same free/busy
- * information at an unauthenticated url, deliberately outside this model —
- * every scope here names a relationship with another Pendi account, which means
- * nothing for a link handed to someone who does not have Pendi. Do not try to
- * express that feed as a scope value; do remember that anything answering "who
- * can see when I'm free" must consult both.
- */
+ *  NOT THE ONLY DOOR: `CalendarFeed.publicToken` publishes the same free/busy
+ *  at an unauthenticated url, outside this model, so anything answering "who
+ *  can see when I'm free" must consult both. See docs/MESSAGING.md §"Who can
+ *  see when I'm free". */
 export const AvailabilityScope = z.enum(["everyone", "circle", "person"]);
 export type AvailabilityScope = z.infer<typeof AvailabilityScope>;
 
