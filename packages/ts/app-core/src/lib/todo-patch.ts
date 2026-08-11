@@ -1,12 +1,13 @@
 import type { CreateTodoRequest, TaskAppeal, Todo, TodoSubtask } from '@pendi/types';
 
 /**
- * The to-do write path's agreement with the server, as two pure functions.
+ * The to-do write path's agreement with the server, as pure functions.
  *
  * They live here rather than inside `todos-data.svelte.ts` for the reason
  * {@link applyTrackerPatch} does: this is the whole of what the store MEANS by a
- * create and by a patch, it is worth testing without a rune compiler in the way,
- * and every bug it has had was a bug about meaning rather than about state.
+ * create, by a patch and by a tick, it is worth testing without a rune compiler
+ * in the way, and every bug it has had was a bug about meaning rather than about
+ * state.
  */
 
 /** What a widget may set when it CREATES a to-do — {@link WidgetContext.todos.add}'s
@@ -103,5 +104,35 @@ export function applyTodoPatch(t: Todo, patch: TodoPatchWire): Todo {
 		if (value === null) delete row[key];
 		else row[key] = value;
 	}
+	return next;
+}
+
+/**
+ * The row a tick EXPECTS back, so the checkbox can answer before the server does.
+ *
+ * `completedAt` is the server's field — `TodoRepository.completionWrite` derives
+ * it from the transition and `UpdateTodoRequest` has no way to send one, so this
+ * never reaches the wire and the instant written here survives only until the
+ * answer lands and replaces the row. What it must not do is stand in for that
+ * row while saying something the row never says:
+ *
+ * - **→ done** stamps `t.completedAt ?? at` — set-once, the same rule as the
+ *   server's `completedAt = (completedAt ?? $now)`, so re-asserting done keeps
+ *   the instant the work actually finished at. An optimistic row with NO stamp
+ *   is the honest-looking answer and the wrong one: "Done lately" reads
+ *   `completedAt ?? ''` and keeps five, so the unstamped row sorts last and the
+ *   thing just ticked is the thing that disappears — for the length of the round
+ *   trip, which is exactly the window the optimistic write exists to fill. An
+ *   instant a few milliseconds early sorts where the server's will; an absent one
+ *   does not sort at all.
+ * - **→ open** REMOVES the key, because the server does (`completedAt = NONE`).
+ *   Leaving the old stamp behind would be an open to-do carrying a completion
+ *   time — a row `Todo` admits, the server never produces, and every reader that
+ *   asks "is this finished" by looking for the stamp would misread.
+ */
+export function applyTodoStatus(t: Todo, status: Todo['status'], at: string): Todo {
+	const next: Todo = { ...t, status };
+	if (status === 'done') next.completedAt = t.completedAt ?? at;
+	else delete next.completedAt;
 	return next;
 }

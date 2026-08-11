@@ -7,6 +7,7 @@ import type { Todo } from '@pendi/types';
 import { api } from './api.js';
 import {
 	applyTodoPatch,
+	applyTodoStatus,
 	normalizeTodoPatch,
 	todoCreateInput,
 	type TodoAddOptions,
@@ -55,12 +56,20 @@ class TodosData {
 		}
 	};
 
+	/** Tick a to-do off, or put it back. Optimistic so the checkbox answers now
+	 *  ({@link applyTodoStatus} is the row it expects back), then REPLACED with the
+	 *  row the server actually stored — the replace `plate-section`'s `setDone` and
+	 *  `linkToHobby` already do, and for their reason: `completedAt` is derived at
+	 *  the repository, so the answer is the only place the real completion instant
+	 *  exists. Spreading a status over the cached row and dropping the response
+	 *  left a done to-do that had never been finished at any particular time. */
 	toggle = async (todo: Todo, done: boolean) => {
-		this.items = this.items.map((x) =>
-			x.id === todo.id ? { ...x, status: done ? 'done' : 'open' } : x
-		);
+		const status = done ? 'done' : 'open';
+		const at = new Date().toISOString();
+		this.items = this.items.map((x) => (x.id === todo.id ? applyTodoStatus(x, status, at) : x));
 		try {
-			await api.updateTodo(todo.id, { status: done ? 'done' : 'open' });
+			const updated = await api.updateTodo(todo.id, { status });
+			this.items = this.items.map((x) => (x.id === todo.id ? updated : x));
 		} catch {
 			toast.error("Couldn't update that.");
 			await this.load();
