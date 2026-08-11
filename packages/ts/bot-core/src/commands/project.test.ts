@@ -466,7 +466,7 @@ describe("logging", () => {
     expect(logProjectStep).toHaveBeenCalledWith("project:1", "step:1", {
       done: false,
     });
-    expect(reply.text).toContain("back on the go");
+    expect(reply.text).toContain("back up");
   });
 
   const TWO_STEPS = () => ({
@@ -525,7 +525,7 @@ describe("logging", () => {
       stepId: "step:1",
       op: "reopen",
     });
-    expect(reopen.choices?.placeholder).toBe("Reopen one");
+    expect(reopen.choices?.placeholder).toBe("Pick one back up");
     expect(reopen.choices?.options[0].textFallback).toContain("done:false");
   });
 

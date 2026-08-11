@@ -9,7 +9,7 @@
 // ── What the buttons are, and why the amount is on the label ────────────────
 //
 // A step moves in three ways: time goes into it, it is finished, or a finish is
-// taken back. So "Log 25m", "Mark done", and "Reopen" — the last drawn only on
+// taken back. So "Log 25m", "Mark done", and "Pick it back up" — the last drawn only on
 // the reply that just finished something, because that is the only moment a
 // finished step is reachable here at all (the carousel filters them out).
 //
@@ -195,7 +195,7 @@ const logArgs = z.object({
  */
 const log = defineSubcommand({
   name: "log",
-  description: "Log time on a project step, mark it done, or reopen it",
+  description: "Log time on a project step, mark it done, or pick it back up",
   args: logArgs,
   async handler(ctx, a): Promise<Reply> {
     // ── What the person asked for, passed through as given ──────────────────
@@ -334,7 +334,7 @@ async function resolveProject(ctx: BotCtx, query: string): Promise<Resolved> {
  * One page of a project: one step, with the two verbs THIS SURFACE offers it.
  *
  * Two, not three, and the twoness belongs to the carousel rather than to the
- * step: it shows only unfinished steps, so "Reopen" has nothing to act on here
+ * step: it shows only unfinished steps, so "Pick it back up" has nothing to act on here
  * and is drawn instead on the reply that just finished one. A step itself moves
  * in three ways — see the file header.
  *

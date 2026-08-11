@@ -585,7 +585,7 @@ describe("/playlist list — the verb fits the thing", () => {
     ]);
     expect(reply.card?.fields).toContainEqual({
       label: "Progress",
-      value: "Not started yet",
+      value: "Nothing marked yet",
     });
   });
 

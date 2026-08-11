@@ -437,8 +437,15 @@ export const copy = {
     progressSoFar: (seen: number, kind: string) =>
       `${seen} ${unit(kind).many} so far`,
     /** Nothing marked yet. An observation, not a prompt: a title sitting
-     *  untouched in a playlist is a plan, not a failure. */
-    progressNone: () => "Not started yet",
+     *  untouched in a playlist is a plan, not a failure.
+     *
+     *  It reports the RECORD, not the person. "Not started yet" asserted
+     *  something Pendi cannot know — plenty of people are three episodes in
+     *  and have simply not said so — where an absent mark is the only fact
+     *  actually in evidence. The web says the same words for the same state
+     *  (`media-comparison-view.ts`), so a person meeting it in both places
+     *  meets one sentence. */
+    progressNone: () => "Nothing marked yet",
     progressFinished: () => "Finished ✓",
     /**
      * Everything this row knows about is watched, and the run is still open.
@@ -937,7 +944,7 @@ export const copy = {
      * naming it is free; `releases.pickPlaceholder` sets the same precedent.
      */
     stepPickPlaceholder: (op: "done" | "reopen") =>
-      op === "done" ? "Mark one done" : "Reopen one",
+      op === "done" ? "Mark one done" : "Pick one back up",
     notFound: (query: string) =>
       `I don't see a project called "${short(query, 40)}". /project list shows yours.`,
     ambiguous: (query: string) =>
@@ -998,25 +1005,31 @@ export const copy = {
      *  because reopening a step is a first-class act the endpoint supports and
      *  an option nobody would guess at from a line that only offers `true`. */
     needsSomething: () =>
-      "Tell me how long, or whether it's finished — minutes:25, done:true, or done:false to reopen one. Any mix is fine.",
+      "Tell me how long, or whether it's finished — minutes:25, done:true, or done:false to pick one back up. Any mix is fine.",
     /**
-     * A step reopened.
+     * A step picked back up.
      *
-     * **One word for one act, and it is the app's word.** This arrived as four
+     * **One name for one act, and it is the app's name.** This arrived as four
      * different names for the same thing — "re-open it", "done:false to
      * re-open one", a button reading "Not done after all", and a confirmation
-     * saying "is back on the go" — none of which paired with each other or with
-     * the app's own `Reopen` control. The pattern the rest of this file keeps is
-     * that the confirmation is the button's verb in the past tense: "Mark done"
-     * → "— done ✓", "Clear" → `Cleared "X"`. So: `Reopen` → `Reopened "X"`.
-     * The warmth lives in the clause after it, not in a second name for the act.
+     * saying "is back on the go" — none of which paired with each other. The
+     * app calls this act **"Pick it back up"** (`project-timeline.svelte`, on
+     * both the dropdown item and the button), and a person who reopens a step
+     * in the app and then here should read the same words, so that is the name
+     * the bot uses too.
+     *
+     * The pattern the rest of this file keeps is that the confirmation is the
+     * button's verb in the past tense: "Mark done" → "— done ✓", "Clear" →
+     * `Cleared "X"`. So: "Pick it back up" → `Picked "X" back up`. The warmth
+     * lives in the clause after it, not in a second name for the act — and that
+     * clause no longer repeats "back", which it did while the verb was one word.
      */
     reopened: (step: string) =>
-      `Reopened "${short(step, 60)}" — back on the go.`,
+      `Picked "${short(step, 60)}" back up — it's on the go again.`,
     /** The way back, offered on the reply that marked something done. A one-tap
      *  primary button whose effect is invisible on this surface — the carousel
      *  filters finished steps out — needs its undo said out loud. */
-    undoButton: "Reopen",
+    undoButton: "Pick it back up",
     /** The step is gone, or the project is. Same event to the person. */
     stepGone: () =>
       "That step isn't there any more — /project list shows what is.",
