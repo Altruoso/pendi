@@ -6,11 +6,10 @@ import { z } from "zod";
 // ── Calendar interop ────────────────────────────────────────────────────────
 
 /**
- * Where an external calendar's events come from. Deliberately named for the
- * TRANSPORT/axis, never a vendor: `ics_file` is a one-shot upload/import,
- * `ics_url` is a pollable subscription URL. Future backends (a live API sync,
- * CalDAV, …) land here as NEW VALUES — adding one must be a data change, never
- * a schema change, so nothing downstream may branch on a brand name.
+ * Where an external calendar's events come from, named for the TRANSPORT and
+ * never a vendor: `ics_file` is a one-shot upload, `ics_url` a pollable
+ * subscription URL. Future backends (CalDAV, a live API sync) land here as NEW
+ * VALUES, so nothing downstream may branch on a brand name.
  */
 export const CalendarSourceKind = z.enum(["ics_file", "ics_url"]);
 export type CalendarSourceKind = z.infer<typeof CalendarSourceKind>;
@@ -50,11 +49,11 @@ export const CalendarSource = z.object({
   /** Events currently stored for this source (last successful sync). */
   eventCount: z.number().int().nonnegative().optional(),
   /**
-   * IANA zone the client was in when it connected this source, captured so the
+   * IANA zone the client was in when it connected this source, so the
    * SERVER-SIDE poller (which has no client request, and cannot trust a profile
-   * whose location may never have been geocoded) can re-expand zoned/UTC ICS
-   * times into the same local wall clock the user first saw. Absent → the
-   * ingest falls back to the profile/device zone, then the host zone.
+   * whose location may never have been geocoded) re-expands zoned/UTC ICS times
+   * into the same local wall clock the user first saw. ABSENT → the ingest falls
+   * back to the profile/device zone, then the host zone.
    */
   timeZone: z.string().optional(),
 });
@@ -63,14 +62,12 @@ export type CalendarSource = z.infer<typeof CalendarSource>;
 /**
  * A normalized event imported from an external calendar, keyed by its source.
  *
- * RECURRENCE IS PRE-EXPANDED BEFORE STORAGE — there is deliberately NO `rrule`
- * field. `@pendi/engine`'s `occursOn` (src/time.ts) understands only
- * `FREQ=DAILY` and `FREQ=WEEKLY;BYDAY=…` and SILENTLY RETURNS TRUE (i.e. "every
- * day") for anything else, so real-world rules (MONTHLY, INTERVAL, COUNT,
- * UNTIL, BYMONTHDAY, EXDATE) would be catastrophically mis-expanded into a
- * daily event. Storing one row per concrete occurrence keeps every reader —
- * engine, UI, per-day queries — free of RRULE interpretation entirely. The ICS
- * parser owns expansion; `date` then makes a day lookup a single indexed read.
+ * RECURRENCE IS PRE-EXPANDED BEFORE STORAGE — one row per concrete occurrence,
+ * and deliberately NO `rrule` field. `@pendi/engine`'s `occursOn` (src/time.ts)
+ * understands only `FREQ=DAILY` and `FREQ=WEEKLY;BYDAY=…` and SILENTLY RETURNS
+ * TRUE for anything else, so a stored rule (MONTHLY, INTERVAL, COUNT, UNTIL,
+ * EXDATE…) would be mis-expanded into a daily event. The ICS parser owns
+ * expansion, which keeps every reader free of RRULE interpretation entirely.
  */
 export const ExternalEvent = z.object({
   id: z.string(),
@@ -166,18 +163,15 @@ export const CalendarFeed = z.object({
    * The PUBLIC free/busy token. Its PRESENCE is the on-switch — there is no
    * separate `enabled` flag, because two fields can disagree and this one
    * cannot: absent means the route has nothing to resolve, so "off" answers 404
-   * by construction rather than by remembering a WHERE clause. Disabling UNSETs
-   * it, so re-enabling later mints a genuinely NEW url instead of resurrecting
-   * one the user retired.
+   * by construction. Disabling UNSETs it, so re-enabling mints a genuinely NEW
+   * url rather than resurrecting one the user retired.
    *
-   * THIS IS A SECOND AVAILABILITY-SHARING AXIS, deliberately outside
-   * {@link AvailabilityScope}. That model keys on a RELATIONSHIP with another
-   * Pendi account — everyone I'm connected to, a circle, a person, each with an
-   * expiry — and none of that is meaningful for a capability url handed to
-   * someone who does not have Pendi at all. So the two do not collapse into one
-   * another: in-app visibility is keyed to identity, this is keyed to a secret
-   * and revoked by rotating it. Anything that answers "who can see when I'm
-   * free" has to consult BOTH.
+   * A SECOND AVAILABILITY-SHARING AXIS, deliberately outside `AvailabilityScope`
+   * (see availability.ts), which keys on a RELATIONSHIP with another Pendi
+   * account — meaningless for a capability url handed to someone who does not
+   * have Pendi at all. In-app visibility is keyed to identity; this is keyed to
+   * a secret and revoked by rotating it. Anything answering "who can see when
+   * I'm free" must consult BOTH.
    */
   publicToken: z.string().optional(),
   publicCreatedAt: z.iso.datetime().optional(),
@@ -187,28 +181,24 @@ export const CalendarFeed = z.object({
    * reach {@link CalendarFeedResponse}.
    *
    * A Pendi block uid is `goal-<label-slug>` / `commit-<label-slug>`, so
-   * publishing it verbatim would put the user's goal and commitment names in the
-   * one document whose entire purpose is to reveal only WHEN. Salting with a
-   * stored secret rather than with `publicToken` also stops whoever holds the
-   * url from confirming a guessed label by recomputing the hash.
+   * publishing it verbatim would put goal and commitment names in the one
+   * document whose entire purpose is to reveal only WHEN. Salting with a STORED
+   * secret rather than with `publicToken` also stops whoever holds the url from
+   * confirming a guessed label by recomputing the hash.
    */
   publicSalt: z.string().optional(),
 
   /**
-   * Monotonic content revision. Everything that makes a conditional GET possible
-   * hangs off this: DTSTAMP, LAST-MODIFIED, SEQUENCE, and the cross-replica
-   * cache check. Bumped by every schedule/override write.
+   * Monotonic content revision, bumped by every schedule/override write.
+   * Everything that makes a conditional GET possible hangs off it: DTSTAMP,
+   * LAST-MODIFIED, SEQUENCE, and the cross-replica cache check. NOT derived from
+   * data timestamps, because removing a `DayOverride` deletes the row and a
+   * deletion is invisible to any max(timestamp).
    *
-   * Deliberately NOT derived from data timestamps: `DayOverride` has no
-   * `updatedAt`, and removing an override DELETES the row, so a deletion is
-   * invisible to any max(timestamp) derivation.
-   *
-   * A CHANGE MARKER, NOT A CHANGE COUNT. The bumps are fired and not awaited, so
-   * concurrent increments can collapse and the value can jump or skip. It stays
-   * monotonic, which is all `SEQUENCE` requires and all a cache check needs —
-   * but never infer "how many edits happened" from a delta.
-   *
-   * ABSENT means 0 — rows minted before this field existed.
+   * A CHANGE MARKER, NOT A CHANGE COUNT: the bumps are fired and not awaited, so
+   * concurrent increments can collapse and the value can skip. Never infer "how
+   * many edits happened" from a delta. ABSENT means 0 (rows minted before the
+   * field existed).
    */
   revision: z.number().int().nonnegative().optional(),
   /** When `revision` last advanced. ABSENT falls back to
@@ -236,14 +226,11 @@ export const CalendarFeedResponse = z.object({
  *
  * `publicSalt?: never` is a compile-time barrier, not documentation. The obvious
  * way to build this response is `{ ...feed, url }`, and a spread does NOT trigger
- * TypeScript's excess-property check — so a plain `CalendarFeedResponse` return
+ * TypeScript's excess-property check, so a plain `CalendarFeedResponse` return
  * type would let the salt onto the wire silently. Typing the field as `never`
- * makes `string | undefined` unassignable, so the spread fails to compile and
- * the author is forced to name every field that leaves the server.
- *
- * The salt is what keeps the public feed's uids opaque; leaking it to a browser
- * hands anyone with the url the ability to confirm a guessed block label by
- * recomputing the hash, which is the one thing the busy feed exists to prevent.
+ * makes the spread fail to compile, forcing the author to name every field that
+ * leaves the server — and a leaked salt is exactly what the busy feed exists to
+ * prevent (see `publicSalt` above).
  */
 export type CalendarFeedResponse = z.infer<typeof CalendarFeedResponse> & {
   publicSalt?: never;

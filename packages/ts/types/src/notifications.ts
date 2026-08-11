@@ -1,5 +1,9 @@
 // Push notifications across a person's devices: registration, categories,
 // quiet hours, and the payload a notice carries.
+//
+// Category design, the defaults table and the quiet-hours rules are argued in
+// docs/NOTIFICATIONS.md; transports and credentials in
+// docs/NOTIFICATIONS_SETUP.md.
 
 import { z } from "zod";
 
@@ -32,11 +36,10 @@ export const RegisterDeviceRequest = z
     deviceId: z.string().optional(),
     token: z.string().optional(),
     subscription: WebPushSubscription.optional(),
-    /** The device's IANA zone (`Intl…resolvedOptions().timeZone`). The one
-     *  reliable way to know a user's wall clock: the profile location's
-     *  `timezone` is only populated on the Open-Meteo geocoding path, so on a
-     *  Google-Places deployment it is absent for nearly everyone. Time-of-day
-     *  sensitive sends (release roll-ups) resolve the user's clock from here. */
+    /** The device's IANA zone (`Intl…resolvedOptions().timeZone`) — the one
+     *  reliable way to know a user's wall clock, and what quiet hours and
+     *  time-of-day sends are judged in. See docs/NOTIFICATIONS.md §"Quiet
+     *  hours". */
     timezone: z.string().optional(),
   })
   .refine((v) => (v.transport === "webpush" ? !!v.subscription : !!v.token), {
@@ -55,41 +58,23 @@ export const UnregisterDeviceRequest = z
   });
 export type UnregisterDeviceRequest = z.infer<typeof UnregisterDeviceRequest>;
 
-/** What a user can be notified about (per-category opt-out, default on). */
+/** What a user can be notified about. One key per switch a person can throw
+ *  alone, which is why `circleMessages` is split from `messages` and `projects`
+ *  from both; per-key defaults live on {@link NotificationPrefs}. See
+ *  docs/NOTIFICATIONS.md §"A category is a thing a person can silence on its
+ *  own". */
 export const NotificationCategory = z.enum([
-  // Direct messages. Circle messages are a SEPARATE key: a busy circle is the
-  // noisiest thing the app can send, and silencing it must never cost the user
-  // their DMs.
   "messages",
   "circleMessages",
   "friendRequests",
   "circleInvites",
   "stories",
-  // Shared projects: an invite, a handoff answered, a step finished by someone
-  // else. Previously laundered through `messages`, which meant turning off DMs
-  // silently killed project handoffs.
   "projects",
-  // Plans made with other people: a meetup proposed or answered, a circle
-  // hangout, an RSVP landing with the organizer.
   "planTogether",
-  // The user's own reminders, delivered at the instant they chose. Their words,
-  // their time: the least surprising notification the app can send.
   "reminders",
-  // A block on today's plan is about to start. Opt-IN as a category, and opt-in
-  // AGAIN per block, so nothing nags by default (see `notifyAtStart` on an
-  // event override).
   "planBlocks",
-  // One morning note when the day is shaped. Opt-IN: a daily self-invited
-  // summary is welcome, a daily uninvited one is a summons.
   "dayBrief",
-  // New-release roll-ups for media the user explicitly tracks. Unlike a person
-  // reaching out, this is a content broadcast — so it is opt-IN, invited in
-  // context from the Playlist.
   "mediaReleases",
-  // Somebody invited you to watch a metric side by side, or answered your
-  // invitation. A person reaching out about a thing you both do — the same
-  // shape as a friend request, and kept out of `friendRequests` so silencing
-  // one never silences the other.
   "comparisons",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
   // a subscription charge reminder is legally required, so it is never
@@ -100,14 +85,15 @@ export type NotificationCategory = z.infer<typeof NotificationCategory>;
 
 /**
  * Per-category opt-outs. A key missing from the stored blob falls back to the
- * default below, so every default is a decision about people who never opened
- * this screen: ON only where another PERSON is acting toward the user (or the
- * user set the cue themselves), OFF for anything the product initiates.
+ * default below — ON where another PERSON acts toward the user (or the user set
+ * the cue themselves), OFF for anything Pendi initiates. See
+ * docs/NOTIFICATIONS.md §"Defaults are a decision about people who never opened
+ * the screen".
  *
- * `circleMessages` is the one key that must not be read naively: it was split
- * out of `messages` after launch, so a stored blob with `messages: false` and
- * no `circleMessages` means the user silenced BOTH. Read prefs through
- * {@link resolveNotificationPrefs}, never `NotificationPrefs.parse` directly.
+ * Read stored prefs through {@link resolveNotificationPrefs}, never
+ * `NotificationPrefs.parse`: `circleMessages` was split out of `messages` after
+ * launch, so a blob with `messages: false` and no `circleMessages` means the
+ * user silenced BOTH.
  */
 export const NotificationPrefs = z.object({
   messages: z.boolean().default(true),
@@ -123,36 +109,26 @@ export const NotificationPrefs = z.object({
   planBlocks: z.boolean().default(false),
   /** Opt-IN: a daily note must be invited. */
   dayBrief: z.boolean().default(false),
-  /** Opt-IN: a content broadcast, not a person reaching out, so existing users
-   *  are never retroactively enrolled by a schema default. */
+  /** Opt-IN: a content broadcast, so no existing user is ever retroactively
+   *  enrolled by a schema default. */
   mediaReleases: z.boolean().default(false),
-  /** ON, for the same reason as `friendRequests`: another PERSON is inviting
-   *  you into something, and an invitation nobody hears is an invitation that
-   *  did not happen. */
+  /** ON, like `friendRequests`: another PERSON is inviting you into something. */
   comparisons: z.boolean().default(true),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 
 /**
- * Change some categories and leave the rest alone — **the shape that makes
- * "absent" actually absent.**
+ * Change some categories and leave the rest alone — the shape that makes
+ * "absent" actually absent. NOT `NotificationPrefs.partial()`, which leaves the
+ * `.default()`s firing: a one-category patch would parse back all twelve keys,
+ * and `setPrefs` (which layers what it is handed over what is stored) would
+ * answer for every other category on the user's behalf, unrepairably — a
+ * written `true` is indistinguishable from a chosen one.
  *
- * `NotificationPrefs.partial()` does not do this, and the difference is not
- * academic. `.partial()` marks a key optional; it does NOT stop the
- * `.default()` underneath from firing, so
- * `NotificationPrefs.partial().parse({ messages: false })` comes back with all
- * TWELVE keys at their defaults. `NotificationsService.setPrefs` layers what it
- * is handed over what is stored, so a caller who names one category resets
- * every other one: the three opt-INs (`dayBrief`, `planBlocks`,
- * `mediaReleases`) forced off, and anything the user silenced resurrected to
- * `true` — which `resolveNotificationPrefs` cannot repair afterwards, because a
- * written `true` is an explicit answer rather than an absence.
- *
- * Derived from `NotificationPrefs.shape` rather than restated, so a new
- * category is a value and not a second edit: add it above and it is patchable
- * here the same day. `unwrap()` peels the `.default()` off each field, leaving
- * the field's own schema; `clearable-fields.test.ts` pins the two key sets
- * equal so the derivation cannot silently stop covering one.
+ * `unwrap()` peels the `.default()` off each field, and deriving the shape from
+ * `NotificationPrefs.shape` makes a new category patchable the day it is added;
+ * `clearable-fields.test.ts` pins the two key sets equal. See
+ * docs/NOTIFICATIONS.md §"Changing one category must not answer for the rest".
  */
 const notificationPrefsPatchShape = Object.fromEntries(
   Object.entries(NotificationPrefs.shape).map(([key, field]) => [
@@ -160,10 +136,8 @@ const notificationPrefsPatchShape = Object.fromEntries(
     field.unwrap().optional(),
   ]),
 ) as {
-  // The value type is READ OFF each field rather than written down, so the day
-  // a non-boolean pref with a default is added the static type follows it. The
-  // runtime was always general — `unwrap()` peels whatever default is there —
-  // and a hard-coded `ZodBoolean` here would have been the half that lied.
+  // The value type is READ OFF each field, so a future non-boolean pref with a
+  // default keeps the static type honest; the runtime always was general.
   [K in keyof typeof NotificationPrefs.shape]: z.ZodOptional<
     ReturnType<(typeof NotificationPrefs.shape)[K]["unwrap"]>
   >;
@@ -180,7 +154,7 @@ export type UpdateNotificationPrefsRequest = z.infer<
  * Parse stored prefs, honouring the `messages` → `circleMessages` split: a blob
  * written before the split carries one answer for both, and an explicit `false`
  * there must keep circle messages silent rather than resurrect them at the
- * schema default.
+ * schema default. The only correct way to read stored prefs.
  */
 export function resolveNotificationPrefs(raw: unknown): NotificationPrefs {
   const parsed = NotificationPrefs.parse(raw ?? {});
@@ -196,15 +170,13 @@ export function resolveNotificationPrefs(raw: unknown): NotificationPrefs {
 const WallClock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 /**
- * A nightly window where nothing is allowed to buzz. Deliberately a SEPARATE
- * record and endpoint from {@link NotificationPrefs}: that shape is a map of
- * category → boolean, and quiet hours is a time window that cuts ACROSS every
- * category. Folding it in would mean a key that isn't a category, which is the
- * kind of shape drift that costs every future reader a second look.
+ * A nightly window where nothing is allowed to buzz. A SEPARATE record and
+ * endpoint from {@link NotificationPrefs} because it cuts ACROSS every category
+ * rather than being one — see docs/NOTIFICATIONS.md §"Quiet hours".
  *
- * `from` may be later than `to` — the window wraps past midnight, which is the
- * normal case (22:00 → 07:00). A window whose ends are equal is empty, not
- * all-day: silencing everything forever is what the device switch is for.
+ * `from` may be later than `to`: the window WRAPS past midnight, which is the
+ * normal case (22:00 → 07:00). Equal ends are an EMPTY window, not an all-day
+ * one — silencing everything forever is what the device switch is for.
  */
 export const NotificationQuietHours = z.object({
   enabled: z.boolean().default(false),
@@ -216,14 +188,11 @@ export const NotificationQuietHours = z.object({
 export type NotificationQuietHours = z.infer<typeof NotificationQuietHours>;
 
 /**
- * Quiet hours plus the zone they are actually judged in, which is the most
- * recently seen device's IANA zone rather than anything the user picked here.
- *
- * Read-only, and surfaced deliberately: someone whose phone is in Kolkata but
- * who last opened Pendi on a London laptop is held mid-afternoon and rung at
- * half three, and the only defensible version of that is one the settings
- * screen names out loud. `null` when no device has reported a zone yet, which
- * is also when quiet hours cannot apply at all.
+ * Quiet hours plus the zone they are actually judged in: the most recently seen
+ * device's IANA zone, never anything the user picked here. READ-ONLY, and
+ * surfaced deliberately so the settings screen can say which clock it is using
+ * (see docs/NOTIFICATIONS.md §"Quiet hours"). `null` when no device has reported
+ * a zone yet, which is also when quiet hours cannot apply at all.
  */
 export const NotificationQuietHoursState = NotificationQuietHours.extend({
   zone: z.string().nullable().default(null),
@@ -233,23 +202,16 @@ export type NotificationQuietHoursState = z.infer<
 >;
 
 /**
- * Categories quiet hours may never silence.
+ * Categories quiet hours may never silence: `billing` because a pre-charge
+ * notice is legally required, `reminders` and `planBlocks` because the user
+ * asked for that exact instant themselves (a block nudge takes three deliberate
+ * acts — category, per-block switch, chosen lead time).
  *
- * `billing` because a pre-charge notice is legally required, and `reminders`
- * because the user wrote it and picked its instant — holding back a 3am alarm
- * someone deliberately set is the app overruling them about their own night.
- *
- * `planBlocks` for the same reason, only more so: a block nudge takes THREE
- * deliberate acts — the category on, the per-block switch, and an explicitly
- * chosen lead time — which is strictly more consent than a reminder. Someone
- * who flags an 05:00 departure asked for that nudge three times, and this is
- * why the sender drops its own sleep-window filter rather than second-guessing
- * them. The exemption is safe here specifically because every row in that queue
- * is individually flagged by construction: there is no "notify me for all
- * blocks" path that could turn it into a nightly firehose.
- *
- * Everything else is Pendi or another person choosing the moment, which is
- * exactly what a quiet window exists to defer.
+ * The `planBlocks` exemption is safe ONLY because every row in that queue is
+ * individually flagged by construction: no "notify me for all blocks" path
+ * exists to turn it into a nightly firehose. Adding one means revisiting this
+ * list in the same change. See docs/NOTIFICATIONS.md §"What quiet hours may
+ * never hold".
  */
 export const QUIET_HOURS_EXEMPT: readonly NotificationCategory[] = [
   "billing",
@@ -269,12 +231,12 @@ export function minutesOfDay(hhmm: string): number | null {
 
 /**
  * Whether `localMinutes` (minutes since the USER'S local midnight) falls inside
- * the quiet window. Callers own the timezone resolution and pass the already
- * localized clock, so this stays pure and testable.
+ * the quiet window. Callers own timezone resolution and pass the already
+ * localized clock, so this stays pure.
  *
- * Disabled or unparseable windows are never quiet: a malformed stored value
- * must fail OPEN, because silently swallowing someone's notifications is a far
- * worse failure than one that arrives during their evening.
+ * A disabled, empty or unparseable window is never quiet — it fails OPEN,
+ * because silently swallowing someone's notifications is a far worse failure
+ * than one arriving during their evening.
  */
 export function isWithinQuietHours(
   quiet: NotificationQuietHours,
@@ -299,18 +261,15 @@ export type VapidKeyResponse = z.infer<typeof VapidKeyResponse>;
 /** Deep-link payload carried with a push (all values are strings — FCM/APNs/Web
  *  Push only allow string data). Drives tap routing on every client. */
 export const PushNotificationData = z.object({
-  // Not alphabetical: this list and {@link NotificationCategory} run in the
-  // same relative order, so the two can be read side by side when checking
-  // that a notice deep-links to the thing whose opt-out it obeys. (They are
-  // not one-to-one in either direction — `circleMessages` shares the `message`
-  // kind, `friendAccepted` shares the `friendRequests` category — but nothing
-  // crosses over another entry, and `billing` is last in both.)
+  // NOT alphabetical: this list and {@link NotificationCategory} run in the
+  // same relative order (not one-to-one, but nothing crosses over another
+  // entry, and `billing` is last in both), so a notice can be checked against
+  // the opt-out it obeys. A new value goes in the matching position of both.
   //
   // A receiver must treat this as an OPEN set: it is a closed `z.enum`, so a
-  // kind added after a client shipped fails `PushNotificationData.parse`, and
-  // the clients accordingly route off a plain string bag with a default branch
-  // rather than parsing. Adding a value here is safe precisely because of that;
-  // making a receiver parse this schema would end it.
+  // kind added after a client shipped would fail `PushNotificationData.parse`.
+  // Clients route off a plain string bag with a default branch instead, which
+  // is the only reason adding a value here is safe.
   kind: z.enum([
     "message",
     "friendRequest",
@@ -324,14 +283,12 @@ export const PushNotificationData = z.object({
     "dayBrief",
     "mediaRelease",
     // Somebody invited you into a tracker comparison, or joined one of yours.
-    // (A join notifies the current steward, who is not necessarily whoever
-    // sent the invitation — stewardship passes.) TAP TARGET — this sentence
-    // is the contract two separately-written routers implement,
-    // `deepLinkForPush` in `@pendi/app-core` and its hand-mirrored twin
-    // `deepLinkPath` in `apps/pendi/web/static/service-worker.js` (plain JS,
-    // so no typecheck will ever tell you the two disagree): open
+    // TAP TARGET (a written contract: `deepLinkForPush` in `@pendi/app-core`
+    // and its hand-mirrored plain-JS twin `deepLinkPath` in the web service
+    // worker can disagree with no typecheck to catch it) — open
     // `/social/compare/<entityId>`, falling back to `/social` when no
-    // `entityId` travelled.
+    // `entityId` travelled. See docs/NOTIFICATIONS.md §"The push payload is an
+    // open set".
     "comparison",
     "billing",
   ]),
@@ -341,17 +298,13 @@ export const PushNotificationData = z.object({
   storyId: z.string().optional(),
   projectId: z.string().optional(),
   /** The thing a notice is about — a meetup, a hangout, a plan block, a
-   *  reminder, or a comparison — so a tap can land on it rather than on the
-   *  tab it lives in. `kind` says which of those it is and where it opens; a
-   *  router that cannot place it (or gets none) falls back to that kind's list
-   *  surface.
+   *  reminder, a comparison — so a tap can land on it rather than on the tab it
+   *  lives in. `kind` says which it is; a router that cannot place it (or gets
+   *  none) falls back to that kind's list surface.
    *
-   *  NOT every kind's routers read it yet, so "can land" is deliberate: a
-   *  `reminder` ships its id here, but both routers send `reminder` to
-   *  `/todos` unconditionally and never look. That is a tap worth landing one
-   *  day (the reminder's own text is the whole message, so the list is a fair
-   *  place to arrive meanwhile) — it is NOT dead weight to strip on an audit
-   *  of the string bag, which would foreclose the fix. */
+   *  NOT every kind's routers read it yet (a `reminder` ships its id, but both
+   *  routers send `reminder` to `/todos` and never look). That is a tap worth
+   *  landing one day, NOT dead weight to strip on an audit of the string bag. */
   entityId: z.string().optional(),
   /** Local date (YYYY-MM-DD) a day-scoped notice belongs to. */
   date: z.string().optional(),

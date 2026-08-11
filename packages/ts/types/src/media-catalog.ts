@@ -32,7 +32,6 @@ export const MediaRelease = z.object({
 });
 export type MediaRelease = z.infer<typeof MediaRelease>;
 
-/** A generated day: greeting, weather, the predicted energy curve, and blocks. */
 /**
  * The things it's worth having stopped by a certain hour, derived from when
  * this person actually sleeps. A KEYED LIST rather than a field per habit:
@@ -60,7 +59,6 @@ export type DayCutoff = z.infer<typeof DayCutoff>;
 
 // ── Media search (IGDB / AniList / TMDB / Open Library …) ────────────────────
 
-/** One normalized media search hit, regardless of provider. */
 /** Providers sometimes answer with explicit nulls — treat them as absent. */
 const nullish = <T extends z.ZodType>(schema: T) =>
   z.preprocess((v) => (v === null ? undefined : v), schema.optional());
@@ -94,6 +92,7 @@ const MediaMeta = z.object({
   statusCheckedAt: nullish(z.iso.datetime()),
 });
 
+/** One normalized media search hit, regardless of provider. */
 export const MediaSearchResult = z.object({
   provider: z.string(),
   externalId: z.string(),
@@ -123,13 +122,11 @@ export const TrackedMedia = z.object({
   externalId: z.string(),
   title: z.string(),
   imageUrl: z.string().optional(),
-  /** The user's custom cover: the id of an image `media` library item they
-   *  own, linked here (their asset — unlinking never deletes it). Overrides
-   *  `imageUrl` at display without destroying it: the wire layer resolves the
-   *  item's cacheable url INTO `imageUrl` at read (hosted presigned GET,
-   *  on-device inline data url), falling back to provider art if the item is
-   *  gone. Set only via the dedicated cover endpoints, never through
-   *  track/update requests. */
+  /** The user's custom cover: an image `media` library item they own, LINKED
+   *  here — unlinking never deletes it. Overrides `imageUrl` at display without
+   *  destroying it (the wire layer resolves the item's url INTO `imageUrl` at
+   *  read, falling back to provider art when the item is gone). Set only via the
+   *  dedicated cover endpoints, never through track/update requests. */
   coverItemId: z.string().optional(),
   url: z.string().optional(),
   /** Provider metadata captured at track time (episode counts, runtime…). */
@@ -147,22 +144,21 @@ export const UpdateTrackedRequest = z.object({
   watchedEpisodes: z.array(z.number().int().min(1)).optional(),
   completed: z.boolean().optional(),
   /** Adopt provider art onto a row that has none (the manual "Fetch cover"
-   *  door; the automatic heal rides the detail probe). https-only at the
-   *  write choke; never touches a custom cover (`coverItemId`). An explicit
-   *  alternative-art pick goes through the cover endpoint instead. */
+   *  door). https-only at the write choke, and never touches a custom cover
+   *  (`coverItemId`); an explicit alternative-art pick uses the cover endpoint. */
   imageUrl: z.string().optional(),
   /** The client's LOCAL day for the "episodes watched/day" ambient capture (the
-   *  counter buckets locally). Supplied by the client layer; see {@link localDayISO}. */
+   *  counter buckets locally). Supplied by the client layer; see `localDayISO`
+   *  (trackers.ts). */
   captureDay: z.iso.date().optional(),
 });
 export type UpdateTrackedRequest = z.infer<typeof UpdateTrackedRequest>;
 
 /** Point an item's cover somewhere (tracked media + pursuits share this).
- *  `provider` adopts one of the source's alternative images (https-only)
- *  into the provider-art slot — an explicit pick REPLACES the default art.
- *  `library` links an image `media` library item the user owns into the
- *  custom-cover slot (`coverItemId`); DELETE on the same route unlinks it
- *  (the library item itself is never touched). */
+ *  `provider` adopts one of the source's alternative images (https-only) into
+ *  the provider-art slot, REPLACING the default art; `library` links an image
+ *  library item the user owns into `coverItemId`, and DELETE on the same route
+ *  unlinks it without touching the item. */
 export const SetCoverRequest = z.discriminatedUnion("source", [
   z.object({ source: z.literal("provider"), url: z.string().min(1) }),
   z.object({ source: z.literal("library"), itemId: z.string().min(1) }),
