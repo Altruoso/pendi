@@ -1,0 +1,4 @@
+# Scratch directory for `pnpm check:readme`, which installs discord.js to
+# typecheck the README's examples. Not a dependency of this package — see
+# scripts/check-readme-examples.mjs for why it lives out of band.
+.readme-harness/
