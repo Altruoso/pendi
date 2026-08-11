@@ -372,7 +372,7 @@ describe("logging", () => {
   it("passes done through as given, and accepts false on its own", async () => {
     // `done` is a TRI-STATE. Read as "true or nothing", `done:false` alone was
     // rejected outright — while the endpoint takes it and unsets the completion
-    // stamp, treating re-opening a step as a first-class act.
+    // stamp, treating reopening a step as a first-class act.
     const logProjectStep = vi.fn(async () => detail([step()]));
     await run(
       "log",
@@ -444,7 +444,7 @@ describe("logging", () => {
     expect(reply.actions?.[0].textFallback).toContain("done:false");
   });
 
-  it("re-opens through the same door the button uses", async () => {
+  it("reopens through the same door the button uses", async () => {
     const logProjectStep = vi.fn(async () => detail([step()]));
     const reply = await dispatchAction(
       fakeCtx({
@@ -469,42 +469,81 @@ describe("logging", () => {
     expect(reply.text).toContain("back on the go");
   });
 
-  it("carries the verb and the amount into an ambiguous step's retype lines", async () => {
-    // Lines, not a picker: a select row carries one action and an action
-    // carries no amount, so a menu here could only ever offer the default log —
-    // logging 25 minutes to somebody who typed `done:true`.
+  const TWO_STEPS = () => ({
+    getProjects: async () => [listItem()],
+    getProject: async () =>
+      detail([
+        step({ id: "step:1", title: "Tile the floor" }),
+        step({ id: "step:2", title: "Paint the walls" }),
+      ]),
+  });
+
+  it("gives back the tap when the request IS a verb a button can carry", async () => {
+    // `done:true` maps onto `op:"done"` exactly, so one press settles it. An
+    // earlier revision sent this through retype lines on the grounds that "no
+    // menu here can be honest" — true only of the amount-bearing branch, and
+    // sending somebody back through Discord's slash UI to retype three options
+    // when an honest tap was available is unhelpfulness dressed as rigour.
     const done = await run(
       "log",
       { project: "kitchen", step: "the", done: true },
-      {
-        getProjects: async () => [listItem()],
-        getProject: async () =>
-          detail([
-            step({ id: "step:1", title: "Tile the floor" }),
-            step({ id: "step:2", title: "Paint the walls" }),
-          ]),
-      },
+      TWO_STEPS(),
     );
-    expect(done.choices).toBeUndefined();
-    expect(done.text).toContain("step:Tile the floor done:true");
-    expect(done.text).toContain("step:Paint the walls done:true");
-    expect(done.text).not.toContain("minutes:25");
+    expect(done.choices?.options.map((o) => o.action)).toEqual([
+      {
+        kind: "project.step",
+        projectId: "project:1",
+        stepId: "step:1",
+        op: "done",
+      },
+      {
+        kind: "project.step",
+        projectId: "project:1",
+        stepId: "step:2",
+        op: "done",
+      },
+    ]);
+    // Every row still names its own verb, and its typed door says the same.
+    expect(done.choices?.options[0].description).toBe("Mark done");
+    expect(done.choices?.options[0].textFallback).toContain("done:true");
+    expect(done.choices?.options[0].textFallback).not.toContain("minutes");
+  });
 
+  it("carries a reopen through the picker just as exactly", async () => {
+    const reopen = await run(
+      "log",
+      { project: "kitchen", step: "the", done: false },
+      TWO_STEPS(),
+    );
+    expect(reopen.choices?.options[0].action).toEqual({
+      kind: "project.step",
+      projectId: "project:1",
+      stepId: "step:1",
+      op: "reopen",
+    });
+    expect(reopen.choices?.options[0].textFallback).toContain("done:false");
+  });
+
+  it("falls back to retype lines the moment an amount is involved", async () => {
+    // No action carries an amount, so a row would silently substitute the
+    // button's own constant for the number that was typed.
     const ninety = await run(
       "log",
       { project: "kitchen", step: "the", minutes: 90 },
-      {
-        getProjects: async () => [listItem()],
-        getProject: async () =>
-          detail([
-            step({ id: "step:1", title: "Tile the floor" }),
-            step({ id: "step:2", title: "Paint the walls" }),
-          ]),
-      },
+      TWO_STEPS(),
     );
-    // The 90 survives. It used to be replaced by the button's own 25.
+    expect(ninety.choices).toBeUndefined();
     expect(ninety.text).toContain("minutes:90");
     expect(ninety.text).not.toContain("minutes:25");
+
+    // Including when it arrives beside a verb the picker could otherwise carry.
+    const both = await run(
+      "log",
+      { project: "kitchen", step: "the", minutes: 90, done: true },
+      TWO_STEPS(),
+    );
+    expect(both.choices).toBeUndefined();
+    expect(both.text).toContain("minutes:90 done:true");
   });
 
   it("answers a deleted project instead of throwing out of the button path", async () => {

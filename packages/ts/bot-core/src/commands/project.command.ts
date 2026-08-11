@@ -1,4 +1,4 @@
-// `/project` — one step at a time, with the two verbs a step actually has.
+// `/project` — one step at a time, with the verbs a step actually has.
 //
 // The shape is the playlist carousel's, and for the playlist's reason: a page
 // holding ONE step is what lets its buttons belong to it. A shared row over
@@ -8,8 +8,10 @@
 //
 // ── What the buttons are, and why the amount is on the label ────────────────
 //
-// A step moves in exactly two ways: time goes into it, or it is finished. So
-// "Log 25m" and "Mark done", and nothing else.
+// A step moves in three ways: time goes into it, it is finished, or a finish is
+// taken back. So "Log 25m", "Mark done", and "Reopen" — the last drawn only on
+// the reply that just finished something, because that is the only moment a
+// finished step is reachable here at all (the carousel filters them out).
 //
 // Twenty-five is not a number picked here — it is the interval `/focus start`
 // already defaults to, which makes one tap mean "I did a focus block on this".
@@ -43,6 +45,7 @@ import type { ProjectDetail, ProjectStep, ProjectStepPlan } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
+import type { ProjectStepOp } from "../actions/types";
 import { elideMiddle, subjectLabel } from "./labels";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
@@ -192,7 +195,7 @@ const logArgs = z.object({
  */
 const log = defineSubcommand({
   name: "log",
-  description: "Log time on a project step, mark it done, or re-open it",
+  description: "Log time on a project step, mark it done, or reopen it",
   args: logArgs,
   async handler(ctx, a): Promise<Reply> {
     // ── What the person asked for, passed through as given ──────────────────
@@ -203,7 +206,7 @@ const log = defineSubcommand({
     // while silently dropping the correction, which is the worse half: the
     // person is told something happened and the thing they actually came to
     // fix did not. `LogProjectStepRequest` takes `done:false` and the service
-    // explicitly unsets the completion stamp for it, so re-opening a step is a
+    // explicitly unsets the completion stamp for it, so reopening a step is a
     // first-class act on the far side and there is nothing to protect them
     // from here.
     const input: StepLog = {
@@ -231,14 +234,38 @@ const log = defineSubcommand({
       };
     }
     if (hit.kind === "many") {
-      // **Lines, not a picker, and none is possible.** A select row carries one
-      // action, and an action carries a verb but deliberately NOT an amount —
-      // see the file header. So a menu built here could only ever offer "log 25
-      // minutes": it would log to somebody who typed `done:true`, and log the
-      // wrong amount to somebody who typed `minutes:90`, with a row label that
-      // named neither. Every candidate becomes a line carrying the person's own
-      // arguments back instead, which is the same door spelled out — and the
-      // shape `/playlist pursue` reached for the identical reason.
+      // ── A picker where the verb fits in one, lines where it does not ───────
+      //
+      // A select row carries exactly one action, and an action carries a verb
+      // but deliberately NOT an amount (see the file header). So the question
+      // is whether what the person asked for IS a verb:
+      //
+      // - `done:true` / `done:false` alone → yes. `op: "done"` and
+      //   `op: "reopen"` express those exactly, so a tap does precisely what
+      //   was typed and the row can say so. Sending somebody back through
+      //   Discord's slash UI to retype three options — one of them a title with
+      //   spaces in it — when one honest tap was available is the bot being
+      //   unhelpful to protect a rule that does not apply here.
+      // - anything carrying MINUTES → no. No action can hold the amount, so
+      //   every row would silently substitute the button's own constant. That
+      //   was the reported bug in the other direction, and `minutes:25`
+      //   happening to match `QUICK_LOG_MIN` today is a coincidence, not a
+      //   licence — the two would drift the moment the constant moved.
+      //
+      // The second case falls back to lines carrying the person's own arguments
+      // verbatim, the shape `/playlist pursue` reached for the same reason.
+      const verb = soleVerb(input);
+      if (verb) {
+        return {
+          text: copy.project.stepAmbiguousPick(a.step),
+          choices: {
+            placeholder: copy.project.pickPlaceholder,
+            options: hit.items.map((s) =>
+              stepOption(s, detail.project.title, verb, input, ctx.caps),
+            ),
+          },
+        };
+      }
       return {
         text: copy.project.stepAmbiguous(
           a.step,
@@ -514,13 +541,50 @@ function undoButton(
  * What one `/project log` writes.
  *
  * `done` is a TRI-STATE and the type says so: true finishes a step, false
- * re-opens one, and absent leaves its status alone. Modelled as
+ * reopens one, and absent leaves its status alone. Modelled as
  * `done?: boolean` rather than a flag precisely because the narrow reading —
  * "true or nothing" — is what dropped a correction on the floor.
  */
 export interface StepLog {
   deltaMin?: number;
   done?: boolean;
+}
+
+/**
+ * The single `ProjectStepOp` that expresses this request exactly, or null.
+ *
+ * Null the moment minutes are involved: an action carries no amount, so no
+ * button could honour one. `done` alone maps to a verb precisely, in both
+ * directions — which is what makes a picker honest for those two requests and
+ * only those two.
+ */
+function soleVerb(input: StepLog): ProjectStepOp | null {
+  if (input.deltaMin != null || input.done == null) return null;
+  return input.done ? "done" : "reopen";
+}
+
+/** One candidate step, as a row that does exactly what was asked. */
+function stepOption(
+  step: ProjectStep,
+  projectTitle: string,
+  op: ProjectStepOp,
+  input: StepLog,
+  caps: ReplyCapabilities,
+): BotChoiceOption {
+  return {
+    label: elideMiddle(step.title, capLimit(caps, "labelChars")),
+    // The row names its own verb, so nothing about the tap is a surprise —
+    // the rule the file header sets for the buttons applies here too.
+    description:
+      op === "done" ? copy.project.doneButton : copy.project.undoButton,
+    action: {
+      kind: "project.step",
+      projectId: step.projectId,
+      stepId: step.id,
+      op,
+    },
+    textFallback: `/project log ${logArgsFor(projectTitle, step.title, input)}`,
+  };
 }
 
 /** One `/project log` invocation's arguments, carrying back exactly what was

@@ -308,8 +308,8 @@ const rsvp = defineSubcommand({
       // it is a dead end, not a door. The buttons' own fallbacks already carry
       // it, so leaving it off here made the two disagree.
       return {
-        text: copy.general.usageOptions(
-          copy.hangout.listHeader(found.circle.name, hit.items.length),
+        text: copy.hangout.rsvpAmbiguous(
+          a.what,
           hit.items.map(
             (h) =>
               `/hangout rsvp what:${h.title} circle:${found.circle.name} going:${a.going}`,

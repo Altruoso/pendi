@@ -28,7 +28,7 @@ const LOGS: Record<
 > = {
   log: { deltaMin: QUICK_LOG_MIN },
   done: { done: true },
-  // The way back. `done: false` re-opens a finished step server-side, which is
+  // The way back. `done: false` reopens a finished step server-side, which is
   // why this needs no separate endpoint and no confirm step of its own.
   reopen: { done: false },
 };

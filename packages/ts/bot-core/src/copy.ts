@@ -910,31 +910,49 @@ export const copy = {
     stepNotFound: (query: string, project: string) =>
       `I don't see a step called "${short(query, 40)}" in ${short(project, 40)}.`,
     /**
-     * Several steps match. Every candidate is a line somebody can retype,
-     * carrying their own arguments back.
+     * Several steps match, and the request carried an AMOUNT — so every
+     * candidate is a line somebody can retype, carrying their own arguments
+     * back.
      *
-     * Not a picker, and none is possible: a select row carries one action, an
-     * action carries a verb but no amount, so a menu here could only ever offer
-     * the default log — doing something nobody asked for to somebody who typed
-     * `done:true`. Prose rows would be a picker nobody can use; runnable ones
-     * are the same door spelled out. `pursueAmbiguous` is the same shape for
-     * the same reason.
+     * No picker is possible in this branch: a select row carries one action and
+     * an action carries a verb but no amount, so a menu would silently
+     * substitute the button's own constant for the number that was typed.
+     * Prose rows would be a picker nobody can use; runnable ones are the same
+     * door spelled out. `pursueAmbiguous` is the same shape for the same
+     * reason. Where the request IS a bare verb, {@link stepAmbiguousPick} gives
+     * back the tap.
      */
     stepAmbiguous: (query: string, commands: string[]) =>
       `A few steps match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
+    /** Several steps match, and the request is a verb a button can carry
+     *  exactly. One tap settles it, so this is a picker rather than a page of
+     *  commands to retype. */
+    stepAmbiguousPick: (query: string) =>
+      `A few steps match "${short(query, 40)}" — which one?`,
     /** `/project log` with nothing to say. The server says the same thing; saying
      *  it here saves a round trip and a rejection. Names `done:false` too,
-     *  because re-opening a step is a first-class act the endpoint supports and
+     *  because reopening a step is a first-class act the endpoint supports and
      *  an option nobody would guess at from a line that only offers `true`. */
     needsSomething: () =>
-      "Tell me how long, or whether it's finished — minutes:25, done:true, or done:false to re-open one. Any mix is fine.",
-    /** A step put back on the go. Plain and unbothered: changing your mind about
-     *  what is finished is ordinary, not a correction to be noted. */
-    reopened: (step: string) => `"${short(step, 60)}" is back on the go.`,
+      "Tell me how long, or whether it's finished — minutes:25, done:true, or done:false to reopen one. Any mix is fine.",
+    /**
+     * A step reopened.
+     *
+     * **One word for one act, and it is the app's word.** This arrived as four
+     * different names for the same thing — "re-open it", "done:false to
+     * re-open one", a button reading "Not done after all", and a confirmation
+     * saying "is back on the go" — none of which paired with each other or with
+     * the app's own `Reopen` control. The pattern the rest of this file keeps is
+     * that the confirmation is the button's verb in the past tense: "Mark done"
+     * → "— done ✓", "Clear" → `Cleared "X"`. So: `Reopen` → `Reopened "X"`.
+     * The warmth lives in the clause after it, not in a second name for the act.
+     */
+    reopened: (step: string) =>
+      `Reopened "${short(step, 60)}" — back on the go.`,
     /** The way back, offered on the reply that marked something done. A one-tap
      *  primary button whose effect is invisible on this surface — the carousel
      *  filters finished steps out — needs its undo said out loud. */
-    undoButton: "Not done after all",
+    undoButton: "Reopen",
     /** The step is gone, or the project is. Same event to the person. */
     stepGone: () =>
       "That step isn't there any more — /project list shows what is.",
@@ -996,6 +1014,18 @@ export const copy = {
       `"${short(title, 80)}" is on the board — ${moment}. Everyone in the circle can say whether they're in.`,
     listEmpty: (name: string) =>
       `Nothing planned in ${short(name, 40)} yet. /hangout plan puts something on the board.`,
+    /**
+     * Several plans match, and the answer has two values — so a picker cannot
+     * carry it and every candidate is a line to retype instead.
+     *
+     * Newline-joined, like `stepAmbiguous` and `pursueAmbiguous`. It used to go
+     * through `usageOptions`, which joins with ", " — and these commands
+     * contain spaces, so a row of them on one line separated by commas is a
+     * sentence nobody can pick a command out of. Three ambiguity surfaces in
+     * this package, one shape.
+     */
+    rsvpAmbiguous: (query: string, commands: string[]) =>
+      `A few plans match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
     listHeader: (name: string, n: number) =>
       `Planned in ${short(name, 40)} — ${n} ${n === 1 ? "thing" : "things"}:`,
     whenLabel: "When",

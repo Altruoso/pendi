@@ -220,9 +220,6 @@ export async function renderReleasesPage(
   const current = Math.min(Math.max(1, Math.floor(page)), pageCount);
   const shown = ordered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
-  const shownAired = shown.filter((r) => r.aired);
-  const shownComing = shown.filter((r) => !r.aired);
-
   // ── `text` is the HEADING; the rows are the cards ──────────────────────────
   //
   // It used to be both, and that was the wall this command was written to
@@ -234,9 +231,18 @@ export async function renderReleasesPage(
   //
   // The split stays legible without group headings, because the rows are
   // ordered aired-then-coming and each card names its own side ("Out" / "Due").
+  //
+  // **It counts the whole SET, not the page.** A heading that reported the
+  // slice said "6 out now · 0 coming up" over page one of a window holding
+  // twelve aired and nine coming — describing the six cards below it as though
+  // they were the answer, on the one command whose whole shape rests on the set
+  // being the answer. Every other header in the package counts the set:
+  // `/todo` and `/remind` say "showing X of Y", `playlist.listHeader` takes the
+  // total, and `/hangout list` counts every upcoming plan while showing one a
+  // page. `pagePosition` says which slice you are looking at.
   const lines: string[] = [
     copy.releases.header(win.back, win.ahead),
-    copy.releases.split(shownAired.length, shownComing.length),
+    copy.releases.split(aired.length, coming.length),
   ];
 
   // The doors: one row per TITLE, not per release. Two episodes of one show in
@@ -267,15 +273,22 @@ export async function renderReleasesPage(
 
   // ── Only say "caught up" where it is literally true ────────────────────────
   //
-  // "No doors on this page" is NOT that condition, and the gap is the exact
-  // claim this file spends its header refusing to make. A film or a game that
-  // landed yesterday and was never opened draws no door either — it is not
-  // episodic, so there is no `+1` to offer — and the old test would then tell
-  // somebody they were caught up on a thing they had not started. Asking the
-  // rows whether they are FINISHED is the honest question, and a row whose
-  // tracked title we could not resolve cannot answer it, so it blocks the claim.
+  // Two things had to be got right here and the second outlived the first.
+  //
+  // "No doors on this page" is NOT the condition: a film or a game that landed
+  // yesterday and was never opened draws no door either — it is not episodic,
+  // so there is no `+1` to offer — and testing for doors told somebody they
+  // were caught up on a thing they had not started, which is the exact claim
+  // this file's header spends a paragraph refusing to make.
+  //
+  // **And the question is asked of every aired row in the WINDOW, not of the
+  // page.** Scoped to the slice, a window with eight aired rows would let page
+  // two assert "you're caught up on everything that's landed" while an unopened
+  // title sat on page one. The sentence says "everything", so it has to have
+  // looked at everything. A row whose tracked title we could not resolve cannot
+  // answer at all, and an unanswerable question is not a yes.
   const everyAiredRowIsFinished =
-    shownAired.length > 0 && shownAired.every((r) => r.tracked?.completedAt);
+    aired.length > 0 && aired.every((r) => r.tracked?.completedAt);
   if (everyAiredRowIsFinished) lines.push(copy.releases.allCaughtUp());
 
   // Every row on the page gets a card, with no clamp of our own. The cards ARE

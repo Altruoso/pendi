@@ -75,6 +75,44 @@ describe("relative durations", () => {
     expect(at("in 3 mondays")).toBe("refused:unclear");
   });
 
+  it("makes every unit spelling worth exactly what it says", () => {
+    // **The table is hardcoded on purpose.** Enumerating `DURATION_UNITS` would
+    // read whatever multiplier the source currently holds and agree with it —
+    // the same self-comparison that makes the universal invariants blind to
+    // this whole class. An independent oracle is the only thing that catches a
+    // unit quietly becoming worth eight days instead of seven, and every
+    // single-letter spelling was previously unasserted.
+    const UNITS: [string, number][] = [
+      ["m", 1],
+      ["min", 1],
+      ["mins", 1],
+      ["minute", 1],
+      ["minutes", 1],
+      ["h", 60],
+      ["hr", 60],
+      ["hrs", 60],
+      ["hour", 60],
+      ["hours", 60],
+      ["d", 1440],
+      ["day", 1440],
+      ["days", 1440],
+      ["w", 10080],
+      ["wk", 10080],
+      ["wks", 10080],
+      ["week", 10080],
+      ["weeks", 10080],
+    ];
+    for (const [spelling, perUnit] of UNITS) {
+      const r = parseWhen(`in 3 ${spelling}`, NOW);
+      expect(r.ok, `"in 3 ${spelling}" was refused`).toBe(true);
+      if (!r.ok) continue;
+      expect(
+        Date.parse(r.instant) - NOW.epochMs,
+        `"in 3 ${spelling}" is not 3 × ${perUnit} minutes`,
+      ).toBe(3 * perUnit * 60_000);
+    }
+  });
+
   it("refuses a duration that rounds away to nothing", () => {
     // Checked AFTER rounding: testing the raw value lets this through to store
     // an instant equal to now — due in the past by the time it is written.
@@ -350,11 +388,40 @@ describe("the person's zone, not the host's", () => {
 });
 
 describe("the two invariants every accepted parse must hold", () => {
-  // Stated once, over a corpus, rather than re-asserted case by case. Both of
-  // the bugs this file has caught were violations of one of these — a duration
-  // that read a connector as a day broke the second, and a wall-clock past
-  // check broke the first — so asserting them universally is what stops the
-  // next variation from needing its own hand-written case.
+  // ── What these DO and DO NOT catch, measured rather than assumed ──────────
+  //
+  // An earlier revision of this comment claimed both historical bugs in this
+  // file were violations of one of these, and that asserting them universally
+  // was what stopped the next variation needing a hand-written case. **That was
+  // false, and dangerously so** — it told the next reader the hand-written
+  // cases below were subsumed when they are the only thing standing. Six
+  // reintroduced bugs were caught by hand-written cases and by zero invariants.
+  //
+  // The reason is structural, not luck:
+  //
+  // - **On the duration path both are tautologies.** `fromDuration` sets
+  //   `date`/`minutes` to `today(zone, at)` / `nowMinutes(zone, at)`, and
+  //   `localOf(instant, zone)` is those same two expressions on the same
+  //   instant — invariant 2 compares a value against a recomputation of itself.
+  //   And the instant is `now.epochMs` plus a positive whole number, so
+  //   invariant 1 cannot fail either. **No duration MAGNITUDE bug is catchable
+  //   here** — which is the class of the worst bug this file has had. That gap
+  //   is closed by "every unit spelling is worth what it says" below, which
+  //   hardcodes its own table on purpose: enumerating `DURATION_UNITS` would
+  //   read the mutated value and be tautological in exactly the same way.
+  //
+  // - **On the absolute path they are real, but only against inputs that can
+  //   provoke them.** Invariant 1 fires only where a clock names a moment
+  //   inside a DST discontinuity, and invariant 2 only where the request and
+  //   the resolved instant can disagree. Both need the corpus to contain such a
+  //   clock, which is why `at 1:45` and `at 2:30` are in it — with those two
+  //   present, reverting the past check to a wall-clock comparison fails
+  //   invariant 1, and echoing the request instead of the instant fails
+  //   invariant 2, across the whole zone/moment grid.
+  //
+  // So: these are a structural backstop over a grid no hand-written case
+  // covers, and the hand-written cases above are the guards. Neither replaces
+  // the other.
   const INPUTS = [
     "in 20 minutes",
     "in 1 hour and 30 minutes",
@@ -375,6 +442,12 @@ describe("the two invariants every accepted parse must hold", () => {
     "2027-03-14",
     "aug 20",
     "20 august 18:30",
+    // The two that give the invariants something to bite on. Both name a clock
+    // that lands inside a US DST discontinuity on the moments below — 01:45 is
+    // in the repeated hour, 02:30 in the hour that does not exist — so on those
+    // rows the assertions stop being restatements of the implementation.
+    "at 1:45",
+    "at 2:30",
   ];
   const ZONES = [
     undefined,

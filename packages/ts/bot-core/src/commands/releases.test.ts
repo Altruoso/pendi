@@ -144,6 +144,39 @@ describe("the aired / coming split", () => {
     }
   });
 
+  it("counts the whole window, not the page it is showing", async () => {
+    // Eight aired and three coming, six to a page. A heading that counted the
+    // slice read "6 out now" over page one and "2 out now · 3 coming up" over
+    // page two — describing the cards below it as though they were the answer,
+    // on the one command whose shape rests on the set being the answer.
+    const releases = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        release({
+          externalId: `a${i}`,
+          releaseAt: `2026-08-${String(10 - i).padStart(2, "0")}T12:00:00.000Z`,
+        }),
+      ),
+      ...Array.from({ length: 3 }, (_, i) =>
+        release({
+          externalId: `c${i}`,
+          releaseAt: `2026-08-${String(15 + i)}T12:00:00.000Z`,
+        }),
+      ),
+    ];
+    const tracked = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        media({ id: `media:a${i}`, externalId: `a${i}` }),
+      ),
+      ...Array.from({ length: 3 }, (_, i) =>
+        media({ id: `media:c${i}`, externalId: `c${i}` }),
+      ),
+    ];
+    for (const page of [1, 2]) {
+      const reply = await run(releases, tracked, { page });
+      expect(reply.text, `page ${page}`).toContain("8 out now · 3 coming up");
+    }
+  });
+
   it("says nothing about a side of the split that is empty", async () => {
     const reply = await run([release()], [media()]);
     expect(reply.text).toContain("1 out now");
@@ -231,6 +264,34 @@ describe("the join onto tracked rows", () => {
       [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
     );
     expect(finished.text).toContain("caught up");
+  });
+
+  it("will not claim it from a page while an unopened title sits on another", async () => {
+    // Eight aired rows over two pages. The last two are finished; the first is
+    // not. Asked of the PAGE, page two asserts "you're caught up on everything
+    // that's landed" — the word is "everything", so it has to have looked at
+    // everything.
+    const releases = Array.from({ length: 8 }, (_, i) =>
+      release({
+        externalId: `e${i}`,
+        label: `Ep ${i}`,
+        // Descending, so index 0 is the newest and lands on page one.
+        releaseAt: `2026-08-${String(10 - i).padStart(2, "0")}T12:00:00.000Z`,
+      }),
+    );
+    const tracked = Array.from({ length: 8 }, (_, i) =>
+      media({
+        id: `media:${i}`,
+        externalId: `e${i}`,
+        title: `Show ${i}`,
+        // Everything finished EXCEPT the newest, which sits on page one.
+        ...(i === 0 ? {} : { completedAt: "2026-08-01T00:00:00.000Z" }),
+      }),
+    );
+    const pageTwo = await run(releases, tracked, { page: 2 });
+    expect(pageTwo.text).not.toContain("caught up");
+    const pageOne = await run(releases, tracked, { page: 1 });
+    expect(pageOne.text).not.toContain("caught up");
   });
 
   it("will not claim it about a row it could not resolve", async () => {
