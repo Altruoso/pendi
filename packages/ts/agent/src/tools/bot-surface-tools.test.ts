@@ -56,7 +56,7 @@ function fakeCtx(
     focusLive?: unknown;
     focusUnavailable?: boolean;
     social?: boolean;
-    availabilityThrows?: boolean;
+    availabilityThrows?: number;
     friends?: Array<{ id: string; name: string }>;
   } = {},
 ) {
@@ -77,7 +77,11 @@ function fakeCtx(
     },
   }));
   const mutualAvailability = vi.fn(async () => {
-    if (over.availabilityThrows) throw new Error("Not sharing");
+    if (over.availabilityThrows) {
+      throw Object.assign(new Error("nope"), {
+        status: over.availabilityThrows,
+      });
+    }
     return [{ date: "2026-08-11", start: "18:00", end: "19:30" }];
   });
   const listFriends = vi.fn(
@@ -143,7 +147,11 @@ describe("log_tracker — the tap", () => {
       ok: false,
       status: "needs_confirmation",
     });
-    expect(out.card).toMatchObject({ kind: "preview", action: "update" });
+    expect(out.card).toMatchObject({
+      kind: "preview",
+      action: "update",
+      anchor: "tracker",
+    });
     expect(trackerLog).not.toHaveBeenCalled();
     // The card shows where the day lands, not just what changed.
     expect(JSON.stringify(out.card)).toContain("3 glasses → 4 glasses");
@@ -263,6 +271,80 @@ describe("start_focus / stop_focus — the live timer", () => {
     expect(focusStop).not.toHaveBeenCalled();
   });
 
+  it("anchors its cards to focus, not the settings pane", async () => {
+    const preview = fakeCtx();
+    const p = await startFocusTool.run(preview.ctx, {});
+    expect(p.card).toMatchObject({ anchor: "focus" });
+    const commit = fakeCtx();
+    const c = await startFocusTool.run(commit.ctx, { confirm: true });
+    expect(c.card).toMatchObject({ anchor: "focus" });
+  });
+
+  it("hands the run's identity to the model so a confirm can be matched", async () => {
+    const { ctx } = fakeCtx();
+    const out = await stopFocusTool.run(ctx, {});
+    expect(out.result).toMatchObject({ startedAt: LIVE.startedAt });
+  });
+
+  it("refuses to stop a DIFFERENT run than the one previewed", async () => {
+    // The timer wrapped up and a new one began while the Confirm sat there. A
+    // fresh row restarts at version 1, so the CAS cannot catch this.
+    const { ctx, focusStop } = fakeCtx();
+    const out = await stopFocusTool.run(ctx, {
+      confirm: true,
+      startedAt: "2026-08-09T07:00:00.000Z",
+    });
+    expect(out.result).toMatchObject({ ok: false, reason: "different-timer" });
+    expect(focusStop).not.toHaveBeenCalled();
+  });
+
+  it("stops normally when the echoed identity matches", async () => {
+    const { ctx, focusStop } = fakeCtx();
+    const out = await stopFocusTool.run(ctx, {
+      confirm: true,
+      startedAt: LIVE.startedAt,
+    });
+    expect(out.result).toMatchObject({ ok: true });
+    expect(focusStop).toHaveBeenCalled();
+  });
+
+  it("cards a removal only for an abandon, never a short finish", async () => {
+    // Nothing was removed by a finish too short to record — dressing it as a
+    // removal reads like the run was deleted for being insufficient.
+    const short = fakeCtx();
+    (short.ctx.focus as { stop: unknown }).stop = async () => ({});
+    const finished = await stopFocusTool.run(short.ctx, { confirm: true });
+    expect(finished.card).toBeUndefined();
+
+    const abandoned = fakeCtx();
+    (abandoned.ctx.focus as { stop: unknown }).stop = async () => ({});
+    const out = await stopFocusTool.run(abandoned.ctx, {
+      confirm: true,
+      outcome: "abandon",
+    });
+    expect(out.card).toMatchObject({ kind: "removed", anchor: "focus" });
+  });
+
+  it("speaks the already-running conflict instead of letting a 409 escape", async () => {
+    for (const thrown of [
+      Object.assign(new Error("conflict"), { code: "FOCUS_ALREADY_ACTIVE" }),
+      Object.assign(new Error("conflict"), {
+        response: { code: "FOCUS_ALREADY_ACTIVE" },
+      }),
+    ]) {
+      const { ctx } = fakeCtx();
+      (ctx.focus as { start: unknown }).start = () => {
+        throw thrown;
+      };
+      const out = await startFocusTool.run(ctx, { confirm: true });
+      expect(out.result).toMatchObject({
+        ok: false,
+        reason: "already-running",
+      });
+      expect(out.summary).toMatch(/replace/i);
+    }
+  });
+
   it("answers in words on a runtime with no server, never a throw", async () => {
     const { ctx } = fakeCtx({ focusUnavailable: true });
     const started = await startFocusTool.run(ctx, { confirm: true });
@@ -271,13 +353,13 @@ describe("start_focus / stop_focus — the live timer", () => {
     expect(stopped.result).toMatchObject({ ok: false, reason: "needs-server" });
   });
 
-  it("lets a real failure through, so a conflict is not read as offline", async () => {
+  it("lets an unrecognised failure through rather than calling it offline", async () => {
     const { ctx } = fakeCtx();
     (ctx.focus as { start: unknown }).start = () => {
-      throw new Error("FOCUS_ALREADY_ACTIVE");
+      throw new Error("surreal is having a moment");
     };
     await expect(startFocusTool.run(ctx, { confirm: true })).rejects.toThrow(
-      "FOCUS_ALREADY_ACTIVE",
+      "surreal is having a moment",
     );
   });
 });
@@ -304,11 +386,43 @@ describe("get_mutual_availability — the read", () => {
     expect(mutualAvailability).not.toHaveBeenCalled();
   });
 
-  it("reports a refusal to share as a real answer, not an invented window", async () => {
-    const { ctx } = fakeCtx({ availabilityThrows: true });
+  it("reports a REFUSAL to share as a real answer, not an invented window", async () => {
+    const { ctx } = fakeCtx({ availabilityThrows: 403 });
     const out = await getMutualAvailabilityTool.run(ctx, { friendName: "Sam" });
     expect(out.result).toMatchObject({ ok: false, reason: "not-shared" });
     expect(JSON.stringify(out)).not.toMatch(/\d\d:\d\d/);
+  });
+
+  it("never dresses OUR outage as a statement about them", async () => {
+    // "Sam isn't sharing their free time" is a claim about a third party the
+    // user may well repeat to Sam. A dead database does not get to make it.
+    const { ctx } = fakeCtx({ availabilityThrows: 500 });
+    await expect(
+      getMutualAvailabilityTool.run(ctx, { friendName: "Sam" }),
+    ).rejects.toThrow();
+  });
+
+  it("phrases the summary from the window actually searched", async () => {
+    const { ctx } = fakeCtx({ friends: [{ id: "u2", name: "Sam" }] });
+    const out = await getMutualAvailabilityTool.run(ctx, {
+      friendName: "Sam",
+      days: 3,
+    });
+    expect(out.summary).toContain("next 3 days");
+    expect(out.result).toMatchObject({ days: 3 });
+  });
+
+  it("refuses a reach neither server door would honour", async () => {
+    const { ctx } = fakeCtx();
+    await expect(
+      getMutualAvailabilityTool.run(ctx, { friendName: "Sam", days: 30 }),
+    ).rejects.toThrow();
+    const props = (
+      getMutualAvailabilityTool.declaration.input_schema as {
+        properties: { days: { maximum: number } };
+      }
+    ).properties;
+    expect(props.days.maximum).toBe(7);
   });
 
   it("says it needs a server when the runtime has no social port at all", async () => {

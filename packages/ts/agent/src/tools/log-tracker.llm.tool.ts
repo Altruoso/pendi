@@ -125,7 +125,7 @@ export const logTrackerTool: LlmTool = {
     ];
     if (!req.confirm) {
       return needsConfirmation(
-        previewCard("rhythm", "update", target.name, fields),
+        previewCard("tracker", "update", target.name, fields),
         `Log ${change} on "${target.name}" for ${day}?`,
       );
     }
@@ -140,7 +140,7 @@ export const logTrackerTool: LlmTool = {
       result: { ok: true, id: target.id, date: out.date, value: out.value },
       summary: `Logged ${change} on "${target.name}" — ${out.date} now reads ${out.value}${unit}`,
       card: anchorCard(
-        "rhythm",
+        "tracker",
         "updated",
         target.name,
         [

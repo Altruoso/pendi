@@ -4,8 +4,36 @@ import type { LlmTool } from "./types";
 const Input = z.object({
   friendId: z.string().min(1).optional(),
   friendName: z.string().min(1).max(80).optional(),
-  days: z.number().int().min(1).max(30).default(7),
+  // Capped at 7 because that is what both server doors actually search
+  // (`SocialService.availability` defaults and clamps to a week). Accepting 30
+  // here bought nothing and cost the truth: the windows came back covering
+  // seven days while the summary announced a month.
+  days: z.number().int().min(1).max(7).default(7),
 });
+
+/**
+ * Did the other person decline to share, as opposed to something breaking?
+ *
+ * Only a refusal may be reported as a fact about them. A database outage or a
+ * dropped connection is OUR failure, and answering it with "they aren't sharing
+ * their free time" invents a statement about a third party the user may well
+ * repeat to them. Everything that is not a 403 propagates to the loop's error
+ * handler, which says something true about us instead.
+ */
+function isNotSharing(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const bag = e as {
+    status?: unknown;
+    statusCode?: unknown;
+    response?: unknown;
+  };
+  const inner = bag.response as { statusCode?: unknown } | null | undefined;
+  return (
+    bag.status === 403 ||
+    bag.statusCode === 403 ||
+    (!!inner && typeof inner === "object" && inner.statusCode === 403)
+  );
+}
 
 /**
  * When two people are both free.
@@ -35,8 +63,8 @@ export const getMutualAvailabilityTool: LlmTool = {
         days: {
           type: "integer",
           minimum: 1,
-          maximum: 30,
-          description: "How many days ahead to look. Default 7.",
+          maximum: 7,
+          description: "How many days ahead to look, up to a week. Default 7.",
         },
       },
       required: [],
@@ -84,9 +112,10 @@ export const getMutualAvailabilityTool: LlmTool = {
           : "No friend named — pass a friendName or a friendId",
       };
     }
-    // A refusal here is a real answer, not a failure: not sharing free/busy is
-    // a choice the other person made, and the honest report is that there is
-    // nothing to show — never an invented window.
+    // A refusal is a real answer, not a failure: not sharing free/busy is a
+    // choice the other person made, and the honest report is that there is
+    // nothing to show — never an invented window. Anything else is ours to own,
+    // so it goes up rather than being dressed as their decision.
     let windows: Awaited<ReturnType<typeof social.mutualAvailability>>;
     try {
       windows = await social.mutualAvailability(
@@ -94,17 +123,21 @@ export const getMutualAvailabilityTool: LlmTool = {
         target.id,
         req.days,
       );
-    } catch {
+    } catch (e) {
+      if (!isNotSharing(e)) throw e;
       return {
         result: { ok: false, reason: "not-shared", friend: target.name },
         summary: `${target.name} isn't sharing their free time right now, so there's nothing to compare.`,
       };
     }
+    // Phrased from the window actually searched, so the sentence cannot promise
+    // a reach the query never had.
+    const span = req.days === 1 ? "the next day" : `the next ${req.days} days`;
     return {
-      result: { ok: true, friend: target.name, windows },
+      result: { ok: true, friend: target.name, days: req.days, windows },
       summary: windows.length
-        ? `${windows.length} window${windows.length === 1 ? "" : "s"} where ${target.name} and they are both free`
-        : `No shared free time with ${target.name} in the next ${req.days} days`,
+        ? `${windows.length} window${windows.length === 1 ? "" : "s"} where ${target.name} and they are both free, over ${span}`
+        : `No shared free time with ${target.name} over ${span}`,
     };
   },
 };

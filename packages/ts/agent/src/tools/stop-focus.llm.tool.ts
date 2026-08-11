@@ -5,6 +5,8 @@ import { PortUnavailableError, type LlmTool } from "./types";
 
 const Input = z.object({
   outcome: z.enum(["finish", "abandon"]).default("finish"),
+  /** Which run the preview was about — see the identity check in `run`. */
+  startedAt: z.string().optional(),
   confirm: z.boolean().optional(),
 });
 
@@ -21,6 +23,11 @@ export const stopFocusTool: LlmTool = {
           enum: ["finish", "abandon"],
           description:
             "finish = record what was completed; abandon = discard the run.",
+        },
+        startedAt: {
+          type: "string",
+          description:
+            "Set automatically from the preview — echo it back on the commit so the tool can tell it is stopping the same run the user reviewed.",
         },
         confirm: {
           type: "boolean",
@@ -50,9 +57,9 @@ export const stopFocusTool: LlmTool = {
         ),
       ];
       if (!req.confirm) {
-        return needsConfirmation(
+        const pending = needsConfirmation(
           previewCard(
-            "settings",
+            "focus",
             req.outcome === "finish" ? "update" : "remove",
             "Focus timer",
             fields,
@@ -61,6 +68,30 @@ export const stopFocusTool: LlmTool = {
             ? "Stop the focus timer and record the run?"
             : "Stop the focus timer and discard the run?",
         );
+        // The run's identity travels back to the MODEL in the result, because
+        // that is the only channel that reaches the commit: `/chat/commit`
+        // replays the input the model originally sent, so anything the tool
+        // wants on the second pass has to be something the model can echo.
+        return {
+          ...pending,
+          result: {
+            ...(pending.result as Record<string, unknown>),
+            startedAt: live.startedAt,
+          },
+        };
+      }
+      // The preview read the live row and so does this, which means a Confirm
+      // held while the timer wrapped up and a NEW one began would stop the new
+      // one — the person having agreed to something else entirely. The version
+      // CAS cannot catch it: a fresh row starts again at version 1. So the run
+      // is identified by when it began, the same way `log_tracker` pins the day
+      // it previewed rather than re-deriving one at commit time.
+      if (req.startedAt && req.startedAt !== live.startedAt) {
+        return {
+          result: { ok: false, reason: "different-timer" },
+          summary:
+            "That run already wrapped up, and the timer going now is a different one — nothing was stopped. Say so, and ask whether they want this one stopped too.",
+        };
       }
       const out = await ctx.focus.stop(ctx.userId, {
         version: live.version,
@@ -79,12 +110,19 @@ export const stopFocusTool: LlmTool = {
           : req.outcome === "abandon"
             ? "Focus timer stopped, nothing recorded"
             : "Focus timer stopped — no completed interval, so nothing was recorded",
+        // A "removed" card belongs to an abandon, where the person DID throw
+        // something away. An ordinary finish that was too short to record is
+        // not a removal — nothing existed to remove — and dressing it as one
+        // reads like the run was deleted for being insufficient. The summary
+        // already says what happened.
         card: recorded
-          ? anchorCard("settings", "updated", "Focus session", [
+          ? anchorCard("focus", "updated", "Focus session", [
               ...row("Intervals", recorded.completedIntervals),
               ...row("Shape", `${recorded.workMin}/${recorded.breakMin} min`),
             ])
-          : removedCard("settings", "Focus timer"),
+          : req.outcome === "abandon"
+            ? removedCard("focus", "Focus timer")
+            : undefined,
       };
     } catch (e) {
       if (e instanceof PortUnavailableError) {
