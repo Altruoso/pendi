@@ -57,8 +57,16 @@ export type BotAction =
    * there is one `page.turn` rather than one per list: the vocabulary is core's,
    * the grammar inside the cursor belongs to whoever emitted it.
    *
-   * `page` is the 1-based page being ASKED FOR, not the one being left. An
-   * adapter draws "previous" as `page - 1` and "next" as `page + 1`.
+   * `page` is the 1-based page being ASKED FOR, not the one being left. Bound
+   * both directions when you draw them: "previous" is `page - 1` only where
+   * `page > 1`, and "next" is `page + 1` only where `page < pageCount`.
+   *
+   * The floor `degrade` applies guarantees the `page` it hands you is a number
+   * this codec accepts. It guarantees nothing about a number you derive from
+   * it — and page 1 is exactly where every nonsensical input lands, so an
+   * unbounded `page - 1` is 0 in the COMMON case, which `decodeAction` refuses.
+   * That is the same failure the floor exists to prevent, one step downstream:
+   * a button that says it is stale the instant it is drawn.
    *
    * Small, like everything here: the encoding is `1|page.turn|<cursor>|<page>`
    * and the cursor gets whatever the id budget has left. Ask

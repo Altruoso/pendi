@@ -660,14 +660,30 @@ describe("paging and the button budget", () => {
     // adapter drew "previous" from a raw page of 0 — encoding page -1, which
     // decodeAction refuses, so a button answered "from an older Pendi" the
     // instant it was drawn.
-    for (const bad of [0, -3, Number.NaN, 1.7]) {
+    // A legitimate mid-list page rides along with the nonsense: every bad input
+    // floors to page 1, where there IS no previous page, so without it the
+    // `page - 1` direction would never be exercised at all.
+    let drewPrevious = false;
+    for (const bad of [0, -3, Number.NaN, 1.7, 3]) {
       for (const caps of [RICH_CAPS, BUTTON_CAPS]) {
         const out = degrade(pagedWith({ page: bad as number }), caps);
         const page = out.paging?.page as number;
+        const pageCount = out.paging?.pageCount as number;
         expect(Number.isInteger(page)).toBe(true);
         expect(page).toBeGreaterThanOrEqual(1);
-        // Round-trips as a real button, in both directions the adapter draws.
-        for (const p of [page, page + 1]) {
+
+        // The neighbours an adapter is told to draw, bounded exactly as
+        // actions/types.ts prescribes. Unbounded, `page - 1` at the floor is 0
+        // — which the codec refuses, recreating the stale-button failure one
+        // step downstream.
+        const neighbours = [
+          ...(page > 1 ? [page - 1] : []),
+          ...(page < pageCount ? [page + 1] : []),
+        ];
+        if (page > 1) drewPrevious = true;
+        expect(neighbours.length).toBeGreaterThan(0);
+
+        for (const p of [page, ...neighbours]) {
           const id = encodeAction({
             kind: "page.turn",
             cursor: out.paging?.cursor as string,
@@ -681,6 +697,8 @@ describe("paging and the button budget", () => {
         }
       }
     }
+    // Keeps the claim above honest if anyone edits the input list.
+    expect(drewPrevious).toBe(true);
   });
 
   it("floors a nonsensical total the same way on a rich platform", () => {
