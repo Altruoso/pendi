@@ -133,6 +133,14 @@ services:
       # recreate a test account without burning its cumulative trial budget).
       # Hard-ignored when NODE_ENV=production; overridable from .env.
       BILLING_ALLOW_TRIAL_REUSE: ${BILLING_ALLOW_TRIAL_REUSE:-true}
+      # NOTE: INTEGRATION_SERVICE_SECRET is deliberately NOT listed here. Both
+      # this service and discord-bot read `env_file: .env`, which already hands
+      # the whole file to each container — so an explicit entry would be
+      # redundant, and worse: `INTEGRATION_SERVICE_SECRET: ${...}` interpolates
+      # at COMPOSE time, and compose resolves that from the shell first, so a
+      # value present in .env but not exported would come through as empty and
+      # 404 the service routes. The prod stack DOES list it, because it has no
+      # env_file at all — see docker-compose.prod.yml.
     ports:
       - "${PENDI_API_PORT:-3000}:3000"
     volumes: *app-volumes

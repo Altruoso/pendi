@@ -193,6 +193,9 @@ services:
       # be probed for whether it has one. It must match the discord-bot
       # service's value below; the secret authenticates the BOT, never a person
       # (docs/BOT.md § "Service auth"). Firewall the routes at the proxy.
+      # Listed explicitly because this stack has no env_file: every variable
+      # reaches a container by interpolation, and per-service deployments
+      # (Dokploy) set them per service with no root .env to fall back on.
       INTEGRATION_SERVICE_SECRET: ${INTEGRATION_SERVICE_SECRET:-}
     depends_on:
       - surrealdb
