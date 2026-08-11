@@ -5,7 +5,9 @@ import { PortUnavailableError, type LlmTool } from "./types";
 
 const Input = z.object({
   outcome: z.enum(["finish", "abandon"]).default("finish"),
-  /** Which run the preview was about — see the identity check in `run`. */
+  /** Which run the preview was about. Arrives frozen in the card's commit input
+   *  on the button path, and echoed by the model on the spoken one — see the
+   *  identity check in `run`. */
   startedAt: z.string().optional(),
   confirm: z.boolean().optional(),
 });
@@ -27,7 +29,7 @@ export const stopFocusTool: LlmTool = {
         startedAt: {
           type: "string",
           description:
-            "Set automatically from the preview — echo it back on the commit so the tool can tell it is stopping the same run the user reviewed.",
+            "Copy the `startedAt` from this tool's preview result into the commit call, so the tool can confirm it is stopping the run the user reviewed.",
         },
         confirm: {
           type: "boolean",
@@ -68,12 +70,16 @@ export const stopFocusTool: LlmTool = {
             ? "Stop the focus timer and record the run?"
             : "Stop the focus timer and discard the run?",
         );
-        // The run's identity travels back to the MODEL in the result, because
-        // that is the only channel that reaches the commit: `/chat/commit`
-        // replays the input the model originally sent, so anything the tool
-        // wants on the second pass has to be something the model can echo.
+        // The run's identity travels back by BOTH routes a confirm can take,
+        // because the two are answered by different callers. `commitInput`
+        // freezes it into the preview card, so the per-card Confirm button
+        // replays a commit that names this run; `result` shows it to the model,
+        // which echoes it when the user confirms in words instead. Neither
+        // covers the other — the button never consults the model, and a spoken
+        // confirm never reads the card.
         return {
           ...pending,
+          commitInput: { startedAt: live.startedAt },
           result: {
             ...(pending.result as Record<string, unknown>),
             startedAt: live.startedAt,

@@ -280,10 +280,23 @@ describe("start_focus / stop_focus — the live timer", () => {
     expect(c.card).toMatchObject({ anchor: "focus" });
   });
 
-  it("hands the run's identity to the model so a confirm can be matched", async () => {
+  it("hands the run's identity to BOTH confirm routes", async () => {
     const { ctx } = fakeCtx();
     const out = await stopFocusTool.run(ctx, {});
+    // The spoken route: the model reads it off the result and echoes it.
     expect(out.result).toMatchObject({ startedAt: LIVE.startedAt });
+    // The button route: the loop freezes it into the card's commit input, which
+    // the per-card Confirm replays verbatim. Neither covers the other.
+    expect(out.commitInput).toEqual({ startedAt: LIVE.startedAt });
+  });
+
+  it("offers no commit input once it is actually committing", async () => {
+    const { ctx } = fakeCtx();
+    const out = await stopFocusTool.run(ctx, {
+      confirm: true,
+      startedAt: LIVE.startedAt,
+    });
+    expect(out.commitInput).toBeUndefined();
   });
 
   it("refuses to stop a DIFFERENT run than the one previewed", async () => {

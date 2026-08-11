@@ -416,6 +416,20 @@ export interface ToolOutcome {
   mutatedDate?: string;
   /** Rich card for the chat UI only — the model never sees it. */
   card?: ChatCard;
+  /**
+   * Extra input to freeze into a PREVIEW card's commit call, merged over the
+   * arguments the model sent.
+   *
+   * It exists for the facts a tool learns while building the preview that the
+   * model never supplied and could not have — chiefly WHICH row was previewed.
+   * A per-card Confirm replays the frozen input verbatim, so without this the
+   * commit re-resolves the target and can act on a different one than the
+   * person reviewed (`stop_focus` and a timer that turned over between the two).
+   *
+   * Ignored on any outcome whose card is not a preview: there is no commit to
+   * carry it, and a committed card is already the record of what happened.
+   */
+  commitInput?: Record<string, unknown>;
 }
 
 export interface LlmTool {

@@ -40,6 +40,9 @@ function fakeCtx() {
     examDate: "2026-12-01",
     status: "active",
   }));
+  // Minimal focus port so stop_focus can read a live run and preview it — used
+  // by the commitInput test below.
+  const focusStop = vi.fn(async () => ({}));
   const ctx = {
     userId: "u1",
     profile,
@@ -49,8 +52,22 @@ function fakeCtx() {
       list: vi.fn(async () => [{ id: "e1", label: "CAT" }]),
       update: examsUpdate,
     },
+    focus: {
+      get: vi.fn(async () => ({
+        startedAt: "2026-08-11T09:00:00.000Z",
+        workMin: 25,
+        breakMin: 5,
+        phase: "work",
+        phaseStartedAt: "2026-08-11T09:00:00.000Z",
+        phaseEndsAt: "2026-08-11T09:25:00.000Z",
+        completedIntervals: 1,
+        version: 3,
+        updatedAt: "2026-08-11T09:00:00.000Z",
+      })),
+      stop: focusStop,
+    },
   } as unknown as ToolCtx;
-  return { ctx, save, appendVersion, examsUpdate };
+  return { ctx, save, appendVersion, examsUpdate, focusStop };
 }
 
 // ── Scripted provider messages ───────────────────────────────────────────────
@@ -123,7 +140,7 @@ function setup(
   scripted: ScriptedMessage[],
   extra?: Partial<ChatTurnDeps>,
 ) {
-  const { ctx, save, appendVersion } = fakeCtx();
+  const { ctx, save, appendVersion, focusStop } = fakeCtx();
   const { client, streamCalls } = makeClient(scripted);
   const events: ChatEvent[] = [];
   const sink = { emit: (ev: ChatEvent) => events.push(ev) };
@@ -144,6 +161,7 @@ function setup(
     streamCalls,
     save,
     appendVersion,
+    focusStop,
     run: () => runChatTurn(message, deps),
   };
 }
@@ -246,6 +264,34 @@ describe("runChatTurn — preview card carries a per-card commit payload", () =>
     const persisted = turn.tools[0].card as { kind: string; commit?: unknown };
     expect(persisted.kind).toBe("preview");
     expect(persisted.commit).toBeDefined();
+  });
+
+  it("freezes what the TOOL learned while previewing, not just the model's args", async () => {
+    // stop_focus resolves WHICH run it previewed, and the model never supplied
+    // it. Without this the per-card Confirm replays a bare commit that
+    // re-resolves the live row — stopping whatever is running by then rather
+    // than the run the person actually reviewed.
+    const { events, run } = setup("stop my timer", [
+      toolMsg("stop_focus", {}),
+      textMsg("Stop the timer? Confirm below."),
+    ]);
+    await run();
+
+    const toolResult = events.find(
+      (e): e is Extract<ChatEvent, { type: "tool_result" }> =>
+        e.type === "tool_result",
+    );
+    const card = toolResult?.card as
+      | (Extract<ChatCard, { kind: "preview" }> & {
+          commit?: { tool: string; input: Record<string, unknown> };
+        })
+      | undefined;
+    expect(card?.kind).toBe("preview");
+    expect(card?.commit).toEqual({
+      tool: "stop_focus",
+      input: { confirm: true, startedAt: "2026-08-11T09:00:00.000Z" },
+    });
+    expect(ChatCard.parse(card).kind).toBe("preview");
   });
 
   it("forces apply (not confirm) for the apply-gated update_exam_plan", async () => {
