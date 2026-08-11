@@ -47,6 +47,39 @@ describe('toApplicationCommands — the real command set', () => {
     }
   });
 
+  it('surfaces every subcommand the core declares, with no list of its own', () => {
+    // The proof that a new core branch reaches Discord without anybody editing
+    // this adapter — `/link unlink` and `/playlist ep` arrived exactly this way.
+    const mapped = toApplicationCommands(BOT_COMMAND_DESCRIPTORS);
+    const branches = (name: string) =>
+      (mapped.find((c) => c.name === name)?.options ?? [])
+        .filter((o) => o.type === ApplicationCommandOptionType.Subcommand)
+        .map((o) => o.name);
+
+    expect(branches('link')).toEqual(['status', 'unlink']);
+    expect(branches('playlist')).toEqual(['add', 'list', 'ep']);
+
+    // …and every branch of every command, not just the two we went looking for.
+    for (const descriptor of BOT_COMMAND_DESCRIPTORS) {
+      expect(branches(descriptor.name)).toEqual(
+        (descriptor.subcommands ?? []).map((s) => s.name),
+      );
+    }
+  });
+
+  it('registers the new /playlist ep argument as the core describes it', () => {
+    const ep = (
+      toApplicationCommands(BOT_COMMAND_DESCRIPTORS).find(
+        (c) => c.name === 'playlist',
+      )?.options ?? []
+    ).find((o) => o.name === 'ep') as { options?: unknown[] };
+    expect(ep.options?.[0]).toMatchObject({
+      name: 'title',
+      type: ApplicationCommandOptionType.String,
+      required: true,
+    });
+  });
+
   it('omits both from a GUILD-scoped body', () => {
     // Discord does not echo them for a guild command — it has no say in where
     // an app may be installed — so sending them makes the registry's diff

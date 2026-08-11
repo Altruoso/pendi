@@ -87,6 +87,29 @@ const FORM_DRAWING_ACTIONS = new Set<BotActionKind>(['progress.pick']);
 const INTERACTION_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 /**
+ * What to add when a COMMAND answers with a form, which it cannot open.
+ *
+ * A command is deferred before its handler runs, because the handler reaches
+ * the API first — `/progress` reads every pursuit, project and playlist entry
+ * before it discovers it needs an amount — and that can outrun Discord's
+ * three-second acknowledgement. A deferred interaction can never show a modal,
+ * so racing the defer would trade a guaranteed-degraded answer for an
+ * occasionally-lost one, and a missed acknowledgement is the failure Discord
+ * shows the person in red.
+ *
+ * So the ask becomes words, and the words name the doors that DO work. Both of
+ * them: the argument on this same command, and the bare command whose select
+ * menu opens the modal properly. The core supplies the "what" (see
+ * `RenderOptions.formNote`); this is the "how", which is a fact about slash
+ * commands and belongs to the adapter.
+ */
+const COMMAND_FORM_NOTES: Record<string, string> = {
+  progress:
+    'You can put it straight in the command — `/progress <target> amount:<number>` — ' +
+    'or run `/progress` on its own and pick from the list.',
+};
+
+/**
  * What the bot says when it cannot reach Pendi at all.
  *
  * Not in `copy` on purpose: every string the core owns is about something that
@@ -163,27 +186,23 @@ export class InteractionsService implements OnApplicationBootstrap {
     const target = new InteractionRelayTarget(interaction, ephemeral);
     const { subcommand, args } = argsFromOptions(interaction.options.data);
 
+    const formNote = COMMAND_FORM_NOTES[interaction.commandName];
     const reply = await runtime.handleCommand({
       platform: this.platformOf(interaction),
       command: interaction.commandName,
       ...(subcommand ? { subcommand } : {}),
       args,
       caps,
-      reply: new StreamRelay({ target, caps, store: this.runtimes.store }),
+      reply: new StreamRelay({
+        target,
+        caps,
+        store: this.runtimes.store,
+        // A command is already acknowledged by the time its reply exists, so a
+        // form here becomes words — see COMMAND_FORM_NOTES for why, and what
+        // gets said instead.
+        ...(formNote ? { formNote } : {}),
+      }),
     });
-
-    if (reply.form) {
-      // `/progress <target>` with no amount asks for one. Unlike the action
-      // paths below, a command cannot be left un-deferred to keep the modal
-      // option open: its handler reads every pursuit, project and playlist
-      // entry first, which is several requests and can outrun Discord's
-      // three-second acknowledgement. So the ask arrives as words, and the
-      // amount is an argument of the same command — `/progress <target>
-      // amount:` — rather than a dead end. See the report on this round.
-      this.log.debug(
-        `/${interaction.commandName} answered with a form; sent as text (a command cannot open a modal after deferring).`,
-      );
-    }
 
     // `/focus` is the one command that draws something the server can change
     // behind the person's back.

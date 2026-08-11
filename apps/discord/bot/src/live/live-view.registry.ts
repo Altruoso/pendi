@@ -27,7 +27,12 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { PendiClient } from '@pendi/client';
-import { copy, renderFocus, type TokenBroker } from '@pendi/bot-core';
+import {
+  copy,
+  isAuthLapse,
+  renderFocus,
+  type TokenBroker,
+} from '@pendi/bot-core';
 import { DiscordBotConfig } from '../config/discord-bot.config';
 import { TokenBrokerService } from '../link/token-broker.service';
 import {
@@ -180,6 +185,15 @@ export class LiveViewRegistry implements OnModuleDestroy {
       view.lastRender = fingerprint;
       view.updatedAtMs = Date.now();
     } catch (err) {
+      // A 401 means the token this read with is no longer good — revoked from
+      // Settings, or the deployment's secret rotated. Telling the broker is not
+      // optional politeness: a device-auth broker holds its grant until
+      // something evicts it, so without this the next resolve hands back the
+      // same dead session forever. Dropping the view is not enough, because the
+      // view is not what is stale.
+      if (isAuthLapse(err)) {
+        await this.broker?.invalidate?.('discord', view.discordUserId);
+      }
       // A card that cannot be edited is not worth an incident: the person can
       // still press a button, and the redraw that follows is authoritative.
       this.log.debug(`Live focus card not updated: ${String(err)}`);

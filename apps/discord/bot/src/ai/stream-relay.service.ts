@@ -76,6 +76,9 @@ export interface StreamRelayOptions {
    * complete answer, form or no form.
    */
   modalId?: string;
+  /** Passed through to the renderer for the case where a form has to become
+   *  words — see `RenderOptions.formNote`. */
+  formNote?: string;
   now?: () => number;
 }
 
@@ -84,6 +87,7 @@ export class StreamRelay implements ReplyPort {
   private readonly caps: ReplyCapabilities;
   private readonly store: PendingActionStore;
   private readonly modalId: string | undefined;
+  private readonly formNote: string | undefined;
   private readonly now: () => number;
 
   /** The exact prefix of the running text already sealed into earlier
@@ -106,6 +110,7 @@ export class StreamRelay implements ReplyPort {
     this.caps = opts.caps;
     this.store = opts.store;
     this.modalId = opts.modalId;
+    this.formNote = opts.formNote;
     this.now = opts.now ?? Date.now;
   }
 
@@ -188,7 +193,10 @@ export class StreamRelay implements ReplyPort {
       { ...reply, text: tailRepair.repaired[0] ?? tail },
       this.caps,
       this.store,
-      final ? this.modalId : undefined,
+      {
+        ...(final && this.modalId ? { modalId: this.modalId } : {}),
+        ...(this.formNote ? { formNote: this.formNote } : {}),
+      },
     );
 
     // A modal is not a message. The caller opens it instead.

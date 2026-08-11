@@ -46,6 +46,7 @@ import {
   DISCORD_LAYOUT,
   DISCORD_LIMITS,
   DISCORD_TEXT_LIMITS,
+  PLATFORM_LIMITS,
 } from './discord-limits';
 
 /**
@@ -75,6 +76,26 @@ export interface DiscordMessage {
   content: string;
   embeds: APIEmbed[];
   components: APIActionRowComponent<APIComponentInMessageActionRow>[];
+}
+
+/** What a caller can say about a reply that might ask for a modal. */
+export interface RenderOptions {
+  /**
+   * Set ONLY when a modal can still be opened, and equal to the action id just
+   * dispatched — Discord identifies a modal by the id it was opened with, and
+   * the core expects that id so the submission routes back to the same spec.
+   * Absent means the interaction is already acknowledged, so the form is folded
+   * into words instead.
+   */
+  modalId?: string;
+  /**
+   * One extra line for the folded case, naming the doors that DO work.
+   *
+   * The core's fallback says what is being asked for; it cannot say how to
+   * supply it on this platform, because that is a fact about slash commands.
+   * Supplied by whoever knows which command is being answered.
+   */
+  formNote?: string;
 }
 
 export interface RenderedReply {
@@ -109,19 +130,28 @@ export interface RenderedReply {
  * rather than once per interaction. Until then, deriving it from context alone
  * is honest, and inverting it later must not be a silent default.
  *
- * **This is the one place capabilities are built.** `@pendi/bot-core` is moving
- * the structural limits it currently hard-codes (the custom-id budget, the
- * select-option cap, the card-field cap, the form-field cap, the label length)
- * onto this object as adapter-supplied values with exported `DISCORD_*`
- * defaults; when that lands, they are added here and read from
- * `render/discord-limits.ts`, and nothing else in the app changes.
+ * **This is the one place capabilities are built**, and the one place the
+ * platform's limits are handed to the core. Omitting `limits` is not neutral:
+ * `degrade` then falls back to `CONSERVATIVE_LIMITS`, a deliberately cramped
+ * floor meant for a caller holding no platform at all, and Discord would draw
+ * ten select rows where twenty-five fit.
+ *
+ * `maxButtons` and `limits.buttons` are deliberately different numbers and both
+ * are correct. `limits.buttons` is Discord's raw ceiling — 25, five rows of
+ * five — and the core keeps it as the honest platform fact. `maxButtons` is
+ * this adapter's COMPOSITION of it: a select menu, when a reply carries one,
+ * takes a whole row, so twenty is the count that fits whatever else the reply
+ * turns out to contain. The core has no concept of rows, and should not; that
+ * arithmetic belongs to whoever draws them.
  */
 export function capabilitiesFor(ephemeral: boolean): ReplyCapabilities {
   return {
     tier: 'rich',
     ephemeral,
     edits: true,
+    // The composed number — see above. `degrade` clamps to this.
     maxButtons: MAX_BUTTONS,
+    limits: PLATFORM_LIMITS,
   };
 }
 
@@ -131,20 +161,34 @@ export function capabilitiesFor(ephemeral: boolean): ReplyCapabilities {
  * Async because a button whose payload will not fit inline spills to the
  * pending store, and that store is a promise-shaped port.
  *
- * `actionId` is the id of the interaction being answered, and is only needed
- * when the reply might ask for a modal: Discord identifies a modal by the id it
- * was opened with, and the core expects that to be the action it just
- * dispatched, so the submission comes straight back to the same spec.
+ * See {@link RenderOptions} for the two things a caller can say about a form.
  */
 export async function renderReply(
   reply: Reply,
   caps: ReplyCapabilities,
   store: PendingActionStore,
-  actionId?: string,
+  opts: RenderOptions = {},
 ): Promise<RenderedReply> {
-  const folded = degrade(reply, caps);
+  let folded = degrade(reply, caps);
+
+  if (folded.form && !opts.modalId) {
+    // A form nobody can open has to become words, or the person is asked a
+    // question with nothing to answer it in. The fold is done by the CORE's own
+    // `degrade`, on a reply carrying nothing but the text and the form, at the
+    // tier that has no modals — so the sentence is byte-for-byte the one every
+    // text-only surface already shows, and the two cannot drift into two
+    // different phrasings of the same ask. Handing it the whole reply instead
+    // would also fold away a select menu that Discord can draw perfectly well.
+    const asWords = degrade(
+      { text: folded.text, form: folded.form },
+      { ...caps, tier: 'buttons' },
+    );
+    folded = { ...folded, text: asWords.text, form: undefined };
+    if (opts.formNote) folded.text = `${folded.text}\n${opts.formNote}`;
+  }
+
   const rendered = await renderFolded(folded, store);
-  const modal = actionId ? renderModal(folded, actionId) : undefined;
+  const modal = opts.modalId ? renderModal(folded, opts.modalId) : undefined;
   return modal ? { ...rendered, modal } : rendered;
 }
 
@@ -343,7 +387,12 @@ async function toSelect(
       // custom-id.ts. One menu, many actions, no second routing scheme.
       value: await customIdFor(option.action, store),
       ...(option.description
-        ? { description: clamp(option.description, DISCORD_LIMITS.optionLabel) }
+        ? {
+            description: clamp(
+              option.description,
+              DISCORD_LIMITS.optionDescription,
+            ),
+          }
         : {}),
     });
   }

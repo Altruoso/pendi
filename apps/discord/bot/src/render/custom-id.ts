@@ -18,7 +18,7 @@ import {
   type BotAction,
   type PendingActionStore,
 } from '@pendi/bot-core';
-import { DISCORD_LIMITS } from './discord-limits';
+import { DISCORD_LIMITS, PLATFORM_LIMITS } from './discord-limits';
 
 /** Discord's maximum `custom_id` length, for components and modals alike. */
 export const DISCORD_CUSTOM_ID_LIMIT = DISCORD_LIMITS.customId;
@@ -35,7 +35,18 @@ export async function customIdFor(
   action: BotAction,
   store: PendingActionStore,
 ): Promise<string> {
-  const id = await encodeActionRef(action, store);
+  // The budget is passed explicitly rather than left to the encoder's default.
+  // The default is deliberately conservative — it is what a caller holding no
+  // platform gets — and this caller holds one, so it says so. Passing the
+  // CORE's Discord number (96) rather than the true ceiling (100) is on
+  // purpose: the four spare characters are the core's allowance for an adapter
+  // routing prefix, and spending them here would leave nothing for the guard
+  // below to catch.
+  const id = await encodeActionRef(
+    action,
+    store,
+    PLATFORM_LIMITS.actionIdChars,
+  );
   if (id.length > DISCORD_CUSTOM_ID_LIMIT) {
     // Unreachable while the core's budget stays under Discord's: a `ref` is a
     // fixed-size envelope, so the spill path always fits. If it ever does fire,

@@ -249,6 +249,46 @@ describe('LiveViewRegistry — redrawing', () => {
     registry.onModuleDestroy();
   });
 
+  it('tells the broker when the token it read with was rejected', async () => {
+    // A 401 means the session is dead — revoked, or the secret rotated. A
+    // device-auth broker holds its grant until something evicts it, so without
+    // this the next resolve hands back the same dead session forever. Dropping
+    // the view is not enough: the view is not what went stale.
+    const editor = new FakeEditor();
+    const invalidated: string[] = [];
+    const broker: TokenBroker = {
+      ...brokerFor(),
+      async invalidate(_platform, platformUserId) {
+        invalidated.push(platformUserId);
+      },
+    };
+    const registry = build(editor, broker);
+    await registry.register(DISCORD_USER, false, restHandle);
+
+    // The API rejects the read.
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'nope' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+    await registry.onFocusChanged(PENDI_USER);
+
+    expect(invalidated).toEqual([DISCORD_USER]);
+    expect(registry.size).toBe(0);
+    registry.onModuleDestroy();
+  });
+
+  it('survives a broker with no invalidate to call', async () => {
+    // It is optional on the port, so the adapter must not assume it.
+    const editor = new FakeEditor();
+    const registry = build(editor, brokerFor());
+    await registry.register(DISCORD_USER, false, restHandle);
+    globalThis.fetch = (async () =>
+      new Response('', { status: 401 })) as unknown as typeof fetch;
+    await expect(registry.onFocusChanged(PENDI_USER)).resolves.toBeUndefined();
+    registry.onModuleDestroy();
+  });
+
   it('stops watching a card it can no longer edit', async () => {
     const editor = new FakeEditor();
     editor.shouldThrow = true;

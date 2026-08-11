@@ -1,6 +1,10 @@
 import { ButtonStyle, ComponentType, TextInputStyle } from 'discord.js';
 import {
+  buttonBudget,
+  capLimit,
+  CONSERVATIVE_LIMITS,
   decodeAction,
+  DISCORD_LIMITS,
   MemoryPendingActionStore,
   type BotButton,
   type Reply,
@@ -41,6 +45,28 @@ describe('capabilitiesFor', () => {
     );
     expect(caps.tier).toBe('rich');
     expect(caps.edits).toBe(true);
+  });
+
+  it('hands the core Discord limits, never letting it fall back', () => {
+    // Omitting `limits` is not neutral: the core would use CONSERVATIVE_LIMITS,
+    // a cramped floor meant for a caller with no platform in hand, and draw ten
+    // select rows where twenty-five fit.
+    expect(caps.limits).toBe(DISCORD_LIMITS);
+    expect(caps.limits?.choiceOptions).toBe(25);
+    expect(caps.limits?.cardFields).toBe(25);
+    expect(caps.limits?.formFields).toBe(5);
+    expect(capLimit(caps, 'choiceOptions')).toBe(25);
+    expect(capLimit(caps, 'choiceOptions')).not.toBe(
+      CONSERVATIVE_LIMITS.choiceOptions,
+    );
+  });
+
+  it('keeps maxButtons and limits.buttons deliberately different', () => {
+    // `limits.buttons` is Discord's raw ceiling; `maxButtons` is this adapter's
+    // composition of it, and the core clamps to the composed one.
+    expect(caps.limits?.buttons).toBe(25);
+    expect(caps.maxButtons).toBe(20);
+    expect(buttonBudget(caps)).toBe(20);
   });
 });
 
@@ -317,12 +343,55 @@ describe('renderModal', () => {
   });
 
   it('stays silent about a message when the caller can open a modal', async () => {
-    const rendered = await renderReply(form, caps, store(), 'action-id');
+    const rendered = await renderReply(form, caps, store(), {
+      modalId: 'action-id',
+    });
     expect(rendered.modal).toBeDefined();
-    // Without an action id there is nothing to open the modal WITH, so the
-    // answer goes out as words — a Reply's text always carries all of it.
+    // The form is still a form: it was NOT folded into the text, because it is
+    // about to be drawn properly.
+    expect(rendered.primary.content).toBe('How much?');
+  });
+
+  it('folds a form nobody can open into the CORE the wording', async () => {
+    // No modal id means the interaction is already acknowledged, so the ask has
+    // to survive as words. The sentence comes from bot-core's own `degrade`, so
+    // it is the same one every text-only surface shows.
     const asMessage = await renderReply(form, caps, store());
     expect(asMessage.modal).toBeUndefined();
-    expect(asMessage.primary.content).toBe('How much?');
+    expect(asMessage.primary.content).toContain('How much?');
+    expect(asMessage.primary.content).toContain(
+      'Log progress — tell me: How much, A note (optional)',
+    );
+  });
+
+  it('adds the caller note naming the doors that work', async () => {
+    const asMessage = await renderReply(form, caps, store(), {
+      formNote: 'Or pass amount: on the command.',
+    });
+    expect(asMessage.primary.content).toContain(
+      'Or pass amount: on the command.',
+    );
+  });
+
+  it('does not fold a select menu away while folding a form', async () => {
+    // The fold runs on a reply carrying only the text and the form, precisely
+    // so a select — which Discord draws perfectly well — survives it.
+    const withBoth: Reply = {
+      ...form,
+      choices: {
+        placeholder: 'Pick a to-do',
+        options: [
+          {
+            label: 'Buy milk',
+            action: { kind: 'todo.done', todoId: 'todo:1' },
+            textFallback: '/todo done buy milk',
+          },
+        ],
+      },
+    };
+    const rendered = await renderReply(withBoth, caps, store());
+    expect(rendered.primary.components[0]?.components[0]?.type).toBe(
+      ComponentType.StringSelect,
+    );
   });
 });

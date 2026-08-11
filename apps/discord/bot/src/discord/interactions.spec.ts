@@ -271,6 +271,33 @@ describe('commands — where the answer goes', () => {
     expect(interaction.calls[0]).toBe('deferReply');
   });
 
+  it('answers a command form in words, naming both doors that work', async () => {
+    // A command is deferred before its handler runs, so a modal can never open
+    // here — `/progress <target>` with no amount used to ask a question with
+    // nothing to type into. The ask now survives in bot-core's own wording, and
+    // the adapter adds how to supply it on Discord.
+    const { run } = build(FORM);
+    const interaction = new FakeCommand(
+      InteractionContextType.Guild,
+      'progress',
+    );
+    await run(interaction);
+
+    const body = interaction.editedWith as { content: string };
+    expect(body.content).toContain('Log progress — tell me: How much');
+    expect(body.content).toContain('/progress <target> amount:<number>');
+    expect(body.content).toContain('run `/progress` on its own');
+  });
+
+  it('adds no such note to a command that never draws a form', async () => {
+    const { run } = build(TEXT);
+    const interaction = new FakeCommand(InteractionContextType.Guild, 'day');
+    await run(interaction);
+    expect((interaction.editedWith as { content: string }).content).toBe(
+      'Here is your day.',
+    );
+  });
+
   it('reads subcommand and arguments off the interaction', async () => {
     const { run, dispatched } = build(TEXT);
     const interaction = new FakeCommand(InteractionContextType.Guild, 'todo', [

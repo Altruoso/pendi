@@ -273,7 +273,7 @@ describe('StreamRelay — modals', () => {
     expect(target.calls).toEqual([]);
   });
 
-  it('sends the words when it cannot open one', async () => {
+  it('folds the ask into words when it cannot open one', async () => {
     const target = new RecordingTarget();
     const relay = new StreamRelay({
       target,
@@ -287,6 +287,31 @@ describe('StreamRelay — modals', () => {
         fields: [{ key: 'n', label: 'How much', kind: 'number' }],
       },
     });
-    expect(target.contents('edit')).toEqual(['How much?']);
+    // Not just the prose: the form's own ask survives, in bot-core's wording,
+    // because a question with nothing to type into is not an answer.
+    expect(target.contents('edit')[0]).toContain('How much?');
+    expect(target.contents('edit')[0]).toContain(
+      'Log progress — tell me: How much',
+    );
+  });
+
+  it('carries the caller note through to the folded message', async () => {
+    const target = new RecordingTarget();
+    const relay = new StreamRelay({
+      target,
+      caps: capabilitiesFor(true),
+      store: new MemoryPendingActionStore(),
+      formNote: 'Or pass amount: on the command.',
+    });
+    await relay.finish({
+      text: 'How much?',
+      form: {
+        title: 'Log progress',
+        fields: [{ key: 'n', label: 'How much', kind: 'number' }],
+      },
+    });
+    expect(target.contents('edit')[0]).toContain(
+      'Or pass amount: on the command.',
+    );
   });
 });
