@@ -447,8 +447,9 @@ remainder into `followUps`.
 platform whose container holds prose may draw `text` inside it. `'entry'` is
 "this card is one item in a list", so `text` is the heading over the list and
 belongs above the entries, never inside one. Set it on every row you emit: a
-heading folded into a row becomes that row's own words, and `In your playlist:`
-ends up reading as the description of *Frieren*. Don't infer it from the card
+heading folded into a row becomes that row's own words, and
+`In your playlist — in progress · 19 titles` ends up reading as the description
+of *Frieren*. Don't infer it from the card
 either — whether a row happens to carry a poster is not what makes it a row, and
 a page holding a single imageless title is where that guess breaks. At the `text`
 tier there is no container to fold anything into, so the distinction becomes the

@@ -95,6 +95,8 @@ function fieldsOf(a: BotAction): string[] {
       return [a.nonce];
     case "playlist.ep":
       return [a.mediaId];
+    case "playlist.pursue":
+      return [a.mediaId];
     case "progress.pick":
       return [a.subject, a.id, a.extra ?? ""];
     case "pomodoro.ctl":
@@ -210,6 +212,7 @@ const KINDS = new Set<BotActionKind>([
   "tracker.log",
   "media.track",
   "playlist.ep",
+  "playlist.pursue",
   "progress.pick",
   "pomodoro.ctl",
   "page.turn",
@@ -258,6 +261,8 @@ export function decodeAction(raw: string): BotAction | null {
       return fields[0] ? { kind: "media.track", nonce: fields[0] } : null;
     case "playlist.ep":
       return fields[0] ? { kind: "playlist.ep", mediaId: fields[0] } : null;
+    case "playlist.pursue":
+      return fields[0] ? { kind: "playlist.pursue", mediaId: fields[0] } : null;
     case "progress.pick": {
       const subject = fields[0] as ProgressPickSubject;
       if (!PROGRESS_SUBJECTS.has(subject) || !fields[1]) return null;

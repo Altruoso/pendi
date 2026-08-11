@@ -127,12 +127,21 @@ export function classifyMedia(m: TrackedMedia, pursuit?: Pursuit): MediaStatus {
   if (m.completedAt) return "completed";
 
   if (EPISODIC.has(m.kind)) {
-    const seen = m.watchedEpisodes.length;
-    if (seen === 0) return "not-started";
+    if (m.watchedEpisodes.length === 0) return "not-started";
     const known = m.meta?.episodes;
     // See the header: `known` is the total this row was told about, never an
     // aired count. Absent means nothing to be caught up against.
-    return known != null && known > 0 && seen >= known
+    //
+    // Measured through {@link nextEpisode} rather than by counting the array,
+    // because a COUNT answers a different question than the one being asked. A
+    // row holding `[5, 6, 7]` against a known twelve has three marks and seven
+    // episodes still unwatched, and `length >= known` would call that caught up
+    // in both directions the header promises never to be wrong in — over-
+    // claiming on a gap, and over-claiming again on a duplicate like `[1, 1,
+    // 2]`. "Is there a next one" is the actual question, and it is the same
+    // question the `+1` button answers, so the badge and the button cannot
+    // disagree.
+    return known != null && known > 0 && nextEpisode(m) > known
       ? "caught-up"
       : "watching";
   }
@@ -157,13 +166,34 @@ export function classifyMedia(m: TrackedMedia, pursuit?: Pursuit): MediaStatus {
 export function pursuitsByMedia(pursuits: Pursuit[]): Map<string, Pursuit> {
   const out = new Map<string, Pursuit>();
   for (const p of pursuits) {
-    // First one wins. The API dedupes on promote (`byMediaId` returns the
-    // existing pursuit rather than making a second), so a duplicate here is a
-    // row from before that guard — and picking either consistently beats
-    // picking whichever arrived last.
-    if (p.mediaId && !out.has(p.mediaId)) out.set(p.mediaId, p);
+    if (!p.mediaId) continue;
+    const seen = out.get(p.mediaId);
+    // The FULLEST one wins, not the first. Promote dedupes by media id, but it
+    // is a read-then-write with no unique index behind it and `createPursuit`
+    // accepts a `mediaId` without checking at all — so two rows for one title
+    // are reachable, and arrival order is not something this map should be
+    // deciding a person's progress by. Taking the smaller would report twenty
+    // logged hours as none, which is the same "forgetting on their behalf"
+    // {@link classifyMedia} refuses to do about a shelved pursuit.
+    if (!seen || p.progress.current > seen.progress.current) {
+      out.set(p.mediaId, p);
+    }
   }
   return out;
+}
+
+/**
+ * The lowest episode number not already marked.
+ *
+ * So a gap left by watching out of order is offered again rather than skipped
+ * past — and so "is this title caught up" and "what does `+1` do next" are
+ * answered by one function instead of two that can disagree.
+ */
+export function nextEpisode(m: Pick<TrackedMedia, "watchedEpisodes">): number {
+  const seen = new Set(m.watchedEpisodes);
+  let n = 1;
+  while (seen.has(n)) n++;
+  return n;
 }
 
 /** How many titles sit in each bucket. Every bucket is present, including the

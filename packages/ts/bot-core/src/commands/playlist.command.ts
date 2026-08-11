@@ -90,6 +90,7 @@ import {
   type MediaStatus,
   classifyMedia,
   countByStatus,
+  nextEpisode,
   pursuitsByMedia,
   statusRank,
 } from "./media-status";
@@ -385,12 +386,6 @@ export async function renderPlaylistPage(
   );
   const verb = itemVerb(row.m, row.status, linked.get(row.m.id), ctx.caps);
   if (verb && budget < 1) lines.push(verb.textFallback);
-  // Nothing counts this title yet, so there is no button to draw and the only
-  // honest affordance is the sentence naming the command that starts one.
-  if (!verb) {
-    const note = untrackedNote(row.m, row.status, linked.get(row.m.id));
-    if (note) lines.push(note);
-  }
 
   return {
     text: lines.join("\n"),
@@ -666,13 +661,19 @@ function progressValue(
  *   the developer went looking for: a game gets "Log hours", not `+1 ep`.
  *   `progress.pick` re-resolves the pursuit before asking, so a renamed or
  *   finished one answers honestly instead of writing to a stale id.
- * - **Nothing** — a finished title, or one nothing is counting yet. See
- *   {@link untrackedNote} for the second case, which is a sentence rather than
- *   a button.
+ * - **Counted in time, but not counted YET** — "Start counting", which promotes
+ *   the title to a pursuit in one tap. This is the half that used to be a
+ *   sentence: a game nothing tracks is the COMMON case for a game somebody just
+ *   added, so making the developer type a command first to reach the button
+ *   they wanted would have left the original complaint standing. The label
+ *   names no unit because the endpoint derives it.
+ * - **Nothing** — a finished title, or one whose pursuit is shelved. A shelved
+ *   pursuit is still counting the title; it simply is not taking logs today,
+ *   and re-promoting it is not the answer.
  *
- * Only an ACTIVE pursuit gets a button, because `/progress` collects active
- * pursuits alone — drawing one for a shelved pursuit would produce a button
- * whose own handler cannot find what it points at.
+ * Only an ACTIVE pursuit gets the log button, because `/progress` collects
+ * active pursuits alone — drawing one for a shelved pursuit would produce a
+ * button whose own handler cannot find what it points at.
  */
 function itemVerb(
   m: TrackedMedia,
@@ -684,7 +685,20 @@ function itemVerb(
 
   if (EPISODIC.has(m.kind)) return episodeButton(m, caps);
 
-  if (pursuit && pursuit.status === "active") {
+  if (!pursuit) {
+    return {
+      label: subjectLabel(
+        copy.playlist.startCountingButton(),
+        m.title,
+        capLimit(caps, "labelChars"),
+      ),
+      style: "secondary",
+      action: { kind: "playlist.pursue", mediaId: m.id },
+      textFallback: `/playlist pursue ${m.title}`,
+    };
+  }
+
+  if (pursuit.status === "active") {
     return {
       label: subjectLabel(
         copy.playlist.logButton(pursuit.progress.unit),
@@ -693,27 +707,15 @@ function itemVerb(
       ),
       style: "secondary",
       action: { kind: "progress.pick", subject: "pursuit", id: pursuit.id },
-      // `/progress` matches its target by name across pursuits, project steps
-      // and the playlist — and the pursuit carries the title it was promoted
-      // from, so the same words reach the same place.
+      // `/progress` resolves this by name, and `collectTargets` deliberately
+      // drops the playlist row for a title whose pursuit is already listed —
+      // otherwise the pursuit and the media row share a title, `matchByName`
+      // returns two exact hits, and the picker it opens offers this very
+      // command again. See the note there: a fallback that loops is not a door.
       textFallback: `/progress target:${m.title}`,
     };
   }
   return null;
-}
-
-/** The sentence a title gets when nothing is counting it. At the text tier this
- *  IS the affordance, so it names a command rather than describing a state. */
-function untrackedNote(
-  m: TrackedMedia,
-  status: MediaStatus,
-  pursuit: Pursuit | undefined,
-): string | null {
-  if (status === "completed" || EPISODIC.has(m.kind)) return null;
-  // A shelved or finished pursuit is still counting the title — it just isn't
-  // accepting logs today. Telling somebody nothing counts it would be false.
-  if (pursuit) return null;
-  return copy.playlist.notCounted(m.title);
 }
 
 const epArgs = z.object({
@@ -807,33 +809,44 @@ const pursue = defineSubcommand({
       };
     }
 
-    const media = hit.item;
-    const existing = pursuitsByMedia(pursuits).get(media.id);
-    if (existing) {
-      return {
-        text: copy.playlist.alreadyPursued(media.title, existing.progress.unit),
-        ...logReply(media, existing, ctx.caps),
-      };
-    }
-
-    const created = await ctx.api.promoteMediaToPursuit({ mediaId: media.id });
-    return {
-      text: copy.playlist.pursued(media.title, created.progress.unit),
-      ...logReply(media, created, ctx.caps),
-    };
+    return promoteMedia(
+      ctx,
+      hit.item,
+      pursuitsByMedia(pursuits).get(hit.item.id),
+    );
   },
 });
 
-/** The log button for a pursuit that exists, or nothing when it can't take a
- *  log. Shared so the "already there" and "just made it" answers offer the same
- *  next step. */
-function logReply(
+/**
+ * Promote a title, or say it is already promoted — then offer the log.
+ *
+ * The one place the promotion happens, shared by `/playlist pursue` and the
+ * "Start counting" button, so the typed door and the tap cannot come to mean
+ * two different things. `existing` is what the caller already read; passing it
+ * in rather than re-fetching keeps the button's path to one extra request.
+ */
+export async function promoteMedia(
+  ctx: BotCtx,
   media: TrackedMedia,
-  pursuit: Pursuit,
-  caps: ReplyCapabilities,
-): Pick<Reply, "actions"> {
-  const verb = itemVerb(media, "watching", pursuit, caps);
-  return verb ? { actions: [verb] } : {};
+  existing: Pursuit | undefined,
+): Promise<Reply> {
+  const pursuit =
+    existing ?? (await ctx.api.promoteMediaToPursuit({ mediaId: media.id }));
+  const text = existing
+    ? copy.playlist.alreadyPursued(media.title, pursuit.progress.unit)
+    : copy.playlist.pursued(media.title, pursuit.progress.unit);
+  // Classified rather than assumed. Hardcoding "watching" here handed a
+  // FINISHED manga a `+1 ch` button that wrote a fresh episode onto a row with
+  // `completedAt` set — while the carousel drew nothing for the same title and
+  // the button's own `/playlist ep` door refused it. Three surfaces, two
+  // answers; asking the same function they all ask is what keeps them one.
+  const verb = itemVerb(
+    media,
+    classifyMedia(media, pursuit),
+    pursuit,
+    ctx.caps,
+  );
+  return { text, ...(verb ? { actions: [verb] } : {}) };
 }
 
 /**
@@ -872,15 +885,6 @@ export async function markNextEpisode(
       ? {}
       : { actions: [episodeButton(updated, ctx.caps)] }),
   };
-}
-
-/** The lowest positive number not already marked — so a gap left by watching
- *  out of order is offered again rather than skipped past. */
-function nextEpisode(m: TrackedMedia): number {
-  const seen = new Set(m.watchedEpisodes);
-  let n = 1;
-  while (seen.has(n)) n++;
-  return n;
 }
 
 function episodeButton(m: TrackedMedia, caps: ReplyCapabilities): BotButton {

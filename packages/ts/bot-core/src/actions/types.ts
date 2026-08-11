@@ -39,6 +39,16 @@ export type BotAction =
   | { kind: "media.track"; nonce: string }
   /** Mark the next unwatched episode of a tracked title. */
   | { kind: "playlist.ep"; mediaId: string }
+  /**
+   * Start counting time on a tracked title — promote it to a pursuit.
+   *
+   * The id, never the promoted shape: the endpoint derives kind, unit and total
+   * from the row's own provider metadata, so anything cached here would be this
+   * package guessing at an answer the server is about to compute. It is also
+   * idempotent on the far side, which is what makes it safe on a button that
+   * outlives the message it was drawn on.
+   */
+  | { kind: "playlist.pursue"; mediaId: string }
   /** A `/progress` target the user chose; opens the amount form. `extra`
    *  carries the project id when `subject` is `project-step`, because a step
    *  is addressed by both. */

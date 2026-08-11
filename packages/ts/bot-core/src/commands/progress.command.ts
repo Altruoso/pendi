@@ -25,6 +25,7 @@ import type { ProjectStep, Pursuit, TrackedMedia } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
+import { pursuitsByMedia } from "./media-status";
 import type { ProgressPickSubject } from "../actions/types";
 import { defineCommand } from "../spec";
 import type { CommandSpec } from "../spec";
@@ -274,8 +275,22 @@ async function collectTargets(ctx: BotCtx): Promise<Target[]> {
     }
   }
 
+  // A promoted title is ONE thing with two rows behind it, so it gets one
+  // target. `promoteMediaToPursuit` copies the title verbatim, which means the
+  // pursuit and the playlist row are indistinguishable to `matchByName`: both
+  // match exactly, the match resolves to `many`, and the picker that opens
+  // offers `/progress target:<title>` on every row — the same command that just
+  // ran. That is an infinite loop at the text tier and a coin toss at the rich
+  // one, and it is reachable from the carousel's own "Log hours" fallback.
+  //
+  // The pursuit is the row that wins, because it is the one that can take an
+  // AMOUNT in the unit the thing is actually counted in: logging hours against
+  // a game through the media door would write episode numbers onto it.
+  const promoted = pursuitsByMedia(pursuits);
   for (const m of media) {
     if (m.completedAt) continue;
+    const pursuit = promoted.get(m.id);
+    if (pursuit && pursuit.status === "active") continue;
     out.push({
       subject: "media",
       id: m.id,

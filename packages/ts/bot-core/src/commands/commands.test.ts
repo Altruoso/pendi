@@ -568,6 +568,26 @@ const DOOR_CASES: DoorCase[] = [
     },
   },
   {
+    name: "/playlist list — a game nothing counts yet offers to start",
+    command: "playlist",
+    subcommand: "list",
+    // The one-tap promote. Its fallback is `/playlist pursue <title>`, a
+    // different leaf again from the two around it.
+    args: { status: "not-started" },
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getTrackedMedia: async () => [
+        MEDIA_ROW({
+          id: "media:9",
+          kind: "game",
+          title: "Baldur's Gate III",
+          watchedEpisodes: [],
+        }),
+      ],
+      getPursuits: async () => [],
+    },
+  },
+  {
     name: "/playlist list — more than one page, with its page controls",
     command: "playlist",
     subcommand: "list",

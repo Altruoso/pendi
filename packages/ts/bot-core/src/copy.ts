@@ -31,12 +31,22 @@ function short(s: string, max = 60): string {
  *
  * Progress arrives as a float — half an hour logged against a game is `0.5`,
  * and a percentage divided out lands on `33.333333333333336`. Printing that raw
- * is the arithmetic leaking into the sentence. One decimal is as much precision
- * as any of these units carries meaningfully, and a whole number keeps its
- * plain form rather than growing a `.0`.
+ * is the arithmetic leaking into the sentence, so it is rounded; a whole number
+ * keeps its plain form rather than growing a `.0`.
+ *
+ * **Two decimals, not one, and the reason is a real log.** A twenty-minute
+ * session against a pursuit counted in hours is `0.33`, and a two-minute one is
+ * `0.03` — at one decimal the second renders as "0 hours so far", which is the
+ * bot telling somebody the thing they just recorded did not happen. Two decimals
+ * carries every log a person plausibly makes.
+ *
+ * It is still a rounding, and the honest statement of its floor is this: a
+ * positive amount below 0.005 of a unit renders as `0`. Against an hours pursuit
+ * that is a log of under eighteen seconds, where the number was never the useful
+ * part of the sentence.
  */
 function amount(n: number): string {
-  return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
 }
 
 /**
@@ -115,6 +125,10 @@ const STATUS_WORDS: Record<string, string> = {
   "caught-up": "caught up",
   "not-started": "not started",
   completed: "finished",
+  // `all` is a first-class choice a person can type, not the absence of one, so
+  // it needs a word here or the lead line reads "In your playlist — all · 19
+  // titles" through the unknown-value fallback.
+  all: "everything",
 };
 
 /**
@@ -129,23 +143,51 @@ const STATUS_EMPTY: Record<string, string> = {
   "caught-up": "Nothing sitting caught up right now.",
   "not-started": "Everything in your playlist has been started.",
   completed: "Nothing finished yet.",
+  // Unreachable through `/playlist list` — an empty `all` means an empty
+  // playlist, which is answered a step earlier by `listEmpty`. Here so that the
+  // table covers its own key space rather than relying on that argument holding
+  // forever.
+  all: "Nothing in your playlist yet.",
 };
 
 /**
- * What a PURSUIT's unit is called on a button.
+ * What a PURSUIT's unit is CALLED — in five strings, four of them sentences.
  *
- * `percent` is the one that cannot be said literally — "Log percent" is not
- * something a person would ever type — so it becomes the general word. The rest
- * are already nouns somebody would use out loud.
+ * Singular and plural both, for the same reason {@link UNIT_WORDS} above models
+ * them: the first hour somebody logs into a game renders "1 hours so far"
+ * otherwise, and the one place a person is most likely to look at this sentence
+ * is right after their first log.
+ *
+ * `verb` is the button's word where the noun will not do. "Log percent" is not
+ * something anybody would say, so `percent` supplies "progress" there — a third
+ * column rather than a branch on the value, so a unit added tomorrow is a row
+ * here and nothing else. Absent means the plural is already the right word.
  */
-const PURSUIT_UNIT_WORDS: Record<string, string> = {
-  hours: "hours",
-  percent: "progress",
-  episodes: "episodes",
-  chapters: "chapters",
-  pages: "pages",
-  sessions: "sessions",
+const PURSUIT_UNIT_WORDS: Record<
+  string,
+  { one: string; many: string; verb?: string }
+> = {
+  hours: { one: "hour", many: "hours" },
+  percent: { one: "percent", many: "percent", verb: "progress" },
+  episodes: { one: "episode", many: "episodes" },
+  chapters: { one: "chapter", many: "chapters" },
+  pages: { one: "page", many: "pages" },
+  sessions: { one: "session", many: "sessions" },
 };
+
+/** A pursuit unit's noun, counted. Falls through to the raw enum value for a
+ *  unit this build has no words for, the way every other table here does. */
+function punit(unit: string, n?: number): string {
+  const w = PURSUIT_UNIT_WORDS[unit];
+  if (!w) return unit;
+  return n === 1 ? w.one : w.many;
+}
+
+/** A pursuit unit's word on a button — see `verb` above. */
+function pverb(unit: string): string {
+  const w = PURSUIT_UNIT_WORDS[unit];
+  return w ? (w.verb ?? w.many) : unit;
+}
 
 export const copy = {
   // ── Linking ─────────────────────────────────────────────────────────────
@@ -288,10 +330,18 @@ export const copy = {
      */
     statusCounts: (parts: { word: string; count: number }[]) =>
       parts.map((p) => `${p.count} ${p.word}`).join(" · "),
-    /** The runnable door onto the fullest of those other buckets. Never a
-     *  description of the argument — a command somebody can retype. */
-    statusDoor: (status: string) =>
-      `/playlist list status:${status} opens those.`,
+    /**
+     * The runnable door onto the fullest of those other buckets.
+     *
+     * Takes the WHOLE command, already composed. The caller is the only thing
+     * that knows whether a `kind:` filter is in play and has to survive the
+     * hop, and this file re-spelling `/playlist list status:…` produced exactly
+     * the double prefix that syntax invites:
+     * `/playlist list status:/playlist list status:completed`. Core owns the
+     * sentence, the command owns its own syntax — the same split `pagePosition`
+     * and `BotPaging.textFallback` already draw.
+     */
+    statusDoor: (command: string) => `${command} opens those.`,
     /** A kind in words, falling through to the kind itself for one this build
      *  has no word for — a kind added to the enum tomorrow should read a little
      *  plainly, never disappear. */
@@ -327,35 +377,36 @@ export const copy = {
      * with no affordance at all. One card in view means the button can be the
      * one that fits the thing, in the unit that thing is actually counted in.
      */
-    logButton: (pursuitUnit: string) =>
-      `Log ${PURSUIT_UNIT_WORDS[pursuitUnit] ?? pursuitUnit}`,
+    logButton: (pursuitUnit: string) => `Log ${pverb(pursuitUnit)}`,
     /**
-     * A title nothing is counting yet.
+     * The verb on a title nothing is counting yet.
      *
-     * States the fact and hands over the command, because at the text tier this
-     * sentence IS the affordance. No apology: not having started something is
-     * not a lapse.
+     * Unit-less, and it has to be: the unit is DERIVED by the promote endpoint
+     * from the provider's own metadata (main-story hours, a page count), so
+     * naming one here would be a guess printed on a button that then produces a
+     * different one. "Start counting" is the honest whole of what the tap does.
      */
-    notCounted: (title: string) =>
-      `Nothing's counting your time on ${short(title, 60)} yet — /playlist pursue ${short(title, 60)} starts that.`,
+    startCountingButton: () => "Start counting",
     /** Promoted. Names the unit, because that is what the next button will ask
      *  for and a person should not have to guess it. */
     pursued: (title: string, pursuitUnit: string) =>
-      `${short(title, 60)} is on your shelf now, counted in ${PURSUIT_UNIT_WORDS[pursuitUnit] ?? pursuitUnit}.`,
+      `${short(title, 60)} is on your shelf now, counted in ${punit(pursuitUnit)}.`,
     /** Asked to start counting something already counted. The state they wanted
      *  is the state they have, so this confirms rather than corrects. */
     alreadyPursued: (title: string, pursuitUnit: string) =>
-      `${short(title, 60)} is already on your shelf, counted in ${PURSUIT_UNIT_WORDS[pursuitUnit] ?? pursuitUnit}.`,
+      `${short(title, 60)} is already on your shelf, counted in ${punit(pursuitUnit)}.`,
     /** A pursuit's own count, against a finish line it knows — "12 of 40
      *  hours". The unit is the PURSUIT's, never the media kind's: a game is
      *  counted in hours and saying "episodes" beside it would be the schema
-     *  talking over the person. */
+     *  talking over the person. Counted off the TOTAL, which is the number the
+     *  noun is agreeing with ("1 of 40 hours", not "1 of 40 hour"). */
     pursuitProgressOf: (current: number, total: number, unit: string) =>
-      `${amount(current)} of ${amount(total)} ${PURSUIT_UNIT_WORDS[unit] ?? unit}`,
+      `${amount(current)} of ${amount(total)} ${punit(unit, total)}`,
     /** The same count with no finish line — an open-run promote leaves `total`
-     *  unset on purpose, so this is the common case and not the odd one. */
+     *  unset on purpose, so this is the common case and not the odd one. The
+     *  first hour somebody logs lands here, which is why it counts its noun. */
     pursuitProgressSoFar: (current: number, unit: string) =>
-      `${amount(current)} ${PURSUIT_UNIT_WORDS[unit] ?? unit} so far`,
+      `${amount(current)} ${punit(unit, current)} so far`,
     /**
      * Several playlist titles match what `/playlist pursue` was given.
      *

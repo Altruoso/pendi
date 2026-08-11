@@ -296,3 +296,73 @@ describe("progress.pick action", () => {
     expect(reply?.text).toContain("needs to be a number");
   });
 });
+
+describe("/progress — a promoted title is one target, not two", () => {
+  /** A game promoted to a pursuit: the pursuit carries the title verbatim, so
+   *  the playlist row and the pursuit are indistinguishable by name. */
+  const BG3_MEDIA = {
+    id: "media:9",
+    kind: "game",
+    title: "Baldur's Gate III",
+    watchedEpisodes: [],
+    addedAt: "2026-08-01T00:00:00.000Z",
+  };
+  const BG3_PURSUIT = {
+    id: "pursuit:9",
+    title: "Baldur's Gate III",
+    status: "active",
+    mediaId: "media:9",
+    progress: { unit: "hours", current: 12 },
+  };
+  const promoted = (over: object = {}) =>
+    api({
+      getPursuits: async () => [BG3_PURSUIT],
+      getProjects: async () => [],
+      getTrackedMedia: async () => [BG3_MEDIA],
+      ...over,
+    });
+
+  it("resolves the carousel's own fallback instead of looping on it", async () => {
+    // `/progress target:Baldur's Gate III` is the textFallback the "Log hours"
+    // button prints. With both rows listed, `matchByName` held two exact hits,
+    // answered `many`, and opened a picker whose every row fell back to THIS
+    // command — a door that never lands, at the tier where it is the only door.
+    const reply = await run(promoted(), { target: "Baldur's Gate III" });
+    expect(reply.choices).toBeUndefined();
+    expect(reply.form).toBeDefined();
+    // And it asks in the unit the thing is actually counted in.
+    expect(reply.form?.fields[0].label).toContain("hours");
+  });
+
+  it("keeps the pursuit, which is the row that can take an amount", async () => {
+    const reply = await run(promoted(), {});
+    const labels = reply.choices?.options.map((o) => o.label) ?? [];
+    expect(labels).toEqual(["Baldur's Gate III"]);
+    expect(reply.choices?.options[0].action).toMatchObject({
+      subject: "pursuit",
+      id: "pursuit:9",
+    });
+  });
+
+  it("still lists a playlist row whose pursuit is shelved", async () => {
+    // Shelved means "not taking logs today", and the media row is then the only
+    // door left — dropping it would remove the target entirely.
+    const reply = await run(
+      promoted({
+        getPursuits: async () => [{ ...BG3_PURSUIT, status: "shelved" }],
+      }),
+      {},
+    );
+    const labels = reply.choices?.options.map((o) => o.label) ?? [];
+    expect(labels).toEqual(["Baldur's Gate III"]);
+    expect(reply.choices?.options[0].action).toMatchObject({
+      subject: "media",
+    });
+  });
+
+  it("leaves an unpromoted playlist row exactly where it was", async () => {
+    const reply = await run(api(), {});
+    const labels = reply.choices?.options.map((o) => o.label) ?? [];
+    expect(labels).toEqual(["Learn Rust", "Thesis: Chapter 2", "Frieren"]);
+  });
+});
