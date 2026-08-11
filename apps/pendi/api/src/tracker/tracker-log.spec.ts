@@ -13,7 +13,16 @@ const USER = 'u1';
 const NOW = Date.parse('2026-08-10T22:30:00.000Z');
 
 function build(outcome: unknown = { date: '2026-08-10', value: 4 }) {
-  const trackers = { logDelta: jest.fn(async () => outcome) };
+  const trackers = {
+    logDelta: jest.fn(
+      async (
+        _userId: string,
+        _trackerId: string,
+        _date: string,
+        _delta: number,
+      ) => outcome,
+    ),
+  };
   const trackerChanged = jest.fn();
   const svc = new TrackerService(
     trackers as never,

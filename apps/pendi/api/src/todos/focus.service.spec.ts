@@ -49,14 +49,28 @@ function build(
   const row = over.row === undefined ? running() : over.row;
   const state = {
     get: jest.fn(async () => row),
-    createFor: jest.fn(async () =>
-      over.created === undefined ? running({ version: 1 }) : over.created,
+    createFor: jest.fn(
+      async (
+        _userId: string,
+        _session: Record<string, unknown>,
+        _opts?: { replace?: boolean },
+      ) =>
+        over.created === undefined ? running({ version: 1 }) : over.created,
     ),
-    casUpdate: jest.fn(async () =>
-      over.casResult === undefined ? running({ version: 5 }) : over.casResult,
+    casUpdate: jest.fn(
+      async (
+        _userId: string,
+        _expected: number,
+        _patch: Record<string, unknown>,
+      ) =>
+        over.casResult === undefined ? running({ version: 5 }) : over.casResult,
     ),
-    stopAndRecord: jest.fn(async () =>
-      over.stopResult === undefined ? {} : over.stopResult,
+    stopAndRecord: jest.fn(
+      async (
+        _userId: string,
+        _expected: number,
+        _recorded: Record<string, unknown> | null,
+      ) => (over.stopResult === undefined ? {} : over.stopResult),
     ),
     delete: jest.fn(async () => undefined),
   };

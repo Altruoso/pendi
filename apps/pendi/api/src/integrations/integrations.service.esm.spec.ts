@@ -35,7 +35,9 @@ function build(
   } = {},
 ) {
   const links = {
-    createRequest: jest.fn(async () => undefined),
+    createRequest: jest.fn(
+      async (_req: { codeHash: string; expiresAt: string }) => undefined,
+    ),
     findRequestByCodeHash: jest.fn(async () => over.request ?? null),
     consumeRequest: jest.fn(async () => over.request ?? null),
     upsertLink: jest.fn(async () => ({
@@ -59,7 +61,14 @@ function build(
   const users = {
     publicById: jest.fn(async () => ({ id: 'u1', name: 'Sam' })),
   };
-  const createSession = jest.fn(async () => ({ token: 'tok-abc' }));
+  const createSession = jest.fn(
+    async (
+      _userId: string,
+      _dontRemember: boolean,
+      _override: Record<string, unknown>,
+      _overrideAll: boolean,
+    ) => ({ token: 'tok-abc' }),
+  );
   const deleteSession = jest.fn(async () => undefined);
   const listSessions = jest.fn(async () => over.sessions ?? []);
   const auth = {
@@ -67,7 +76,7 @@ function build(
       internalAdapter: { createSession, listSessions, deleteSession },
     }),
   };
-  const append = jest.fn(async () => undefined);
+  const append = jest.fn(async (_row: Record<string, unknown>) => undefined);
   const emitToUser = jest.fn();
   const svc = new IntegrationsService(
     links as never,
