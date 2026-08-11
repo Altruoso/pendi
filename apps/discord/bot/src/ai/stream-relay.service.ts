@@ -26,7 +26,7 @@ import type {
   ReplyCapabilities,
   ReplyPort,
 } from '@pendi/bot-core';
-import { cutAtBoundary } from '../render/chunk';
+import { cutAtBoundary, repairFences } from '../render/chunk';
 import { renderReply, type DiscordMessage } from '../render/renderer';
 
 /** Discord allows five webhook requests per five seconds. One a second is the
@@ -90,6 +90,9 @@ export class StreamRelay implements ReplyPort {
    *  messages. A string rather than an index because it is also the check that
    *  the text still starts the way we remember. */
   private committed = '';
+  /** Whether the sealed prefix ends inside a code fence. Carried between frames
+   *  so a block spanning a rollover keeps its opening line — see `emit`. */
+  private fenceOpen = false;
   private pending: Reply | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private lastEditMs = Number.NEGATIVE_INFINITY;
@@ -169,12 +172,20 @@ export class StreamRelay implements ReplyPort {
   private async emit(reply: Reply, final: boolean): Promise<void> {
     const { sealedParts, tail, sealed } = this.split(reply.text);
 
+    // Close a code fence a rollover landed inside, and reopen it on the next
+    // message. The open/closed state has to survive BETWEEN frames, not just
+    // within one: what has been sealed is never re-rendered, so a frame that
+    // began outside a fence and a frame that began inside one produce different
+    // correct answers for the same tail. `fenceOpen` is that memory.
+    const sealedRepair = repairFences(sealedParts, this.fenceOpen);
+    const tailRepair = repairFences([tail], sealedRepair.open);
+
     // Render only the TAIL, so the text is split in exactly one place. The
     // card, the buttons and the follow-ups belong to the message the answer
     // ends in — nobody wants Confirm / Not now attached to a paragraph three
     // messages back.
     const rendered = await renderReply(
-      { ...reply, text: tail },
+      { ...reply, text: tailRepair.repaired[0] ?? tail },
       this.caps,
       this.store,
       final ? this.modalId : undefined,
@@ -184,7 +195,7 @@ export class StreamRelay implements ReplyPort {
     if (rendered.modal) return;
 
     const messages: DiscordMessage[] = [
-      ...sealedParts.map((content) => ({
+      ...sealedRepair.repaired.map((content) => ({
         content,
         embeds: [],
         components: [],
@@ -200,8 +211,11 @@ export class StreamRelay implements ReplyPort {
     }
 
     // Only once every send has landed: a seal recorded through a failed edit is
-    // text that no message shows and no later frame will send again.
+    // text that no message shows and no later frame will send again. The fence
+    // state moves with it, and only past the SEALED text — the tail is redrawn
+    // from scratch on every frame, so its own fences are recomputed each time.
     this.committed += sealed;
+    this.fenceOpen = sealedRepair.open;
 
     if (!final) return;
     for (const followUp of rendered.followUps) {

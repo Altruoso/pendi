@@ -28,7 +28,23 @@ class FakeRest {
 
   async put(route: string, options: { body: unknown }): Promise<unknown> {
     this.puts.push({ route, body: options.body as unknown[] });
-    this.holdings.set(route, options.body as unknown[]);
+    // Echo the way Discord does. On a GUILD route it drops `contexts` and
+    // `integration_types` entirely — they describe where an APP may be used and
+    // installed, which a command already scoped to one server has no say in.
+    // Modelling that is the whole point: a body that keeps sending them can
+    // never compare equal to what comes back.
+    const stored = (options.body as Record<string, unknown>[]).map(
+      (command) => {
+        if (!route.includes('/guilds/')) return command;
+        const {
+          contexts: _contexts,
+          integration_types: _integrationTypes,
+          ...rest
+        } = command;
+        return rest;
+      },
+    );
+    this.holdings.set(route, stored);
     return options.body;
   }
 
@@ -131,6 +147,53 @@ describe('syncCommands', () => {
     // that looks like one.
     expect(rest.puts.map((p) => p.route)).toEqual([GUILD_ROUTE, GLOBAL_ROUTE]);
     expect(rest.puts[1]?.body).toEqual([]);
+  });
+
+  it('writes ONCE in guild scope, however many times it boots', async () => {
+    // The regression this guards: guild bodies used to carry `contexts` and
+    // `integration_types`, which Discord does not echo back for a guild
+    // command — so the diff never matched, and every restart of every dev
+    // machine re-PUT the whole set against a sharply rate-limited endpoint.
+    const rest = new FakeRest();
+    const credentials = { ...CREDENTIALS, devGuildId: 'guild-9' };
+
+    const first = await syncCommands(credentials, log, rest.asRest());
+    const second = await syncCommands(credentials, log, rest.asRest());
+    const third = await syncCommands(credentials, log, rest.asRest());
+
+    expect(first.written).toBe(true);
+    expect(second.written).toBe(false);
+    expect(third.written).toBe(false);
+    expect(rest.puts.filter((p) => p.route === GUILD_ROUTE)).toHaveLength(1);
+  });
+
+  it('sends no contexts or integration_types on a guild route', async () => {
+    const rest = new FakeRest();
+    await syncCommands(
+      { ...CREDENTIALS, devGuildId: 'guild-9' },
+      log,
+      rest.asRest(),
+    );
+    const body = rest.puts.find((p) => p.route === GUILD_ROUTE)?.body as Record<
+      string,
+      unknown
+    >[];
+    for (const command of body) {
+      expect(command).not.toHaveProperty('contexts');
+      expect(command).not.toHaveProperty('integration_types');
+    }
+  });
+
+  it('still writes once and only once in GLOBAL scope', async () => {
+    const rest = new FakeRest();
+    const first = await syncCommands(CREDENTIALS, log, rest.asRest());
+    const second = await syncCommands(CREDENTIALS, log, rest.asRest());
+    expect(first.written).toBe(true);
+    expect(second.written).toBe(false);
+    // …and global bodies DO carry them, because there they mean something.
+    const body = rest.puts[0]?.body as Record<string, unknown>[];
+    expect(body[0]).toHaveProperty('contexts');
+    expect(body[0]).toHaveProperty('integration_types');
   });
 
   it('leaves globals alone when there are none to clear', async () => {

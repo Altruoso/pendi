@@ -91,11 +91,23 @@ export interface RenderedReply {
 /**
  * What this surface can draw.
  *
- * `ephemeral` is true only in a guild, and that is a privacy decision rather
- * than a capability one: a DM is already private, and an ephemeral DM would be
- * a message the person cannot scroll back to tomorrow. In a shared channel the
- * opposite holds — somebody's to-do list is theirs, and a bot that prints it
- * where a hundred people can read it has published their life to a room.
+ * `ephemeral` is a privacy decision rather than a capability one, and the
+ * caller has already made it: everywhere but the bot's own DM, because that is
+ * the only Discord context with nobody else in it (see `isEphemeral` in
+ * discord/interactions.service.ts, which is the one place that question is
+ * answered).
+ *
+ * **`reply.audience` is deliberately not honoured yet, and the omission fails
+ * closed.** The core marks a reply `private` (the default and the absent case)
+ * or `channel`, and this adapter treats every reply as private — so a handler
+ * that meant to answer the room gets an ephemeral message instead. That is the
+ * safe direction of the two, and it is currently free: no core command sets
+ * `channel`, so nothing is being suppressed. When one does, the change is here
+ * and in the relay's target — the flag stops being a property of the CONTEXT
+ * and becomes a property of the REPLY (`ephemeral && reply.audience !==
+ * 'channel'`), and the follow-up path has to ask the same question per message
+ * rather than once per interaction. Until then, deriving it from context alone
+ * is honest, and inverting it later must not be a silent default.
  *
  * **This is the one place capabilities are built.** `@pendi/bot-core` is moving
  * the structural limits it currently hard-codes (the custom-id budget, the
@@ -104,10 +116,10 @@ export interface RenderedReply {
  * defaults; when that lands, they are added here and read from
  * `render/discord-limits.ts`, and nothing else in the app changes.
  */
-export function capabilitiesFor(inGuild: boolean): ReplyCapabilities {
+export function capabilitiesFor(ephemeral: boolean): ReplyCapabilities {
   return {
     tier: 'rich',
-    ephemeral: inGuild,
+    ephemeral,
     edits: true,
     maxButtons: MAX_BUTTONS,
   };

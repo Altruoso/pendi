@@ -213,6 +213,42 @@ describe('LiveViewRegistry — redrawing', () => {
     registry.onModuleDestroy();
   });
 
+  it('stops reading somebody the moment they disconnect', async () => {
+    // The defect this guards: a `SessionCache` here had no unlink hook —
+    // `ctx.unlink()` is bound to the RUNTIME's cache — so after somebody
+    // disconnected, this one went on holding a valid token and went on reading
+    // their live session, and editing their card, for up to fourteen minutes.
+    // Asking the broker every time is what makes the next cue the last one.
+    const editor = new FakeEditor();
+    let linked = true;
+    const broker: TokenBroker = {
+      async resolve(_platform, platformUserId) {
+        if (!linked || platformUserId !== DISCORD_USER) {
+          return { linked: false, linkUrl: 'https://pendi.io/link/abc' };
+        }
+        return {
+          linked: true,
+          pendiUserId: PENDI_USER,
+          token: 'a-token',
+          expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        };
+      },
+      async unlink() {},
+    };
+    const registry = build(editor, broker);
+    await registry.register(DISCORD_USER, false, restHandle);
+
+    answerWith(session());
+    await registry.onFocusChanged(PENDI_USER);
+    expect(editor.edits).toHaveLength(1);
+
+    // They disconnect in Settings. No TTL to wait out.
+    linked = false;
+    await registry.onFocusChanged(PENDI_USER);
+    expect(editor.edits).toHaveLength(1);
+    registry.onModuleDestroy();
+  });
+
   it('stops watching a card it can no longer edit', async () => {
     const editor = new FakeEditor();
     editor.shouldThrow = true;

@@ -49,8 +49,15 @@ export async function syncCommands(
   restClient?: REST,
 ): Promise<SyncResult> {
   const rest = restClient ?? new REST().setToken(credentials.token);
-  const desired = toApplicationCommands(BOT_COMMAND_DESCRIPTORS);
   const guildId = credentials.devGuildId;
+  // Guild-scoped bodies carry no `contexts`/`integration_types`: Discord does
+  // not echo them for a guild command, so sending them would make the
+  // comparison below permanently unequal and re-PUT the whole set every boot —
+  // the exact waste the diff exists to prevent.
+  const desired = toApplicationCommands(
+    BOT_COMMAND_DESCRIPTORS,
+    guildId ? 'guild' : 'global',
+  );
 
   const route = guildId
     ? Routes.applicationGuildCommands(credentials.applicationId, guildId)

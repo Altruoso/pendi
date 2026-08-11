@@ -193,6 +193,55 @@ describe('StreamRelay — rollover', () => {
     }
   });
 
+  it('closes and reopens a code fence a rollover landed inside', async () => {
+    // The regression: sealed parts were cut with `cutAtBoundary` directly and
+    // never saw the fence repair `chunkText` does, so a streamed code block
+    // longer than one message rendered as an unterminated fence followed by
+    // plain prose.
+    const target = new RecordingTarget();
+    const relay = build(target, { ms: 0 });
+    const code = `${'const answer = 42;\n'.repeat(160)}`;
+    await relay.finish({ text: `Here you go:\n\n\`\`\`ts\n${code}\`\`\`\n` });
+
+    expect(target.calls.length).toBeGreaterThan(1);
+    for (const call of target.calls) {
+      const fences = call.message.content.split('```').length - 1;
+      expect(fences % 2).toBe(0);
+      expect(call.message.content.length).toBeLessThanOrEqual(2000);
+    }
+  });
+
+  it('remembers the fence across frames, not just within one', async () => {
+    // Each frame renders only the TAIL, so whether the SEALED text ended inside
+    // a fence is state that has to survive between frames. Without it the
+    // second frame starts over believing it is outside a fence and drops the
+    // opening line of a block it is still inside.
+    const target = new RecordingTarget();
+    const clock = { ms: 0 };
+    const relay = build(target, clock);
+
+    const opening = `Here:\n\n\`\`\`ts\n${'const x = 1;\n'.repeat(160)}`;
+    await relay.update({ text: opening });
+    clock.ms = EDIT_INTERVAL_MS;
+    await relay.finish({ text: `${opening}const y = 2;\n\`\`\`\n` });
+
+    const last = target.calls[target.calls.length - 1];
+    // The tail is still inside the block, so it opens with a fence of its own.
+    expect(last?.message.content.startsWith('```')).toBe(true);
+    for (const call of target.calls) {
+      expect((call.message.content.split('```').length - 1) % 2).toBe(0);
+    }
+  });
+
+  it('leaves fence-free text exactly as it was', async () => {
+    const target = new RecordingTarget();
+    const relay = build(target, { ms: 0 });
+    await relay.finish({ text: sentence.repeat(60).trim() });
+    for (const call of target.calls) {
+      expect(call.message.content).not.toContain('```');
+    }
+  });
+
   it('sends the reply follow-ups after the answer, and only on finish', async () => {
     const target = new RecordingTarget();
     const relay = build(target, { ms: 0 });

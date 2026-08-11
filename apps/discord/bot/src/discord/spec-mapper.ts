@@ -62,6 +62,11 @@ const DESCRIPTION_MAX = DISCORD_LAYOUT.commandDescriptionLength;
 const MAX_OPTIONS = DISCORD_LAYOUT.commandOptions;
 const MAX_CHOICES = DISCORD_LAYOUT.commandChoices;
 
+/** `UserRef.display`'s max in @pendi/bot-core (args.ts). Duplicated as a number
+ *  because the core exports the schema, not the bound; if it ever exports the
+ *  constant, this should import it instead. */
+const USER_REF_DISPLAY_MAX = 80;
+
 /**
  * Thrown when a command cannot be expressed as Discord JSON.
  *
@@ -79,16 +84,32 @@ export class UnmappableCommandError extends Error {
 
 // ── Forwards: descriptors → Discord JSON ───────────────────────────────────
 
+/**
+ * Where a set of commands is being registered.
+ *
+ * `contexts` and `integration_types` describe where an app may be USED and how
+ * it may be INSTALLED, which are only meaningful for a globally-registered
+ * command. A guild command is already scoped to the one server that installed
+ * it, so Discord neither wants nor echoes them there — and a body carrying
+ * fields the response omits can never compare equal, which would re-PUT the
+ * whole set on every boot of every dev machine.
+ */
+export type CommandScope = 'global' | 'guild';
+
 /** Map every core command. The order is the core's, which is the order a help
  *  listing reads in. */
 export function toApplicationCommands(
   descriptors: readonly CommandDescriptor[],
+  scope: CommandScope = 'global',
 ): RESTPostAPIChatInputApplicationCommandsJSONBody[] {
-  return descriptors.map(toApplicationCommand);
+  return descriptors.map((descriptor) =>
+    toApplicationCommand(descriptor, scope),
+  );
 }
 
 export function toApplicationCommand(
   descriptor: CommandDescriptor,
+  scope: CommandScope = 'global',
 ): RESTPostAPIChatInputApplicationCommandsJSONBody {
   const name = requireName(descriptor.name, `command "${descriptor.name}"`);
   const description = requireDescription(
@@ -119,8 +140,10 @@ export function toApplicationCommand(
     name,
     description,
     options,
-    contexts: CONTEXTS,
-    integration_types: INTEGRATION_TYPES,
+    // Global only — see {@link CommandScope}.
+    ...(scope === 'global'
+      ? { contexts: CONTEXTS, integration_types: INTEGRATION_TYPES }
+      : {}),
   };
 }
 
@@ -311,7 +334,11 @@ export function argsFromOptions(options: readonly RawInteractionOption[]): {
       // display name is warmth for the reply and nothing more; absent is fine.
       args[opt.name] = {
         platformUserId: opt.user.id,
-        display: opt.user.username.slice(0, 80),
+        // 80 is `UserRef.display`'s own max in @pendi/bot-core's args.ts. The
+        // core re-validates this, so over-long would be a warm usage line
+        // rather than a crash — but a usage line about a name the person never
+        // typed would be nonsense, so it is clipped to fit here instead.
+        display: opt.user.username.slice(0, USER_REF_DISPLAY_MAX),
       };
       continue;
     }

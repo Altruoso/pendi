@@ -47,6 +47,32 @@ describe('toApplicationCommands — the real command set', () => {
     }
   });
 
+  it('omits both from a GUILD-scoped body', () => {
+    // Discord does not echo them for a guild command — it has no say in where
+    // an app may be installed — so sending them makes the registry's diff
+    // permanently unequal. See command-registry.service.ts.
+    for (const command of toApplicationCommands(
+      BOT_COMMAND_DESCRIPTORS,
+      'guild',
+    )) {
+      expect(command).not.toHaveProperty('contexts');
+      expect(command).not.toHaveProperty('integration_types');
+    }
+  });
+
+  it('is otherwise the same command in either scope', () => {
+    const [globalFirst] = toApplicationCommands(BOT_COMMAND_DESCRIPTORS);
+    const [guildFirst] = toApplicationCommands(
+      BOT_COMMAND_DESCRIPTORS,
+      'guild',
+    );
+    expect(guildFirst).toEqual({
+      name: globalFirst?.name,
+      description: globalFirst?.description,
+      options: globalFirst?.options,
+    });
+  });
+
   it('never puts a required option after an optional one', () => {
     const walk = (
       options: readonly {

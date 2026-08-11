@@ -6,6 +6,7 @@ import type { MicroserviceOptions } from '@nestjs/microservices';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { realtimeConsumerOptions } from '@pendi/events';
 import { AppModule } from './app.module';
+import { DiscordBotConfig } from './config/discord-bot.config';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -40,6 +41,10 @@ async function bootstrap() {
     }
   }
 
-  await app.listen(process.env.DISCORD_BOT_PORT ?? 3002);
+  // Through the config, not off `process.env`: `app.listen` takes a port OR a
+  // named pipe, so a malformed `DISCORD_BOT_PORT` passed raw is not rejected —
+  // it is opened as a unix socket called "abc", and the health check then fails
+  // against a process that looks like it started fine.
+  await app.listen(app.get(DiscordBotConfig).port());
 }
 void bootstrap();

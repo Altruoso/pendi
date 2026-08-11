@@ -52,7 +52,7 @@ export function chunkText(
   }
   if (rest.trim()) chunks.push(rest.trimEnd());
 
-  return hasFence ? repairFences(chunks) : chunks;
+  return hasFence ? repairFences(chunks).repaired : chunks;
 }
 
 /** One cut: what to send now, and how much of the input that used up. */
@@ -123,15 +123,28 @@ function lastSentenceEnd(window: string): number {
  * Without this, splitting a code block leaves the first chunk rendering as an
  * unterminated fence and the second as plain prose — the same answer, shown two
  * different ways, for no reason the reader can see.
+ *
+ * `startOpen` and the returned `open` are what make this usable by the
+ * streaming relay, where the chunks arrive over several frames rather than all
+ * at once: the relay remembers whether the text it has already sealed ended
+ * inside a fence, and hands that back in on the next frame. Without carrying
+ * that state, every frame would start over believing it was outside a fence,
+ * and a code block spanning a rollover would lose its opening line.
+ *
+ * The repair costs at most four characters at each end of a chunk, which is why
+ * {@link chunkText} reserves {@link FENCE_REPAIR_RESERVE} before cutting.
  */
-function repairFences(chunks: string[]): string[] {
-  const out: string[] = [];
-  let open = false;
+export function repairFences(
+  chunks: readonly string[],
+  startOpen = false,
+): { repaired: string[]; open: boolean } {
+  const repaired: string[] = [];
+  let open = startOpen;
   for (const chunk of chunks) {
     const body = open ? `${FENCE}\n${chunk}` : chunk;
     const fences = body.split(FENCE).length - 1;
     open = fences % 2 === 1;
-    out.push(open ? `${body}\n${FENCE}` : body);
+    repaired.push(open ? `${body}\n${FENCE}` : body);
   }
-  return out;
+  return { repaired, open };
 }

@@ -27,7 +27,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { PendiClient } from '@pendi/client';
-import { copy, renderFocus, SessionCache } from '@pendi/bot-core';
+import { copy, renderFocus, type TokenBroker } from '@pendi/bot-core';
 import { DiscordBotConfig } from '../config/discord-bot.config';
 import { TokenBrokerService } from '../link/token-broker.service';
 import {
@@ -66,7 +66,7 @@ export const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 interface LiveView {
   discordUserId: string;
-  inGuild: boolean;
+  ephemeral: boolean;
   handle: LiveCardHandle;
   /** The last message we drew, for dedup. Two cues that produce the same card
    *  should cost one edit, not two. */
@@ -78,9 +78,24 @@ interface LiveView {
 export class LiveViewRegistry implements OnModuleDestroy {
   private readonly log = new Logger(LiveViewRegistry.name);
   private readonly views = new Map<string, LiveView>();
-  /** Its own cache over the same broker: the runtime's is private to it, and
-   *  the alternative is minting a session on every cue. */
-  private readonly sessions: SessionCache | null;
+  /**
+   * The broker, asked directly — with no cache of its own in front of it.
+   *
+   * This started as a second `SessionCache` and that was a real defect, of
+   * exactly the kind this app already refused once (see
+   * link/token-broker.service.ts). A cache here has no unlink hook: `ctx.unlink()`
+   * is bound to the RUNTIME's cache, so after somebody disconnected, this one
+   * would go on holding a valid token and go on editing their focus card for up
+   * to fourteen minutes — reading their live session from an account they had
+   * just severed. There is no version of that which is acceptable to be fast.
+   *
+   * Sharing the runtime's cache would be the ideal fix and needs a `@pendi/bot-core`
+   * contract change to expose it; that is raised rather than worked around. Until
+   * then: `focus.changed` fires on explicit actions only — a person starting,
+   * pausing or stopping a timer — so a mint per cue is a handful of requests an
+   * hour per watched card, and correctness is worth more than they cost.
+   */
+  private readonly broker: TokenBroker | null;
   private readonly sweeper: ReturnType<typeof setInterval> | undefined;
 
   constructor(
@@ -89,8 +104,8 @@ export class LiveViewRegistry implements OnModuleDestroy {
     private readonly runtimes: BotRuntimeService,
     @Inject(LIVE_CARD_EDITOR) private readonly editor: LiveCardEditor,
   ) {
-    this.sessions = brokers.broker ? new SessionCache(brokers.broker) : null;
-    if (!this.sessions) return;
+    this.broker = brokers.broker;
+    if (!this.broker) return;
     this.sweeper = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
     // Never hold the process open for a housekeeping timer.
     this.sweeper.unref?.();
@@ -109,14 +124,14 @@ export class LiveViewRegistry implements OnModuleDestroy {
    */
   async register(
     discordUserId: string,
-    inGuild: boolean,
+    ephemeral: boolean,
     handle: LiveCardHandle,
   ): Promise<void> {
     const pendiUserId = await this.pendiUserFor(discordUserId);
     if (!pendiUserId) return;
     this.views.set(pendiUserId, {
       discordUserId,
-      inGuild,
+      ephemeral,
       handle,
       lastRender: '',
       updatedAtMs: Date.now(),
@@ -146,7 +161,7 @@ export class LiveViewRegistry implements OnModuleDestroy {
     const view = this.views.get(pendiUserId);
     // Almost every cue is for somebody with no card on screen. Dropping them
     // here, before any work, is what makes a shared bus affordable.
-    if (!view || !this.sessions) return;
+    if (!view || !this.broker) return;
 
     if (this.expired(view.handle)) {
       // Past fifteen minutes an ephemeral card cannot be edited by anyone. It
@@ -174,16 +189,16 @@ export class LiveViewRegistry implements OnModuleDestroy {
 
   /** Re-read the session as that person and draw it. */
   private async draw(view: LiveView): Promise<DiscordMessage | null> {
-    if (!this.sessions) return null;
-    const resolution = await this.sessions.resolve(
-      'discord',
-      view.discordUserId,
-    );
+    if (!this.broker) return null;
+    // Fresh every time. An unlinked answer is the whole reason there is no
+    // cache here: somebody who disconnected must stop being read on the very
+    // next cue, not when a TTL happens to run out.
+    const resolution = await this.broker.resolve('discord', view.discordUserId);
     if (!resolution.linked) return null;
 
     const api = new PendiClient({
       baseUrl: this.config.apiBaseUrl(),
-      token: () => this.sessions?.currentToken('discord', view.discordUserId),
+      token: resolution.token,
     });
     const live = await api.getLiveFocus();
 
@@ -193,7 +208,7 @@ export class LiveViewRegistry implements OnModuleDestroy {
     const reply = live ? renderFocus(live) : { text: copy.focus.none() };
     const rendered = await renderReply(
       reply,
-      capabilitiesFor(view.inGuild),
+      capabilitiesFor(view.ephemeral),
       this.runtimes.store,
     );
     return rendered.primary;
@@ -203,14 +218,23 @@ export class LiveViewRegistry implements OnModuleDestroy {
     return handle.kind === 'webhook' && handle.expiresAtMs <= Date.now();
   }
 
-  /** Resolve a Discord identity to the Pendi user the bus keys cues by. Cached,
-   *  so this is a network call about once every fifteen minutes per person. */
+  /**
+   * Resolve a Discord identity to the Pendi user the bus keys cues by.
+   *
+   * Uncached, deliberately — see {@link broker}. This runs when a card is
+   * registered or forgotten, which is once per `/focus` interaction, not per
+   * cue.
+   */
   private async pendiUserFor(
     discordUserId: string,
   ): Promise<string | undefined> {
-    if (!this.sessions) return undefined;
+    if (!this.broker) return undefined;
     try {
-      const resolution = await this.sessions.resolve('discord', discordUserId);
+      const resolution = await this.broker.resolve('discord', discordUserId);
+      // `pendiUserId` is optional on the resolution, and this map is keyed by
+      // it: registering a view under `undefined` would collect every such
+      // person into one entry and edit the wrong card. Absent means "cannot
+      // key this", not "key it as nothing".
       return resolution.linked ? resolution.pendiUserId : undefined;
     } catch (err) {
       this.log.debug(`Could not resolve a live-card owner: ${String(err)}`);

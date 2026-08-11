@@ -15,12 +15,22 @@
 // exceed that on a cold session mint, so the acknowledgement goes out before
 // the work starts, every time.
 //
-// **Ephemeral in a guild, not in a DM.** A person's day, their to-dos and their
-// trackers are theirs; answering in a shared channel publishes somebody's life
-// to a room. A DM is already private, and an ephemeral DM would be an answer
-// they cannot scroll back to tomorrow — so privacy there means a REAL message,
-// editable forever, which is also what lets a focus card keep updating past
-// fifteen minutes.
+// **Ephemeral everywhere except the bot's own DM.** A person's day, their
+// to-dos and their trackers are theirs, so the question is only ever "is this
+// conversation already private?" — and exactly one context is: a DM with THIS
+// bot, where the only two parties are the person and Pendi. A guild is
+// obviously shared; so is a group DM, and so is a friend DM the bot was carried
+// into by a user install, where the other human sees every non-ephemeral
+// message. The test is therefore `context === BotDM`, NOT `inGuild()`:
+// `inGuild()` is false for both the private one and the shared ones, which
+// would publish somebody's life to a room full of their friends.
+//
+// It fails CLOSED. `context` is nullable, and an unrecognised context is not a
+// bot DM, so it gets an ephemeral reply — the wrong-but-private answer.
+//
+// In the one non-ephemeral place, privacy means a REAL message: editable
+// forever, scrollable tomorrow, and the reason a focus card in a DM keeps
+// updating long past the fifteen minutes an interaction webhook lives.
 //
 // **A modal must be the first acknowledgement.** Discord will not open one on
 // an interaction that has already been deferred, which is why the defer above
@@ -35,6 +45,7 @@ import {
 import {
   ComponentType,
   Events,
+  InteractionContextType,
   MessageFlags,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
@@ -57,12 +68,17 @@ import { argsFromOptions } from './spec-mapper';
 /**
  * Action kinds that answer with a modal rather than a message.
  *
- * Empty, because no `@pendi/bot-core` action draws a form today — and named
- * anyway, because the day one does, this set is the single line that has to
- * change: an action in here is NOT deferred, so `showModal` is still the first
- * acknowledgement Discord sees.
+ * An action listed here is NOT deferred, so `showModal` is still the first
+ * acknowledgement Discord sees — which it has to be, because Discord refuses to
+ * open a modal on an interaction that has already been acknowledged.
+ *
+ * `progress.pick` is the core's one two-halved action: `run` answers a picked
+ * target by opening a form, and `submit` receives what was typed into it. Its
+ * spec states the adapter's side of that contract outright — the modal is
+ * labelled with the SAME action id that was just dispatched, so the submission
+ * routes itself back with no second lookup table.
  */
-const FORM_DRAWING_ACTIONS = new Set<BotActionKind>();
+const FORM_DRAWING_ACTIONS = new Set<BotActionKind>(['progress.pick']);
 
 /**
  * How long an interaction's webhook stays usable. Discord's own number, and the
@@ -81,6 +97,23 @@ const INTERACTION_TOKEN_TTL_MS = 15 * 60 * 1000;
 const NOT_CONFIGURED =
   "I can't reach Pendi from here just yet — that's on us, not you. " +
   'Try again in a little while and I should be back.';
+
+/**
+ * Whether this reply has to be ephemeral, which is everywhere but the bot's own
+ * DM.
+ *
+ * The question is not "is this a server?" but "is anyone else in the room?",
+ * and exactly one context answers no. `inGuild()` cannot express that: it is
+ * false for a bot DM *and* for a group DM *and* for a friend DM the bot was
+ * carried into by a user install — so using it would answer somebody's `/day`
+ * in front of their friends. `context` names the case directly.
+ *
+ * Nullable, and an unknown context is not a bot DM, so this fails CLOSED: the
+ * unrecognised case gets privacy it may not have needed, never exposure it did.
+ */
+export function isEphemeral(interaction: RepliableInteraction): boolean {
+  return interaction.context !== InteractionContextType.BotDM;
+}
 
 @Injectable()
 export class InteractionsService implements OnApplicationBootstrap {
@@ -119,15 +152,15 @@ export class InteractionsService implements OnApplicationBootstrap {
     interaction: ChatInputCommandInteraction,
   ): Promise<void> {
     const runtime = this.runtimes.runtime;
-    const inGuild = interaction.inGuild();
+    const ephemeral = isEphemeral(interaction);
     await interaction.deferReply(
-      inGuild ? { flags: MessageFlags.Ephemeral } : {},
+      ephemeral ? { flags: MessageFlags.Ephemeral } : {},
     );
     if (!runtime) return this.apologise(interaction);
 
     this.rememberHandle(interaction);
-    const caps = capabilitiesFor(inGuild);
-    const target = new InteractionRelayTarget(interaction, inGuild);
+    const caps = capabilitiesFor(ephemeral);
+    const target = new InteractionRelayTarget(interaction, ephemeral);
     const { subcommand, args } = argsFromOptions(interaction.options.data);
 
     const reply = await runtime.handleCommand({
@@ -139,10 +172,23 @@ export class InteractionsService implements OnApplicationBootstrap {
       reply: new StreamRelay({ target, caps, store: this.runtimes.store }),
     });
 
+    if (reply.form) {
+      // `/progress <target>` with no amount asks for one. Unlike the action
+      // paths below, a command cannot be left un-deferred to keep the modal
+      // option open: its handler reads every pursuit, project and playlist
+      // entry first, which is several requests and can outrun Discord's
+      // three-second acknowledgement. So the ask arrives as words, and the
+      // amount is an argument of the same command — `/progress <target>
+      // amount:` — rather than a dead end. See the report on this round.
+      this.log.debug(
+        `/${interaction.commandName} answered with a form; sent as text (a command cannot open a modal after deferring).`,
+      );
+    }
+
     // `/focus` is the one command that draws something the server can change
     // behind the person's back.
     if (interaction.commandName === 'focus') {
-      await this.syncLiveCard(interaction, reply, inGuild, target);
+      await this.syncLiveCard(interaction, reply, ephemeral, target);
     }
   }
 
@@ -159,9 +205,9 @@ export class InteractionsService implements OnApplicationBootstrap {
     if (!runtime) return this.apologise(interaction);
 
     this.rememberHandle(interaction);
-    const inGuild = interaction.inGuild();
-    const caps = capabilitiesFor(inGuild);
-    const target = new InteractionRelayTarget(interaction, inGuild);
+    const ephemeral = isEphemeral(interaction);
+    const caps = capabilitiesFor(ephemeral);
+    const target = new InteractionRelayTarget(interaction, ephemeral);
 
     const reply = await runtime.handleAction({
       platform: this.platformOf(interaction),
@@ -176,20 +222,16 @@ export class InteractionsService implements OnApplicationBootstrap {
       }),
     });
 
-    if (drawsForm) {
-      const modal = renderModal(reply, interaction.customId);
-      if (modal) await interaction.showModal(modal);
-    } else if (reply.form) {
-      // The reply wanted a modal and we had already acknowledged, so it went
-      // out as words. Nothing was lost — a core reply's `text` always carries
-      // the complete answer — but the affordance was, and the fix is one line.
-      this.log.warn(
-        `Action "${decoded?.kind}" answered with a form; add it to FORM_DRAWING_ACTIONS to open a modal.`,
-      );
-    }
+    await this.openModalOrWarn(
+      interaction,
+      reply,
+      interaction.customId,
+      drawsForm,
+      decoded?.kind,
+    );
 
     if (decoded?.kind === 'pomodoro.ctl') {
-      await this.syncLiveCard(interaction, reply, inGuild, target);
+      await this.syncLiveCard(interaction, reply, ephemeral, target);
     }
   }
 
@@ -199,29 +241,43 @@ export class InteractionsService implements OnApplicationBootstrap {
     interaction: StringSelectMenuInteraction,
   ): Promise<void> {
     const runtime = this.runtimes.runtime;
-    await interaction.deferUpdate();
-    if (!runtime) return this.apologise(interaction);
-
-    this.rememberHandle(interaction);
-    const inGuild = interaction.inGuild();
-    const caps = capabilitiesFor(inGuild);
 
     // The action is the picked VALUE, never the menu's own custom id — one menu
     // carries many actions, so routing on the component would route every row
-    // to the same place. See render/custom-id.ts.
+    // to the same place. The menu's id is a marker that decodes to nothing by
+    // design, so deciding the modal question from it would decide it wrongly
+    // for every row. See render/custom-id.ts.
     const actionId = interaction.values[0];
-    if (!actionId) return;
+    const decoded = actionId ? decodeAction(actionId) : null;
+    const drawsForm = decoded ? FORM_DRAWING_ACTIONS.has(decoded.kind) : false;
 
-    await runtime.handleAction({
+    if (!drawsForm) await interaction.deferUpdate();
+    if (!actionId) return;
+    if (!runtime) return this.apologise(interaction);
+
+    this.rememberHandle(interaction);
+    const ephemeral = isEphemeral(interaction);
+    const caps = capabilitiesFor(ephemeral);
+
+    const reply = await runtime.handleAction({
       platform: this.platformOf(interaction),
       actionId,
       caps,
       reply: new StreamRelay({
-        target: new InteractionRelayTarget(interaction, inGuild),
+        target: new InteractionRelayTarget(interaction, ephemeral),
         caps,
         store: this.runtimes.store,
+        ...(drawsForm ? { modalId: actionId } : {}),
       }),
     });
+
+    await this.openModalOrWarn(
+      interaction,
+      reply,
+      actionId,
+      drawsForm,
+      decoded?.kind,
+    );
   }
 
   // ── Modal submissions ────────────────────────────────────────────────────
@@ -230,19 +286,19 @@ export class InteractionsService implements OnApplicationBootstrap {
     interaction: ModalSubmitInteraction,
   ): Promise<void> {
     const runtime = this.runtimes.runtime;
-    const inGuild = interaction.inGuild();
+    const ephemeral = isEphemeral(interaction);
     // A modal opened from a card updates that card; one opened from a command
     // is its own answer.
     if (interaction.isFromMessage()) await interaction.deferUpdate();
     else {
       await interaction.deferReply(
-        inGuild ? { flags: MessageFlags.Ephemeral } : {},
+        ephemeral ? { flags: MessageFlags.Ephemeral } : {},
       );
     }
     if (!runtime) return this.apologise(interaction);
 
     this.rememberHandle(interaction);
-    const caps = capabilitiesFor(inGuild);
+    const caps = capabilitiesFor(ephemeral);
     // Text inputs only. Discord's modals have grown selects, checkboxes and file
     // uploads; a core `BotForm` asks for text and numbers, so anything else on
     // a submission is not something this bot put there.
@@ -261,7 +317,7 @@ export class InteractionsService implements OnApplicationBootstrap {
       values,
       caps,
       reply: new StreamRelay({
-        target: new InteractionRelayTarget(interaction, inGuild),
+        target: new InteractionRelayTarget(interaction, ephemeral),
         caps,
         store: this.runtimes.store,
       }),
@@ -269,6 +325,40 @@ export class InteractionsService implements OnApplicationBootstrap {
   }
 
   // ── Shared ───────────────────────────────────────────────────────────────
+
+  /**
+   * Open the modal a reply asked for — or say why one could not be.
+   *
+   * The warning is the safety net under {@link FORM_DRAWING_ACTIONS}: if an
+   * action starts answering with a form and nobody adds it to that set, the ask
+   * still reaches the person as words (a core reply's `text` always carries the
+   * complete answer) and the log names the one line that would restore the
+   * modal. Silence here is how `/progress` shipped asking a question with
+   * nothing to type into.
+   */
+  private async openModalOrWarn(
+    interaction: ButtonInteraction | StringSelectMenuInteraction,
+    reply: Reply,
+    actionId: string,
+    drawsForm: boolean,
+    kind: string | undefined,
+  ): Promise<void> {
+    if (drawsForm) {
+      const modal = renderModal(reply, actionId);
+      if (modal) await interaction.showModal(modal);
+      // Listed as form-drawing but answered with a message: we never
+      // acknowledged, so acknowledge now rather than leaving it hanging.
+      else if (!interaction.deferred && !interaction.replied) {
+        await interaction.deferUpdate();
+      }
+      return;
+    }
+    if (reply.form) {
+      this.log.warn(
+        `Action "${kind}" answered with a form; add it to FORM_DRAWING_ACTIONS to open a modal.`,
+      );
+    }
+  }
 
   private platformOf(interaction: RepliableInteraction) {
     return {
@@ -296,7 +386,7 @@ export class InteractionsService implements OnApplicationBootstrap {
   private async syncLiveCard(
     interaction: RepliableInteraction,
     reply: Reply,
-    inGuild: boolean,
+    ephemeral: boolean,
     target: InteractionRelayTarget,
   ): Promise<void> {
     if (!reply.card) {
@@ -305,7 +395,13 @@ export class InteractionsService implements OnApplicationBootstrap {
     }
     const drawn = target.primaryMessage;
     if (!drawn) return;
-    const handle: LiveCardHandle = inGuild
+    // The handle follows the SAME question as the reply's privacy, and has to:
+    // an ephemeral message exists only inside its interaction and can be
+    // reached for fifteen minutes through that webhook, while the real message
+    // a bot DM gets is fetchable and editable for as long as it exists. Reading
+    // this from anything but `ephemeral` would hand a webhook handle to a
+    // message that has a channel, or the reverse.
+    const handle: LiveCardHandle = ephemeral
       ? {
           kind: 'webhook',
           token: interaction.token,
@@ -313,15 +409,26 @@ export class InteractionsService implements OnApplicationBootstrap {
           expiresAtMs: interaction.createdTimestamp + INTERACTION_TOKEN_TTL_MS,
         }
       : { kind: 'rest', channelId: drawn.channelId, messageId: drawn.id };
-    await this.live.register(interaction.user.id, inGuild, handle);
+    await this.live.register(interaction.user.id, ephemeral, handle);
   }
 
-  /** The deployment, not the person, is misconfigured. Say so warmly and stop. */
+  /**
+   * The deployment, not the person, is misconfigured. Say so warmly and stop.
+   *
+   * It has to cope with both acknowledgement states: a form-drawing action is
+   * deliberately left un-deferred so a modal can still open, and `editReply` on
+   * an interaction nobody has answered yet fails — which would turn a
+   * configuration problem into silence.
+   */
   private async apologise(interaction: RepliableInteraction): Promise<void> {
-    await interaction.editReply({
-      content: NOT_CONFIGURED,
-      embeds: [],
-      components: [],
+    const body = { content: NOT_CONFIGURED, embeds: [], components: [] };
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply(body);
+      return;
+    }
+    await interaction.reply({
+      ...body,
+      ...(isEphemeral(interaction) ? { flags: MessageFlags.Ephemeral } : {}),
     });
   }
 }
