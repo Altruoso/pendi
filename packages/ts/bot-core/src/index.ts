@@ -66,6 +66,7 @@ export {
   cardToLines,
   degrade,
   PAGE_CONTROL_SLOTS,
+  pagePosition,
   replyCards,
 } from "./replies";
 

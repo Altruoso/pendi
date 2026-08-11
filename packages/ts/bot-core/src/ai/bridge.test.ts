@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { PendiAiError, PendiApiError } from "@pendi/client";
 import type { ChatStreamEvent } from "@pendi/types";
-import type { Reply } from "../replies";
+import { DISCORD_LIMITS } from "../limits";
+import type { Reply, ReplyCapabilities } from "../replies";
 import {
+  RICH_CAPS,
   RecordingReplyPort,
   fakeClient,
   fakeCtx,
@@ -10,12 +12,22 @@ import {
 } from "../testing/fakes";
 import { commitStored, dismissStored, runAiTurn } from "./bridge";
 
+/** A platform that has actually declared what it draws. The default fixture
+ *  caps supply no `limits`, so they report the conservative one card and ten
+ *  select rows — right as a floor, and not what a real rich adapter passes. */
+const CARD_CAPS: ReplyCapabilities = { ...RICH_CAPS, limits: DISCORD_LIMITS };
+
 /** A ctx whose chatStream replays a scripted event sequence. */
-function ctxWithStream(events: ChatStreamEvent[], extra = {}) {
+function ctxWithStream(
+  events: ChatStreamEvent[],
+  extra = {},
+  caps?: ReplyCapabilities,
+) {
   const port = new RecordingReplyPort();
   const seen: { lookups?: boolean } = {};
   const ctx = fakeCtx({
     reply: port,
+    ...(caps ? { caps } : {}),
     api: fakeClient({
       chatStream: ((
         _msg: string,
@@ -329,6 +341,145 @@ describe("runAiTurn", () => {
     );
     // Distinct payloads, so picking the second adds the second.
     expect(new Set(nonces).size).toBe(2);
+  });
+
+  it("shows the picker's artwork, inset, beside the rows it is choosing between", async () => {
+    // The server sends `imageUrl` with every tile and the bridge used to drop
+    // it, which is how "which Frieren?" arrived as a list of identical words.
+    const { ctx, port } = ctxWithStream(
+      [
+        {
+          type: "tool_result",
+          name: "search_media",
+          summary: "2 hits",
+          card: {
+            kind: "media_picker",
+            items: [
+              {
+                title: "Frieren",
+                mediaKind: "anime",
+                subtitle: "2023",
+                imageUrl: "https://art.test/1.jpg",
+                commit: { tool: "track_media", input: { id: "1" } },
+              },
+              {
+                title: "Frieren OVA",
+                mediaKind: "anime",
+                imageUrl: "https://art.test/2.jpg",
+                commit: { tool: "track_media", input: { id: "2" } },
+              },
+            ],
+          },
+        },
+        { type: "done" },
+      ],
+      {},
+      CARD_CAPS,
+    );
+    await runAiTurn(ctx, "add frieren");
+
+    const picker = (port.final?.followUps ?? [])[0];
+    const cards = [picker?.card, ...(picker?.cards ?? [])];
+    expect(cards).toHaveLength(2);
+    // In the same order as the options, so the third poster belongs to the
+    // third row rather than to whichever one happened to be built first.
+    expect(cards.map((c) => c?.title)).toEqual(
+      picker?.choices?.options.map((o) => o.label),
+    );
+    for (const card of cards) {
+      // `inset`: several tiles at full width stop being a list of choices.
+      expect(card?.image?.prominence).toBe("inset");
+    }
+    expect(cards[0]?.image?.url).toBe("https://art.test/1.jpg");
+    expect(cards[0]?.subtitle).toBe("2023");
+  });
+
+  it("never trades a way to pick for a picture it cannot draw", async () => {
+    // Twelve tiles on caps reporting one card: one poster, and still twelve
+    // ways to choose. An option is a door; a card is decoration.
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      title: `Match ${i}`,
+      mediaKind: "anime" as const,
+      imageUrl: `https://art.test/${i}.jpg`,
+      commit: { tool: "track_media", input: { id: String(i) } },
+    }));
+    const { ctx, port } = ctxWithStream(
+      [
+        {
+          type: "tool_result",
+          name: "search_media",
+          summary: "12 hits",
+          card: { kind: "media_picker", items },
+        },
+        { type: "done" },
+      ],
+      {},
+      // Draws ONE card and takes twenty-five select rows. That asymmetry is the
+      // test: the two are bounded independently, so running out of pictures
+      // never costs somebody a way to choose.
+      { ...RICH_CAPS, limits: { ...DISCORD_LIMITS, cards: 1 } },
+    );
+    await runAiTurn(ctx, "add something");
+
+    const picker = (port.final?.followUps ?? [])[0];
+    expect(picker?.choices?.options).toHaveLength(12);
+    expect([picker?.card, ...(picker?.cards ?? [])]).toHaveLength(1);
+  });
+
+  it("parks a store entry only for the tiles it actually offers", async () => {
+    // The bound is BEFORE the loop, not left to `degrade` after it: every
+    // option offered costs a pending-store write, and forty of them to show
+    // twenty-five is work done purely to be thrown away. `runAiTurn` does not
+    // degrade, so what comes back is what the bridge itself decided.
+    const items = Array.from({ length: 40 }, (_, i) => ({
+      title: `Match ${i}`,
+      mediaKind: "anime" as const,
+      commit: { tool: "track_media", input: { id: String(i) } },
+    }));
+    const { ctx, port } = ctxWithStream(
+      [
+        {
+          type: "tool_result",
+          name: "search_media",
+          summary: "40 hits",
+          card: { kind: "media_picker", items },
+        },
+        { type: "done" },
+      ],
+      {},
+      CARD_CAPS,
+    );
+    await runAiTurn(ctx, "add something");
+
+    const picker = (port.final?.followUps ?? [])[0];
+    expect(picker?.choices?.options).toHaveLength(DISCORD_LIMITS.choiceOptions);
+  });
+
+  it("shows a preview's artwork at full width — one change, shown properly", async () => {
+    const { ctx, port } = ctxWithStream([
+      {
+        type: "tool_result",
+        name: "track_media",
+        summary: "ready",
+        card: {
+          kind: "preview",
+          anchor: "media",
+          action: "create",
+          title: "Frieren",
+          fields: [],
+          imageUrl: "https://art.test/frieren.jpg",
+          commit: { tool: "track_media", input: { id: "1" } },
+        },
+      },
+      { type: "done" },
+    ]);
+    await runAiTurn(ctx, "add frieren");
+
+    expect(port.final?.card?.image).toMatchObject({
+      url: "https://art.test/frieren.jpg",
+      prominence: "hero",
+      alt: "Frieren",
+    });
   });
 
   it("surfaces a stream error without losing the text so far", async () => {

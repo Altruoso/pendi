@@ -460,10 +460,17 @@ const DOOR_CASES: DoorCase[] = [
     },
   },
   {
-    name: "/track list — a handful, one +1 each",
+    name: "/track list — a handful, one named +1 each",
     command: "track",
     subcommand: "list",
-    api: { listTrackers: async () => [TRACKER()] },
+    // More than one, so the fixture exercises the labelled-button path rather
+    // than the single button that can't be confused with anything.
+    api: {
+      listTrackers: async () => [
+        TRACKER({ id: "tracker:1", name: "Water" }),
+        TRACKER({ id: "tracker:2", name: "Walking" }),
+      ],
+    },
   },
   {
     name: "/track list — past the budget, one select",

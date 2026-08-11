@@ -18,11 +18,17 @@ import type { Tracker } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
+import { subjectLabel } from "./labels";
 import { offsetMinutesFor } from "../time";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
-import { buttonBudget } from "../replies";
-import type { BotButton, BotChoiceOption, Reply } from "../replies";
+import { buttonBudget, capLimit } from "../replies";
+import type {
+  BotButton,
+  BotChoiceOption,
+  Reply,
+  ReplyCapabilities,
+} from "../replies";
 import type { BotCtx } from "../ctx";
 
 const logArgs = z.object({
@@ -98,17 +104,15 @@ const list = defineSubcommand({
         copy.track.listHeader(),
         ...counts.map((c) => `• ${c.name}: ${c.value}`),
       ].join("\n"),
-      // A tracker and its count is the `label: value` pair a card field IS —
-      // the bullets above are the same thing joined with a colon by hand. The
-      // words carry every tracker whatever the platform's row limit turns out
-      // to be, so the card can be clamped without costing anybody a count.
-      card: {
-        title: copy.track.cardTitle(day),
-        fields: counts.map((c) => ({ label: c.name, value: c.value })),
-      },
+      // A heading, and nothing the words above already said. The counts are
+      // NOT fields: `degrade` clamps a card's rows to `cardFields` with no
+      // overflow path, so eleven trackers on a platform reporting ten would
+      // lose one — silently, and only for that person. Cards may overflow into
+      // follow-ups; fields simply stop. See the rule in playlist.command.ts.
+      card: { title: copy.track.cardTitle(day) },
     };
     if (manual.length <= buttonBudget(ctx.caps)) {
-      reply.actions = manual.map((t) => plusOneButton(t));
+      reply.actions = manual.map((t) => plusOneButton(t, ctx.caps));
     } else {
       reply.choices = {
         placeholder: copy.track.pickPlaceholder,
@@ -148,7 +152,7 @@ export async function logTracker(
 
   return {
     text: copy.track.logged(tracker.name, res.value, tracker.unit),
-    actions: [plusOneButton(tracker)],
+    actions: [plusOneButton(tracker, ctx.caps)],
   };
 }
 
@@ -159,9 +163,15 @@ function isManual(t: Tracker): boolean {
   return t.source === "manual";
 }
 
-function plusOneButton(t: Tracker): BotButton {
+/** The tap. Named, because five trackers used to draw five buttons all reading
+ *  "+1" under a card that named all five — five coin flips. */
+function plusOneButton(t: Tracker, caps: ReplyCapabilities): BotButton {
   return {
-    label: copy.track.plusOne,
+    label: subjectLabel(
+      copy.track.plusOne,
+      t.name,
+      capLimit(caps, "labelChars"),
+    ),
     style: "secondary",
     action: { kind: "tracker.log", trackerId: t.id, delta: 1 },
     textFallback: `/track log ${t.name}`,

@@ -467,6 +467,12 @@ platform decides what turning a page looks like. Press a page button and you get
 the `page.turn` action back, carrying your own `cursor` and the page being asked
 for — core never parses the cursor, so its grammar is entirely yours.
 
+Label your page controls with `pagePosition(r.paging)` — `Page 2 of 5` — rather
+than composing that sentence yourself. It is the half of the line core owns (the
+command owns the other half, its own syntax), and `degrade` prints exactly this
+string at the text tier, so writing it by hand is how one list comes to describe
+itself two ways on two platforms.
+
 Two things to honour. Keep the cursor inside `pageCursorBudget(...)`: past it the
 action spills into the pending store and the button starts living on a TTL
 instead of forever. And write `textFallback` in your command's real syntax
@@ -748,7 +754,8 @@ The surface includes, among others:
   `encodeActionRef`, `decodeAction`, `pageCursorBudget`, `ActionTooLargeError`,
   and the types `BotAction`, `ActionSpec`.
 - **Rendering** — `degrade`, `cardToLines`, `replyCards`, `capLimit`,
-  `PAGE_CONTROL_SLOTS`, `DISCORD_LIMITS`, `CONSERVATIVE_LIMITS`, and the types
+  `PAGE_CONTROL_SLOTS`, `pagePosition`, `DISCORD_LIMITS`, `CONSERVATIVE_LIMITS`,
+  and the types
   `Reply`, `BotButton`,
   `BotCard`, `BotCardImage`, `BotImageProminence`, `BotPaging`, `BotChoices`,
   `BotChoiceOption`, `BotForm`, `BotFormField`, `ReplyCapabilities`,

@@ -13,21 +13,31 @@
 // re-reads: watch progress IS state, it changes on a phone, and a snapshot of
 // it would write yesterday's episode count back over today's.
 //
-// ── Where the answer lives: `text` or the cards ─────────────────────────────
+// ── Where the answer lives, and why a FIELD is not a safe place for it ──────
 //
-// Every reply here carries a complete answer at every tier, and there are two
-// shapes that achieve it. Which one applies is decided by how many cards the
-// answer needs, not by taste:
+// The rule the whole package follows, stated here because this is the command
+// that needed both halves of it:
 //
-// - **One card** — `text` says the whole thing and the card re-says it in a
-//   shape that scans. That is what `BotCard` documents, and it is why `/day`,
-//   `/free` and `/track list` keep their full text.
-// - **One card PER ROW** — the cards ARE the answer, and `text` says what the
-//   list is and how much of it you are looking at. Repeating twenty titles
-//   above twenty cards says everything twice on any platform that draws both,
-//   which is the wall this command shipped as. Nothing is lost by the poorest
-//   surface: `degrade` folds every card into words at the `text` tier, posters
-//   and links included.
+// **`text` carries the answer, unless the answer is a list of rows.** A reply
+// whose answer fits one card — `/day`, `/free`, `/track list` — says the whole
+// thing in words and gives the card a title and a subtitle, nothing more. A
+// reply whose answer is N rows gives each row its own card and lets `text` be a
+// lead line, because repeating twenty titles above twenty cards says everything
+// twice on any platform that draws both, which is the wall this command shipped
+// as.
+//
+// **Fields only ever carry what the words do NOT.** This is the part that is
+// easy to get wrong, and it is not a matter of taste: `degrade` clamps a card's
+// rows to `cardFields` and there is NO overflow path for them. Cards past the
+// limit chain into `followUps`; fields past the limit are simply gone. So a day
+// with fourteen blocks rendered as fourteen fields loses four of them, silently,
+// on any platform reporting ten — which is every platform that supplies no
+// limits at all. A field is therefore only safe for something the text is not
+// carrying: the `Kind` and `Progress` beside a title here are safe, because the
+// lead line never claimed to say them.
+//
+// Nothing is lost by the poorest surface either way: `degrade` folds every card
+// into words at the `text` tier, posters and links included.
 //
 // ── Why this list PAGES rather than overflowing ─────────────────────────────
 //
@@ -47,6 +57,7 @@ import {
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
+import { elideMiddle, subjectLabel } from "./labels";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
 import { PAGE_CONTROL_SLOTS, buttonBudget, capLimit } from "../replies";
@@ -97,34 +108,43 @@ const ALL_KINDS = "*";
 const MAX_PAGE = 9999;
 
 /**
- * How many titles a page holds where cards are folded into words.
+ * How many titles a page holds when the platform has not said how many it can
+ * draw.
  *
- * The same number `/todo list` caps at, for the same reason: ten is a glance
- * and forty is a chore. See {@link pageSizeFor} for why the text tier needs a
- * figure of its own.
+ * Five, and the figure is counted rather than borrowed. A tracked title folded
+ * through `cardToLines` is up to five lines — title, `Kind`, `Progress`, the
+ * link, the poster — so ten of them is a fifty-line message before the lead
+ * line and the per-row fallbacks. That is the same wall the developer
+ * complained about, relocated to the poorest surface. `/todo list`'s ten is not
+ * a precedent for this: a to-do folds to ONE line.
  */
-const TEXT_PAGE_SIZE = 10;
-
-/** Below this, there is no title left to name and the button says only what it
- *  does. The select beside it still carries full titles. */
-const MIN_LABEL_TITLE_CHARS = 6;
+const TEXT_PAGE_SIZE = 5;
 
 /**
  * How many titles ride on one page.
  *
- * One title is one card, so the ceiling is the platform's own `cards` limit: a
- * page bigger than that spills into follow-up messages, which is the exact
+ * One title is one card, so the ceiling is what the platform says it will draw:
+ * a page bigger than that spills into follow-up messages, which is the exact
  * failure paging exists to prevent.
  *
- * The `text` tier is the exception, and not a fudge. There `degrade` draws no
- * cards at all — it folds each one into words — so the card ceiling describes
- * nothing that is being drawn. It matters because a platform that supplies no
- * `limits` reports `cards: 1`, which is right for "a platform that draws cards
- * at all draws one" and absurd as a page size: an IRC bridge would hand
- * somebody a forty-title playlist one title at a time.
+ * Two cases where that number is not available, and both fall back:
+ *
+ * - **The platform declared no `limits`.** `capLimit` would answer 1, out of
+ *   `CONSERVATIVE_LIMITS` — which is right as "an id that fits here fits
+ *   everywhere" and absurd as a page size, because a forty-title playlist
+ *   becomes forty pages of one card. An adapter that declares nothing gets a
+ *   readable page instead, and, if it really does draw a single card, one
+ *   overflow message. That is the better of two bad answers, and the reason the
+ *   README asks adapters to supply `limits`.
+ * - **The tier is `text`.** There `degrade` draws no cards at all — it folds
+ *   each into words — so a declared card ceiling describes nothing that is
+ *   being drawn, and the readable-length figure is the honest one.
  */
 function pageSizeFor(caps: ReplyCapabilities): number {
-  return caps.tier === "text" ? TEXT_PAGE_SIZE : capLimit(caps, "cards");
+  if (caps.limits?.cards == null || caps.tier === "text") {
+    return TEXT_PAGE_SIZE;
+  }
+  return capLimit(caps, "cards");
 }
 
 const addArgs = z.object({
@@ -416,7 +436,7 @@ function progressValue(m: TrackedMedia): string | undefined {
   const total = m.meta?.episodes;
   if (total) return copy.playlist.progressOf(seen, total);
   return seen > 0
-    ? copy.playlist.progressSoFar(seen)
+    ? copy.playlist.progressSoFar(seen, m.kind)
     : copy.playlist.progressNone();
 }
 
@@ -491,7 +511,7 @@ export async function markNextEpisode(
   });
 
   return {
-    text: copy.playlist.episodeLogged(updated.title, next),
+    text: copy.playlist.episodeLogged(updated.title, next, updated.kind),
     ...(updated.completedAt
       ? {}
       : { actions: [episodeButton(updated, ctx.caps)] }),
@@ -509,40 +529,15 @@ function nextEpisode(m: TrackedMedia): number {
 
 function episodeButton(m: TrackedMedia, caps: ReplyCapabilities): BotButton {
   return {
-    label: episodeLabel(m.title, capLimit(caps, "labelChars")),
+    label: subjectLabel(
+      copy.playlist.episodeButton(m.kind),
+      m.title,
+      capLimit(caps, "labelChars"),
+    ),
     style: "secondary",
     action: { kind: "playlist.ep", mediaId: m.id },
     textFallback: `/playlist ep ${m.title}`,
   };
-}
-
-/**
- * A `+1 ep` label that names its subject, inside the platform's label budget.
- *
- * Built here rather than left to `degrade`'s clamp, because the clamp trims the
- * TAIL and the tail is precisely the wrong end to cut. Series titles differ at
- * the end — "…Season 1" against "…Season 2", "Part I" against "Part II" — so
- * tail-truncation is how two buttons come to read identically, which is the
- * problem the title was added to solve. `degrade` still clamps afterwards; it
- * finds nothing left to do.
- */
-function episodeLabel(title: string, maxLabel: number): string {
-  const room = maxLabel - copy.playlist.episodeButtonFor("").length;
-  if (room < MIN_LABEL_TITLE_CHARS) return copy.playlist.episodeButton;
-  return copy.playlist.episodeButtonFor(elideMiddle(title, room));
-}
-
-/** Shorten from the middle, keeping both ends. One character of the budget goes
- *  to the ellipsis. */
-function elideMiddle(s: string, max: number): string {
-  if (s.length <= max) return s;
-  if (max <= 1) return "…";
-  const keep = max - 1;
-  const head = Math.ceil(keep / 2);
-  const tail = keep - head;
-  return tail > 0
-    ? `${s.slice(0, head)}…${s.slice(s.length - tail)}`
-    : `${s.slice(0, head)}…`;
 }
 
 function episodeOption(

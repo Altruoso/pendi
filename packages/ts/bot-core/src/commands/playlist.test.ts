@@ -94,12 +94,28 @@ describe("/playlist list — one card per title", () => {
     ]);
   });
 
-  it("says where a title has got to without a total to count against", async () => {
-    const reply = await listReply([media({ watchedEpisodes: [1, 2] })]);
-    expect(reply.card?.fields).toContainEqual({
+  it("counts in the unit the KIND uses, not the one the field is named after", async () => {
+    // `watchedEpisodes` stores chapters too, so the noun has to come from the
+    // kind — otherwise a manga card reads "2 episodes" beside "Kind: Manga".
+    const anime = await listReply([media({ watchedEpisodes: [1, 2] })]);
+    expect(anime.card?.fields).toContainEqual({
       label: "Progress",
-      value: "2 so far",
+      value: "2 episodes so far",
     });
+    const manga = await listReply([
+      media({ kind: "manga", watchedEpisodes: [1, 2] }),
+    ]);
+    expect(manga.card?.fields).toContainEqual({
+      label: "Progress",
+      value: "2 chapters so far",
+    });
+  });
+
+  it("puts the same unit on the button beside it", async () => {
+    const manga = await listReply([media({ kind: "manga", title: "Berserk" })]);
+    expect(manga.actions?.[0].label).toBe("+1 ch · Berserk");
+    const anime = await listReply([media({ title: "Frieren" })]);
+    expect(anime.actions?.[0].label).toBe("+1 ep · Frieren");
   });
 
   it("calls an untouched title not started, rather than nothing", async () => {
@@ -107,6 +123,28 @@ describe("/playlist list — one card per title", () => {
     expect(reply.card?.fields).toContainEqual({
       label: "Progress",
       value: "Not started yet",
+    });
+  });
+
+  it("reads the list without reordering the caller's array", async () => {
+    // The sort is in place. Without a copy, reading the playlist silently
+    // reorders whatever the client handed back — a side effect of a GET.
+    const items = [
+      media({ id: "media:1", kind: "manga", title: "Zed" }),
+      media({ id: "media:2", kind: "anime", title: "Alpha" }),
+    ];
+    const order = items.map((m) => m.id);
+    await listReply(items);
+    expect(items.map((m) => m.id)).toEqual(order);
+  });
+
+  it("names serial fiction as a format, not as a genre", async () => {
+    // "Kind: Fiction" beside "Kind: Book" reads as a genre — and most books
+    // are fiction.
+    const reply = await listReply([media({ kind: "fiction", title: "Worm" })]);
+    expect(reply.card?.fields).toContainEqual({
+      label: "Kind",
+      value: "Serial fiction",
     });
   });
 
@@ -168,6 +206,34 @@ describe("/playlist list — the +1 ep button names its subject", () => {
     expect(labels).toHaveLength(2);
     expect(labels[0]).not.toBe(labels[1]);
     for (const label of labels) expect(label.length).toBeLessThanOrEqual(24);
+  });
+
+  it("never cuts a title in half a character", async () => {
+    // An emoji is two code units. Cutting between them yields a lone surrogate,
+    // which renders as U+FFFD — not a shortened label, a broken one. This
+    // function introduced two new places to land mid-character on labels that
+    // used to be constants.
+    const reply = await listReply(
+      [media({ title: "🎬".repeat(50) })],
+      {},
+      { ...CARD_CAPS, limits: { ...DISCORD_LIMITS, labelChars: 24 } },
+    );
+    const label = reply.actions?.[0].label ?? "";
+    expect(label).not.toContain("�");
+    // No unpaired surrogate anywhere in it.
+    for (let i = 0; i < label.length; i++) {
+      const code = label.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = label.charCodeAt(i + 1);
+        expect(next >= 0xdc00 && next <= 0xdfff, `high at ${i}`).toBe(true);
+        i++;
+      } else {
+        expect(code >= 0xdc00 && code <= 0xdfff, `lone low at ${i}`).toBe(
+          false,
+        );
+      }
+    }
+    expect(label.length).toBeLessThanOrEqual(24);
   });
 
   it("survives a label budget with no room for a title at all", async () => {
@@ -403,21 +469,31 @@ describe("/playlist list — what the poorest surface gets", () => {
     expect(folded.paging).toBeUndefined();
 
     // Every title on the page is in the words.
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 5; i++) {
       expect(folded.text).toContain(`Show ${String(i).padStart(2, "0")}`);
     }
     // Every `+1 ep` is still reachable by typing.
     expect(folded.text).toContain("/playlist ep Show 00");
     // And so is the next page.
-    expect(folded.text).toContain("Page 1 of 3 — /playlist list page:2");
+    expect(folded.text).toContain("Page 1 of 5 — /playlist list page:2");
   });
 
   it("pages by a readable number where cards are folded into words", async () => {
     // A text platform draws no cards, so its `cards` limit — 1, conservatively
     // — describes nothing. Paging by it would hand somebody a playlist one
-    // title at a time.
+    // title at a time; paging by ten would hand them a fifty-line message,
+    // since a folded card is up to five lines.
     const reply = await listReply(shelf(24), {}, TEXT_CAPS);
-    expect(reply.paging).toMatchObject({ page: 1, pageCount: 3 });
+    expect(reply.paging).toMatchObject({ page: 1, pageCount: 5 });
+    expect([reply.card, ...(reply.cards ?? [])]).toHaveLength(5);
+  });
+
+  it("does not page a rich platform one card at a time because it declared nothing", async () => {
+    // RICH_CAPS supplies no `limits`, so `capLimit` answers 1 out of the
+    // conservative floor — which as a page size turns a 24-title playlist into
+    // 24 pages. An adapter that declares nothing gets a readable page instead.
+    const reply = await listReply(shelf(24), {}, RICH_CAPS);
+    expect(reply.paging?.pageCount).toBe(5);
   });
 
   it("keeps the poster's address once there is nowhere to draw it", async () => {

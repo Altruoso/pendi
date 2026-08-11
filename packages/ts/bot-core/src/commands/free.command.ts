@@ -89,7 +89,7 @@ export const freeCommand: CommandSpec = defineCommand({
     const byDay = groupByDay(windows);
     return {
       text: [copy.free.header(who), ...byDay.map(dayLine)].join("\n"),
-      card: freeCard(copy.free.windowTitle(who, days), byDay),
+      card: freeCard(copy.free.windowTitle(who, days)),
     };
   },
 });
@@ -135,7 +135,7 @@ async function ownFreeTime(ctx: BotCtx, days: number): Promise<Reply> {
   if (byDay.length === 0) return { text: copy.free.none() };
   return {
     text: [copy.free.selfHeader(), ...byDay.map(dayLine)].join("\n"),
-    card: freeCard(copy.free.windowTitle(undefined, days), byDay),
+    card: freeCard(copy.free.windowTitle(undefined, days)),
   };
 }
 
@@ -162,16 +162,14 @@ function dayLine(d: DayEntry): string {
 }
 
 /**
- * The same days as rows.
+ * A heading over the days, and nothing the words already said.
  *
- * A day and its open stretches is a `label: value` pair and always was — the
- * text form joins them with a colon by hand, which is a card field spelled out
- * in punctuation. The words above carry every day regardless, so a platform
- * with a low `cardFields` clamps the card without losing anybody a day.
+ * The days are deliberately NOT card fields. `degrade` clamps a card's rows to
+ * `cardFields` and there is no overflow path for them, so a fourteen-day window
+ * would lose four days on any platform reporting ten — which is every platform
+ * that supplies no limits at all. Cards chain into follow-ups; fields simply
+ * stop. (The rule, in full, is in playlist.command.ts.)
  */
-function freeCard(title: string, byDay: DayEntry[]) {
-  return {
-    title,
-    fields: byDay.map((d) => ({ label: d.date, value: d.spans.join(", ") })),
-  };
+function freeCard(title: string) {
+  return { title };
 }

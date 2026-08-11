@@ -26,16 +26,25 @@ function short(s: string, max = 60): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-/** Days, said the way a person would. */
-function days(n: number): string {
-  return `${n} ${n === 1 ? "day" : "days"}`;
+/**
+ * A window of days ahead, said the way a person would.
+ *
+ * The window STARTS today, so "the next 1 day" is not merely stilted, it is
+ * wrong about which day it means. One day is today; two are today and tomorrow.
+ */
+function window(ahead: number): string {
+  if (ahead <= 1) return "today";
+  if (ahead === 2) return "today and tomorrow";
+  return `the next ${ahead} days`;
 }
 
 /**
  * The media kinds, in words.
  *
- * Only `tv` needs anything cleverer than a capital letter, which is the whole
- * reason this is a table rather than a `toUpperCase` on the first character.
+ * `tv` needs more than a capital letter, and `fiction` needs more than that
+ * again: on a card reading "Kind: Fiction" beside another reading "Kind: Book",
+ * a person sees a genre rather than a format — and most books are fiction. The
+ * repo's own word for it is serial fiction.
  */
 const KIND_WORDS: Record<string, string> = {
   anime: "Anime",
@@ -45,8 +54,32 @@ const KIND_WORDS: Record<string, string> = {
   game: "Game",
   book: "Book",
   webtoon: "Webtoon",
-  fiction: "Fiction",
+  fiction: "Serial fiction",
 };
+
+/**
+ * What one unit of a kind is CALLED.
+ *
+ * `TrackedMedia.watchedEpisodes` counts episodes and chapters alike — the field
+ * is documented as "episode/chapter numbers" — so the noun cannot come from the
+ * field. A "+1 ep" button beside a card reading "Kind: Manga" is the bot using
+ * the schema's word where the person has their own.
+ *
+ * A kind absent here falls back to episodes, which is what the field was named
+ * for; today the table covers every episodic kind the playlist knows.
+ */
+const UNIT_WORDS: Record<string, { short: string; one: string; many: string }> =
+  {
+    anime: { short: "ep", one: "episode", many: "episodes" },
+    tv: { short: "ep", one: "episode", many: "episodes" },
+    manga: { short: "ch", one: "chapter", many: "chapters" },
+    webtoon: { short: "ch", one: "chapter", many: "chapters" },
+    fiction: { short: "ch", one: "chapter", many: "chapters" },
+  };
+
+function unit(kind: string) {
+  return UNIT_WORDS[kind] ?? UNIT_WORDS.anime;
+}
 
 export const copy = {
   // ── Linking ─────────────────────────────────────────────────────────────
@@ -143,7 +176,9 @@ export const copy = {
      */
     searchHeader: (query: string, shown: number, found: number) =>
       found > shown
-        ? `A few matches for "${short(query, 40)}" — the closest ${shown} of ${found}:`
+        ? // Not "a few" here: "a few matches — the closest 25 of 60" argues with
+          // itself in one line.
+          `Matches for "${short(query, 40)}" — the closest ${shown} of ${found}:`
         : `A few matches for "${short(query, 40)}":`,
     pickPlaceholder: "Pick a title",
     addButton: "Add to playlist",
@@ -175,26 +210,26 @@ export const copy = {
     kindLabel: "Kind",
     progressLabel: "Progress",
     progressOf: (seen: number, total: number) => `${seen} of ${total}`,
-    /** No total to count against — the provider never said how long it runs. */
-    progressSoFar: (seen: number) => `${seen} so far`,
+    /** No total to count against — the provider never said how long it runs. So
+     *  the unit has to be said out loud, and it is the KIND's unit: a manga is
+     *  counted in chapters however the field storing it is named. */
+    progressSoFar: (seen: number, kind: string) =>
+      `${seen} ${unit(kind).many} so far`,
     /** Nothing marked yet. An observation, not a prompt: a title sitting
      *  untouched in a playlist is a plan, not a failure. */
     progressNone: () => "Not started yet",
     progressFinished: () => "Finished ✓",
-    episodeButton: "+1 ep",
     /**
-     * The same button, told which title it moves.
+     * The verb on the mark-one-more button — "+1 ep" for a series, "+1 ch" for
+     * a manga, a webtoon or serial fiction.
      *
-     * Four buttons all reading "+1 ep" say nothing about which of four shows
-     * they belong to, which is exactly how somebody marks an episode of the
-     * wrong thing. The title is elided from the MIDDLE where it doesn't fit —
-     * see `episodeLabel` in playlist.command.ts for why the tail is the wrong
-     * end to cut.
+     * The subject is composed on by `subjectLabel` (commands/labels.ts), which
+     * is what stops four of these from reading identically.
      */
-    episodeButtonFor: (title: string) => `+1 ep · ${title}`,
+    episodeButton: (kind: string) => `+1 ${unit(kind).short}`,
     episodePlaceholder: "Mark an episode",
-    episodeLogged: (title: string, ep: number) =>
-      `${short(title, 60)} — episode ${ep} ✓`,
+    episodeLogged: (title: string, n: number, kind: string) =>
+      `${short(title, 60)} — ${unit(kind).one} ${n} ✓`,
     /** Everything watched. Warm, and offers the natural next thing. */
     allWatched: (title: string) =>
       `You're caught up on ${short(title, 60)} — nothing left to mark.`,
@@ -254,8 +289,8 @@ export const copy = {
      *  fortnight, and the card is where that fits. */
     windowTitle: (name: string | undefined, ahead: number) =>
       name
-        ? `You and ${short(name, 40)} — the next ${days(ahead)}`
-        : `Your free time — the next ${days(ahead)}`,
+        ? `You and ${short(name, 40)} — ${window(ahead)}`
+        : `Your free time — ${window(ahead)}`,
   },
 
   // ── The focus timer ─────────────────────────────────────────────────────
@@ -332,6 +367,16 @@ export const copy = {
 
   // ── Things that go wrong everywhere ──────────────────────────────────────
   general: {
+    /**
+     * A button label that names what it acts on: "+1 · Water", "Done ✓ · Buy
+     * milk", "+1 ep · Frieren".
+     *
+     * One separator for every list in the package, so a row of them reads as
+     * one family rather than three authors' punctuation. Composed through
+     * `subjectLabel` (commands/labels.ts), which budgets the subject against
+     * the platform's label limit — call that, not this, when building a button.
+     */
+    withSubject: (verb: string, subject: string) => `${verb} · ${subject}`,
     /**
      * A 401 mid-handler: the minted session lapsed between resolving it and
      * using it.

@@ -3,7 +3,9 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { Todo, Tracker } from "@pendi/types";
-import { fakeClient, fakeCtx } from "../testing/fakes";
+import { DISCORD_LIMITS } from "../limits";
+import type { ReplyCapabilities } from "../replies";
+import { RICH_CAPS, fakeClient, fakeCtx } from "../testing/fakes";
 import type { BotCtx } from "../ctx";
 import { completeTodo } from "./todo.command";
 import { logTracker } from "./track.command";
@@ -37,11 +39,12 @@ function run(
   sub: string | undefined,
   api: object,
   args: unknown = {},
+  caps?: ReplyCapabilities,
 ) {
   const found = resolveLeaf(cmd, sub);
   if (!found?.leaf.handler) throw new Error(`no ${cmd} ${sub}`);
   return found.leaf.handler(
-    fakeCtx({ api: fakeClient(api as never) }),
+    fakeCtx({ api: fakeClient(api as never), ...(caps ? { caps } : {}) }),
     args as Record<string, unknown>,
   );
 }
@@ -183,6 +186,40 @@ describe("/todo list", () => {
     expect(reply.text).toContain("Enjoy it");
   });
 
+  it("names each Done button after the to-do it ticks off", async () => {
+    const reply = await run("todo", "list", {
+      getTodos: async () => [
+        todo({ id: "todo:1", title: "Buy oat milk" }),
+        todo({ id: "todo:2", title: "Buy oat biscuits" }),
+      ],
+    });
+    const labels = (reply.actions ?? []).map((b) => b.label);
+    expect(labels).toEqual([
+      "Done ✓ · Buy oat milk",
+      "Done ✓ · Buy oat biscuits",
+    ]);
+  });
+
+  it("keeps two to-dos that differ only at the end apart in a tight label", async () => {
+    // `degrade`'s clamp trims the tail, and the tail is where these differ —
+    // which is how two Done buttons come to read identically.
+    const reply = await run(
+      "todo",
+      "list",
+      {
+        getTodos: async () => [
+          todo({ id: "todo:1", title: "Email the landlord about the boiler" }),
+          todo({ id: "todo:2", title: "Email the landlord about the window" }),
+        ],
+      },
+      {},
+      { ...RICH_CAPS, limits: { ...DISCORD_LIMITS, labelChars: 28 } },
+    );
+    const labels = (reply.actions ?? []).map((b) => b.label);
+    expect(labels[0]).not.toBe(labels[1]);
+    for (const l of labels) expect(l.length).toBeLessThanOrEqual(28);
+  });
+
   it("states a deadline without dramatising it", async () => {
     const reply = await run("todo", "list", {
       getTodos: async () => [todo({ deadline: "2020-01-01" })],
@@ -252,7 +289,7 @@ describe("/track — the atomic tap", () => {
     expect(reply.text).not.toContain("9");
   });
 
-  it("puts the counts on a card as the label/value pairs they are", async () => {
+  it("heads the counts with a card, and keeps the counts themselves in the words", async () => {
     const reply = await run("track", "list", {
       listTrackers: async () => [
         tracker({ data: { counts: { "2026-08-11": 3 } } }),
@@ -267,10 +304,22 @@ describe("/track — the atomic tap", () => {
     // Named by the DAY, so a message scrolled back to next week still says
     // which day it counted.
     expect(reply.card?.title).toBe("Your trackers — 2026-08-11");
-    expect(reply.card?.fields).toEqual([
-      { label: "Water", value: "3 glasses" },
-      { label: "Steps", value: "0" },
-    ]);
+    // No fields: `degrade` clamps them to `cardFields` with no overflow path,
+    // so an eleventh tracker on a ten-row platform would simply vanish.
+    expect(reply.card?.fields).toBeUndefined();
+    expect(reply.text).toContain("Water: 3 glasses");
+    expect(reply.text).toContain("Steps: 0");
+  });
+
+  it("names each +1 button after the tracker it moves", async () => {
+    const reply = await run("track", "list", {
+      listTrackers: async () => [
+        tracker({ id: "tracker:1", name: "Water" }),
+        tracker({ id: "tracker:2", name: "Walking" }),
+      ],
+    });
+    const labels = (reply.actions ?? []).map((b) => b.label);
+    expect(labels).toEqual(["+1 · Water", "+1 · Walking"]);
   });
 
   it("points at the app for creating trackers — the manual door stays canonical", async () => {
@@ -410,11 +459,11 @@ describe("/day", () => {
     );
     // 03:30Z is 09:00 in Asia/Kolkata.
     expect(reply.text).toContain("09:00–10:30  Deep work");
-    // The schedule is the card's body, not a title repeating the first line of
-    // the message with nothing under it.
-    expect(reply.card?.fields).toEqual([
-      { label: "09:00–10:30", value: "Deep work" },
-    ]);
+    // The schedule stays in the words. As fields it would be clamped to
+    // `cardFields` with nowhere to overflow to, so a long day would lose its
+    // last few blocks on any platform that supplies no limits.
+    expect(reply.card?.fields).toBeUndefined();
+    // The intro is the one thing the words don't carry, so the card does.
     expect(reply.card?.subtitle).toBe("A gentle one.");
   });
 

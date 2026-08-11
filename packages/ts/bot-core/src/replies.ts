@@ -276,6 +276,30 @@ export interface BotPaging {
 }
 
 /**
+ * Where a page sits, in words — `Page 2 of 5`.
+ *
+ * The counterpart to {@link BotPaging.textFallback}, and the division is the
+ * one that type already draws: the COMMAND supplies its own syntax, because
+ * only it knows its argument names, and CORE supplies where you are, because
+ * that is the same sentence on every platform. {@link degrade} folds the two
+ * together for a surface with no buttons; an adapter that draws page controls
+ * needs the first half on its own, to label them with.
+ *
+ * Exported so that half exists in exactly one place. An adapter writing
+ * `Page ${page} of ${pageCount}` by hand is a second author of a user-facing
+ * string, free to drift from the one the text tier prints — which is how the
+ * same list comes to describe itself two ways on two platforms.
+ *
+ * Pass a `paging` that has been through {@link degrade} and the numbers are
+ * already floored; pass a raw one and this reports exactly what it was given.
+ */
+export function pagePosition(
+  paging: Pick<BotPaging, "page" | "pageCount">,
+): string {
+  return `Page ${paging.page} of ${paging.pageCount}`;
+}
+
+/**
  * One answer from a command or an action.
  *
  * `followUps` are additional replies that belong to the same answer — the
@@ -614,7 +638,7 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
     } else if (caps.tier === "text" || maxButtons < 1) {
       // No buttons to turn a page with, so the turn becomes an instruction. The
       // command supplies its own syntax; core supplies only where you are.
-      pageLine = `Page ${page} of ${pageCount} — ${out.paging.textFallback}`;
+      pageLine = `${pagePosition({ page, pageCount })} — ${out.paging.textFallback}`;
       out.paging = undefined;
     } else {
       // The surviving branch hands the ADAPTER the same floored numbers the

@@ -130,14 +130,12 @@ describe("/free — the happy path", () => {
     );
     expect(reply.text).toContain("2026-08-11: 09:00–10:30, 14:00–15:00");
     expect(reply.text).toContain("2026-08-12: 11:00–12:00");
-    // The same days as card rows, which is the pair they always were — and a
-    // title that names the window, because "no gaps" means something different
-    // over two days than over a fortnight.
+    // A heading that names the window, because "no gaps" means something
+    // different over two days than over a fortnight. The days themselves stay
+    // in the words: as fields they would be clamped to `cardFields` with no
+    // overflow path, and a fortnight would lose its last four days.
     expect(reply.card?.title).toBe("You and @sam — the next 7 days");
-    expect(reply.card?.fields).toEqual([
-      { label: "2026-08-11", value: "09:00–10:30, 14:00–15:00" },
-      { label: "2026-08-12", value: "11:00–12:00" },
-    ]);
+    expect(reply.card?.fields).toBeUndefined();
   });
 
   it("prefers the display name the platform gave over the account's", async () => {
@@ -154,6 +152,16 @@ describe("/free — the happy path", () => {
       TAGGED,
     );
     expect(reply.text).toContain("@sam");
+  });
+
+  it("calls a one-day window today, because that is the day it means", async () => {
+    const reply = await run(
+      {
+        getFreeGaps: async () => [{ start: "09:00", end: "11:00" }],
+      },
+      { days: 1 },
+    );
+    expect(reply.card?.title).toBe("Your free time — today");
   });
 
   it("takes no overlap in its stride", async () => {
@@ -191,10 +199,10 @@ describe("/free — the happy path", () => {
     );
     expect(reply.text).toContain("When you're free");
     expect(reply.text).toContain("2026-08-11: 09:00–11:00");
-    expect(reply.card?.title).toBe("Your free time — the next 2 days");
-    expect(reply.card?.fields).toEqual([
-      { label: "2026-08-11", value: "09:00–11:00" },
-    ]);
+    // Two days is today and tomorrow — "the next 2 days" is stilted AND wrong
+    // about which days it means, since the window starts today.
+    expect(reply.card?.title).toBe("Your free time — today and tomorrow");
+    expect(reply.card?.fields).toBeUndefined();
   });
 
   it("does not answer 'no free time' when it could not reach the server at all", async () => {

@@ -10,10 +10,16 @@ import type { Todo } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
+import { subjectLabel } from "./labels";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
-import { buttonBudget } from "../replies";
-import type { BotButton, BotChoiceOption, Reply } from "../replies";
+import { buttonBudget, capLimit } from "../replies";
+import type {
+  BotButton,
+  BotChoiceOption,
+  Reply,
+  ReplyCapabilities,
+} from "../replies";
 import type { BotCtx } from "../ctx";
 
 /** How many open to-dos a list message shows before deferring to the app. */
@@ -51,7 +57,7 @@ const add = defineSubcommand({
     });
     return {
       text: copy.todo.added(todo.title),
-      actions: [doneButton(todo)],
+      actions: [doneButton(todo, ctx.caps)],
     };
   },
 });
@@ -81,7 +87,7 @@ const list = defineSubcommand({
     // A handful gets a button each; more than that gets one select, because a
     // dozen buttons is worse to read than a list plus a picker.
     if (shown.length <= buttonBudget(ctx.caps)) {
-      reply.actions = shown.map(doneButton);
+      reply.actions = shown.map((t) => doneButton(t, ctx.caps));
     } else {
       reply.choices = {
         placeholder: copy.todo.pickPlaceholder,
@@ -178,9 +184,15 @@ function deadlineNote(t: Todo): string {
   return t.deadline ? ` — ${t.deadline}` : "";
 }
 
-function doneButton(t: Todo): BotButton {
+/** Named, because a list of ten to-dos used to draw ten buttons all reading
+ *  "Done ✓" — and the one you meant was somewhere among them. */
+function doneButton(t: Todo, caps: ReplyCapabilities): BotButton {
   return {
-    label: copy.todo.doneButton,
+    label: subjectLabel(
+      copy.todo.doneButton,
+      t.title,
+      capLimit(caps, "labelChars"),
+    ),
     style: "secondary",
     action: { kind: "todo.done", todoId: t.id },
     textFallback: `/todo done ${t.title}`,
