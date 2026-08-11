@@ -35,7 +35,7 @@ export type ProjectLogEntry = z.infer<typeof ProjectLogEntry>;
  *  Absent → engine default (PROJECT_TUNING). Shared by the step entity and its
  *  create variants; the update variant nulls a field to clear it. The 80-hour
  *  cap is the WBS "8/80" work-package ceiling — bigger than that, break it
- *  down. docs/PROJECTS.md § Effort has the math and its limits. */
+ *  down. docs/PROJECTS.md § "Effort: PERT three-point, honestly synthesized". */
 const pertEffortOptional = {
   estimateMin: z.number().int().min(5).max(4800).optional(),
   optimisticMin: z.number().int().min(5).max(4800).optional(),
