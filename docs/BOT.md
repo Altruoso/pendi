@@ -216,6 +216,16 @@ empty body to `null`, which is what `getLiveFocus()` returns. A 404 there is an
 error, not "no timer" — it would make "nothing is running" indistinguishable
 from a bad path or a revoked session, and every caller would have to guess.
 
+**A stale timer is surfaced, never swept.** `deriveFocusNow` reports `stale` once
+nothing has touched a row for twelve hours — almost always a run somebody walked
+away from. `GET /focus/live` returns that row unchanged anyway: the read deletes
+nothing, and no sweep runs behind it either. Surfaces offer to tidy up ("still at
+it?"), and the row is cleared only by an explicit stop — `finish` or `abandon` —
+or by a `start` carrying `replace`. Deleting it on read would answer that
+question on the person's behalf and discard a session they may have meant to
+finish, and it would make a GET destructive besides. Pendi does not repair what
+it does not own.
+
 **Compare-and-set on `version`.** Every mutation carries the version the caller
 rendered. A device that has had the timer on screen for ten minutes must not be
 able to pause a phase that already turned over, so the loser of a race is TOLD
@@ -226,10 +236,12 @@ rather than applied:
 | `FOCUS_ALREADY_ACTIVE`   | 409    | a timer is running; ask, then send `replace`  |
 | `FOCUS_VERSION_CONFLICT` | 409    | somebody moved first — re-render, don't retry |
 
-**Both 409 bodies carry the fresh state**, so the correct response is to draw
-what the server actually has. Retrying a conflict with the same stale version is
-the one thing that is always wrong. `PendiApiError` exposes `status`, `code` and
-`detail` for exactly this branch.
+**Both 409 bodies carry the fresh state**, under a `state` key beside the `code`,
+so the correct response is to draw what the server actually has. Retrying a
+conflict with the same stale version is the one thing that is always wrong.
+`PendiApiError` exposes `status`, `code` and `detail` for exactly this branch —
+but `state` is NOT one of its fields, so a caller that wants to re-render from
+the winner's row reads it off the response body itself rather than off the error.
 
 Stopping is one transaction — version check, record, delete — so a double stop
 (two taps, or a retried request) cannot record two sessions. A `finish` with no
