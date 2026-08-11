@@ -44,7 +44,7 @@ signed in as themselves.
 1. person       →  /link                     (in the chat platform)
 2. bot          →  POST /api/integrations/service/link   { platform, platformUserId, label? }
                 ←  { approveUrl, expiresAt }
-3. bot          →  hands the person approveUrl (ephemerally, DM-only)
+3. bot          →  hands the person approveUrl, where only they can read it
 4. person       →  opens it, signed in
 5. browser      →  GET  /api/integrations/request?code=…    → { platform, label? }
                    …so the page can say WHICH account is asking
@@ -52,6 +52,14 @@ signed in as themselves.
                 ←  the IntegrationLink row
 7. anything     →  the identity now resolves to that user
 ```
+
+**Handing it over.** Step 3 is a link that signs somebody into their own
+account, so it goes where only that person can read it and never into a message
+a shared room keeps. Each platform spells "only that person" differently — a
+reply nobody else is shown, or the bot's own DM — and which one is the adapter's
+call, not the handshake's; the Discord adapter's rule is under "Discord portal
+setup" at the end. All this document requires is that step 3 has an audience of
+one.
 
 **The code.** 10-minute TTL, single use, and stored only as a **SHA-256 hash**.
 A database dump therefore contains nothing that can be pasted into an approval
@@ -391,7 +399,10 @@ adapter interface — lives in
 rather than from this repository. **That README is the contract for embedding;
 this document is the contract for the linking handshake, the service-auth
 posture and the live timer** — the things the API guarantees, which no adapter
-may assume differently.
+may assume differently. One section breaks that rule on purpose, and it is the
+last one: setting up the single adapter this repo ships itself, which is
+deployment rather than contract and is kept at the end so nothing above it has
+to know a platform's name.
 
 ## Discord portal setup
 
