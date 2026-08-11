@@ -270,6 +270,18 @@ completed interval records nothing at all: a stopwatch stopped at four minutes i
 not a pomodoro, and inventing one inflates every focus stat that reads those
 rows.
 
+**Every mutation publishes `focus.changed`, and it leaves the process.** Most of
+Pendi's live cues go straight into the local SSE hub, because the only thing
+listening is a browser talking to this API. This one has a reader in another
+container — the adapter redraws its card off a queue bound to `realtime.user.#` —
+so it goes onto the RabbitMQ exchange instead and comes back to this process's
+own sockets through the realtime consumer. That is why the web and a chat card
+follow the same press: not two mechanisms that agree, one cue with two ears. With
+no `RABBITMQ_URL` on the API it stays local, which costs a bus-less deployment
+nothing, because a bus-less deployment has no second process to tell. The cue
+carries no state — every reader re-reads `GET /focus/live`, so a missed one costs
+a card that is one press behind and never a wrong one.
+
 ## Logging a tracker
 
 `POST /api/tracker/:id/log { delta, date?, tz? }` moves ONE day by a signed

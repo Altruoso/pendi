@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -14,7 +15,7 @@ import {
   type StopFocusResponse,
   type UpdateLiveFocusRequest,
 } from '@pendi/types';
-import { RealtimeService } from '../realtime/realtime.service';
+import { USER_CUE_SINK, type UserCueSink } from '../realtime/user-cue.port';
 
 /** A timer is already running and the caller did not say `replace`. */
 export const FOCUS_ALREADY_ACTIVE = 'FOCUS_ALREADY_ACTIVE';
@@ -48,11 +49,20 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export class FocusService {
   constructor(
     private readonly state: FocusStateRepository,
-    @Optional() private readonly realtime?: RealtimeService,
+    @Optional() @Inject(USER_CUE_SINK) private readonly cues?: UserCueSink,
   ) {}
 
+  /**
+   * Tell every surface holding this timer that it moved.
+   *
+   * This goes through {@link USER_CUE_SINK} rather than the local SSE hub
+   * because the audience is not only this process: the chat adapter is its own
+   * container, and it redraws its focus card off the bus. A cue that reached
+   * only the sockets held here would leave that card frozen at whatever the
+   * last press said — the exact failure a server-held timer exists to prevent.
+   */
   private changed(userId: string): void {
-    this.realtime?.emitToUser(userId, { type: 'focus.changed' });
+    this.cues?.emitToUser(userId, { type: 'focus.changed' });
   }
 
   /**
