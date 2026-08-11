@@ -56,6 +56,7 @@ type AppCorePathname =
 	| '/settings/notifications'
 	| '/settings/health'
 	| '/settings/library'
+	| '/settings/integrations'
 	| '/settings/advanced'
 	| '/settings/about'
 	| '/settings/account'
