@@ -74,7 +74,19 @@ callers fall back to `profile.location.timezone`, then UTC. A bot command that
 buckets by the wrong day is a wrong answer, not a cosmetic one.
 
 **Revocation** is `DELETE /api/integrations/:id`, from Settings, and it is
-immediate: the next mint finds no link and refuses.
+immediate in both directions: the next mint finds no link and refuses, and every
+session that link already minted is deleted on the way out. Stopping only the
+next mint would have meant "revoked within fifteen minutes", which is not what
+somebody pressing Disconnect is asking for. Sessions are matched by the platform
+marker each one carries, so the person's own browser is never signed out and
+another platform's link is untouched.
+
+**Displacement revokes the same way.** When somebody approves a platform account
+that was already linked elsewhere, the displaced owner's live sessions for that
+platform go too — not just their link row. A bot caches by platform identity and
+is never told a user id, so it has nothing to invalidate against; without this,
+a token minted moments earlier would keep writing the NEW owner's commands into
+the OLD owner's account until it expired.
 
 ## Service auth: the secret, and how little it buys
 
@@ -142,6 +154,11 @@ POST /api/integrations/service/session   { platform, platformUserId }
 - **`lastUsedAt` is stamped on every mint**, so Settings can say "last acted for
   you 4 minutes ago". An audit line is the minimum a person is owed for a thing
   that acts in their name while they are elsewhere.
+- **A cached token can die before its fifteen minutes are up.** Disconnecting the
+  link, or somebody else approving the same platform account, deletes the
+  sessions that link minted (see "Revocation" above). A bot holding one should
+  treat a sudden `401` as "re-mint, and if that 404s the person unlinked me" —
+  never as a reason to retry the same token.
 
 ## The user-authed reads
 
@@ -240,8 +257,12 @@ rather than applied:
 so the correct response is to draw what the server actually has. Retrying a
 conflict with the same stale version is the one thing that is always wrong.
 `PendiApiError` exposes `status`, `code` and `detail` for exactly this branch —
-but `state` is NOT one of its fields, so a caller that wants to re-render from
-the winner's row reads it off the response body itself rather than off the error.
+but `state` is NOT one of its fields, so only a caller holding the raw response
+can read it: a bot that raw-fetches, or anything reading the body itself. Through
+`PendiClient` (web and native) the body is consumed on the way to the error and
+only `code`/`detail` survive, so those callers branch on the code and re-render
+from `getLiveFocus()` instead. Same contract either way — draw what the server
+has — just a different way of getting hold of it.
 
 Stopping is one transaction — version check, record, delete — so a double stop
 (two taps, or a retried request) cannot record two sessions. A `finish` with no
