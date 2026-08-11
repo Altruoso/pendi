@@ -7,6 +7,7 @@
       "apps/pendi/api/test/**",
       "apps/admin/api/src/**",
       "packages/ts/agent/**",
+      "packages/ts/bot-core/**",
       "packages/ts/client/**",
       "packages/ts/types/**",
       "packages/ts/data/**",

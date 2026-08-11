@@ -14,6 +14,7 @@ const BIOME_DIRS = [
 	'/apps/pendi/api/',
 	'/apps/admin/api/',
 	'/packages/ts/agent/',
+	'/packages/ts/bot-core/',
 	'/packages/ts/client/',
 	'/packages/ts/types/',
 	'/packages/ts/data/',
