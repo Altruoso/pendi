@@ -774,19 +774,40 @@ export const copy = {
      * 0" is a sentence no template avoids producing.
      */
     header: (back: number, ahead: number) => {
-      // Each side says its own unit rather than eliding onto the other's. The
-      // elided form ("the last 7 days and the next 14") is tidy while both are
-      // plural and breaks the moment either is not: "the last 1 day and the
-      // next 14" reads as fourteen day, and "the last 7 days and the next 1" is
-      // the arithmetic showing through the sentence. A day either side has a
-      // word people actually use, and using it also makes this line agree with
+      // ── The rule: always name where the window STARTS ─────────────────────
+      //
+      // The window runs from `today − back` at midnight to `today + ahead` at
+      // end of day, so **today is inside it whatever either bound is**. A
+      // heading therefore has to account for today, or it contradicts the
+      // "N out now" line directly beneath it and the "out today" claim below
+      // that.
+      //
+      // A past side does that for free: "since yesterday" and "the last 7 days"
+      // are spans ending now, so both carry today with them. Where there is no
+      // past side — `back: 0` — the heading has to say today itself, and that
+      // is where an earlier revision went wrong: `ahead: 1` rendered as a bare
+      // "tomorrow.", a discrete other day that excludes today BY NAME, over a
+      // reply counting something already out. `back: 0 ahead: 14` was the same
+      // defect one notch weaker, "the next 14 days" being at least readable as
+      // a span from now.
+      //
+      // So the whole of `back: 0` names today rather than `ahead === 1` being
+      // special-cased. That is the deliberate choice: one statable rule, and no
+      // corner where the heading starts after the window does.
+      //
+      // Each side also says its own unit rather than eliding onto the other's.
+      // The elided form ("the last 7 days and the next 14") is tidy while both
+      // are plural and breaks the moment either is not: "the last 1 day and the
+      // next 14" reads as fourteen day. A day either side has a word people
+      // actually use, and using it makes this line agree with
       // {@link allCaughtUp}, which says "since yesterday" for the same window.
       const past = back === 1 ? "since yesterday" : `the last ${back} days`;
       const future = ahead === 1 ? "tomorrow" : `the next ${ahead} days`;
-      if (back > 0 && ahead > 0)
+      if (back > 0 && ahead > 0) {
         return `Your playlist — ${past} and ${future}.`;
+      }
       if (back > 0) return `Your playlist — ${past}.`;
-      if (ahead > 0) return `Your playlist — ${future}.`;
+      if (ahead > 0) return `Your playlist — today and ${future}.`;
       return "Your playlist — today.";
     },
     /**

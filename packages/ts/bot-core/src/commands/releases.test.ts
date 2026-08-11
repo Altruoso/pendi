@@ -130,18 +130,56 @@ describe("the aired / coming split", () => {
     expect(folded.text.split("Ep 6").length - 1).toBe(1);
   });
 
-  it("says the window without producing 'the last 0 days'", async () => {
-    // Both bounds may legitimately be zero, which is exactly the input a single
-    // template gets wrong.
-    const backOnly = await run([release()], [media()], { back: 7, ahead: 0 });
-    expect(backOnly.text).toContain("the last 7 days.");
-    const aheadOnly = await run([release()], [media()], { back: 0, ahead: 14 });
-    expect(aheadOnly.text).toContain("the next 14 days.");
-    const todayOnly = await run([release()], [media()], { back: 0, ahead: 0 });
-    expect(todayOnly.text).toContain("today.");
-    for (const r of [backOnly, aheadOnly, todayOnly]) {
-      expect(r.text).not.toContain("0 days");
+  it("never names a stretch that begins after the window does", async () => {
+    // ── Asserts the CLAIM, not the absence of a previous wording ────────────
+    //
+    // The window runs from `today − back` at midnight, so **today is inside it
+    // whatever either bound is**. A heading therefore has to name the window's
+    // starting edge, which is on or before today — otherwise it contradicts
+    // the "N out now" line directly beneath it.
+    //
+    // An earlier guard here asserted `not.toMatch(/\b1 days?\b/)`, which was
+    // shaped to catch the string it had just replaced. "Your playlist —
+    // tomorrow." sailed through it while naming a stretch that starts the day
+    // AFTER the one being counted. This checks the property instead: every
+    // heading names its start edge, as "today", "yesterday", or "the last N".
+    const START_EDGE = /\btoday\b|\byesterday\b|\bthe last\b/;
+    for (const [back, ahead] of [
+      [0, 0],
+      [0, 1],
+      [0, 14],
+      [1, 0],
+      [1, 1],
+      [1, 14],
+      [7, 0],
+      [7, 1],
+      [7, 14],
+      [30, 30],
+    ]) {
+      const reply = await run([release()], [media()], { back, ahead });
+      const heading = reply.text.split("\n")[0];
+      expect(heading, `back:${back} ahead:${ahead}`).toMatch(START_EDGE);
+      // And the arithmetic never shows through either edge.
+      expect(heading, `back:${back} ahead:${ahead}`).not.toMatch(
+        /\b[01] days?\b/,
+      );
     }
+  });
+
+  it("agrees with the lines beneath it about today", async () => {
+    // The exact reported reply: a bare "tomorrow." heading over a release that
+    // was already out, with "1 out now" under it and "out today" under that —
+    // one window described three ways, two of them excluding the day the third
+    // was about.
+    const reply = await run(
+      [release({ releaseAt: "2026-08-11T00:30:00.000Z" })],
+      [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
+      { back: 0, ahead: 1 },
+    );
+    const lines = reply.text.split("\n");
+    expect(lines[0]).toBe("Your playlist — today and tomorrow.");
+    expect(lines).toContain("1 out now");
+    expect(lines.find((l) => l.includes("caught up"))).toContain("today");
   });
 
   it("counts the whole window, not the page it is showing", async () => {
