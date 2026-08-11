@@ -98,6 +98,8 @@ describe('CirclesService plan-together + invite audiences', () => {
       } as never, // userResolver
       { listByAudienceId: jest.fn(async () => []) } as never, // trackerComparisons
       { removeAllForComparison: jest.fn() } as never, // comparisonMembers
+      { listByAudienceId: jest.fn(async () => []) } as never, // mediaComparisons
+      { removeAllForComparison: jest.fn() } as never, // mediaComparisonMembers
       undefined, // mail
       undefined, // realtime
       notifications as never,

@@ -25,6 +25,7 @@ import { TodosModule } from './todos/todos.module';
 import { JournalModule } from './journal/journal.module';
 import { TrackerModule } from './tracker/tracker.module';
 import { TrackerComparisonsModule } from './tracker-comparisons/tracker-comparisons.module';
+import { MediaComparisonsModule } from './media-comparisons/media-comparisons.module';
 import { PursuitsModule } from './pursuits/pursuits.module';
 import { ProjectsModule } from './projects/projects.module';
 import { TimeSlicesModule } from './time-slices/time-slices.module';
@@ -84,6 +85,7 @@ import { IntegrationsModule } from './integrations/integrations.module';
     JournalModule,
     TrackerModule,
     TrackerComparisonsModule,
+    MediaComparisonsModule,
     PursuitsModule,
     ProjectsModule,
     TimeSlicesModule,
