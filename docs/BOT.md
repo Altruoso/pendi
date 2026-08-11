@@ -445,6 +445,76 @@ written and the device pushes already went, which is what makes the whole channe
 safe to lose: a nudge is a notice arriving somewhere convenient, never the only
 place it exists.
 
+### What the Discord adapter does with one
+
+The above is the contract; this is the reference consumer, and the parts of it
+worth knowing before writing a second one.
+
+**Delivering a DM needs no gateway intent, and the bot still asks for none.**
+`users.fetch` → `createDM` → `send` are three REST calls
+(`GET /users/{id}`, `POST /users/@me/channels`, `POST /channels/{id}/messages`).
+Intents gate what a bot may RECEIVE — message content, members, presences — and a
+nudge receives nothing, so `intents: []` remains exactly what it was. Reading a
+typed REPLY to a nudge is what would need `DirectMessages` + `MessageContent`;
+that is the line, and a button is how somebody answers instead.
+
+**Discord may still refuse, and refusal is an outcome rather than an error.**
+Its own guidance is that "DMs should generally be initiated by a user action",
+and opening many too quickly can get an app blocked from opening more. Everybody
+reachable here linked their account and ran a command, which is that user action
+— but consent is not capability: a person can block the app afterwards, and one
+who only ever used the bot inside a guild has no open DM channel with it. Discord
+answers this one condition with **two** codes, `50007` (the person blocked the
+app) and `50278` (their settings, or no mutual guild, forbid it), and both arrive
+with the identical message "Cannot send messages to this user" — so the adapter
+matches on discord-api-types' own `CannotSendMessagesToThisUserErrorCodes` rather
+than either number. `10013` (unknown user) is kept separate: nobody declined
+anything, the LINK points at a snowflake that does not exist.
+
+A refused person is warned about distinctly in the log and then left alone for an
+hour, which keeps one setting from becoming a stream of refused calls. Nothing is
+lost while they are: the inbox row was written before the publish and every
+registered device already heard. **What is deliberately NOT done yet is telling
+them** — a line at their next interaction saying a nudge could not be delivered
+is the right behaviour, and it wants a string in `@pendi/bot-core`'s `copy`
+rather than one written in an adapter.
+
+**Not every kind can offer a verb, and the reasons are facts rather than
+omissions.** A nudge renders as a small embed with a link back into Pendi, plus,
+where the wire carries something addressable, one button:
+
+| kind            | door                                                         | verb                             |
+| --------------- | ------------------------------------------------------------ | -------------------------------- |
+| `planBlock`     | the day, opened on the block (`?d=…&w=your-day&focus=<uid>`) | **Start focus** (`pomodoro.ctl`) |
+| `comparison`    | `/social/compare/<id>`                                       | —                                |
+| `reminder`      | `/todos`                                                     | —                                |
+| `planTogether`  | `/social`                                                    | —                                |
+| everything else | that kind's list surface                                     | —                                |
+
+Three affordances that look obvious do not exist:
+
+- **`reminder` "Done"** — `todo.done` takes a TO-DO id, and a reminder's
+  `entityId` is a `reminder`-table id, a different id space with its own route
+  (`PATCH /reminders/:id/dismiss`) and no action wrapping it. Passing one to
+  `todo.done` would complete an unrelated to-do or fail.
+- **`mediaRelease` "+1 ep"** — `playlist.ep` takes a `mediaId`, and a media
+  release carries no `entityId` at all. There is nothing to address.
+- **`planBlock` focus tethered to the block** — `POST /focus/live/start` accepts
+  a `blockUid` and `entityId` IS that uid, but the `pomodoro.ctl` action carries
+  only an op, so the button starts a timer without attaching it to the block.
+
+`planTogether` is the one whose target survives the narrowing but cannot be used:
+`entityId` is a hangout id OR a meetup id, and the only field that told them apart
+was `circleId`, which is dropped by design.
+
+**Dedupe is keyed by recipient AND tag, never the tag alone.** Several collapse
+keys are built with no user id in them — the media-release notice keys on
+`media-releases:<date>`, one string for the whole deployment — so their digests
+are identical for every recipient, and a suppression set keyed on the tag alone
+would deliver to whoever the queue handed over first and silently drop everyone
+else. The window is the queue's own TTL, held in memory and bounded; a restart
+forgets it, which costs at most one duplicate DM inside those ten minutes.
+
 ## Logging a tracker
 
 `POST /api/tracker/:id/log { delta, date?, tz? }` moves ONE day by a signed

@@ -65,10 +65,26 @@ export class DiscordBotConfig {
    * hostname once rather than three times.
    */
   links(): { upgradeUrl: string; appUrl: string } {
-    const origin = (
-      this.trimmed('PUBLIC_URL') ?? 'http://localhost:5173'
-    ).replace(/\/+$/, '');
+    const origin = this.webOrigin();
     return { upgradeUrl: `${origin}/plans`, appUrl: `${origin}/app` };
+  }
+
+  /**
+   * Where the Pendi web app is served, with no trailing slash — the origin, not
+   * a page within it.
+   *
+   * Separate from {@link links} because the two answer different questions. A
+   * nudge's button opens a specific SURFACE (`/todos`, `/social/compare/:id`,
+   * the day with a block focused), and those paths live at the root of this
+   * origin; `links()` hands the core two fixed destinations for its own copy.
+   * Building a deep link by appending to `appUrl` would put every one of them
+   * under `/app`, which is not where any of them are.
+   */
+  webOrigin(): string {
+    return (this.trimmed('PUBLIC_URL') ?? 'http://localhost:5173').replace(
+      /\/+$/,
+      '',
+    );
   }
 
   /** The event bus, when one is configured. Absent = no live focus cards. */

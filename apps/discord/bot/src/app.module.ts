@@ -10,6 +10,9 @@ import { TokenBrokerService } from './link/token-broker.service';
 import { DiscordLiveCardEditor } from './live/live-card.editor';
 import { BotRealtimeConsumerController } from './live/realtime-consumer.controller';
 import { LIVE_CARD_EDITOR, LiveViewRegistry } from './live/live-view.registry';
+import { NudgeConsumerController } from './nudge/nudge-consumer.controller';
+import { DiscordNudgeDm } from './nudge/nudge-dm.sender';
+import { NUDGE_DM, NudgeService } from './nudge/nudge.service';
 import { BotRuntimeService } from './runtime/bot-runtime.service';
 
 /**
@@ -24,7 +27,11 @@ export const ENV_FILE_PATHS = [join(__dirname, '../../../../.env'), '.env'];
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ENV_FILE_PATHS }),
   ],
-  controllers: [HealthController, BotRealtimeConsumerController],
+  controllers: [
+    HealthController,
+    BotRealtimeConsumerController,
+    NudgeConsumerController,
+  ],
   providers: [
     DiscordBotConfig,
     TokenBrokerService,
@@ -36,6 +43,11 @@ export const ENV_FILE_PATHS = [join(__dirname, '../../../../.env'), '.env'];
     DiscordLiveCardEditor,
     { provide: LIVE_CARD_EDITOR, useExisting: DiscordLiveCardEditor },
     LiveViewRegistry,
+    // Nudges: the discord.js half behind the same kind of port the live card
+    // uses, so the delivery rules stay testable without a gateway.
+    DiscordNudgeDm,
+    { provide: NUDGE_DM, useExisting: DiscordNudgeDm },
+    NudgeService,
     CommandRegistryService,
     InteractionsService,
   ],
