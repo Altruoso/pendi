@@ -42,25 +42,57 @@
 // Nothing is lost by the poorest surface either way: `degrade` folds every card
 // into words at the `text` tier, posters and links included.
 //
-// ── Why this list PAGES rather than overflowing ─────────────────────────────
+// ── Why this list is a CAROUSEL of one ──────────────────────────────────────
 //
-// Cards past `limits.cards` do not vanish — `degrade` moves them to a follow-up
-// message. But the BUTTONS stay on the first message, so a title's `+1 ep`
-// button ends up on a different message from the title it belongs to. That is
-// the confusion the developer met head-on, and a page is the fix: a page never
-// exceeds what one message can draw, so a row and its button are always looking
-// at each other.
+// It used to draw every tracked title it had. Eight embeds in one message,
+// mixing "Not started yet" with "19 of 19" and "Finished ✓", under a shared row
+// of four `+1 ep` buttons that covered half of them — and a game with no
+// affordance at all, because a shared button row can only ever offer the verb
+// that most rows happen to share. A shelf of a thousand finished shows would
+// have been a thousand cards, and not one of them was what the person opened
+// the command to do.
+//
+// Two changes, and they solve different halves of that:
+//
+// **The list FILTERS, defaulting to what you can act on.** `status` is
+// `watching` unless you say otherwise, so the answer is the handful of things
+// actually on the go. The other buckets are an argument away, and the empty
+// state names them with counts — because a person whose "in progress" shelf is
+// empty has to be told their twelve finished titles still exist, or the bot has
+// hidden their own playlist from them. See commands/media-status.ts for how the
+// four states are derived and what the bot does NOT claim to know.
+//
+// **The page holds ONE title.** That is what makes the verb fit the thing: with
+// one card in view its buttons belong to it and nothing else, so an anime gets
+// `+1 ep`, a manga gets `+1 ch`, and Baldur's Gate III gets "Log hours" against
+// the pursuit that counts it. A shared row could never have offered the third
+// one, which is exactly why the game sat there with no button.
+//
+// Paging rather than overflow, for the reason that outlived the redesign: cards
+// past `limits.cards` chain into a follow-up message while the BUTTONS stay on
+// the first, so a title's button ends up on a different message from the title
+// it belongs to.
 
 import { z } from "zod";
 import {
   MediaKind,
   type MediaSearchResult,
+  type Pursuit,
   type TrackedMedia,
 } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
 import { elideMiddle, subjectLabel } from "./labels";
+import {
+  EPISODIC,
+  MEDIA_STATUSES,
+  type MediaStatus,
+  classifyMedia,
+  countByStatus,
+  pursuitsByMedia,
+  statusRank,
+} from "./media-status";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
 import { PAGE_CONTROL_SLOTS, buttonBudget, capLimit } from "../replies";
@@ -74,22 +106,37 @@ import type {
 } from "../replies";
 import type { BotCtx } from "../ctx";
 
-/** Kinds that advance one unit at a time, and so get a `+1 ep` affordance. A
- *  film has nothing to increment. */
-const EPISODIC = new Set(["anime", "tv", "manga", "webtoon", "fiction"]);
-
 const KIND_CHOICES = MediaKind.options as unknown as [string, ...string[]];
+
+/** The `status` argument's values: the four buckets plus the escape hatch.
+ *  `all` is spelled out rather than being the absent case, so that "show me
+ *  everything" is something a person can ASK for rather than something they get
+ *  by deleting an argument. */
+const STATUS_CHOICES = [...MEDIA_STATUSES, "all"] as unknown as [
+  string,
+  ...string[],
+];
+
+/** The cursor's "every bucket" / "every kind" value. Not the empty string:
+ *  `decodeAction` refuses an empty cursor field, and a two-segment grammar with
+ *  an empty segment is one truncation away from being unreadable. */
+const ANY = "*";
 
 /**
  * The cursor prefix that says "this page belongs to `/playlist list`".
  *
  * A `page.turn` cursor is opaque to the core, so its grammar is entirely ours:
- * `pl:<kind>`, where the kind is a `MediaKind` or `*` for the unfiltered list.
- * Ten characters at the very worst (`pl:webtoon`), against the 79 that
- * `pageCursorBudget(DISCORD_LIMITS.actionIdChars)` allows and the 47 a caller
- * with no platform in hand gets — so a page button encodes inline and keeps
- * working forever, rather than spilling into the pending store to expire on a
- * TTL. Paging is exactly the feature people scroll back to.
+ * `pl:<status>:<kind>`, where the status is a {@link MediaStatus} or `*` for
+ * every bucket, and the kind is a `MediaKind` or `*` for every kind.
+ *
+ * **Twenty-two characters at the very worst** (`pl:not-started:webtoon`),
+ * against the 79 that `pageCursorBudget(DISCORD_LIMITS.actionIdChars)` allows
+ * and the 47 a caller with no platform in hand gets. Measured rather than
+ * eyeballed — playlist.test.ts asserts the longest one the grammar can produce
+ * against both budgets, so a fifth bucket or a longer kind cannot quietly push
+ * it over. Staying inside means a page button encodes inline and keeps working
+ * forever, rather than spilling into the pending store to expire on a TTL, and
+ * paging is exactly the feature people scroll back to.
  *
  * The page number is NOT in here: it rides on the action itself, so one cursor
  * serves every page of one list and the same string can be drawn on every
@@ -97,60 +144,34 @@ const KIND_CHOICES = MediaKind.options as unknown as [string, ...string[]];
  */
 export const PLAYLIST_LIST_CURSOR = "pl";
 
-/** The cursor's "no filter" value. Not the empty string: `decodeAction` refuses
- *  an empty cursor field, so the unfiltered list has to say so out loud. */
-const ALL_KINDS = "*";
-
 /**
  * How far a typed `page:` may reach.
  *
  * Four digits, matching the reserve `pageCursorBudget` measures against. A
  * bigger number would encode into a button id one character longer than the
- * budget it was checked for.
+ * budget it was checked for. It is also a real ceiling now rather than a
+ * generous one: at one title a page, a shelf of ten thousand is ten thousand
+ * pages — and somebody with that many has a scrolling problem no page argument
+ * solves.
  */
 const MAX_PAGE = 9999;
 
 /**
- * How many titles a page holds when the platform has not said how many it can
- * draw.
+ * How many titles ride on one page. One. See the file header.
  *
- * Five, and the figure is counted rather than borrowed. A tracked title folded
- * through `cardToLines` is up to five lines — title, `Kind`, `Progress`, the
- * link, the poster — so ten of them is a fifty-line message before the lead
- * line and the per-row fallbacks. That is the same wall the developer
- * complained about, relocated to the poorest surface. `/todo list`'s ten is not
- * a precedent for this: a to-do folds to ONE line.
+ * Named rather than inlined because three separate things divide by it, and a
+ * carousel that pages by one while counting by another is a list that skips
+ * titles. It does NOT consult `limits.cards`: the point is not "as many as fit"
+ * but "exactly one, so the buttons belong to it", which is the same number on
+ * every platform including the ones that draw no cards at all.
  */
-const TEXT_PAGE_SIZE = 5;
+const PAGE_SIZE = 1;
 
-/**
- * How many titles ride on one page.
- *
- * One title is one card, so the ceiling is what the platform says it will draw:
- * a page bigger than that spills into follow-up messages, which is the exact
- * failure paging exists to prevent.
- *
- * Two cases where that number is not available, and both fall back:
- *
- * - **The platform declared no `limits`.** `capLimit` would answer 1, out of
- *   `CONSERVATIVE_LIMITS` — which is right as "an id that fits here fits
- *   everywhere" and absurd as a page size, because a forty-title playlist
- *   becomes forty pages of one card. An adapter that declares nothing gets a
- *   readable page instead — and, if it really does draw a single card, FOUR
- *   follow-up messages behind it, since `degrade` chunks the overflow by that
- *   same limit of one. Five messages a page against forty single-card pages is
- *   the better of two bad answers, and neither is good: it is the reason the
- *   README asks every adapter to supply `limits`.
- * - **The tier is `text`.** There `degrade` draws no cards at all — it folds
- *   each into words — so a declared card ceiling describes nothing that is
- *   being drawn, and the readable-length figure is the honest one.
- */
-function pageSizeFor(caps: ReplyCapabilities): number {
-  if (caps.limits?.cards == null || caps.tier === "text") {
-    return TEXT_PAGE_SIZE;
-  }
-  return capLimit(caps, "cards");
-}
+/** Below this, the lead line also names the other buckets and their counts.
+ *  Three because a shelf that short is one somebody is about to run out of, and
+ *  the argument that reaches the rest of their playlist should not wait until
+ *  the list is empty to introduce itself. */
+const NEAR_EMPTY = 3;
 
 const addArgs = z.object({
   query: arg.string({ desc: "Title to look for", min: 1 }),
@@ -179,7 +200,9 @@ const add = defineSubcommand({
       return {
         text: describe(hit),
         // One thing, shown properly — so the poster gets the full width rather
-        // than the inset a row of ten would need.
+        // than the inset a row of ten would need. The card IS the answer here,
+        // so it keeps the default `answer` role and lets a rich adapter fold
+        // these words inside it.
         card: searchCard(hit, "hero"),
         actions: [
           {
@@ -227,6 +250,14 @@ const add = defineSubcommand({
 });
 
 const listArgs = z.object({
+  status: arg
+    .choice({
+      desc: "Which shelf — in progress by default",
+      choices: STATUS_CHOICES,
+    })
+    // A default rather than an optional, so the ANSWER to a bare `/playlist
+    // list` is stated here once instead of being re-defaulted by each caller.
+    .default("watching"),
   kind: arg
     .choice({ desc: "Only show one kind", choices: KIND_CHOICES })
     .optional(),
@@ -239,135 +270,265 @@ const list = defineSubcommand({
   name: "list",
   description: "See what's in your playlist",
   args: listArgs,
-  handler: (ctx, args) => renderPlaylistPage(ctx, args.kind, args.page ?? 1),
+  handler: (ctx, args) =>
+    renderPlaylistPage(
+      ctx,
+      { status: args.status as PlaylistFilter["status"], kind: args.kind },
+      args.page ?? 1,
+    ),
 });
 
+/** Which shelf a page is showing. Both halves ride in the cursor, so a page
+ *  turned tomorrow shows the same shelf it was drawn from. */
+export interface PlaylistFilter {
+  status: MediaStatus | "all";
+  kind?: string;
+}
+
 /**
- * One page of the playlist, one card per title.
+ * One page of the playlist: one title, with the verb that fits it.
  *
  * The single renderer behind both doors — the typed `/playlist list page:2` and
- * the page button — so a page reached by tapping and a page reached by typing
+ * the Next button — so a page reached by tapping and a page reached by typing
  * cannot drift into two different lists.
+ *
+ * Two reads, in parallel. Pursuits are needed twice over and neither use is
+ * optional: they are where a game's hours live, so they decide whether Baldur's
+ * Gate III is `watching` or `not-started`, and they carry the id the "Log
+ * hours" button acts on. A failure there degrades to "no pursuits" rather than
+ * failing the whole page — the shelf is still worth showing without them, and
+ * `/progress` already treats the call the same way.
  */
 export async function renderPlaylistPage(
   ctx: BotCtx,
-  kind: string | undefined,
+  filter: PlaylistFilter,
   page: number,
 ): Promise<Reply> {
-  const all = await ctx.api.getTrackedMedia();
-  // Copied before sorting: `sort` is in place, and the unfiltered branch would
-  // otherwise reorder the caller's own array as a side effect of reading it.
-  const items = [...(kind ? all.filter((m) => m.kind === kind) : all)].sort(
-    byKindThenTitle,
-  );
-  if (items.length === 0) {
+  const [all, pursuits] = await Promise.all([
+    ctx.api.getTrackedMedia(),
+    ctx.api.getPursuits().catch(() => [] as Pursuit[]),
+  ]);
+  const linked = pursuitsByMedia(pursuits);
+
+  const ofKind = filter.kind ? all.filter((m) => m.kind === filter.kind) : all;
+  // Nothing at all under this kind is a different sentence from nothing in this
+  // BUCKET: telling somebody with forty titles and no manga that their manga
+  // shelf is "not started" would send them looking for rows that were never
+  // there.
+  if (ofKind.length === 0) {
     return {
-      text: kind
-        ? copy.playlist.listEmptyKind(copy.playlist.kindWord(kind))
+      text: filter.kind
+        ? copy.playlist.listEmptyKind(copy.playlist.kindWord(filter.kind))
         : copy.playlist.listEmpty(),
     };
   }
 
-  const size = pageSizeFor(ctx.caps);
-  const pageCount = Math.max(1, Math.ceil(items.length / size));
+  const counts = countByStatus(ofKind, linked);
+  const rows = ofKind
+    .map((m) => ({ m, status: classifyMedia(m, linked.get(m.id)) }))
+    .filter((r) => filter.status === "all" || r.status === filter.status)
+    // Copied by `map` already, so this sort touches nothing the caller owns.
+    .sort(compareRows);
+
+  if (rows.length === 0) return emptyBucket(filter, counts);
+
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   // A page past the end is not an error. The list shrinks — something gets
   // finished, or filtered out — and a button drawn last week points at a page
   // that has since stopped existing. Showing the last page is the useful
-  // answer, and the header says which page it is, so nobody is left believing
-  // they are somewhere they aren't.
+  // answer, and `pagePosition` says which page it is, so nobody is left
+  // believing they are somewhere they aren't.
   const current = Math.min(Math.max(1, Math.floor(page)), pageCount);
-  const shown = items.slice((current - 1) * size, current * size);
+  const row = rows[(current - 1) * PAGE_SIZE];
 
-  const cards = shown.map(trackedCard);
-  const reply: Reply = {
-    text: copy.playlist.listHeader(
-      shown.length,
-      items.length,
-      kind ? copy.playlist.kindWord(kind) : undefined,
+  const lines = [
+    copy.playlist.listHeader(
+      copy.playlist.statusWord(filter.status),
+      rows.length,
+      filter.kind ? copy.playlist.kindWord(filter.kind) : undefined,
     ),
-    card: cards[0],
-    ...(cards.length > 1 ? { cards: cards.slice(1) } : {}),
+  ];
+  // A short shelf introduces the rest of the playlist. A long one doesn't: the
+  // same summary on every page of nineteen is noise, and the argument has
+  // already been discovered by anyone that deep into the list.
+  if (rows.length <= NEAR_EMPTY) {
+    const line = otherBuckets(filter, counts);
+    if (line) lines.push(line);
+  }
+
+  const paging =
+    pageCount > 1
+      ? {
+          page: current,
+          pageCount,
+          cursor: cursorFor(filter),
+          // The next page where there is one, the previous where there isn't —
+          // this line is the ONLY way to turn a page on a surface with no
+          // buttons, so it has to name a page that exists.
+          textFallback: listCommand(
+            filter,
+            current < pageCount ? current + 1 : current - 1,
+          ),
+        }
+      : undefined;
+
+  // Page controls come out of the same budget as everything else, and `degrade`
+  // reserves them only where paging actually survives — so the verb has to be
+  // asked for against what is LEFT. A platform too small to hold both keeps the
+  // page controls and loses the button, because a page you cannot act on is
+  // still better than a page you cannot leave. The verb is not lost with it:
+  // its typed form joins the words instead, which is the floor this package
+  // holds everywhere.
+  const budget = Math.max(
+    0,
+    buttonBudget(ctx.caps) - (paging ? PAGE_CONTROL_SLOTS : 0),
+  );
+  const verb = itemVerb(row.m, row.status, linked.get(row.m.id), ctx.caps);
+  if (verb && budget < 1) lines.push(verb.textFallback);
+  // Nothing counts this title yet, so there is no button to draw and the only
+  // honest affordance is the sentence naming the command that starts one.
+  if (!verb) {
+    const note = untrackedNote(row.m, row.status, linked.get(row.m.id));
+    if (note) lines.push(note);
+  }
+
+  return {
+    text: lines.join("\n"),
+    card: trackedCard(row.m, row.status, linked.get(row.m.id), filter),
+    ...(verb && budget >= 1 ? { actions: [verb] } : {}),
+    ...(paging ? { paging } : {}),
   };
+}
 
-  if (pageCount > 1) {
-    reply.paging = {
-      page: current,
-      pageCount,
-      cursor: `${PLAYLIST_LIST_CURSOR}:${kind ?? ALL_KINDS}`,
-      // The next page where there is one, the previous where there isn't —
-      // this line is the ONLY way to turn a page on a surface with no buttons,
-      // so it has to name a page that exists.
-      textFallback: pageCommand(
-        kind,
-        current < pageCount ? current + 1 : current - 1,
-      ),
-    };
-  }
+/**
+ * Nothing in the bucket that was asked for.
+ *
+ * The counts are the point. `/playlist list` answering "nothing on the go" to
+ * somebody holding three unstarted titles and twelve finished ones has told
+ * them their playlist is empty, which is false — and the `status` argument is
+ * only discoverable if something says it out loud.
+ */
+function emptyBucket(
+  filter: PlaylistFilter,
+  counts: Record<MediaStatus, number>,
+): Reply {
+  const lead = copy.playlist.statusEmpty(filter.status);
+  const line = otherBuckets(filter, counts);
+  return { text: line ? `${lead} ${line}` : lead };
+}
 
-  const episodic = shown.filter((m) => EPISODIC.has(m.kind) && !m.completedAt);
-  if (episodic.length > 0) {
-    // Page controls come out of the same budget as everything else, and
-    // `degrade` reserves them only where paging actually survives. So the
-    // few→buttons / many→select fork has to ask the same question `degrade` is
-    // about to: a fork that ignored the reservation would emit two buttons more
-    // than fit, and watch them overflow onto a message of their own.
-    const budget = Math.max(
-      0,
-      buttonBudget(ctx.caps) - (reply.paging ? PAGE_CONTROL_SLOTS : 0),
-    );
-    if (episodic.length <= budget) {
-      reply.actions = episodic.map((m) => episodeButton(m, ctx.caps));
-    } else {
-      reply.choices = {
-        placeholder: copy.playlist.episodePlaceholder,
-        options: episodic.map((m) => episodeOption(m, ctx.caps)),
-      };
-    }
-  }
-
-  return reply;
+/** "3 not started · 2 caught up · 12 finished — /playlist list
+ *  status:not-started opens those." Empty where there is nowhere else to go. */
+function otherBuckets(
+  filter: PlaylistFilter,
+  counts: Record<MediaStatus, number>,
+): string | null {
+  const others = MEDIA_STATUSES.filter(
+    (s) => s !== filter.status && counts[s] > 0,
+  );
+  if (others.length === 0) return null;
+  // The door points at the FULLEST other bucket rather than the first: it is
+  // the one most likely to be what they were looking for, and naming a bucket
+  // of one when twelve sit beside it is a worse suggestion than no suggestion.
+  const fullest = others.reduce((a, b) => (counts[b] > counts[a] ? b : a));
+  const summary = copy.playlist.statusCounts(
+    others.map((s) => ({
+      word: copy.playlist.statusWord(s),
+      count: counts[s],
+    })),
+  );
+  return `${summary} — ${copy.playlist.statusDoor(
+    listCommand({ status: fullest, kind: filter.kind }),
+  )}`;
 }
 
 /**
  * Resolve one `pl:` cursor back into the filter it encodes.
  *
- * Null for anything this build cannot read — a kind that has left the enum, or
- * a string somebody made up. The caller turns that into "that button is from an
- * older Pendi", which is exactly what it is.
+ * Null for anything this build cannot read — a bucket or kind that has left the
+ * vocabulary, or a string somebody made up. The caller turns that into "that
+ * button is from an older Pendi", which is exactly what it is.
+ *
+ * **The one-segment form is honoured too**, and deliberately: buttons drawn
+ * before the carousel said `pl:<kind>` and meant an unfiltered list, so they
+ * resolve to `status: "all"` — the shelf they were actually showing. Reading
+ * them as `watching` would silently hand somebody a shorter list than the one
+ * they were looking at when they pressed the button.
  */
-export function parsePlaylistCursor(rest: string): { kind?: string } | null {
-  if (rest === ALL_KINDS) return {};
-  return (MediaKind.options as readonly string[]).includes(rest)
-    ? { kind: rest }
+export function parsePlaylistCursor(rest: string): PlaylistFilter | null {
+  const sep = rest.indexOf(":");
+  if (sep === -1) {
+    const kind = parseKindSegment(rest);
+    return kind === null ? null : { status: "all", ...kind };
+  }
+  const status = rest.slice(0, sep);
+  const kind = parseKindSegment(rest.slice(sep + 1));
+  if (kind === null) return null;
+  if (status === ANY) return { status: "all", ...kind };
+  return (MEDIA_STATUSES as readonly string[]).includes(status)
+    ? { status: status as MediaStatus, ...kind }
     : null;
 }
 
-/** The typed form of one page — the door behind every page button. */
-function pageCommand(kind: string | undefined, page: number): string {
-  return `/playlist list${kind ? ` kind:${kind}` : ""} page:${page}`;
+/** The kind half of a cursor: a `MediaKind`, or `*` for every kind. Null is
+ *  "not a kind this build knows", which is a stale button. */
+function parseKindSegment(seg: string): { kind?: string } | null {
+  if (seg === ANY) return {};
+  return (MediaKind.options as readonly string[]).includes(seg)
+    ? { kind: seg }
+    : null;
 }
 
 /**
- * The order a paged list needs.
+ * The cursor a page button carries — see {@link PLAYLIST_LIST_CURSOR}.
  *
- * Grouped by kind, because a mixed playlist reads as sections rather than as
- * one undifferentiated column — the shape this command already had, kept.
- * Within a kind, unfinished before finished (a title you have already watched
- * should not push a half-watched one onto page two), then alphabetical, which
- * is what makes a paged list navigable: you can guess which page something is
- * on before you turn to it.
- *
- * Kinds run in the enum's own order rather than in the order rows happen to
- * arrive, so page one holds the same titles today and tomorrow.
+ * Exported so the budget assertion can enumerate every cursor the grammar can
+ * produce and measure the longest, rather than a test re-spelling the format
+ * and agreeing with a stale copy of it.
  */
-function byKindThenTitle(a: TrackedMedia, b: TrackedMedia): number {
-  const ka = kindRank(a.kind);
-  const kb = kindRank(b.kind);
-  if (ka !== kb) return ka - kb;
-  const fa = a.completedAt ? 1 : 0;
-  const fb = b.completedAt ? 1 : 0;
-  if (fa !== fb) return fa - fb;
-  return a.title.localeCompare(b.title);
+export function cursorFor(filter: PlaylistFilter): string {
+  const status = filter.status === "all" ? ANY : filter.status;
+  return `${PLAYLIST_LIST_CURSOR}:${status}:${filter.kind ?? ANY}`;
+}
+
+/**
+ * The typed form of one view — the door behind every page button, and behind
+ * every "the rest of your playlist is over here" line.
+ *
+ * `status` is always spelled out, even where it matches the default. A line
+ * somebody retypes should say what it does rather than relying on a default
+ * that could change, and `/playlist list status:watching` is the sentence the
+ * README asks a fallback to be.
+ */
+function listCommand(filter: PlaylistFilter, page?: number): string {
+  const parts = [`/playlist list status:${filter.status}`];
+  if (filter.kind) parts.push(`kind:${filter.kind}`);
+  if (page != null && page > 1) parts.push(`page:${page}`);
+  return parts.join(" ");
+}
+
+/**
+ * The order a paged shelf needs.
+ *
+ * On `all`, bucket first — so the carousel runs from what you are doing to what
+ * you have done rather than alphabetically through an enum, and the first page
+ * is the useful one even with no filter. Then kind, because a mixed playlist
+ * reads as sections; then alphabetical, which is what makes a paged list
+ * navigable: you can guess roughly where something is before you turn to it.
+ *
+ * Every term is total and deterministic, so page four holds the same title
+ * today and tomorrow. Within a filtered view the first term is constant and
+ * falls away on its own — no branch needed.
+ */
+function compareRows(
+  a: { m: TrackedMedia; status: MediaStatus },
+  b: { m: TrackedMedia; status: MediaStatus },
+): number {
+  const sr = statusRank(a.status) - statusRank(b.status);
+  if (sr !== 0) return sr;
+  const kr = kindRank(a.m.kind) - kindRank(b.m.kind);
+  if (kr !== 0) return kr;
+  return a.m.title.localeCompare(b.m.title);
 }
 
 function kindRank(kind: string): number {
@@ -377,13 +538,28 @@ function kindRank(kind: string): number {
   return i === -1 ? MediaKind.options.length : i;
 }
 
-/** One tracked title as a row: its poster beside its words, its title pointing
- *  at wherever the provider says it lives. */
-function trackedCard(m: TrackedMedia): BotCard {
+/** One tracked title as the carousel's card: its poster beside its words, its
+ *  title pointing at wherever the provider says it lives. */
+function trackedCard(
+  m: TrackedMedia,
+  status: MediaStatus,
+  pursuit: Pursuit | undefined,
+  filter: PlaylistFilter,
+): BotCard {
   const fields: BotCardField[] = [
     { label: copy.playlist.kindLabel, value: copy.playlist.kindWord(m.kind) },
   ];
-  const progress = progressValue(m);
+  // Which bucket, but only on the unfiltered view. On a filtered page every
+  // card would carry the same word as the line above it, which is a row that
+  // says nothing — and the file header's rule is that a field only ever carries
+  // what the words do not.
+  if (filter.status === "all") {
+    fields.push({
+      label: copy.playlist.statusLabel,
+      value: copy.playlist.statusWord(status),
+    });
+  }
+  const progress = progressValue(m, status, pursuit);
   if (progress) {
     fields.push({ label: copy.playlist.progressLabel, value: progress });
   }
@@ -391,8 +567,14 @@ function trackedCard(m: TrackedMedia): BotCard {
     title: m.title,
     ...(m.url ? { url: m.url } : {}),
     fields,
-    // `inset`, always: ten heroes are not a list any more, they are ten posters
-    // with captions.
+    // A row of a list, said out loud rather than inferred. `text` here is the
+    // heading over the shelf — "In your playlist — in progress · 19 titles" —
+    // and folding that into the card would caption Frieren with it. The page
+    // holds one card, which is exactly the case where guessing from
+    // `image.prominence` used to break.
+    role: "entry",
+    // `inset`, always: a hero poster makes the card about the picture, and this
+    // card is about the title and the verb beside it.
     ...(m.imageUrl
       ? {
           image: {
@@ -422,6 +604,11 @@ function searchCard(
       },
       ...(hit.year ? [{ label: "Year", value: String(hit.year) }] : []),
     ],
+    // An `inset` hit is one of several being offered, so it is a row and says
+    // so; a `hero` is the single answer and keeps the default. The two callers
+    // differ on exactly this, which is why the role rides with the prominence
+    // rather than being inferred from it downstream.
+    ...(prominence === "inset" ? { role: "entry" as const } : {}),
     ...(hit.imageUrl
       ? { image: { url: hit.imageUrl, prominence, alt: hit.title } }
       : {}),
@@ -431,18 +618,102 @@ function searchCard(
 /**
  * Where this title has got to, in words.
  *
- * Absent for a film nobody has finished — there is no progress to report on a
- * thing you either watched or didn't, and an empty row is worse than no row.
+ * Three sources, because three kinds of thing are being counted. An episodic
+ * row counts itself. A game counts through the pursuit that holds its hours.
+ * A film that nobody has finished has no progress to report at all — there is
+ * nothing between "watched" and "didn't", and an empty row is worse than no
+ * row.
  */
-function progressValue(m: TrackedMedia): string | undefined {
-  if (m.completedAt) return copy.playlist.progressFinished();
-  if (!EPISODIC.has(m.kind)) return undefined;
-  const seen = m.watchedEpisodes.length;
-  const total = m.meta?.episodes;
-  if (total) return copy.playlist.progressOf(seen, total);
-  return seen > 0
-    ? copy.playlist.progressSoFar(seen, m.kind)
-    : copy.playlist.progressNone();
+function progressValue(
+  m: TrackedMedia,
+  status: MediaStatus,
+  pursuit: Pursuit | undefined,
+): string | undefined {
+  if (status === "completed") return copy.playlist.progressFinished();
+
+  if (EPISODIC.has(m.kind)) {
+    if (status === "caught-up") return copy.playlist.progressCaughtUp();
+    const seen = m.watchedEpisodes.length;
+    const total = m.meta?.episodes;
+    if (total) return copy.playlist.progressOf(seen, total);
+    return seen > 0
+      ? copy.playlist.progressSoFar(seen, m.kind)
+      : copy.playlist.progressNone();
+  }
+
+  if (pursuit) {
+    const { current, total, unit } = pursuit.progress;
+    return total != null
+      ? copy.playlist.pursuitProgressOf(current, total, unit)
+      : copy.playlist.pursuitProgressSoFar(current, unit);
+  }
+  return status === "not-started" ? copy.playlist.progressNone() : undefined;
+}
+
+/**
+ * The one verb this title deserves — the whole reason a page holds one card.
+ *
+ * Three answers, and which one you get is a fact about the THING rather than
+ * about what the rest of the page happened to need:
+ *
+ * - **Episodic** — `+1 ep`, or `+1 ch` for a manga. Offered on a caught-up row
+ *   too, and that is deliberate: "caught up" here is measured against the total
+ *   this row was told about, so a weekly show may well have aired past it. If
+ *   it hasn't, `markNextEpisode` says "you're caught up on X" by name, which is
+ *   a better answer than a missing button.
+ * - **Counted in time** — the pursuit's own log form, in the pursuit's own unit.
+ *   This is the affordance a shared button row could never offer, and the one
+ *   the developer went looking for: a game gets "Log hours", not `+1 ep`.
+ *   `progress.pick` re-resolves the pursuit before asking, so a renamed or
+ *   finished one answers honestly instead of writing to a stale id.
+ * - **Nothing** — a finished title, or one nothing is counting yet. See
+ *   {@link untrackedNote} for the second case, which is a sentence rather than
+ *   a button.
+ *
+ * Only an ACTIVE pursuit gets a button, because `/progress` collects active
+ * pursuits alone — drawing one for a shelved pursuit would produce a button
+ * whose own handler cannot find what it points at.
+ */
+function itemVerb(
+  m: TrackedMedia,
+  status: MediaStatus,
+  pursuit: Pursuit | undefined,
+  caps: ReplyCapabilities,
+): BotButton | null {
+  if (status === "completed") return null;
+
+  if (EPISODIC.has(m.kind)) return episodeButton(m, caps);
+
+  if (pursuit && pursuit.status === "active") {
+    return {
+      label: subjectLabel(
+        copy.playlist.logButton(pursuit.progress.unit),
+        m.title,
+        capLimit(caps, "labelChars"),
+      ),
+      style: "secondary",
+      action: { kind: "progress.pick", subject: "pursuit", id: pursuit.id },
+      // `/progress` matches its target by name across pursuits, project steps
+      // and the playlist — and the pursuit carries the title it was promoted
+      // from, so the same words reach the same place.
+      textFallback: `/progress target:${m.title}`,
+    };
+  }
+  return null;
+}
+
+/** The sentence a title gets when nothing is counting it. At the text tier this
+ *  IS the affordance, so it names a command rather than describing a state. */
+function untrackedNote(
+  m: TrackedMedia,
+  status: MediaStatus,
+  pursuit: Pursuit | undefined,
+): string | null {
+  if (status === "completed" || EPISODIC.has(m.kind)) return null;
+  // A shelved or finished pursuit is still counting the title — it just isn't
+  // accepting logs today. Telling somebody nothing counts it would be false.
+  if (pursuit) return null;
+  return copy.playlist.notCounted(m.title);
 }
 
 const epArgs = z.object({
@@ -487,6 +758,83 @@ const ep = defineSubcommand({
     return { text: copy.playlist.notWatching(a.title) };
   },
 });
+
+const pursueArgs = z.object({
+  title: arg.string({
+    desc: "Which title — part of the name is enough",
+    min: 1,
+  }),
+});
+
+/**
+ * `/playlist pursue` — start counting your time on something.
+ *
+ * The manual door onto the thing that makes "Log hours" possible at all. A game
+ * sitting in a playlist has nowhere to put an hour: hours live on a pursuit,
+ * and a tracked title only has one once it has been promoted. This is that
+ * promotion, as a command somebody can type — which is what "AI is a feature,
+ * never a gate" requires of any capability, and what the text tier requires of
+ * any affordance.
+ *
+ * Promotion is idempotent on the server (`byMediaId` returns the pursuit that
+ * already exists rather than making a second), so running this twice is safe.
+ * We look first anyway, because "already on your shelf" is a more useful answer
+ * than a confirmation of something that didn't happen.
+ */
+const pursue = defineSubcommand({
+  name: "pursue",
+  description: "Start counting your time on something in your playlist",
+  args: pursueArgs,
+  async handler(ctx, a): Promise<Reply> {
+    const [all, pursuits] = await Promise.all([
+      ctx.api.getTrackedMedia(),
+      ctx.api.getPursuits().catch(() => [] as Pursuit[]),
+    ]);
+    const hit = matchByName(all, a.title, (m) => m.title);
+    if (hit.kind === "none") {
+      return { text: copy.playlist.notInPlaylist(a.title) };
+    }
+    if (hit.kind === "many") {
+      // No button here, and none is possible: promoting carries no action of
+      // its own, so a picker would be a menu whose rows do nothing. Every
+      // candidate becomes a line somebody can retype instead — which is the
+      // same door, spelled out.
+      return {
+        text: copy.playlist.pursueAmbiguous(
+          a.title,
+          hit.items.map((m) => `/playlist pursue ${m.title}`),
+        ),
+      };
+    }
+
+    const media = hit.item;
+    const existing = pursuitsByMedia(pursuits).get(media.id);
+    if (existing) {
+      return {
+        text: copy.playlist.alreadyPursued(media.title, existing.progress.unit),
+        ...logReply(media, existing, ctx.caps),
+      };
+    }
+
+    const created = await ctx.api.promoteMediaToPursuit({ mediaId: media.id });
+    return {
+      text: copy.playlist.pursued(media.title, created.progress.unit),
+      ...logReply(media, created, ctx.caps),
+    };
+  },
+});
+
+/** The log button for a pursuit that exists, or nothing when it can't take a
+ *  log. Shared so the "already there" and "just made it" answers offer the same
+ *  next step. */
+function logReply(
+  media: TrackedMedia,
+  pursuit: Pursuit,
+  caps: ReplyCapabilities,
+): Pick<Reply, "actions"> {
+  const verb = itemVerb(media, "watching", pursuit, caps);
+  return verb ? { actions: [verb] } : {};
+}
 
 /**
  * Mark the next unwatched episode.
@@ -576,5 +924,5 @@ function describeShort(hit: MediaSearchResult): string {
 export const playlistCommand: CommandSpec = {
   name: "playlist",
   description: "Queue and browse the things you're watching and reading",
-  subcommands: [add, list, ep],
+  subcommands: [add, list, ep, pursue],
 };

@@ -27,6 +27,19 @@ function short(s: string, max = 60): string {
 }
 
 /**
+ * A counted amount, said the way a person would write it.
+ *
+ * Progress arrives as a float — half an hour logged against a game is `0.5`,
+ * and a percentage divided out lands on `33.333333333333336`. Printing that raw
+ * is the arithmetic leaking into the sentence. One decimal is as much precision
+ * as any of these units carries meaningfully, and a whole number keeps its
+ * plain form rather than growing a `.0`.
+ */
+function amount(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+}
+
+/**
  * A window of days ahead, said the way a person would.
  *
  * The window STARTS today, so "the next 1 day" is not merely stilted, it is
@@ -84,6 +97,55 @@ const UNIT_WORDS: Record<string, { short: string; one: string; many: string }> =
 function unit(kind: string) {
   return UNIT_WORDS[kind] ?? UNIT_WORDS.anime;
 }
+
+/**
+ * The four playlist buckets, in words.
+ *
+ * Keyed by the status STRING rather than by the `MediaStatus` type, exactly the
+ * way {@link KIND_WORDS} is keyed. Importing the type would point copy.ts at
+ * commands/, which every command file already points back here — and a cycle
+ * bought for one type annotation is a poor trade when the fallback (`?? status`)
+ * is the same one the kind table already relies on.
+ *
+ * `completed` reads as "finished" and not "completed" because that is what a
+ * person says about a show, and the card beside it already says "Finished ✓".
+ */
+const STATUS_WORDS: Record<string, string> = {
+  watching: "in progress",
+  "caught-up": "caught up",
+  "not-started": "not started",
+  completed: "finished",
+};
+
+/**
+ * Nothing in this bucket — one line per bucket rather than one template.
+ *
+ * A template ("Nothing {word} right now") produces "Nothing finished right
+ * now", which reads as a complaint about the person's week. Four sentences cost
+ * four lines and let each one be true and unbothered.
+ */
+const STATUS_EMPTY: Record<string, string> = {
+  watching: "Nothing on the go right now.",
+  "caught-up": "Nothing sitting caught up right now.",
+  "not-started": "Everything in your playlist has been started.",
+  completed: "Nothing finished yet.",
+};
+
+/**
+ * What a PURSUIT's unit is called on a button.
+ *
+ * `percent` is the one that cannot be said literally — "Log percent" is not
+ * something a person would ever type — so it becomes the general word. The rest
+ * are already nouns somebody would use out loud.
+ */
+const PURSUIT_UNIT_WORDS: Record<string, string> = {
+  hours: "hours",
+  percent: "progress",
+  episodes: "episodes",
+  chapters: "chapters",
+  pages: "pages",
+  sessions: "sessions",
+};
 
 export const copy = {
   // ── Linking ─────────────────────────────────────────────────────────────
@@ -196,17 +258,40 @@ export const copy = {
     listEmptyKind: (kind: string) =>
       `Nothing under ${kind} in your playlist yet. /playlist add finds something to put there.`,
     /**
-     * The lead over the list itself.
+     * The lead over the carousel.
      *
-     * The rows are cards, so this line's whole job is to say what you are
-     * looking at and how much of it — never to re-list the titles underneath
-     * it. Where a platform draws no cards, `degrade` folds every row into the
-     * words below this line, so nothing is lost by keeping it short.
+     * One card is drawn below it, so this line's whole job is to say which
+     * SHELF you are looking down and how long it is — never to describe the
+     * title, which the card is already doing. Where the platform draws no
+     * cards, `degrade` folds the card into the words below this line and prints
+     * `Page 2 of 19` beside them, so the position is never this line's to say.
      */
-    listHeader: (shown: number, total: number, kind?: string) => {
-      const what = kind ? `In your playlist, ${kind} only` : "In your playlist";
-      return shown < total ? `${what} — ${shown} of ${total}:` : `${what}:`;
-    },
+    listHeader: (statusWord: string, total: number, kind?: string) =>
+      `In your playlist — ${statusWord}${kind ? `, ${kind}` : ""} · ${total} ${
+        total === 1 ? "title" : "titles"
+      }`,
+    /** A bucket in words, falling through to the raw value for one this build
+     *  has no word for — the same courtesy {@link kindWord} extends. */
+    statusWord: (status: string) => STATUS_WORDS[status] ?? status,
+    /** Nothing in the bucket that was asked for. */
+    statusEmpty: (status: string) =>
+      STATUS_EMPTY[status] ?? `Nothing ${STATUS_WORDS[status] ?? status}.`,
+    /**
+     * Where the rest of the playlist went — "3 not started · 2 caught up · 12
+     * finished".
+     *
+     * This line is the whole reason the `status` argument is discoverable. A
+     * person whose "in progress" shelf is empty is one filter away from twelve
+     * titles they own, and a bot that answers "nothing here" without saying so
+     * has hidden their own playlist from them. Empty buckets are left out: a
+     * count of zero is not somewhere to go.
+     */
+    statusCounts: (parts: { word: string; count: number }[]) =>
+      parts.map((p) => `${p.count} ${p.word}`).join(" · "),
+    /** The runnable door onto the fullest of those other buckets. Never a
+     *  description of the argument — a command somebody can retype. */
+    statusDoor: (status: string) =>
+      `/playlist list status:${status} opens those.`,
     /** A kind in words, falling through to the kind itself for one this build
      *  has no word for — a kind added to the enum tomorrow should read a little
      *  plainly, never disappear. */
@@ -223,6 +308,66 @@ export const copy = {
      *  untouched in a playlist is a plan, not a failure. */
     progressNone: () => "Not started yet",
     progressFinished: () => "Finished ✓",
+    /**
+     * Everything this row knows about is watched, and the run is still open.
+     *
+     * Says "so far" out loud, because the count it is derived from is the total
+     * captured at track time and not an aired tally (commands/media-status.ts
+     * explains why the bot does not claim the sharper number). "Caught up" flat
+     * would be a promise about episodes nobody here has counted.
+     */
+    progressCaughtUp: () => "Caught up on what's out so far",
+    /** The row naming which bucket a title is in. Drawn only where the list is
+     *  unfiltered — on a filtered page every card would say the same word. */
+    statusLabel: "Where it's at",
+    /**
+     * The verb on a pursuit's log button — "Log hours" beside Baldur's Gate III.
+     *
+     * A game has no episode to add, which is why the shared `+1 ep` row left it
+     * with no affordance at all. One card in view means the button can be the
+     * one that fits the thing, in the unit that thing is actually counted in.
+     */
+    logButton: (pursuitUnit: string) =>
+      `Log ${PURSUIT_UNIT_WORDS[pursuitUnit] ?? pursuitUnit}`,
+    /**
+     * A title nothing is counting yet.
+     *
+     * States the fact and hands over the command, because at the text tier this
+     * sentence IS the affordance. No apology: not having started something is
+     * not a lapse.
+     */
+    notCounted: (title: string) =>
+      `Nothing's counting your time on ${short(title, 60)} yet — /playlist pursue ${short(title, 60)} starts that.`,
+    /** Promoted. Names the unit, because that is what the next button will ask
+     *  for and a person should not have to guess it. */
+    pursued: (title: string, pursuitUnit: string) =>
+      `${short(title, 60)} is on your shelf now, counted in ${PURSUIT_UNIT_WORDS[pursuitUnit] ?? pursuitUnit}.`,
+    /** Asked to start counting something already counted. The state they wanted
+     *  is the state they have, so this confirms rather than corrects. */
+    alreadyPursued: (title: string, pursuitUnit: string) =>
+      `${short(title, 60)} is already on your shelf, counted in ${PURSUIT_UNIT_WORDS[pursuitUnit] ?? pursuitUnit}.`,
+    /** A pursuit's own count, against a finish line it knows — "12 of 40
+     *  hours". The unit is the PURSUIT's, never the media kind's: a game is
+     *  counted in hours and saying "episodes" beside it would be the schema
+     *  talking over the person. */
+    pursuitProgressOf: (current: number, total: number, unit: string) =>
+      `${amount(current)} of ${amount(total)} ${PURSUIT_UNIT_WORDS[unit] ?? unit}`,
+    /** The same count with no finish line — an open-run promote leaves `total`
+     *  unset on purpose, so this is the common case and not the odd one. */
+    pursuitProgressSoFar: (current: number, unit: string) =>
+      `${amount(current)} ${PURSUIT_UNIT_WORDS[unit] ?? unit} so far`,
+    /**
+     * Several playlist titles match what `/playlist pursue` was given.
+     *
+     * Every candidate is a line somebody can retype, not a description of one.
+     * Promotion carries no button of its own, so this text IS the picker — and
+     * a picker whose rows are prose is a picker nobody can use.
+     */
+    pursueAmbiguous: (query: string, commands: string[]) =>
+      `A few things match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
+    /** `/playlist pursue` against a name that isn't in the playlist. */
+    notInPlaylist: (query: string) =>
+      `I don't see "${short(query, 40)}" in your playlist. /playlist list shows what's there, and /playlist add puts something new in it.`,
     /**
      * The verb on the mark-one-more button — "+1 ep" for a series, "+1 ch" for
      * a manga, a webtoon or serial fiction.

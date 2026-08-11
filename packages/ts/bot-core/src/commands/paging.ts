@@ -6,8 +6,11 @@
 // a cursor's leading segment names the list, and the rest belongs to that list
 // alone.
 //
-//     pl:anime   → `/playlist list kind:anime`, some page of it
-//     pl:*       → `/playlist list`, some page of it
+//     pl:watching:*      → `/playlist list status:watching`, some page of it
+//     pl:completed:anime → `/playlist list status:completed kind:anime`, ditto
+//     pl:*:*             → every bucket, every kind
+//     pl:anime           → the one-segment form buttons were drawn with before
+//                          the list grew a status filter; still every bucket
 //
 // Two properties worth keeping as more lists arrive:
 //
@@ -55,7 +58,7 @@ const PAGED_LISTS = new Map<string, PageRenderer>([
     PLAYLIST_LIST_CURSOR,
     (ctx, rest, page) => {
       const filter = parsePlaylistCursor(rest);
-      return filter ? renderPlaylistPage(ctx, filter.kind, page) : null;
+      return filter ? renderPlaylistPage(ctx, filter, page) : null;
     },
   ],
 ]);

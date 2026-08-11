@@ -261,6 +261,12 @@ async function pickerReply(
       cards.push({
         title: item.title,
         ...(item.subtitle ? { subtitle: item.subtitle } : {}),
+        // A tile is one row of the picker, not the answer to the question —
+        // `text` here is "Which one?", the heading OVER the tiles, and folding
+        // it into one would caption that title with somebody else's question.
+        // Said out loud rather than inferred from the poster, because a picker
+        // whose items happen to have no artwork is still a picker.
+        role: "entry" as const,
         ...(item.imageUrl
           ? {
               image: {

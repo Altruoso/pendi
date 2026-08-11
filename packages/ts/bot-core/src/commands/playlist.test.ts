@@ -1,23 +1,27 @@
-// `/playlist list` as a paged list of cards — and the properties that keep it
-// honest on the way to a platform and back.
+// `/playlist list` as a carousel — one title a page, with the verb that fits
+// it — and the properties that keep it honest on the way to a platform and
+// back.
 //
-// The failures being guarded against are all ones that shipped: four buttons
-// reading "+1 ep" with nothing saying which title each moved, a list of posters
-// nobody could see, and a page button that would have answered "that button is
-// from an older Pendi" because no spec was registered for it.
+// The failures being guarded against are all ones that shipped: eight embeds in
+// one message mixing every state at once, a shared row of four `+1 ep` buttons
+// covering half of them, a game with no affordance at all because a shared row
+// can only offer the verb most rows happen to share, and a page button that
+// would have answered "that button is from an older Pendi" because no spec was
+// registered for it.
 
 import { describe, expect, it } from "vitest";
-import type { TrackedMedia } from "@pendi/types";
+import { MediaKind, type Pursuit, type TrackedMedia } from "@pendi/types";
 import { dispatchAction } from "../actions";
 import { decodeAction, encodeAction, pageCursorBudget } from "../actions/codec";
 import { DISCORD_LIMITS } from "../limits";
-import { PAGE_CONTROL_SLOTS, degrade } from "../replies";
+import { degrade } from "../replies";
 import type { Reply, ReplyCapabilities } from "../replies";
 import { fakeClient, fakeCtx, RICH_CAPS, TEXT_CAPS } from "../testing/fakes";
 import { dispatchCommand } from "./index";
+import { MEDIA_STATUSES, classifyMedia } from "./media-status";
+import { cursorFor } from "./playlist.command";
 
-/** A platform that draws cards: what every real rich adapter supplies, and what
- *  the page size is derived from. */
+/** A platform that draws cards: what every real rich adapter supplies. */
 const CARD_CAPS: ReplyCapabilities = {
   ...RICH_CAPS,
   maxButtons: DISCORD_LIMITS.buttons,
@@ -37,13 +41,27 @@ function media(over: Partial<TrackedMedia> = {}): TrackedMedia {
   } as TrackedMedia;
 }
 
+function pursuit(over: Partial<Pursuit> = {}): Pursuit {
+  return {
+    id: "pursuit:1",
+    title: "Baldur's Gate III",
+    kind: "finish-game",
+    status: "active",
+    progress: { unit: "hours", current: 12 },
+    nature: ["personal"],
+    log: [],
+    createdAt: "2026-08-01T00:00:00.000Z",
+    ...over,
+  } as Pursuit;
+}
+
 /** N tracked titles, distinct enough to tell apart in an assertion. */
 function shelf(n: number, over: Partial<TrackedMedia> = {}): TrackedMedia[] {
   return Array.from({ length: n }, (_, i) =>
     media({
       id: `media:${i}`,
       // Zero-padded so alphabetical order and numeric order agree, which is
-      // what lets a test say "page two starts at Show 10".
+      // what lets a test say "page eleven holds Show 10".
       title: `Show ${String(i).padStart(2, "0")}`,
       ...over,
     }),
@@ -54,10 +72,14 @@ function listReply(
   items: TrackedMedia[],
   args: Record<string, unknown> = {},
   caps: ReplyCapabilities = CARD_CAPS,
+  pursuits: Pursuit[] = [],
 ): Promise<Reply> {
   return dispatchCommand(
     fakeCtx({
-      api: fakeClient({ getTrackedMedia: async () => items } as never),
+      api: fakeClient({
+        getTrackedMedia: async () => items,
+        getPursuits: async () => pursuits,
+      } as never),
       caps,
     }),
     "playlist",
@@ -66,75 +88,97 @@ function listReply(
   );
 }
 
-describe("/playlist list — one card per title", () => {
-  it("gives every title its own card, with its poster and its link", async () => {
-    const reply = await listReply([
-      media({
-        id: "media:1",
-        title: "Frieren",
-        imageUrl: "https://art.test/frieren.jpg",
-        url: "https://anilist.test/frieren",
-        meta: { episodes: 28 } as TrackedMedia["meta"],
-      }),
-    ]);
-
-    expect(reply.card).toMatchObject({
-      title: "Frieren",
-      url: "https://anilist.test/frieren",
-      // `inset` and never `hero`: ten posters at full width stop being a list.
-      image: {
-        url: "https://art.test/frieren.jpg",
-        prominence: "inset",
-        alt: "Frieren",
-      },
-    });
-    expect(reply.card?.fields).toEqual([
-      { label: "Kind", value: "Anime" },
-      { label: "Progress", value: "3 of 28" },
-    ]);
+describe("the status taxonomy", () => {
+  it("separates the four states the developer named", () => {
+    // Started, with more to come.
+    expect(
+      classifyMedia(media({ watchedEpisodes: [1, 2], meta: { episodes: 12 } })),
+    ).toBe("watching");
+    // Every episode this row knows about, and not marked finished.
+    expect(
+      classifyMedia(media({ watchedEpisodes: [1, 2], meta: { episodes: 2 } })),
+    ).toBe("caught-up");
+    expect(classifyMedia(media({ watchedEpisodes: [] }))).toBe("not-started");
+    expect(
+      classifyMedia(media({ completedAt: "2026-08-01T00:00:00.000Z" })),
+    ).toBe("completed");
   });
 
-  it("counts in the unit the KIND uses, not the one the field is named after", async () => {
-    // `watchedEpisodes` stores chapters too, so the noun has to come from the
-    // kind — otherwise a manga card reads "2 episodes" beside "Kind: Manga".
-    const anime = await listReply([media({ watchedEpisodes: [1, 2] })]);
-    expect(anime.card?.fields).toContainEqual({
-      label: "Progress",
-      value: "2 episodes so far",
-    });
-    const manga = await listReply([
-      media({ kind: "manga", watchedEpisodes: [1, 2] }),
-    ]);
-    expect(manga.card?.fields).toContainEqual({
-      label: "Progress",
-      value: "2 chapters so far",
-    });
+  it("keeps a title with no known total watching rather than claiming it is caught up", () => {
+    // The honest under-claim: `meta.episodes` is the total captured at track
+    // time, never an aired count, so absent means there is nothing to be caught
+    // up AGAINST. Guessing the other way tells somebody they are caught up
+    // while an episode sits unwatched.
+    expect(classifyMedia(media({ watchedEpisodes: [1, 2, 3] }))).toBe(
+      "watching",
+    );
   });
 
-  it("puts the same unit on the button beside it", async () => {
-    const manga = await listReply([media({ kind: "manga", title: "Berserk" })]);
-    expect(manga.actions?.[0].label).toBe("+1 ch · Berserk");
-    const anime = await listReply([media({ title: "Frieren" })]);
-    expect(anime.actions?.[0].label).toBe("+1 ep · Frieren");
-    // Webtoons are numbered in episodes by the platforms that publish them —
-    // the reader's word, not the neighbouring manga row's.
-    const webtoon = await listReply([
-      media({ kind: "webtoon", title: "Tower of God" }),
-    ]);
-    expect(webtoon.actions?.[0].label).toBe("+1 ep · Tower of God");
+  it("reads a game's progress off the pursuit that counts it, not off episodes", () => {
+    const bg3 = media({ id: "media:9", kind: "game", watchedEpisodes: [] });
+    // Nothing counting it yet.
+    expect(classifyMedia(bg3)).toBe("not-started");
+    // Twelve hours in.
+    expect(classifyMedia(bg3, pursuit({ mediaId: "media:9" }))).toBe(
+      "watching",
+    );
+    // Past the finish line the pursuit knows about, but nobody marked it done.
+    expect(
+      classifyMedia(
+        bg3,
+        pursuit({
+          mediaId: "media:9",
+          progress: { unit: "hours", current: 40, total: 40 },
+        }),
+      ),
+    ).toBe("caught-up");
   });
 
-  it("calls an untouched title not started, rather than nothing", async () => {
-    const reply = await listReply([media({ watchedEpisodes: [] })]);
-    expect(reply.card?.fields).toContainEqual({
-      label: "Progress",
-      value: "Not started yet",
-    });
+  it("lets the media row alone decide finished, even against a done pursuit", () => {
+    // One fact, one record. A title that disagrees with itself across two rows
+    // is worse than one that is a little behind.
+    const done = pursuit({ mediaId: "media:9", status: "done" });
+    expect(classifyMedia(media({ id: "media:9", kind: "game" }), done)).toBe(
+      "watching",
+    );
+  });
+});
+
+describe("/playlist list — a carousel of one", () => {
+  it("draws exactly one card a page, however many titles there are", async () => {
+    const reply = await listReply(shelf(19));
+    expect([reply.card, ...(reply.cards ?? [])]).toHaveLength(1);
+    expect(reply.cards).toBeUndefined();
+    expect(reply.paging).toMatchObject({ page: 1, pageCount: 19 });
+    expect(reply.followUps).toBeUndefined();
+  });
+
+  it("says which shelf you are on and how long it is", async () => {
+    const reply = await listReply(shelf(19));
+    expect(reply.text).toContain("In your playlist — in progress · 19 titles");
+    // The card is the title; the lead line never repeats it.
+    expect(reply.text).not.toContain("Show 00");
+  });
+
+  it("marks the card as a row, so the heading is never folded into it", async () => {
+    // A page holding ONE imageless card is exactly where the old
+    // `image.prominence === "inset"` guess broke, captioning the title with
+    // "In your playlist".
+    const reply = await listReply([media({ imageUrl: undefined })]);
+    expect(reply.card?.role).toBe("entry");
+  });
+
+  it("draws no paging for a shelf of one", async () => {
+    const reply = await listReply([media()]);
+    expect(reply.paging).toBeUndefined();
+  });
+
+  it("shows the last page rather than nothing when the shelf has shrunk", async () => {
+    const reply = await listReply(shelf(3), { page: 99 });
+    expect(reply.paging).toMatchObject({ page: 3, pageCount: 3 });
   });
 
   it("reads the list without reordering the caller's array", async () => {
-    // The sort is in place. Without a copy, reading the playlist silently
-    // reorders whatever the client handed back — a side effect of a GET.
     const items = [
       media({ id: "media:1", kind: "manga", title: "Zed" }),
       media({ id: "media:2", kind: "anime", title: "Alpha" }),
@@ -143,83 +187,301 @@ describe("/playlist list — one card per title", () => {
     await listReply(items);
     expect(items.map((m) => m.id)).toEqual(order);
   });
+});
 
-  it("names serial fiction as a format, not as a genre", async () => {
-    // "Kind: Fiction" beside "Kind: Book" reads as a genre — and most books
-    // are fiction.
-    const reply = await listReply([media({ kind: "fiction", title: "Worm" })]);
+describe("/playlist list — it defaults to what you can act on", () => {
+  /** One of each state, so a default render has something to leave out. */
+  const mixed = (): TrackedMedia[] => [
+    media({ id: "m:w", title: "Watching", watchedEpisodes: [1] }),
+    media({
+      id: "m:c",
+      title: "Caught",
+      watchedEpisodes: [1, 2],
+      meta: { episodes: 2 } as TrackedMedia["meta"],
+    }),
+    media({ id: "m:n", title: "Untouched", watchedEpisodes: [] }),
+    media({
+      id: "m:f",
+      title: "Finished",
+      completedAt: "2026-08-01T00:00:00.000Z",
+    }),
+  ];
+
+  it("shows only what is in progress when nobody asked for more", async () => {
+    const reply = await listReply(mixed());
+    expect(reply.card?.title).toBe("Watching");
+    expect(reply.paging).toBeUndefined();
+  });
+
+  it("reaches each of the other buckets by a typed argument", async () => {
+    for (const [status, title] of [
+      ["caught-up", "Caught"],
+      ["not-started", "Untouched"],
+      ["completed", "Finished"],
+    ] as const) {
+      const reply = await listReply(mixed(), { status });
+      expect(reply.card?.title, status).toBe(title);
+    }
+  });
+
+  it("shows every bucket at once for status:all, in a useful order", async () => {
+    const pages: string[] = [];
+    for (let p = 1; p <= 4; p++) {
+      const reply = await listReply(mixed(), { status: "all", page: p });
+      pages.push(reply.card?.title ?? "");
+    }
+    // What you're doing first, what you've done last.
+    expect(pages).toEqual(["Watching", "Caught", "Untouched", "Finished"]);
+  });
+
+  it("names which bucket a card is in only where the view is mixed", async () => {
+    const all = await listReply(mixed(), { status: "all" });
+    expect(all.card?.fields).toContainEqual({
+      label: "Where it's at",
+      value: "in progress",
+    });
+    // On a filtered page every card would carry the same word as the line
+    // above it, which is a row that says nothing.
+    const filtered = await listReply(mixed());
+    expect(filtered.card?.fields?.map((f) => f.label)).not.toContain(
+      "Where it's at",
+    );
+  });
+
+  it("keeps the kind filter working alongside the status one", async () => {
+    const items = [
+      media({
+        id: "m:1",
+        kind: "anime",
+        title: "Anime One",
+        watchedEpisodes: [1],
+      }),
+      media({
+        id: "m:2",
+        kind: "manga",
+        title: "Manga One",
+        watchedEpisodes: [1],
+      }),
+    ];
+    const reply = await listReply(items, { kind: "manga" });
+    expect(reply.card?.title).toBe("Manga One");
+    expect(reply.text).toContain("in progress, Manga");
+  });
+});
+
+describe("/playlist list — an empty shelf names the others", () => {
+  it("says the playlist is empty only when it is", async () => {
+    const reply = await listReply([]);
+    expect(reply.text).toContain("Your playlist is empty");
+  });
+
+  it("blames the filter, not the playlist, when the KIND is what emptied it", async () => {
+    const reply = await listReply(shelf(3), { kind: "manga" });
+    expect(reply.text).toContain("Nothing under Manga");
+    expect(reply.text).not.toContain("playlist is empty");
+  });
+
+  it("names the other buckets with counts, and a command that opens one", async () => {
+    // This is the whole reason the argument is discoverable: a person whose
+    // "in progress" shelf is empty is one filter away from titles they own.
+    const items = [
+      ...shelf(3, { watchedEpisodes: [] }).map((m, i) => ({
+        ...m,
+        id: `n:${i}`,
+      })),
+      ...shelf(12, { completedAt: "2026-08-01T00:00:00.000Z" }).map((m, i) => ({
+        ...m,
+        id: `f:${i}`,
+      })),
+    ];
+    const reply = await listReply(items);
+
+    expect(reply.text).toContain("Nothing on the go right now.");
+    expect(reply.text).toContain("3 not started");
+    expect(reply.text).toContain("12 finished");
+    // The door points at the FULLEST other bucket, not the first.
+    expect(reply.text).toContain(
+      "/playlist list status:completed opens those.",
+    );
+  });
+
+  it("keeps the kind filter on the door it offers", async () => {
+    const items = shelf(4, { kind: "manga", watchedEpisodes: [] }).map(
+      (m, i) => ({ ...m, id: `n:${i}` }),
+    );
+    const reply = await listReply(items, { kind: "manga" });
+    expect(reply.text).toContain(
+      "/playlist list status:not-started kind:manga opens those.",
+    );
+  });
+
+  it("says nothing about elsewhere when there is nowhere else to go", async () => {
+    // A short shelf that is the WHOLE playlist has no other bucket to point
+    // at, and inventing "0 finished" would be a door onto nothing.
+    const reply = await listReply(shelf(2));
+    expect(reply.text).toBe("In your playlist — in progress · 2 titles");
+  });
+
+  it("introduces the other buckets while the shelf is still short", async () => {
+    // Near-empty, not just empty: three titles left is when somebody needs to
+    // know the rest of their playlist is an argument away.
+    const items = [
+      ...shelf(2).map((m, i) => ({ ...m, id: `w:${i}` })),
+      ...shelf(9, { completedAt: "2026-08-01T00:00:00.000Z" }).map((m, i) => ({
+        ...m,
+        id: `f:${i}`,
+      })),
+    ];
+    const reply = await listReply(items);
+    expect(reply.text).toContain("9 finished");
+    // A long shelf does not repeat that on every one of its pages.
+    const long = await listReply(shelf(19));
+    expect(long.text).not.toContain("finished");
+  });
+});
+
+describe("/playlist list — the verb fits the thing", () => {
+  it("gives a series the episode it counts in", async () => {
+    const anime = await listReply([media({ title: "Frieren" })]);
+    expect(anime.actions?.[0].label).toBe("+1 ep · Frieren");
+    const manga = await listReply([media({ kind: "manga", title: "Berserk" })]);
+    expect(manga.actions?.[0].label).toBe("+1 ch · Berserk");
+    // Webtoons are numbered in episodes by the platforms that publish them.
+    const webtoon = await listReply([
+      media({ kind: "webtoon", title: "Tower of God" }),
+    ]);
+    expect(webtoon.actions?.[0].label).toBe("+1 ep · Tower of God");
+  });
+
+  it("gives a game its hours — the button a shared row could never draw", async () => {
+    // The developer's own case: "for now i cant log an hour into bg3".
+    const bg3 = media({
+      id: "media:9",
+      kind: "game",
+      title: "Baldur's Gate III",
+      watchedEpisodes: [],
+    });
+    const reply = await listReply([bg3], {}, CARD_CAPS, [
+      pursuit({ id: "pursuit:7", mediaId: "media:9" }),
+    ]);
+
+    expect(reply.actions?.[0].label).toBe("Log hours · Baldur's Gate III");
+    expect(reply.actions?.[0].action).toEqual({
+      kind: "progress.pick",
+      subject: "pursuit",
+      id: "pursuit:7",
+    });
+    expect(reply.actions?.[0].textFallback).toBe(
+      "/progress target:Baldur's Gate III",
+    );
     expect(reply.card?.fields).toContainEqual({
-      label: "Kind",
-      value: "Serial fiction",
+      label: "Progress",
+      value: "12 hours so far",
     });
   });
 
-  it("leaves a film with no progress row rather than an empty one", async () => {
-    const reply = await listReply([
-      media({ kind: "movie", title: "Arrival", watchedEpisodes: [] }),
-    ]);
-    expect(reply.card?.fields).toEqual([{ label: "Kind", value: "Movie" }]);
+  it("logs a game in the pursuit's own unit, not the media field's", async () => {
+    const reply = await listReply(
+      [media({ id: "media:9", kind: "game", title: "Hades" })],
+      {},
+      CARD_CAPS,
+      [
+        pursuit({
+          mediaId: "media:9",
+          progress: { unit: "sessions", current: 4, total: 20 },
+        }),
+      ],
+    );
+    expect(reply.actions?.[0].label).toContain("Log sessions");
+    expect(reply.card?.fields).toContainEqual({
+      label: "Progress",
+      value: "4 of 20 sessions",
+    });
   });
 
-  it("reports a finished title as finished, whatever its kind", async () => {
-    const reply = await listReply([
-      media({ completedAt: "2026-08-01T00:00:00.000Z" }),
-    ]);
+  it("names the command that starts counting when nothing does yet", async () => {
+    // No button is possible, so the sentence IS the affordance.
+    const reply = await listReply(
+      [
+        media({
+          id: "media:9",
+          kind: "game",
+          title: "Baldur's Gate III",
+          watchedEpisodes: [],
+        }),
+      ],
+      { status: "not-started" },
+    );
+
+    expect(reply.actions).toBeUndefined();
+    expect(reply.text).toContain("/playlist pursue Baldur's Gate III");
+  });
+
+  it("draws no button for a pursuit that cannot take a log", async () => {
+    // `/progress` collects ACTIVE pursuits alone, so a button pointing at a
+    // shelved one would be a button its own handler cannot resolve.
+    const reply = await listReply(
+      [media({ id: "media:9", kind: "game", title: "Hades" })],
+      { status: "all" },
+      CARD_CAPS,
+      [pursuit({ mediaId: "media:9", status: "shelved" })],
+    );
+    expect(reply.actions).toBeUndefined();
+    // And it does not claim nothing is counting it, because something is.
+    expect(reply.text).not.toContain("/playlist pursue");
+  });
+
+  it("offers no verb on something already finished", async () => {
+    const reply = await listReply(
+      [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
+      { status: "completed" },
+    );
+    expect(reply.actions).toBeUndefined();
     expect(reply.card?.fields).toContainEqual({
       label: "Progress",
       value: "Finished ✓",
     });
   });
 
-  it("does not repeat the titles in the words above the cards", async () => {
-    // The rows ARE the cards. Listing them again in `text` says everything
-    // twice on any platform that draws both, which is what this command
-    // shipped as.
-    const reply = await listReply(shelf(3));
-    expect(reply.text).not.toContain("Show 00");
-    expect(reply.text).toContain("In your playlist");
-  });
-});
-
-describe("/playlist list — the +1 ep button names its subject", () => {
-  it("puts the title on the button, so four of them are four different things", async () => {
-    const reply = await listReply([
-      media({ id: "media:1", title: "Frieren" }),
-      media({ id: "media:2", title: "Dandadan" }),
-    ]);
-    const labels = (reply.actions ?? []).map((b) => b.label);
-    expect(labels).toHaveLength(2);
-    expect(new Set(labels).size).toBe(2);
-    for (const label of labels) expect(label).toContain("+1 ep");
-    expect(labels.some((l) => l.includes("Frieren"))).toBe(true);
-    expect(labels.some((l) => l.includes("Dandadan"))).toBe(true);
-  });
-
-  it("keeps two titles that differ only at the end apart in a tight label", async () => {
-    // The real case: a long shared prefix and a season number at the end.
-    // Trimming the tail — which is what `degrade`'s clamp does — would make
-    // these two buttons read identically.
+  it("still offers the next episode on a caught-up series", async () => {
+    // "Caught up" is measured against the total this row was TOLD about, so a
+    // weekly show may well have aired past it. If it hasn't, marking answers
+    // "you're caught up on X" by name — a better answer than a missing button.
     const reply = await listReply(
       [
-        media({ id: "media:1", title: "Attack on Titan Final Season Part 1" }),
-        media({ id: "media:2", title: "Attack on Titan Final Season Part 2" }),
+        media({
+          title: "Frieren",
+          watchedEpisodes: [1, 2],
+          meta: { episodes: 2 } as TrackedMedia["meta"],
+        }),
       ],
-      {},
-      { ...CARD_CAPS, limits: { ...DISCORD_LIMITS, labelChars: 24 } },
+      { status: "caught-up" },
     );
+    expect(reply.actions?.[0].label).toBe("+1 ep · Frieren");
+    expect(reply.card?.fields).toContainEqual({
+      label: "Progress",
+      value: "Caught up on what's out so far",
+    });
+  });
 
-    const labels = (reply.actions ?? []).map((b) => b.label);
-    expect(labels).toHaveLength(2);
-    expect(labels[0]).not.toBe(labels[1]);
-    for (const label of labels) expect(label.length).toBeLessThanOrEqual(24);
+  it("keeps a film with no progress row rather than an empty one", async () => {
+    const reply = await listReply(
+      [media({ kind: "movie", title: "Arrival", watchedEpisodes: [] })],
+      { status: "not-started" },
+    );
+    expect(reply.card?.fields?.map((f) => f.label)).toEqual([
+      "Kind",
+      "Progress",
+    ]);
+    expect(reply.card?.fields).toContainEqual({
+      label: "Progress",
+      value: "Not started yet",
+    });
   });
 
   it("never cuts a title in half a character, at any budget", async () => {
     // An emoji is two code units. Cutting between them yields a lone surrogate,
-    // which renders as U+FFFD — not a shortened label, a broken one. There are
-    // TWO cut points, the head and the tail, and whether either lands on a pair
-    // boundary depends on the budget: at a single width one of the two nudges
-    // can be deleted with every test still green. So sweep the widths.
+    // which renders as U+FFFD — not a shortened label, a broken one.
     for (let labelChars = 10; labelChars <= 40; labelChars++) {
       const reply = await listReply(
         [media({ title: "🎬".repeat(50) })],
@@ -228,7 +490,6 @@ describe("/playlist list — the +1 ep button names its subject", () => {
       );
       const label = reply.actions?.[0].label ?? "";
       expect(label, `${labelChars}`).not.toContain("�");
-      // No unpaired surrogate anywhere in it.
       for (let i = 0; i < label.length; i++) {
         const code = label.charCodeAt(i);
         if (code >= 0xd800 && code <= 0xdbff) {
@@ -254,129 +515,41 @@ describe("/playlist list — the +1 ep button names its subject", () => {
       ...CARD_CAPS,
       limits: { ...DISCORD_LIMITS, labelChars: 8 },
     } as ReplyCapabilities);
-    // Nothing left to name with, so the button says what it does and the
-    // typed door still carries the title.
     expect(reply.actions?.[0].label).toBe("+1 ep");
     expect(reply.actions?.[0].textFallback).toBe("/playlist ep Frieren");
-  });
-
-  it("keeps the many→select fork, with distinct rows", async () => {
-    const many = shelf(9);
-    const reply = await listReply(many, {}, { ...CARD_CAPS, maxButtons: 5 });
-    expect(reply.actions).toBeUndefined();
-    const labels = (reply.choices?.options ?? []).map((o) => o.label);
-    expect(labels).toHaveLength(9);
-    expect(new Set(labels).size).toBe(9);
-    // One select spans every kind at once, so its placeholder cannot name a
-    // unit: "Mark an episode" over a row reading "+1 ch" contradicts itself.
-    expect(reply.choices?.placeholder).not.toMatch(/episode|chapter/i);
-  });
-});
-
-describe("/playlist list — paging", () => {
-  it("pages at the platform's card limit rather than spilling into follow-ups", async () => {
-    const reply = await listReply(shelf(24));
-    // Ten cards is Discord's ceiling: one page is one message, so a row and
-    // its button are never on different messages.
-    expect([reply.card, ...(reply.cards ?? [])]).toHaveLength(10);
-    expect(reply.paging).toMatchObject({ page: 1, pageCount: 3 });
-    expect(reply.followUps).toBeUndefined();
-  });
-
-  it("draws no paging at all for a list that fits", async () => {
-    const reply = await listReply(shelf(4));
-    expect(reply.paging).toBeUndefined();
-  });
-
-  it("hands the next page the pages it says it has", async () => {
-    const two = await listReply(shelf(24), { page: 2 });
-    expect(two.paging).toMatchObject({ page: 2, pageCount: 3 });
-    expect(two.card?.title).toBe("Show 10");
-    const three = await listReply(shelf(24), { page: 3 });
-    expect(three.card?.title).toBe("Show 20");
-    expect([three.card, ...(three.cards ?? [])]).toHaveLength(4);
-  });
-
-  it("shows the last page rather than nothing when the list has shrunk", async () => {
-    // A button drawn against a longer list, pressed after two titles were
-    // finished and filtered away.
-    const reply = await listReply(shelf(12), { page: 9 });
-    expect(reply.paging).toMatchObject({ page: 2, pageCount: 2 });
-  });
-
-  it("says how much of the list this page is", async () => {
-    const reply = await listReply(shelf(24));
-    expect(reply.text).toBe("In your playlist — 10 of 24:");
-  });
-
-  it("names a page that exists in the typed fallback, at both ends", async () => {
-    const first = await listReply(shelf(24));
-    expect(first.paging?.textFallback).toBe("/playlist list page:2");
-    // On the last page the only page to name is the one behind you.
-    const last = await listReply(shelf(24), { page: 3 });
-    expect(last.paging?.textFallback).toBe("/playlist list page:2");
-  });
-
-  it("carries the filter through the fallback and the cursor", async () => {
-    const mixed = [...shelf(12), ...shelf(12, { kind: "manga" })].map(
-      (m, i) => ({
-        ...m,
-        id: `media:${i}`,
-      }),
-    );
-    const reply = await listReply(mixed, { kind: "anime" });
-    expect(reply.paging?.cursor).toBe("pl:anime");
-    expect(reply.paging?.textFallback).toBe("/playlist list kind:anime page:2");
-  });
-
-  it("leaves the page controls room out of the button budget", async () => {
-    // `degrade` reserves PAGE_CONTROL_SLOTS before clamping `actions`, so a
-    // handler that emitted a full budget of buttons would watch two of them
-    // overflow onto a message of their own.
-    const caps = { ...CARD_CAPS, maxButtons: 8 };
-    const reply = await listReply(shelf(24), {}, caps);
-    expect(reply.paging).toBeDefined();
-    expect(reply.actions?.length ?? 0).toBeLessThanOrEqual(
-      8 - PAGE_CONTROL_SLOTS,
-    );
-    // And what survives folding is not an overflow message.
-    expect(degrade(reply, caps).followUps).toBeUndefined();
-  });
-
-  it("orders by kind, then unfinished first, then alphabetically", async () => {
-    const reply = await listReply([
-      media({ id: "media:1", kind: "manga", title: "Berserk" }),
-      media({
-        id: "media:2",
-        kind: "anime",
-        title: "Aardvark",
-        completedAt: "2026-08-01T00:00:00.000Z",
-      }),
-      media({ id: "media:3", kind: "anime", title: "Zenith" }),
-    ]);
-    const titles = [reply.card, ...(reply.cards ?? [])].map((c) => c?.title);
-    // anime before manga (the enum's order); within anime, the unfinished
-    // "Zenith" ahead of the finished "Aardvark".
-    expect(titles).toEqual(["Zenith", "Aardvark", "Berserk"]);
   });
 });
 
 describe("/playlist list — the cursor", () => {
-  it("fits inside the page-turn budget on every platform we know", async () => {
-    const reply = await listReply(shelf(24));
-    const cursor = reply.paging?.cursor ?? "";
-    expect(cursor.length).toBeLessThanOrEqual(
-      pageCursorBudget(DISCORD_LIMITS.actionIdChars),
+  it("fits inside the page-turn budget for every view the grammar can express", async () => {
+    // Enumerated rather than eyeballed: a fifth bucket or a longer kind cannot
+    // quietly push the longest cursor past the budget without failing here.
+    const every = [...MEDIA_STATUSES, "all" as const].flatMap((status) =>
+      [undefined, ...MediaKind.options].map((kind) =>
+        cursorFor({ status, kind }),
+      ),
     );
-    // And the conservative budget a caller with no platform in hand gets, so
-    // the button encodes inline rather than living on the store's TTL.
-    expect(cursor.length).toBeLessThanOrEqual(pageCursorBudget());
+    const longest = every.reduce((a, b) => (b.length > a.length ? b : a));
+    expect(longest).toBe("pl:not-started:webtoon");
+    expect(longest.length).toBe(22);
+    for (const cursor of every) {
+      expect(cursor.length, cursor).toBeLessThanOrEqual(
+        pageCursorBudget(DISCORD_LIMITS.actionIdChars),
+      );
+      // And the conservative budget a caller with no platform in hand gets, so
+      // the button encodes inline rather than living on the store's TTL.
+      expect(cursor.length, cursor).toBeLessThanOrEqual(pageCursorBudget());
+    }
   });
 
-  it("round-trips through a button id unchanged", async () => {
-    const reply = await listReply(shelf(24), { kind: "anime" });
+  it("carries the status and the kind through a button id unchanged", async () => {
+    const mixed = [
+      ...shelf(3, { kind: "manga" }).map((m, i) => ({ ...m, id: `g:${i}` })),
+    ];
+    const reply = await listReply(mixed, { kind: "manga" });
     const paging = reply.paging;
     if (!paging) throw new Error("expected a paged reply");
+    expect(paging.cursor).toBe("pl:watching:manga");
 
     const id = encodeAction(
       { kind: "page.turn", cursor: paging.cursor, page: paging.page + 1 },
@@ -384,72 +557,103 @@ describe("/playlist list — the cursor", () => {
     );
     expect(decodeAction(id)).toEqual({
       kind: "page.turn",
-      cursor: "pl:anime",
+      cursor: "pl:watching:manga",
       page: 2,
     });
+  });
+
+  it("names a page that exists in the typed fallback, at both ends", async () => {
+    const first = await listReply(shelf(3));
+    expect(first.paging?.textFallback).toBe(
+      "/playlist list status:watching page:2",
+    );
+    // On the last page the only page to name is the one behind you.
+    const last = await listReply(shelf(3), { page: 3 });
+    expect(last.paging?.textFallback).toBe(
+      "/playlist list status:watching page:2",
+    );
   });
 });
 
 describe("the page.turn action", () => {
-  const items = shelf(24);
-  const ctx = () =>
+  const items = shelf(19);
+  const ctx = (rows: TrackedMedia[] = items) =>
     fakeCtx({
-      api: fakeClient({ getTrackedMedia: async () => items } as never),
+      api: fakeClient({
+        getTrackedMedia: async () => rows,
+        getPursuits: async () => [],
+      } as never),
       caps: CARD_CAPS,
     });
 
   it("is registered — a page button is not a button from an older Pendi", async () => {
     const reply = await dispatchAction(ctx(), {
       kind: "page.turn",
+      cursor: "pl:watching:*",
+      page: 11,
+    });
+    expect(reply.text).not.toContain("older Pendi");
+    expect(reply.card?.title).toBe("Show 10");
+    expect(reply.paging).toMatchObject({ page: 11, pageCount: 19 });
+  });
+
+  it("re-reads rather than remembering, so a turned page is current", async () => {
+    const reply = await dispatchAction(ctx(shelf(3)), {
+      kind: "page.turn",
+      cursor: "pl:watching:*",
+      page: 2,
+    });
+    expect(reply.paging).toMatchObject({ page: 2, pageCount: 3 });
+  });
+
+  it("carries the bucket the page was drawn under", async () => {
+    const rows = [
+      media({ id: "m:w", title: "Watching", watchedEpisodes: [1] }),
+      media({
+        id: "m:f",
+        title: "Finished",
+        completedAt: "2026-08-01T00:00:00.000Z",
+      }),
+    ];
+    const reply = await dispatchAction(ctx(rows), {
+      kind: "page.turn",
+      cursor: "pl:completed:*",
+      page: 1,
+    });
+    expect(reply.card?.title).toBe("Finished");
+  });
+
+  it("reads a cursor drawn before the list had buckets as the whole list", async () => {
+    // A one-segment `pl:<kind>` meant an unfiltered list. Reading it as
+    // `watching` would hand somebody a shorter list than the one they were
+    // looking at when they pressed the button.
+    const rows = [
+      media({ id: "m:w", title: "Watching", watchedEpisodes: [1] }),
+      media({
+        id: "m:f",
+        title: "Finished",
+        completedAt: "2026-08-01T00:00:00.000Z",
+      }),
+    ];
+    const reply = await dispatchAction(ctx(rows), {
+      kind: "page.turn",
       cursor: "pl:*",
       page: 2,
     });
     expect(reply.text).not.toContain("older Pendi");
-    expect(reply.card?.title).toBe("Show 10");
-    expect(reply.paging).toMatchObject({ page: 2, pageCount: 3 });
-  });
-
-  it("re-reads rather than remembering, so a turned page is current", async () => {
-    // The same cursor against a shorter list: the answer is today's list, not
-    // the one the button was drawn over.
-    const shrunk = fakeCtx({
-      api: fakeClient({ getTrackedMedia: async () => shelf(11) } as never),
-      caps: CARD_CAPS,
-    });
-    const reply = await dispatchAction(shrunk, {
-      kind: "page.turn",
-      cursor: "pl:*",
-      page: 2,
-    });
     expect(reply.paging).toMatchObject({ page: 2, pageCount: 2 });
-    expect([reply.card, ...(reply.cards ?? [])]).toHaveLength(1);
-  });
-
-  it("carries the filter the page was drawn under", async () => {
-    const mixed = [
-      ...shelf(12),
-      ...shelf(12, { kind: "manga" }).map((m) => ({
-        ...m,
-        id: `manga:${m.id}`,
-      })),
-    ];
-    const filtered = fakeCtx({
-      api: fakeClient({ getTrackedMedia: async () => mixed } as never),
-      caps: CARD_CAPS,
-    });
-    const reply = await dispatchAction(filtered, {
-      kind: "page.turn",
-      cursor: "pl:manga",
-      page: 2,
-    });
-    expect(reply.paging).toMatchObject({ page: 2, pageCount: 2 });
-    for (const card of [reply.card, ...(reply.cards ?? [])]) {
-      expect(card?.fields).toContainEqual({ label: "Kind", value: "Manga" });
-    }
+    expect(reply.card?.title).toBe("Finished");
   });
 
   it("answers warmly for a cursor this build cannot read", async () => {
-    for (const cursor of ["pl:nonsense", "nosuchlist:1", "pl", ""]) {
+    for (const cursor of [
+      "pl:nonsense:*",
+      "pl:watching:nonsense",
+      "pl:nonsense",
+      "nosuchlist:1",
+      "pl",
+      "",
+    ]) {
       const reply = await dispatchAction(ctx(), {
         kind: "page.turn",
         cursor,
@@ -460,9 +664,6 @@ describe("the page.turn action", () => {
   });
 
   it("finds no list in a name JavaScript put on every object", async () => {
-    // The cursor arrives from a platform. Looked up in a plain object,
-    // `constructor` resolves to `Object`, which is callable and returns
-    // something truthy — a non-Reply handed back as though a list had drawn it.
     for (const cursor of ["constructor:x", "__proto__:x", "toString:x"]) {
       const reply = await dispatchAction(ctx(), {
         kind: "page.turn",
@@ -475,8 +676,50 @@ describe("the page.turn action", () => {
 });
 
 describe("/playlist list — what the poorest surface gets", () => {
+  it("walks every page with every title and every verb still reachable", async () => {
+    // The floor, asserted rather than assumed: a text-tier user loses layout,
+    // never information or a door. So walk the WHOLE carousel and check that
+    // each title and each of its verbs arrives in words.
+    const rows = [
+      media({ id: "m:1", title: "Frieren", watchedEpisodes: [1] }),
+      media({
+        id: "m:2",
+        kind: "manga",
+        title: "Berserk",
+        watchedEpisodes: [1],
+      }),
+      media({ id: "m:3", kind: "game", title: "Hades", watchedEpisodes: [] }),
+      media({ id: "m:4", kind: "game", title: "Celeste", watchedEpisodes: [] }),
+    ];
+    const pursuits = [pursuit({ id: "pursuit:3", mediaId: "m:3" })];
+
+    const seen: string[] = [];
+    for (let page = 1; page <= rows.length; page++) {
+      const reply = await listReply(
+        rows,
+        { status: "all", page },
+        TEXT_CAPS,
+        pursuits,
+      );
+      seen.push(degrade(reply, TEXT_CAPS).text);
+    }
+    const all = seen.join("\n");
+
+    // Every title arrived.
+    for (const r of rows) expect(all, r.title).toContain(r.title);
+    // And every verb, as something somebody can type.
+    expect(all).toContain("/playlist ep Frieren");
+    expect(all).toContain("/playlist ep Berserk");
+    // The game that IS counted logs against its pursuit…
+    expect(all).toContain("/progress target:Hades");
+    // …and the one that isn't says how to start.
+    expect(all).toContain("/playlist pursue Celeste");
+    // Turning the page never needs a button either.
+    expect(all).toContain("/playlist list status:all page:2");
+  });
+
   it("loses the pictures and the layout, never a title or a door", async () => {
-    const reply = await listReply(shelf(24), {}, TEXT_CAPS);
+    const reply = await listReply(shelf(19), {}, TEXT_CAPS);
     const folded = degrade(reply, TEXT_CAPS);
 
     expect(folded.card).toBeUndefined();
@@ -484,45 +727,11 @@ describe("/playlist list — what the poorest surface gets", () => {
     expect(folded.actions).toBeUndefined();
     expect(folded.paging).toBeUndefined();
 
-    // Every title on the page is in the words.
-    for (let i = 0; i < 5; i++) {
-      expect(folded.text).toContain(`Show ${String(i).padStart(2, "0")}`);
-    }
-    // Every `+1 ep` is still reachable by typing.
+    expect(folded.text).toContain("Show 00");
     expect(folded.text).toContain("/playlist ep Show 00");
-    // And so is the next page.
-    expect(folded.text).toContain("Page 1 of 5 — /playlist list page:2");
-  });
-
-  it("pages by a readable number where cards are folded into words", async () => {
-    // A text platform draws no cards, so its `cards` limit — 1, conservatively
-    // — describes nothing. Paging by it would hand somebody a playlist one
-    // title at a time; paging by ten would hand them a fifty-line message,
-    // since a folded card is up to five lines.
-    const reply = await listReply(shelf(24), {}, TEXT_CAPS);
-    expect(reply.paging).toMatchObject({ page: 1, pageCount: 5 });
-    expect([reply.card, ...(reply.cards ?? [])]).toHaveLength(5);
-  });
-
-  it("pages a text platform by the readable number even when it declares cards", async () => {
-    // A declared `cards` is a count of cards DRAWN, and the text tier draws
-    // none — it folds each into five lines of words. Without this clause a text
-    // bridge that supplied Discord's limits would page by ten, which is a
-    // fifty-line message. Both default fixtures omit `limits`, so only a
-    // declaring text platform can tell the two clauses apart.
-    const reply = await listReply(shelf(24), {}, {
-      ...TEXT_CAPS,
-      limits: DISCORD_LIMITS,
-    } as ReplyCapabilities);
-    expect(reply.paging?.pageCount).toBe(5);
-  });
-
-  it("does not page a rich platform one card at a time because it declared nothing", async () => {
-    // RICH_CAPS supplies no `limits`, so `capLimit` answers 1 out of the
-    // conservative floor — which as a page size turns a 24-title playlist into
-    // 24 pages. An adapter that declares nothing gets a readable page instead.
-    const reply = await listReply(shelf(24), {}, RICH_CAPS);
-    expect(reply.paging?.pageCount).toBe(5);
+    expect(folded.text).toContain(
+      "Page 1 of 19 — /playlist list status:watching page:2",
+    );
   });
 
   it("keeps the poster's address once there is nowhere to draw it", async () => {
@@ -537,16 +746,89 @@ describe("/playlist list — what the poorest surface gets", () => {
   });
 });
 
-describe("/playlist list — an empty answer tells the truth", () => {
-  it("says the playlist is empty only when it is", async () => {
-    const reply = await listReply([]);
-    expect(reply.text).toContain("Your playlist is empty");
+describe("/playlist pursue — the door onto counting time", () => {
+  const pursueCtx = (
+    items: TrackedMedia[],
+    pursuits: Pursuit[] = [],
+    promoted: Pursuit = pursuit(),
+  ) => {
+    const calls: unknown[] = [];
+    const ctx = fakeCtx({
+      api: fakeClient({
+        getTrackedMedia: async () => items,
+        getPursuits: async () => pursuits,
+        promoteMediaToPursuit: async (input: unknown) => {
+          calls.push(input);
+          return promoted;
+        },
+      } as never),
+      caps: CARD_CAPS,
+    });
+    return { ctx, calls };
+  };
+
+  it("promotes a title and hands back the button that logs against it", async () => {
+    const bg3 = media({
+      id: "media:9",
+      kind: "game",
+      title: "Baldur's Gate III",
+    });
+    const { ctx, calls } = pursueCtx(
+      [bg3],
+      [],
+      pursuit({ id: "pursuit:7", mediaId: "media:9" }),
+    );
+    const reply = await dispatchCommand(ctx, "playlist", "pursue", {
+      title: "baldur",
+    });
+
+    expect(calls).toEqual([{ mediaId: "media:9" }]);
+    expect(reply.text).toContain("counted in hours");
+    expect(reply.actions?.[0].action).toEqual({
+      kind: "progress.pick",
+      subject: "pursuit",
+      id: "pursuit:7",
+    });
   });
 
-  it("blames the filter, not the playlist, when the filter is what emptied it", async () => {
-    const reply = await listReply(shelf(3), { kind: "manga" });
-    expect(reply.text).toContain("Nothing under Manga");
-    expect(reply.text).not.toContain("playlist is empty");
+  it("says so rather than promoting twice", async () => {
+    const bg3 = media({ id: "media:9", kind: "game", title: "BG3" });
+    const { ctx, calls } = pursueCtx(
+      [bg3],
+      [pursuit({ id: "pursuit:7", mediaId: "media:9" })],
+    );
+    const reply = await dispatchCommand(ctx, "playlist", "pursue", {
+      title: "bg3",
+    });
+
+    expect(calls).toEqual([]);
+    expect(reply.text).toContain("already on your shelf");
+    // Still offers the log, because that is what they were reaching for.
+    expect(reply.actions?.[0].label).toContain("Log hours");
+  });
+
+  it("offers every candidate as a line somebody can retype", async () => {
+    const { ctx } = pursueCtx([
+      media({ id: "m:1", title: "Read Rust Book" }),
+      media({ id: "m:2", title: "Reading Rainbow" }),
+    ]);
+    const reply = await dispatchCommand(ctx, "playlist", "pursue", {
+      title: "read",
+    });
+    // No picker: promoting carries no action of its own, so a menu would be
+    // rows that do nothing.
+    expect(reply.choices).toBeUndefined();
+    expect(reply.text).toContain("/playlist pursue Read Rust Book");
+    expect(reply.text).toContain("/playlist pursue Reading Rainbow");
+  });
+
+  it("points at the playlist when the title is not in it", async () => {
+    const { ctx } = pursueCtx([media({ title: "Frieren" })]);
+    const reply = await dispatchCommand(ctx, "playlist", "pursue", {
+      title: "elden ring",
+    });
+    expect(reply.text).toContain("/playlist list");
+    expect(reply.actions).toBeUndefined();
   });
 });
 
@@ -580,25 +862,30 @@ describe("/playlist add — the hits are worth looking at", () => {
     expect(reply.card).toMatchObject({
       title: "Frieren",
       url: "https://anilist.test/frieren",
-      // One thing, shown properly.
       image: { url: "https://art.test/frieren.jpg", prominence: "hero" },
     });
+    // The single hit IS the answer, so it keeps the default role and a rich
+    // adapter may fold the reply's words inside it.
+    expect(reply.card?.role).toBeUndefined();
   });
 
-  it("gives several hits a poster each, inset so they still read as a list", async () => {
+  it("gives several hits a poster each, marked as the rows they are", async () => {
     const reply = await search([
       hit({ externalId: "1", title: "Frieren" }),
       hit({ externalId: "2", title: "Frieren OVA" }),
     ]);
     const cards = [reply.card, ...(reply.cards ?? [])];
     expect(cards).toHaveLength(2);
-    for (const card of cards) expect(card?.image?.prominence).toBe("inset");
+    for (const card of cards) {
+      expect(card?.image?.prominence).toBe("inset");
+      // "A few matches for…" is the heading over the hits, never one hit's
+      // own words.
+      expect(card?.role).toBe("entry");
+    }
     expect(reply.choices?.options).toHaveLength(2);
   });
 
   it("never trades a way to pick for a picture it cannot draw", async () => {
-    // Twelve hits on a platform that draws ten cards: ten posters, and still
-    // twelve ways to choose.
     const results = Array.from({ length: 12 }, (_, i) =>
       hit({ externalId: `e${i}`, title: `Match ${i}` }),
     );

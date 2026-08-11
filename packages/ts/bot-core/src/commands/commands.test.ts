@@ -374,6 +374,20 @@ const MEDIA_ROW = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** A pursuit linked to a tracked row — what makes a game loggable, and so what
+ *  makes its carousel page draw a verb at all. */
+const MEDIA_PURSUIT = (over: Record<string, unknown> = {}) => ({
+  id: "pursuit:1",
+  title: "Baldur's Gate III",
+  kind: "finish-game",
+  status: "active",
+  progress: { unit: "hours", current: 12 },
+  nature: ["personal"],
+  log: [],
+  createdAt: "2026-08-01T00:00:00.000Z",
+  ...over,
+});
+
 /** A platform that draws cards — what a list's page size is derived from. The
  *  default fixture caps supply no `limits`, so they report the conservative
  *  `cards: 1` and would page every list one row at a time. */
@@ -525,23 +539,32 @@ const DOOR_CASES: DoorCase[] = [
     },
   },
   {
-    name: "/playlist list — the +1 ep buttons",
+    name: "/playlist list — the +1 ep button on the title in view",
     command: "playlist",
     subcommand: "list",
-    api: { getTrackedMedia: async () => [MEDIA_ROW()] },
+    api: {
+      getTrackedMedia: async () => [MEDIA_ROW()],
+      getPursuits: async () => [],
+    },
   },
   {
-    name: "/playlist list — past the budget, one select",
+    name: "/playlist list — a game logs hours against its pursuit",
     command: "playlist",
     subcommand: "list",
-    // Card limits, so nine titles are one page and the fork under test is the
-    // button/select one rather than the paging one.
+    // The verb a shared button row could never draw. Its fallback is a
+    // `/progress` invocation rather than a `/playlist` one, which is exactly
+    // the case a per-kind affordance introduces and the guard has to cover.
     ctx: { caps: CARD_CAPS },
     api: {
-      getTrackedMedia: async () =>
-        Array.from({ length: 9 }, (_, i) =>
-          MEDIA_ROW({ id: `media:${i}`, title: `Show ${i}` }),
-        ),
+      getTrackedMedia: async () => [
+        MEDIA_ROW({
+          id: "media:9",
+          kind: "game",
+          title: "Baldur's Gate III",
+          watchedEpisodes: [],
+        }),
+      ],
+      getPursuits: async () => [MEDIA_PURSUIT({ mediaId: "media:9" })],
     },
   },
   {
@@ -554,6 +577,20 @@ const DOOR_CASES: DoorCase[] = [
         Array.from({ length: 24 }, (_, i) =>
           MEDIA_ROW({ id: `media:${i}`, title: `Show ${i}` }),
         ),
+      getPursuits: async () => [],
+    },
+  },
+  {
+    name: "/playlist pursue — the log button on a freshly promoted title",
+    command: "playlist",
+    subcommand: "pursue",
+    args: { title: "baldur" },
+    api: {
+      getTrackedMedia: async () => [
+        MEDIA_ROW({ id: "media:9", kind: "game", title: "Baldur's Gate III" }),
+      ],
+      getPursuits: async () => [],
+      promoteMediaToPursuit: async () => MEDIA_PURSUIT({ mediaId: "media:9" }),
     },
   },
   {
@@ -809,6 +846,7 @@ describe("every affordance has a typed door behind it", () => {
       "playlist add",
       "playlist list",
       "playlist ep",
+      "playlist pursue",
       "progress",
       "day",
       "focus status",
