@@ -2,6 +2,7 @@
 // in — plus the registry invariants that keep registration honest.
 
 import { describe, expect, it } from "vitest";
+import { PendiApiError } from "@pendi/client";
 import { walkArgs } from "../args";
 import type { BotCtx } from "../ctx";
 import type { Reply } from "../replies";
@@ -609,6 +610,62 @@ const DOOR_CASES: DoorCase[] = [
     },
   },
   {
+    name: "/focus resume — the timer controls",
+    command: "focus",
+    subcommand: "resume",
+    api: {
+      getLiveFocus: async () => ({
+        ...LIVE_FOCUS,
+        phase: "paused",
+        phaseEndsAt: undefined,
+        pausedFrom: "work",
+        pausedRemainingSec: 600,
+      }),
+      resumeFocus: async () => LIVE_FOCUS,
+    },
+  },
+  {
+    name: "/focus stop — lost the race, the timer as it actually is",
+    // `stop` normally answers with words alone; it only draws buttons on the
+    // conflict path, which is exactly why that path needed its own fixture.
+    command: "focus",
+    subcommand: "stop",
+    api: {
+      getLiveFocus: (() => {
+        let n = 0;
+        return async () =>
+          n++ === 0
+            ? LIVE_FOCUS
+            : {
+                ...LIVE_FOCUS,
+                // A different session took the slot, so we re-render rather
+                // than stopping a run somebody just started.
+                startedAt: "2026-08-11T12:00:00.000Z",
+                version: 1,
+              };
+      })(),
+      stopFocus: async () => {
+        throw new PendiApiError(409, "conflict", {
+          code: "FOCUS_VERSION_CONFLICT",
+        });
+      },
+    },
+  },
+  {
+    name: "/link unlink — asks first, with the confirm button",
+    command: "link",
+    subcommand: "unlink",
+    args: {},
+    ctx: {
+      link: {
+        linked: true,
+        pendiUserId: "user:1",
+        token: "t",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      },
+    },
+  },
+  {
     name: "/link status — connected, the disconnect button",
     command: "link",
     subcommand: "status",
@@ -722,7 +779,10 @@ describe("every affordance has a typed door behind it", () => {
       "focus status",
       "focus start",
       "focus pause",
+      "focus resume",
+      "focus stop",
       "link status",
+      "link unlink",
     ]) {
       expect(drawing, `no fixture draws ${leaf}`).toContain(leaf);
     }
