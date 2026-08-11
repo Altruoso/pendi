@@ -34,7 +34,7 @@
 // two rules about what a viewer may be shown of everybody else's position —
 // live next door in media-comparison-view.ts, where this package's plugin-free
 // vitest can reach them.
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type {
 	AcceptMediaComparisonRequest,
 	BindMediaComparisonRequest,
@@ -58,6 +58,9 @@ class MediaComparisonsStore {
 	/** Keyed by comparison id alone — a position has no window. */
 	#progress = new SvelteMap<string, MediaComparisonProgressResponse | null>();
 	#progressInflight = new Set<string>();
+	/** Ids whose position read has finished, however it finished. Reactive,
+	 *  because a surface reads it to tell a failure from a load in flight. */
+	#progressSettled = new SvelteSet<string>();
 	/** "Who else is watching this", keyed `provider|externalId`. */
 	#companions = new SvelteMap<string, MediaCompanionsResponse | null>();
 	#companionsInflight = new Set<string>();
@@ -127,8 +130,32 @@ class MediaComparisonsStore {
 	 */
 	progress(id: string): MediaComparisonProgressResponse | null | undefined {
 		if (this.#progress.has(id)) return this.#progress.get(id);
-		if (!this.#progressInflight.has(id)) void this.#fetchProgress(id);
-		return this.#progress.get(id);
+		// Reading the settled marker is what makes {@link retryProgress} work: a
+		// read that failed with anything but a `ServerRequiredError` writes nothing
+		// to `#progress`, so there is no cache entry whose deletion could wake this
+		// derived. The marker is the dependency it leaves behind — set on the way
+		// out, cleared by a retry — which both stops an unrelated re-render from
+		// hammering a dead endpoint and gives the retry something to change.
+		if (!this.#progressSettled.has(id) && !this.#progressInflight.has(id)) {
+			void this.#fetchProgress(id);
+		}
+		return undefined;
+	}
+
+	/** Whether the position read for one comparison has FINISHED, however it
+	 *  finished — the same distinction `media.settled` draws, and for the same
+	 *  reason: without it a failure is indistinguishable from still loading, and
+	 *  a surface can only render a blank it cannot explain. */
+	progressSettled(id: string): boolean {
+		return this.#progressSettled.has(id);
+	}
+
+	/** Ask for the positions again after a failed read. Drops the marker AND the
+	 *  cached answer, so the next read starts clean; awaited, so a caller can
+	 *  show that something is happening. */
+	async retryProgress(id: string): Promise<void> {
+		this.#invalidateProgress(id);
+		await this.#fetchProgress(id);
 	}
 
 	async #fetchProgress(id: string): Promise<void> {
@@ -148,6 +175,9 @@ class MediaComparisonsStore {
 			if (err instanceof ServerRequiredError && gen === this.#gen(id)) this.#progress.set(id, null);
 		} finally {
 			this.#progressInflight.delete(id);
+			// Only when this answer is still about the current state: a read whose
+			// generation moved on says nothing about whether the CURRENT one settled.
+			if (gen === this.#gen(id)) this.#progressSettled.add(id);
 		}
 	}
 
@@ -216,6 +246,7 @@ class MediaComparisonsStore {
 		this.#bumpGen(id);
 		this.#cache.set(id, null);
 		this.#progress.delete(id);
+		this.#progressSettled.delete(id);
 		if (this.#list !== undefined) this.#list = this.#list.filter((c) => c.id !== id);
 	}
 
@@ -388,6 +419,9 @@ class MediaComparisonsStore {
 	#invalidateProgress(id: string): void {
 		this.#bumpGen(id);
 		this.#progress.delete(id);
+		// The marker has to go with the answer, or a read that settled in failure
+		// would keep the next one from ever starting.
+		this.#progressSettled.delete(id);
 	}
 }
 

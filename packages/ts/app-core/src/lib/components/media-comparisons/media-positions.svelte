@@ -114,6 +114,40 @@
 	const needsPlaylist = $derived(!progressPlacesViewer(res?.progress, currentUserId));
 	const gate = $derived(playlistGate(needsPlaylist, media));
 
+	/**
+	 * WHICH read could not answer — and it matters, because `needsPlaylist` is
+	 * true whenever `progress` does not carry the viewer, which an unloaded
+	 * `res` satisfies too. Classifying on the playlist alone therefore blamed the
+	 * playlist for a comparison read that failed, and a retry that fixed only the
+	 * playlist made the sentence vanish while the column stayed blank — the
+	 * silent blank this notice exists to end, one read over.
+	 *
+	 * The positions read is checked FIRST because it is the one whose failure
+	 * makes the other question unanswerable.
+	 */
+	const trouble = $derived<'positions' | 'playlist' | undefined>(
+		res === undefined && mediaComparisons.progressSettled(comparison.id)
+			? 'positions'
+			: gate === 'failed'
+				? 'playlist'
+				: undefined
+	);
+
+	let retrying = $state(false);
+
+	/** Retry BOTH reads, whichever is named: they are cheap, idempotent, and a
+	 *  person pressing this is asking for the surface to work, not for one of two
+	 *  requests they cannot see. */
+	async function retry() {
+		if (retrying) return;
+		retrying = true;
+		try {
+			await Promise.all([mediaComparisons.retryProgress(comparison.id), media.load(true)]);
+		} finally {
+			retrying = false;
+		}
+	}
+
 	const rows = $derived(
 		memberRows(comparison, res?.progress, currentUserId, { revealed, viewerCopy })
 	);
@@ -222,23 +256,25 @@
 			<Eye class="size-3.5" /> Show how far everyone is
 		</Button>
 	{/if}
-	{#if gate === 'failed'}
-		<!-- The blank explained, and a way out of it. Without your own playlist
-		     there is nothing to measure a spoiler against, so nothing is shown —
-		     said plainly rather than left as an empty column somebody would read as
-		     "nobody has watched anything". Calm, not an alarm: nothing here is
-		     broken for anybody else in this comparison. -->
+	{#if trouble}
+		<!-- The blank explained, and a way out of it — naming the read that
+		     actually failed, because blaming the wrong one is worse than saying
+		     nothing. Calm, not an alarm: nothing here is broken for anybody else in
+		     this comparison, and nothing is said about the friend or the title. -->
 		<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 			<p class="text-xs text-muted-foreground">
-				Your playlist didn't load, so nobody's place is shown yet.
+				{trouble === 'positions'
+					? "Couldn't load how far everyone has got."
+					: "Your playlist didn't load, so nobody's place is shown yet."}
 			</p>
 			<Button
 				variant="ghost"
 				size="sm"
 				class="h-8 px-2 text-xs font-normal"
-				onclick={() => void media.load(true)}
+				disabled={retrying}
+				onclick={retry}
 			>
-				Try again
+				{retrying ? 'Checking…' : 'Try again'}
 			</Button>
 		</div>
 	{/if}

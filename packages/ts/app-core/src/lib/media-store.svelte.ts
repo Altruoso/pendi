@@ -43,9 +43,14 @@ class MediaStore {
 	 * call this on mount, and a page can hold many of them at once — a friend's
 	 * page renders one position list per shared title — so without this every
 	 * mount in the same tick saw `loaded === false` and fired its own three
-	 * requests. `force` deliberately does NOT join the queue: it is only used
-	 * after a write, where the whole point is to see something the in-flight read
-	 * predates.
+	 * requests.
+	 *
+	 * **`force` deliberately does NOT join the queue.** Every caller that passes
+	 * it — a write that just changed the list, a login refresh, a signal refresh,
+	 * a person tapping Try again — is asking for something an in-flight read may
+	 * predate, and handing them that read back would answer a question they did
+	 * not ask. The retry is the clearest case: joining would report the failure
+	 * that is already on screen.
 	 */
 	async load(force = false): Promise<void> {
 		if (this.loaded && !force) return;

@@ -6,10 +6,13 @@
  *
  * Kept OUT of `media-comparisons.svelte.ts` for the same reason
  * `comparison-view.ts` is kept out of `comparisons.svelte.ts`: this package's
- * vitest config deliberately bypasses the Svelte plugin because its unit tests
- * cover PURE modules, so a helper living beside `$state` cannot be imported by
- * a test at all. Splitting them is what makes the two rules below testable
- * rather than merely written down — see media-comparison-view.test.ts.
+ * vitest config deliberately bypasses the Svelte plugin, so a module built on
+ * runes needs `$state` stubbed to the identity in `vi.hoisted` and its singleton
+ * dependencies mocked before a test can import it at all (the pattern
+ * `tracker-deltas.test.ts`, `todos-data.test.ts` and `media-store.test.ts` use).
+ * That is a real cost to pay per test file, not an impossibility — pure readings
+ * simply do not pay it, which is why the two rules below live here and are
+ * checked directly. See media-comparison-view.test.ts.
  *
  * ## The two rules this module enforces STRUCTURALLY
  *
