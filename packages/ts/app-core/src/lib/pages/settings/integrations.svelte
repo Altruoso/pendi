@@ -34,7 +34,16 @@
 	const serverBacked = runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
 	let links = $state<IntegrationLink[] | undefined>(undefined);
+	// Whether the last read FAILED, kept apart from `links` on purpose. "I asked
+	// and the answer was none" and "I could not ask" are different facts, and on
+	// the one page whose job is auditing what can act as you, collapsing them into
+	// an empty state is a false all-clear.
+	let listFailed = $state(false);
 	let approval = $state<ApprovalView>({ kind: 'none' });
+	// The code the person said "not me" to. Cleared from the URL, but the URL
+	// updates a navigation later — so without remembering it here the peek effect
+	// re-reads the same code and puts the consent card straight back.
+	let declinedCode = $state<string | null>(null);
 	let confirming = $state<IntegrationLink | null>(null);
 	let busy = $state(false);
 	// The instant the "ago" labels are measured against, re-stamped whenever the
@@ -44,14 +53,20 @@
 	let now = $state(Date.now());
 
 	const code = $derived(page.url.searchParams.get('approve'));
+	/** A decision is on the table — the moment the security note is worth most. */
+	const deciding = $derived(approval.kind === 'asking' || approval.kind === 'approving');
+	const hasLinks = $derived((links?.length ?? 0) > 0);
 
 	async function refresh() {
 		if (!serverBacked) return;
 		try {
 			links = await api.listIntegrations();
+			listFailed = false;
 			now = Date.now();
 		} catch {
-			links = [];
+			// Leave `links` as it was: a stale list is still a truer answer than an
+			// empty one, and the card below says the reading is out of date.
+			listFailed = true;
 		}
 	}
 
@@ -66,6 +81,7 @@
 	$effect(() => {
 		const c = code;
 		if (!c || !serverBacked) return;
+		if (c === declinedCode) return;
 		if (approval.kind !== 'none') return;
 		approval = { kind: 'loading' };
 		void peekApproval(api, c).then((v) => (approval = v));
@@ -86,6 +102,9 @@
 	 *  non-event by design: nothing is told, nothing is recorded, and the code
 	 *  simply lapses on its own ten-minute timer. */
 	function dismiss() {
+		// Remembered BEFORE the state is cleared: `clearCode` navigates, and until
+		// that lands `code` still reads the declined one.
+		declinedCode = code;
 		approval = { kind: 'none' };
 		clearCode();
 	}
@@ -113,6 +132,18 @@
 		}
 	}
 </script>
+
+<!-- What approving really grants and what disconnecting really takes back.
+     Rendered next to whichever surface is asking something of the reader: the
+     consent card while a decision is open, the list once there is one. Never
+     under an empty state or a skeleton, where it would explain nothing. -->
+{#snippet explainer()}
+	<p class="rounded-lg bg-muted/50 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
+		A connected app acts as you, and only after you approved it from this page. Disconnecting stops
+		it getting back in straight away; a session it already holds runs out on its own within about
+		fifteen minutes.
+	</p>
+{/snippet}
 
 <header class="mb-8 space-y-1">
 	<h1 class="font-display text-2xl font-semibold tracking-tight">Integrations</h1>
@@ -150,8 +181,9 @@
 								: platformName(approval.platform)} wants to connect to your Pendi account
 						</p>
 						<p class="text-sm text-muted-foreground">
-							Approving lets it act as you on {platformName(approval.platform)} — logging trackers, starting
-							timers, adding to-dos. You can disconnect it here whenever you like.
+							Approving lets it act as you on {platformName(approval.platform)} — seeing your day and
+							when you're free, logging trackers, starting timers, adding to-dos. You can disconnect it
+							here whenever you like.
 						</p>
 					</div>
 				</div>
@@ -164,6 +196,7 @@
 					</Button>
 				</div>
 			</section>
+			{@render explainer()}
 		{:else if approval.kind === 'approved'}
 			<section class="flex items-start gap-3 rounded-xl border p-4">
 				<ShieldCheck class="mt-0.5 size-5 shrink-0 text-primary" />
@@ -199,7 +232,20 @@
 
 		<section class="space-y-3">
 			<h2 class="text-sm font-medium text-muted-foreground">Connected accounts</h2>
-			{#if links === undefined}
+			{#if listFailed && !hasLinks}
+				<!-- NOT the empty state. "Nothing is connected" is a claim this page is
+				     in no position to make when it couldn't read the list at all. -->
+				<div class="space-y-3 rounded-xl border border-dashed p-6 text-center">
+					<div class="space-y-1">
+						<p class="font-medium">Couldn't check right now.</p>
+						<p class="text-sm text-muted-foreground">
+							This isn't a list of what's connected — it's what we couldn't reach. Have another go
+							in a moment.
+						</p>
+					</div>
+					<Button variant="outline" class="h-9" onclick={() => void refresh()}>Try again</Button>
+				</div>
+			{:else if links === undefined}
 				<div class="space-y-2">
 					<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
 				</div>
@@ -228,12 +274,19 @@
 					{/each}
 				</ul>
 			{/if}
+			<!-- Beside the list only when there IS one. Explaining how to disconnect
+			     a thing under "Nothing connected yet" is chrome for an empty room,
+			     and the approval card carries its own copy of this above. -->
+			{#if !deciding && hasLinks}
+				{@render explainer()}
+			{/if}
 		</section>
 
-		<p class="rounded-lg bg-muted/50 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
-			A connected app acts as you, and only after you approved it from this page. Disconnecting
-			takes effect immediately — the next thing it tries finds no link at all.
-		</p>
+		{#if listFailed && hasLinks}
+			<p class="text-sm text-muted-foreground">
+				This list was last read a moment ago and couldn't be refreshed just now.
+			</p>
+		{/if}
 	</div>
 {/if}
 
@@ -244,7 +297,7 @@
 	bind:open={() => confirming !== null, (v) => !v && (confirming = null)}
 	headed
 	title={confirming ? `Disconnect ${linkTitle(confirming)}?` : 'Disconnect?'}
-	description="It stops being able to act for you right away. You can link it again from the chat app any time."
+	description="It can't get back in after this, and anything it's already holding runs out within about fifteen minutes. You can link it again from the chat app any time."
 	class="sm:max-w-md"
 >
 	<div class="flex justify-end gap-2 px-2 pt-3">
