@@ -50,7 +50,11 @@ const SPEC: ProgressCardSpec = {
     "2026-08-09": 34,
   },
   goal: 25,
-  note: "Six days out of seven, and the one you missed was a Thursday.",
+  // A note ADDS something. It must not re-spell the datum printed directly
+  // above it — "6 of 7 days" followed by "six days out of seven" is a caption
+  // for a number the reader has already read, and this fixture is what every
+  // later card will copy the pattern from.
+  note: "Your longest sittings land on the days you start before noon.",
 };
 
 /** PNG magic, then the IHDR width/height — enough to know resvg produced a real
@@ -120,6 +124,28 @@ describe("the progress card", () => {
     expect(card.width).toBe(logical.width * 2);
     expect(card.svg).toContain("<svg");
     writeFileSync(resolve(OUT, `progress-${name}.png`), card.png);
+    // The vector goes out beside the raster: it is what makes a layout question
+    // answerable by reading rather than by squinting at pixels.
+    writeFileSync(resolve(OUT, `progress-${name}.svg`), card.svg);
+  });
+
+  // Both the empty slot and the goal line are DASHED, and a dash is a claim
+  // about pixels that only the vector can settle. satori drops the
+  // `borderStyle` shorthand without complaining and draws a solid outline
+  // instead — which the first version shipped, under a comment explaining why
+  // dashed was the right choice. No colour assertion would ever have caught it.
+  it("actually dashes what it says it dashes", async () => {
+    const card = await renderCard(progressCard, SPEC, DEFAULT_APPEARANCE);
+    const dashes = card.svg.match(/stroke-dasharray/g) ?? [];
+    // One unlogged day in the fixture, plus the goal line.
+    expect(dashes).toHaveLength(2);
+
+    const noGoal = await renderCard(
+      progressCard,
+      { ...SPEC, goal: undefined },
+      DEFAULT_APPEARANCE,
+    );
+    expect(noGoal.svg.match(/stroke-dasharray/g) ?? []).toHaveLength(1);
   });
 
   it("draws an empty window without inventing anything", async () => {
@@ -127,11 +153,15 @@ describe("the progress card", () => {
       title: "Stretching",
       days: DAYS,
       counts: {},
-      note: "Nothing logged yet — the bars fill in as you go.",
+      note: "Log whenever you like — there is no streak here to break.",
     };
     const card = await renderCard(progressCard, empty, DEFAULT_APPEARANCE);
     expect(pngSize(card.png).width).toBe(progressCard.size(empty).width * 2);
-    expect(card.alt).toBe("Stretching — 0 of 7 days logged.");
+    // Not "0 of 7 days logged" — see DESIGN.md on empty states.
+    expect(card.alt).toBe(
+      "Stretching — nothing logged yet; all 7 days still open.",
+    );
+    expect(card.alt).not.toMatch(/\b0 of\b/);
     writeFileSync(resolve(OUT, "progress-empty.png"), card.png);
   });
 
@@ -139,6 +169,57 @@ describe("the progress card", () => {
     expect(progressCard.alt(SPEC)).toBe(
       "Reading — 6 of 7 days logged, 28.5 pages on a typical day, goal 25 pages a day.",
     );
+  });
+
+  // The digest is a cache key, and `resolvedTheme` cannot reach the drawing for
+  // anyone whose theme is not `system`. Three records, one picture, one key —
+  // otherwise every OS light/dark flip evicts the card cache of every user with
+  // an explicit theme.
+  it("does not key on a field that cannot change the picture", async () => {
+    const base = appearance({ theme: "dusk", accent: "sage" });
+    const withLightMirror = appearance({
+      theme: "dusk",
+      accent: "sage",
+      resolvedTheme: "light",
+    });
+    const withDarkMirror = appearance({
+      theme: "dusk",
+      accent: "sage",
+      resolvedTheme: "dark",
+    });
+    const [a, b, c] = await Promise.all(
+      [base, withLightMirror, withDarkMirror].map((p) =>
+        renderCard(progressCard, SPEC, p),
+      ),
+    );
+    expect(b.svg).toBe(a.svg);
+    expect(c.svg).toBe(a.svg);
+    expect(b.digest).toBe(a.digest);
+    expect(c.digest).toBe(a.digest);
+  });
+
+  // …and the converse, so the fix above cannot have gone too far: a mirror that
+  // DOES reach the drawing must still key apart.
+  it("still keys on a mirror that `system` actually resolves through", async () => {
+    const light = await renderCard(
+      progressCard,
+      SPEC,
+      appearance({ theme: "system", resolvedTheme: "light" }),
+    );
+    const dark = await renderCard(
+      progressCard,
+      SPEC,
+      appearance({ theme: "system", resolvedTheme: "dark" }),
+    );
+    expect(light.digest).not.toBe(dark.digest);
+    // And `system`→light shares a key with an outright Light choice, because
+    // they are the same picture.
+    const explicit = await renderCard(
+      progressCard,
+      SPEC,
+      appearance({ theme: "light" }),
+    );
+    expect(explicit.digest).toBe(light.digest);
   });
 
   // Two people looking at the same tracker in different themes must not collide

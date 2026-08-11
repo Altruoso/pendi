@@ -16,12 +16,18 @@ chose words, and said why — a colour on a card would be "a fact about Pendi's 
 theme" on a platform-agnostic path, and the accent is a per-user preference that
 "a bot rendering a card has no such preference in hand".
 
-Both objections were right and one of them is now obsolete. The preference IS in
-hand: it is stored (see below), and it is resolved against the same stylesheet
-the app renders from. There is still exactly one source of accent truth. What has
-not changed is the first objection — a colour VALUE still never travels on an
-agnostic path. `BotCard` still carries no colour; the picture carries the theme,
-and the embed's own edge stays the platform constant the adapter already holds.
+Both objections were right and the second one is now obsolete: the preference IS
+in hand. It is stored (see below) and resolved against the same stylesheet the
+app renders from, so there is still exactly one source of accent truth.
+
+The first objection has not changed and is not weakened by any of this — a
+colour VALUE still never travels on an agnostic path. What the embed's own edge
+should do with a per-user accent is **bot-core's question, not this document's**,
+and `packages/ts/bot-core/src/replies.ts` is where it gets answered; this package
+neither knows nor cares what chrome a platform draws around a picture. All that
+is settled here: whatever an adapter decides, it receives a SEMANTIC value and
+maps it into its own palette, because a hex on `BotCard` would be the mistake
+`limits.ts` exists to undo.
 
 ## Where appearance is stored
 
@@ -40,9 +46,18 @@ hours, obligations and body. Chrome is not part of that description. The house
 pattern for a small, separately-keyed preference record is `notification_prefs`,
 and this follows it.
 
-**Absent means Dawn + Clementine** — `:root` in app.css, i.e. what a browser that
-has never stored a preference paints. A person who has never synced is not a
-special case that needs its own look.
+**No record at all means Dawn + Clementine** — app.css's `:root`, the palette a
+first paint uses before any preference has been read. Note the thing this is not
+claiming: a browser with no stored prefs does not land on Dawn, it runs
+`defaults()` in `prefs.svelte.ts` and picks **Dusk on a dark OS**. Dawn is the
+fallback because it is the stylesheet's own base block, not because it is what
+any particular browser shows.
+
+A record that says `system` with no `resolvedTheme` is a different case and
+resolves to **`light`**, because `system` resolves to exactly light or dark on
+the client and never to Dawn — answering Dawn would draw a theme that person's
+own browser will never show them. A client that syncs `resolvedTheme` removes
+the guess.
 
 ## Colour, without a browser
 
@@ -62,6 +77,31 @@ substituting black.
 Storing pre-converted hex would be smaller and would be a second, lossy source of
 truth: the accent lift, the style's derived edge and every `var()` a chart model
 emits all depend on which theme is active.
+
+### Two colours a card must ask the theme for
+
+The theme and the accent are chosen independently, so their product is a
+combination nobody hand-tuned, and two of them bite:
+
+- **`t.mark`, not `token('primary')`, for anything drawn IN the accent** on the
+  card surface — a bar, a dot, a big numeral. `--primary` is tuned as a button
+  fill with `--primary-foreground` on top of it; as a mark on `--background` it
+  measures **1.73:1 for Honey on Sand** and 2.25:1 for Clementine on Sand,
+  against WCAG's 3:1. `t.mark` is that colour moved in lightness only — same
+  hue, same chroma, the smallest step that clears 3:1 — which is exactly the
+  move app.css already makes by hand when it lifts three accents on the dark
+  families. Where the raw accent already clears the bar it is returned untouched.
+- **`t.edgeColor` and `t.containerEdge` for a card's outer edge.** `--border` is
+  tuned for a surface on a known background; a card image lands on a surface this
+  package cannot see, and Dawn's hairline is 1.29:1 against white. `t.edgeColor`
+  derives a stronger edge from the theme's own foreground, and `containerEdge`
+  carries the neobrutalist 2/4/4/2 so the style keeps the displacement that
+  defines it instead of degrading to a thicker line.
+
+`card-legibility.test.ts` measures both, plus every piece of type the reference
+card draws, across all 98 theme × accent × style combinations. That file exists
+because the package shipped `contrastRatio` as an export and never once pointed
+it at its own output — and an unlogged-day track went out at 1.05:1.
 
 ## Fonts
 
@@ -109,10 +149,14 @@ GET /cards/{id}.png    →  image/png
 ```
 
 `id` is a 128-bit random token from a CSPRNG, minted by an authenticated action
-and stored as a short-lived `card_image` row holding the card kind, its spec, an
-appearance snapshot, the owning user and an `expiresAt`. The bytes are rendered
-lazily on first request and cached by `RenderedCard.digest`, so a card nobody
-looks at costs no storage.
+and stored as a short-lived `card_image` row — `CardImage` in `@pendi/types`,
+`DEFINE TABLE card_image` in `packages/ts/data/src/schema.ts`, indexed on `user`
+and `expiresAt`, purged by `user` — holding the card kind, its spec, an
+appearance snapshot, the owning user and an `expiresAt`. `CreateCardImageRequest`
+is the mint DTO; it names neither the id nor the owner, because a client that
+could name either could mint a link to somebody else's picture. The bytes are
+rendered lazily on first request and cached by `RenderedCard.digest`, so a card
+nobody looks at costs no storage.
 
 Rendering at request time, behind our own route, rather than uploading to S3 and
 handing out a presigned URL: a presigned URL cannot be revoked before it expires,

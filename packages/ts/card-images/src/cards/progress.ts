@@ -4,9 +4,12 @@
 // that person's theme and accent out — and it is deliberately the simplest card
 // that is still worth sending: a title, one honest readout, a bar for every day
 // in the window, and a line in Pendi's voice. Everything a richer card needs is
-// already exercised here (display and body faces, the accent, the kind colours,
-// the style axis, a dashed goal line, an empty state), so a track building the
-// balance ring or the comparison card can copy the shape rather than invent one.
+// already exercised here (display and body faces, the accent, the style axis's
+// per-side edge, a dashed reference line, a dashed empty slot, and a warm empty
+// state), so a track building the balance ring or the comparison card can copy
+// the shape rather than invent one. It does NOT exercise the `--kind-*` family;
+// the balance ring is the card that will, and `color.test.ts` already proves
+// those resolve.
 //
 // **The axis comes from `robustBand`, not from `Math.max`.** That is the same
 // model the comparison chart uses, and it is the difference between a card that
@@ -119,17 +122,6 @@ function bars(spec: ProgressCardSpec, t: CardTheme): CardNode {
       alignItems: "flex-end",
       gap: BAR_GAP,
     },
-    // The goal, drawn UNDER the bars so a day that clears it covers the line
-    // rather than being cut by it.
-    goalY !== null &&
-      box({
-        position: "absolute",
-        left: 0,
-        top: goalY,
-        width: innerWidth,
-        height: 1,
-        backgroundColor: t.token("border"),
-      }),
     ...spec.days.map((day) => {
       const value = spec.counts[day];
       const logged = typeof value === "number" && Number.isFinite(value);
@@ -139,14 +131,50 @@ function bars(spec: ProgressCardSpec, t: CardTheme): CardNode {
       return box({
         width: barWidth,
         height,
-        // An unlogged day is a faint track at full height, not a short bar: a
-        // short bar says "barely did it" and the truth is "nothing recorded".
-        backgroundColor: logged
-          ? t.token("primary")
-          : t.color("color-mix(in oklab, var(--muted) 60%, transparent)"),
         borderRadius: Math.min(4, barWidth / 2),
+        // An unlogged day is a full-height SLOT, not a short bar: a short bar
+        // says "barely did it" and the truth is "nothing recorded".
+        //
+        // It is drawn as a dashed outline rather than a faint fill. The fill
+        // version measured 1.05:1 against the paper on `contrast` — a theme
+        // app.css deliberately gives extra separation, handed the same softening
+        // as Dawn — which is not "faint", it is absent. `--muted-foreground` is
+        // app.css's secondary TEXT colour, so it clears AA against the surface
+        // in all seven themes by construction, and dashed reads as "placeholder"
+        // in a way no fill weight can.
+        //
+        // Per-SIDE style properties, not the `borderStyle` shorthand: satori
+        // silently drops the shorthand and draws a solid outline, which is a
+        // difference no assertion about colour would ever catch.
+        ...(logged
+          ? { backgroundColor: t.mark }
+          : {
+              borderWidth: 1,
+              borderTopStyle: "dashed",
+              borderRightStyle: "dashed",
+              borderBottomStyle: "dashed",
+              borderLeftStyle: "dashed",
+              borderColor: t.token("muted-foreground"),
+            }),
       });
     }),
+    // The goal line goes ON TOP of the bars, and is dashed.
+    //
+    // Underneath, it was occluded by every bar that cleared it — which is every
+    // bar a reader actually wants to compare against it — leaving a 1.3:1 line
+    // visible only in the gaps. A reference line is meant to be read ACROSS the
+    // marks; that is what makes it a reference.
+    goalY !== null &&
+      box({
+        position: "absolute",
+        left: 0,
+        top: goalY,
+        width: innerWidth,
+        height: 0,
+        borderTopWidth: 1,
+        borderTopStyle: "dashed",
+        borderTopColor: t.token("muted-foreground"),
+      }),
   );
 }
 
@@ -163,8 +191,14 @@ export const progressCard: CardDefinition<ProgressCardSpec> = {
   alt(spec) {
     const { logged, typical } = summary(spec);
     const unit = spec.unit ? ` ${spec.unit}` : "";
+    // The empty card never counts to zero. "0 of 7 days logged" is DESIGN.md's
+    // "0 blocks" verbatim — the bare-count empty state it rules out — and the
+    // alt text is where a reader who cannot see the picture meets it, so the
+    // rule applies at least as hard here as on the face of the card.
+    if (logged.length === 0) {
+      return `${spec.title} — nothing logged yet; all ${spec.days.length} days still open.`;
+    }
     const head = `${spec.title} — ${logged.length} of ${spec.days.length} days logged`;
-    if (logged.length === 0) return `${head}.`;
     const goal = spec.goal ? `, goal ${round(spec.goal)}${unit} a day` : "";
     return `${head}, ${round(typical)}${unit} on a typical day${goal}.`;
   },
@@ -186,9 +220,17 @@ export const progressCard: CardDefinition<ProgressCardSpec> = {
         // see — a light Slack, a dark Discord — and a transparent PNG would
         // take whichever one it landed on and lose the person's theme entirely.
         backgroundColor: t.token("background"),
-        // The edge is what keeps a Dawn card from dissolving into a light
-        // client's own white, and a Dusk one from dissolving into a dark one.
-        border: `${t.borderWidth}px solid ${t.token("border")}`,
+        // The edge, per side: the theme decides both the colour and the 2/4/4/2
+        // displacement the neobrutalist style is actually made of. What this
+        // buys is a picture that always reads as a bounded object — the edge
+        // clears 3:1 against the card's own paper in every theme, so the
+        // boundary is visible whatever surface the card is dropped onto.
+        borderStyle: "solid",
+        borderColor: t.edgeColor,
+        borderTopWidth: t.containerEdge.top,
+        borderRightWidth: t.containerEdge.right,
+        borderBottomWidth: t.containerEdge.bottom,
+        borderLeftWidth: t.containerEdge.left,
         borderRadius: t.radius + 4,
         fontFamily: t.fonts.sans,
         color: t.token("foreground"),
@@ -215,8 +257,18 @@ export const progressCard: CardDefinition<ProgressCardSpec> = {
           alignItems: "baseline",
           gap: 6,
         },
+        // The accent belongs to a value. With nothing logged there is no value,
+        // and a 28px em-dash in the accent reads as a stray orange bar rather
+        // than as an absence — so the placeholder takes the muted colour and
+        // lets the caption beside it carry the meaning.
         text(
-          { fontSize: 28, fontWeight: 600, color: t.token("primary") },
+          logged.length === 0
+            ? {
+                fontSize: 28,
+                fontWeight: 600,
+                color: t.token("muted-foreground"),
+              }
+            : { fontSize: 28, fontWeight: 600, color: t.mark },
           logged.length === 0 ? "—" : String(round(typical)),
         ),
         text(
@@ -242,7 +294,12 @@ export const progressCard: CardDefinition<ProgressCardSpec> = {
         text(
           { fontSize: 11, color: t.token("muted-foreground") },
           [
-            `${logged.length} of ${spec.days.length} days`,
+            // Never "0 of 7 days". An empty tracker has not failed at anything
+            // yet, and DESIGN.md's empty states invite rather than count what
+            // is not there.
+            logged.length === 0
+              ? `all ${spec.days.length} days still open`
+              : `${logged.length} of ${spec.days.length} days`,
             spec.goal
               ? `goal ${round(spec.goal)}${unit ? ` ${unit}` : ""}`
               : null,

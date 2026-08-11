@@ -85,6 +85,7 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS integration_link_request SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS focus_state SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS appearance_prefs SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS card_image SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -238,5 +239,12 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- person, structurally), so this index serves the purge and any sweep
     -- rather than the ordinary read, which addresses the row directly.
     DEFINE INDEX IF NOT EXISTS focus_state_user ON focus_state FIELDS user;
+    -- A card image is FETCHED by record id (the id is the capability token, so
+    -- that lookup needs no index of its own). These two serve the other jobs:
+    -- deleting a person's pictures with their account, and sweeping expired
+    -- rows. Both columns are top-level scalars — a composite index whose second
+    -- column is a nested path is one SurrealDB will not use.
+    DEFINE INDEX IF NOT EXISTS card_image_user ON card_image FIELDS user;
+    DEFINE INDEX IF NOT EXISTS card_image_expires ON card_image FIELDS expiresAt;
   `);
 }

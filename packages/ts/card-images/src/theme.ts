@@ -15,6 +15,8 @@ import {
   resolveConcreteTheme,
 } from "@pendi/types";
 import {
+  ensureContrast,
+  formatRgba,
   type Rgba,
   resolveColor,
   resolveRgba,
@@ -63,11 +65,81 @@ export interface CardTheme {
 
   /** `--radius`, in px, with the style axis applied. */
   readonly radius: number;
-  /** The edge width this style draws, in px. */
+  /** The uniform edge width this style draws on a CONTROL — a chip, a swatch,
+   *  a small tile. Containers take {@link CardTheme.containerEdge} instead. */
   readonly borderWidth: number;
+  /**
+   * The per-side edge of a container surface, in px.
+   *
+   * Not a single width, because the neobrutalist axis is defined by
+   * DISPLACEMENT rather than by thickness: app.css gives a container at the
+   * `rounded-xl`/`rounded-2xl` tier 2px on the near sides and **4px on the
+   * right and bottom**, so the outline itself does what an offset shadow does
+   * elsewhere. Drawing a uniform 2px instead is the recolour reading of the
+   * style — a thicker line and tighter corners, with the one property that
+   * makes it that style left out.
+   *
+   * It lives on the theme, not in a card, so the next card inherits the rule
+   * instead of re-deciding it.
+   */
+  readonly containerEdge: {
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+    readonly left: number;
+  };
+  /**
+   * The colour of a card image's OUTER edge.
+   *
+   * Deliberately not `--border`. That token is tuned for a surface sitting on a
+   * known `--background` inside the app; a card image is an opaque rectangle
+   * dropped onto a surface this package cannot see and does not control, and at
+   * Dawn's hairline (1.29:1 against white) the boundary of the picture simply
+   * is not there. So the default style derives a stronger edge from the theme's
+   * own foreground — the same composable move the neobrutalist axis makes, and
+   * for the same reason — while neobrutalist keeps its own ink, which is
+   * already heavier.
+   *
+   * `card-image.test.ts` holds it to 3:1 against the card's own background in
+   * every theme, so the picture always reads as a bounded object.
+   */
+  readonly edgeColor: string;
+  /**
+   * The accent, as a MARK on this card's own surface.
+   *
+   * Reach for this for a bar, a dot, a big numeral — anything drawn IN the
+   * accent on the card background. `token('primary')` stays the raw accent and
+   * remains correct for a filled surface with `--primary-foreground` on top,
+   * which is what app.css tunes it for.
+   *
+   * The difference is real and not defensive: the person picks a theme and an
+   * accent independently, so the pair is a combination nobody hand-tuned, and
+   * `--primary` on `--background` measures 1.73:1 for Honey on Sand. This is
+   * that colour moved in lightness only — same hue, same chroma — until it
+   * clears WCAG's 3:1 for a graphical object or large text. See
+   * {@link ensureContrast}.
+   */
+  readonly mark: string;
   /** Font family names to put in a satori `style.fontFamily`. */
   readonly fonts: { readonly sans: string; readonly display: string };
 }
+
+/**
+ * The floor a mark on the card surface has to clear.
+ *
+ * 3:1 — WCAG 2.2's non-text contrast bar for a graphical object, and its
+ * large-text bar, which the readout numeral (28px semibold) sits above.
+ */
+export const MARK_MIN_CONTRAST = 3;
+
+/**
+ * How much of the theme's foreground the default style's outer edge carries.
+ *
+ * Chosen as the lowest value that clears 3:1 against the card background on
+ * every one of the seven themes; the binding case is Dawn, whose paper and ink
+ * are the closest pair in the system.
+ */
+const EDGE_FOREGROUND_MIX = 55;
 
 /**
  * Build the drawing context for a person.
@@ -89,6 +161,7 @@ export function cardTheme(appearance: AppearancePrefs): CardTheme {
   const lookup: TokenLookup = (name) => tokens[name] ?? THEME_ALIASES[name];
 
   const families = CARD_FONT_FAMILIES[appearance.appFont];
+  const neobrutalist = appearance.style === "neobrutalist";
 
   return {
     appearance,
@@ -102,7 +175,24 @@ export function cardTheme(appearance: AppearancePrefs): CardTheme {
     radius: remToPx(tokens.radius, 12),
     // app.css's neobrutalist axis doubles every `.border` to 2px; the default
     // style is Tailwind's hairline. Nothing else on the axis is a width.
-    borderWidth: appearance.style === "neobrutalist" ? 2 : 1,
+    borderWidth: neobrutalist ? 2 : 1,
+    // The 2/4/4/2 of app.css's container rule, or a plain hairline.
+    containerEdge: neobrutalist
+      ? { top: 2, right: 4, bottom: 4, left: 2 }
+      : { top: 1, right: 1, bottom: 1, left: 1 },
+    edgeColor: neobrutalist
+      ? resolveColor("var(--border)", lookup)
+      : resolveColor(
+          `color-mix(in oklab, var(--foreground) ${EDGE_FOREGROUND_MIX}%, var(--background))`,
+          lookup,
+        ),
+    mark: formatRgba(
+      ensureContrast(
+        resolveRgba("var(--primary)", lookup),
+        resolveRgba("var(--background)", lookup),
+        MARK_MIN_CONTRAST,
+      ),
+    ),
     fonts: families,
   };
 }

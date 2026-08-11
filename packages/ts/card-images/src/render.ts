@@ -75,12 +75,17 @@ export interface RenderedCard {
   /** What the card says, from {@link CardDefinition.alt}. */
   alt: string;
   /**
-   * A stable digest of everything that went into the picture.
+   * A stable digest of everything that went into the picture — and of nothing
+   * that did not.
    *
-   * The cache key a serving layer should use, computed here so that two callers
-   * cannot disagree about what "the same card" means. It covers the appearance
-   * as well as the spec, because the same data in Dusk and in Dawn are two
-   * different pictures.
+   * The cache key a serving layer should use, computed here so two callers
+   * cannot disagree about what "the same card" means. It covers the RESOLVED
+   * drawing inputs rather than the appearance record: `resolvedTheme` is ignored
+   * by `resolveConcreteTheme` for anyone whose theme is not `system`, so
+   * digesting the raw record would give three distinct keys to three records
+   * that render byte-identical SVG — and would throw away the entire card cache
+   * of every user with an explicit theme each time their OS flipped between
+   * light and dark, for a field that cannot change their picture.
    */
   digest: string;
 }
@@ -137,7 +142,16 @@ export async function renderCard<Spec>(
         canonical({
           kind: definition.kind,
           spec,
-          appearance,
+          // The four axes that actually reach the drawing. `theme` here is the
+          // CONCRETE palette `cardTheme` resolved, so `system` + a mirror and
+          // the explicit theme it resolves to share one cache entry, which is
+          // correct — they are the same picture.
+          appearance: {
+            theme: theme.theme,
+            accent: appearance.accent,
+            style: appearance.style,
+            appFont: appearance.appFont,
+          },
           scale,
           // Bump when a change to this package should invalidate every cached
           // picture — a layout fix, a new token, a satori upgrade that moves

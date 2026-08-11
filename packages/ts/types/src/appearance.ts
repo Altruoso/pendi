@@ -173,11 +173,21 @@ export type AppearancePrefs = z.infer<typeof AppearancePrefs>;
 /**
  * What every renderer draws when a person has never synced an appearance.
  *
- * Dawn + Clementine, which is `:root` in app.css — the first paint of a browser
- * that has never stored a preference. Absent is therefore not a special state
- * that needs its own look; it is simply "the same as a new install".
+ * Dawn + Clementine, which is app.css's `:root` — the palette a first paint
+ * uses before any preference has been read. Note what this is NOT a claim
+ * about: a browser with no stored prefs does not land here, it lands on
+ * `defaults()` in `prefs.svelte.ts`, which picks **Dusk** on a dark OS. This is
+ * the no-record fallback for a renderer that has nothing to go on, chosen
+ * because it is the stylesheet's own base block, not because it is what any
+ * particular browser shows.
+ *
+ * **Frozen.** It is handed out by reference on the unparseable-blob path in
+ * {@link resolveAppearancePrefs}, so a caller that mutated what it got back
+ * would silently change what every later failed parse returns, process-wide.
  */
-export const DEFAULT_APPEARANCE: AppearancePrefs = AppearancePrefs.parse({});
+export const DEFAULT_APPEARANCE: AppearancePrefs = Object.freeze(
+  AppearancePrefs.parse({}),
+);
 
 /**
  * Change one axis and leave the rest alone.
@@ -220,17 +230,26 @@ export function resolveAppearancePrefs(raw: unknown): AppearancePrefs {
 }
 
 /**
- * The palette to actually draw in.
+ * The palette a person is actually looking at, as far as we can know it.
  *
- * `system` resolves through {@link AppearancePrefs.resolvedTheme} when the
- * client has synced one, and otherwise to `dawn` — the documented absent case.
- * A concrete choice always wins over the mirror, so a person who explicitly
+ * A concrete choice always wins over the mirror, so someone who explicitly
  * picked Light is drawn in Light even if their OS is dark and an older client
  * wrote a stale mirror.
+ *
+ * **An unmirrored `system` falls back to `light`, not to `dawn`**, and the
+ * difference matters. On the client, `system` resolves to exactly two values —
+ * `prefs.svelte.ts` maps it to `light` or `dark` and to nothing else. Answering
+ * `dawn` would hand back a theme that this person's own browser will never show
+ * them under the setting they chose, which is a worse answer than the wrong half
+ * of the right pair. `light` is that half; a client that syncs
+ * {@link AppearancePrefs.resolvedTheme} removes the guess entirely.
+ *
+ * {@link DEFAULT_APPEARANCE} is separate and still Dawn: that is the fallback
+ * for having no record at all, where there is no `system` setting to honour.
  */
 export function resolveConcreteTheme(
   prefs: AppearancePrefs,
 ): ConcreteAppearanceTheme {
   if (prefs.theme !== "system") return prefs.theme;
-  return prefs.resolvedTheme ?? "dawn";
+  return prefs.resolvedTheme ?? "light";
 }

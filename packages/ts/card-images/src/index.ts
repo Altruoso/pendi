@@ -41,7 +41,7 @@ export {
 } from "./cards/index.js";
 
 // A person's appearance, resolved into colours and faces.
-export { type CardTheme, cardTheme } from "./theme.js";
+export { type CardTheme, MARK_MIN_CONTRAST, cardTheme } from "./theme.js";
 
 // Building an element tree without JSX.
 export { box, type CardNode, text } from "./node.js";
@@ -51,8 +51,10 @@ export { box, type CardNode, text } from "./node.js";
 // caller may need to resolve one without drawing a whole card.
 export {
   contrastRatio,
+  ensureContrast,
   formatRgba,
   oklchToRgba,
+  quantise,
   relativeLuminance,
   resolveColor,
   resolveRgba,

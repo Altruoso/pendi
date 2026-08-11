@@ -28,7 +28,7 @@
 export type TokenMap = Record<string, string>;
 
 /** The simulated `<html>` whose computed custom properties we want. */
-interface ElementState {
+export interface ElementState {
   theme?: string;
   accent?: string;
   style?: string;
@@ -74,6 +74,23 @@ export interface ExtractedTokens {
   themeNames: string[];
   /** Every `data-accent` value app.css defines a block for, sorted. */
   accentNames: string[];
+}
+
+/**
+ * The real cascade, as a function of the element's state.
+ *
+ * Exposed so that `theme.ts`'s collapsed three-layer merge — theme, then
+ * accent, then style — can be CHECKED against the algorithm it is a shortcut
+ * for, across every combination, instead of being trusted because it happens to
+ * agree today. The layers are disjoint only by an accident of how app.css is
+ * currently written, and {@link extractTokens}'s own guards exist because that
+ * kind of accident is exactly what changes.
+ */
+export function stylesheetCascade(
+  css: string,
+): (state: ElementState) => TokenMap {
+  const { rules } = collectRules(stripComments(css));
+  return (state) => computeTokens(rules, state);
 }
 
 /** Strip `/* … *&#47;` comments so a token inside prose can't be parsed as a rule. */
@@ -246,6 +263,56 @@ function diffTokens(base: TokenMap, next: TokenMap): TokenMap {
 /** The accent-owned tokens, which belong to `accents` and not to a theme. */
 const ACCENT_TOKENS = ["primary", "primary-foreground", "ring"] as const;
 
+/** The two tokens a `data-app-font` block is allowed to move. */
+const FONT_TOKENS = ["font-sans", "font-display"] as const;
+
+/**
+ * A colour written out rather than derived.
+ *
+ * Matches `#abc`, `rgb(`, `oklch(`, `lab(` and friends — a colour FUNCTION CALL
+ * or a hex literal. It deliberately does not match the word `oklab` inside
+ * `color-mix(in oklab, …)`, which is an interpolation space and not a colour,
+ * because that idiom is exactly the derived form we want to allow.
+ */
+const LITERAL_COLOR =
+  /#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\(/i;
+
+/**
+ * Every axis narrower than a theme declares only the tokens it owns.
+ *
+ * This is the guard that keeps {@link extractTokens}'s promise honest for the
+ * axes whose extraction is a PICK rather than a full capture. A theme block is
+ * captured wholesale, so a new token in one simply appears. An accent block is
+ * mined for three named tokens and an app-font block for two — so a stray
+ * `--accent-tint` under `[data-accent='sage']` was silently dropped on the
+ * floor: absent from themes, accents, styles and aliases alike, and a card
+ * asking for it would throw on a colour the browser draws perfectly well.
+ *
+ * Failing loudly here is the difference between "the table is incomplete" being
+ * a build error and being a render-time 500 on somebody's card.
+ */
+function assertAxisOwnsOnly(
+  rules: Rule[],
+  attr: string,
+  allowed: readonly string[],
+): void {
+  const permitted = new Set<string>(allowed);
+  for (const rule of rules) {
+    if (!rule.selectors.some((sel) => sel.attrs[attr] !== undefined)) continue;
+    for (const name of Object.keys(rule.decls)) {
+      if (!permitted.has(name)) {
+        throw new Error(
+          `extract-tokens: a [${attr}] block declares --${name}, which this extractor does not carry (it mines only ${allowed
+            .map((a) => `--${a}`)
+            .join(
+              ", ",
+            )}). Either move the declaration to a theme block, or teach the extractor to carry it — leaving it here drops it silently.`,
+        );
+      }
+    }
+  }
+}
+
 /**
  * The whole design system's colour, read out of app.css.
  *
@@ -281,6 +348,9 @@ export function extractTokens(css: string): ExtractedTokens {
     );
   }
 
+  assertAxisOwnsOnly(rules, "data-accent", ACCENT_TOKENS);
+  assertAxisOwnsOnly(rules, "data-app-font", FONT_TOKENS);
+
   const themes: Record<string, TokenMap> = {};
   for (const theme of [...themeNames].sort()) {
     const all = computeTokens(rules, {
@@ -312,11 +382,16 @@ export function extractTokens(css: string): ExtractedTokens {
     };
   }
 
-  // A style is meant to be colourless — "Anything here that names a specific
-  // color is a bug; the edge color is DERIVED from the active theme's own
-  // foreground". So its override must be the SAME on every theme. Compute the
-  // diff per theme and insist they agree, which turns that sentence from a
-  // comment into something the build checks.
+  // A style is meant to be colourless — DESIGN.md: "a style may not name a
+  // color… anything in a style block that names a literal color is a bug", and
+  // the edge is DERIVED from the active theme's own foreground.
+  //
+  // That needs BOTH halves, and the first draft shipped only one. Cross-theme
+  // agreement is necessary — a style whose value varies per theme is dragging a
+  // palette around — but it is nowhere near sufficient, because it compares
+  // AUTHORED STRINGS: `--border: #000` is identical on all seven themes and
+  // sails straight through. So the literal check is what actually enforces the
+  // rule, and the agreement check now only claims what it can prove.
   const styles: Record<string, TokenMap> = {};
   for (const style of [...styleNames].sort()) {
     let agreed: TokenMap | null = null;
@@ -328,7 +403,14 @@ export function extractTokens(css: string): ExtractedTokens {
       if (agreed === null) agreed = delta;
       else if (JSON.stringify(agreed) !== JSON.stringify(delta)) {
         throw new Error(
-          `extract-tokens: data-style='${style}' resolves differently on '${theme}' than on another theme. A style axis must be colourless — see app.css §"Style axis".`,
+          `extract-tokens: data-style='${style}' resolves differently on '${theme}' than on another theme, so it is theme-DEPENDENT. A style axis is structural, not chromatic — see app.css §"Style axis".`,
+        );
+      }
+    }
+    for (const [name, value] of Object.entries(agreed ?? {})) {
+      if (LITERAL_COLOR.test(value)) {
+        throw new Error(
+          `extract-tokens: data-style='${style}' names a literal colour in --${name}: "${value}". A style must DERIVE its colours from the active theme (color-mix over var(--foreground)/var(--background)), or it stops composing with the other six themes — see DESIGN.md §Style.`,
         );
       }
     }

@@ -53,6 +53,17 @@ describe("defaults", () => {
     });
   });
 
+  // Handed out by reference on the failed-parse path, so a caller that mutated
+  // what it got back would change what every LATER failed parse returns, for
+  // the life of the process.
+  it("is frozen, because the failed-parse path shares it", () => {
+    expect(Object.isFrozen(DEFAULT_APPEARANCE)).toBe(true);
+    expect(() => {
+      (DEFAULT_APPEARANCE as { accent: string }).accent = "sage";
+    }).toThrow();
+    expect(resolveAppearancePrefs("nonsense").accent).toBe("clementine");
+  });
+
   it("reads a missing, null or malformed blob as the default", () => {
     expect(resolveAppearancePrefs(undefined)).toEqual(DEFAULT_APPEARANCE);
     expect(resolveAppearancePrefs(null)).toEqual(DEFAULT_APPEARANCE);
@@ -79,12 +90,21 @@ describe("resolving `system`", () => {
     ).toBe("dark");
   });
 
-  // A server has no OS to ask, so an unsynced `system` is Dawn — the documented
-  // absent case, not an error and not a guess.
-  it("falls back to Dawn when nothing has synced", () => {
+  // A server has no OS to ask. The fallback is `light`, NOT `dawn`: on the
+  // client `system` resolves to exactly two values — `prefs.svelte.ts` maps it
+  // to light or dark and to nothing else — so answering `dawn` would hand back
+  // a theme this person's browser will never show them under the setting they
+  // actually chose.
+  it("falls back to the light half of what `system` can resolve to", () => {
     expect(
       resolveConcreteTheme(resolveAppearancePrefs({ theme: "system" })),
-    ).toBe("dawn");
+    ).toBe("light");
+  });
+
+  // The no-RECORD default is a different question, and still Dawn: there is no
+  // `system` setting to honour, so app.css's own base block is the answer.
+  it("is Dawn when there is no record at all", () => {
+    expect(resolveConcreteTheme(DEFAULT_APPEARANCE)).toBe("dawn");
   });
 
   // A stale mirror written by an older client must never override a theme the
