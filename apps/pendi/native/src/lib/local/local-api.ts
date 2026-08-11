@@ -18,6 +18,7 @@ import type {
 	CreateTrackerRequest,
 	UpdateTrackerRequest,
 	IngestTrackerRequest,
+	LogTrackerRequest,
 	CreateTrackerGroupRequest,
 	UpdateTrackerGroupRequest,
 	MarkActivityRequest,
@@ -41,6 +42,7 @@ import type {
 import {
 	LIBRARY_TREE_BLOB_MIME,
 	journalPreview,
+	localDayISO,
 	trackerWithSignal,
 	TRACKER_SIGNALS
 } from '@pendi/types';
@@ -1036,6 +1038,26 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		recordFocus: (input: Record<string, unknown>) =>
 			repos.focusSessions.record(LOCAL_USER, input as never),
 
+		// The SERVER-synced live timer. Its whole purpose is that a phone, a laptop
+		// and a chat bot see the SAME running session, which is a connected-mode
+		// fact rather than something one device can stand in for. Standalone keeps
+		// its own local timer and still records finished runs through `recordFocus`
+		// above, so nothing a person can DO is lost here — what is unavailable is
+		// the sharing.
+		getLiveFocus: () => serverOnly('A shared live timer'),
+		startFocus: () => serverOnly('A shared live timer'),
+		pauseFocus: () => serverOnly('A shared live timer'),
+		resumeFocus: () => serverOnly('A shared live timer'),
+		updateLiveFocus: () => serverOnly('A shared live timer'),
+		stopFocus: () => serverOnly('A shared live timer'),
+
+		// Chat-platform links are collaboration by definition: they exist so
+		// something OUTSIDE this device can act for you.
+		listIntegrations: () => serverOnly('Chat integrations'),
+		approveIntegrationLink: () => serverOnly('Chat integrations'),
+		deleteIntegrationLink: () => serverOnly('Chat integrations'),
+		lookupIntegrationUser: () => serverOnly('Chat integrations'),
+
 		// ── Pursuits & quotas (fully on-device — docs/GOALS.md) ─────────────
 		logCycleActuals: (input: LogCycleActualsRequest) =>
 			repos.cycleLogs.upsertFor(LOCAL_USER, input),
@@ -1093,6 +1115,24 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return trackerWithSignal(current);
 		},
 		deleteTracker: (id: string) => repos.trackers.remove(LOCAL_USER, id),
+		// The atomic tap. On the server this is one transaction because a phone, a
+		// tab and a bot can all log the same second; on ONE device there is a single
+		// writer, so reading the day and writing it back is the same thing — and the
+		// capability stays whole rather than becoming a connected-mode feature. The
+		// rules are the shared ones: signed delta, floor at 0, a 0 removes the day,
+		// manual trackers only.
+		logTracker: async (id: string, input: LogTrackerRequest) => {
+			const current = await repos.trackers.get(LOCAL_USER, id);
+			if (!current) throw new Error('Tracker not found');
+			if (current.source !== 'manual') throw new Error('Only manual trackers can be logged');
+			const date = input.date ?? localDayISO();
+			const counts = { ...current.data.counts };
+			const next = Math.max(0, (counts[date] ?? 0) + input.delta);
+			if (next > 0) counts[date] = next;
+			else delete counts[date];
+			await repos.trackers.setData(LOCAL_USER, id, { counts, notes: current.data.notes }, nowIso());
+			return { date, value: next };
+		},
 		ingestTracker: async (id: string, input: IngestTrackerRequest) => {
 			const current = await repos.trackers.get(LOCAL_USER, id);
 			if (!current) throw new Error('Tracker not found');

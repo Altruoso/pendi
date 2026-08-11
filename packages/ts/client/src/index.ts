@@ -193,6 +193,17 @@ import {
   EntitlementDTO,
   PublicBillingConfig,
   UsageSummary,
+  LiveFocusSession,
+  StopFocusResponse,
+  type StartFocusRequest,
+  type StopFocusRequest,
+  type UpdateLiveFocusRequest,
+  LogTrackerResponse,
+  type LogTrackerRequest,
+  IntegrationLink,
+  IntegrationLookupResponse,
+  type ApproveIntegrationLinkRequest,
+  type ChatPlatformKind,
 } from "@pendi/types";
 
 /** Body for sending a DM or circle message (text and/or attachments + replies).
@@ -1373,6 +1384,59 @@ export class PendiClient {
     return z.array(FocusSession).parse(await this.json(`/focus${qs}`));
   }
 
+  // ── The LIVE pomodoro (server-held, so every device agrees) ───────────────
+  //
+  // The timer is one row on the server, not a countdown in a component: a
+  // phone, a laptop and a chat bot all render the SAME session, and none of
+  // them ticks. Callers derive what to draw from the row plus their own clock
+  // (`deriveFocusNow`, @pendi/types), which is why nothing here streams.
+  //
+  // Every mutation carries the `version` the caller last rendered. A 409
+  // `FOCUS_VERSION_CONFLICT` means somebody else moved first — and the error
+  // body carries the FRESH state, so the right response is to re-render from
+  // it rather than to retry. `PendiApiError` exposes `status`, `code` and
+  // `detail` for exactly that branch. A 409 `FOCUS_ALREADY_ACTIVE` from
+  // {@link startFocus} is the other one: ask, then send `replace: true`.
+
+  /** The running timer, or null when there isn't one. */
+  async getLiveFocus(): Promise<LiveFocusSession | null> {
+    const raw = await this.json(`/focus/live`);
+    return raw ? LiveFocusSession.parse(raw) : null;
+  }
+
+  /** Begin a run. 409 `FOCUS_ALREADY_ACTIVE` unless `replace` is set. */
+  async startFocus(input: StartFocusRequest): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(await this.post(`/focus/live/start`, input));
+  }
+
+  /** Hold the current phase, keeping its remainder. */
+  async pauseFocus(version: number): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(
+      await this.post(`/focus/live/pause`, { version }),
+    );
+  }
+
+  /** Pick the held phase back up from where it stopped. */
+  async resumeFocus(version: number): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(
+      await this.post(`/focus/live/resume`, { version }),
+    );
+  }
+
+  /** Re-point a running timer at a to-do or a plan block — or, with an explicit
+   *  `null`, at nothing. Absent leaves it; `null` REMOVES it. */
+  async updateLiveFocus(
+    patch: UpdateLiveFocusRequest,
+  ): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(await this.patch(`/focus/live`, patch));
+  }
+
+  /** End the run. `recorded` comes back only when something was worth keeping
+   *  — an abandon, or a finish with no completed interval, records nothing. */
+  async stopFocus(input: StopFocusRequest): Promise<StopFocusResponse> {
+    return StopFocusResponse.parse(await this.post(`/focus/live/stop`, input));
+  }
+
   async getExamPlans(): Promise<ExamPlan[]> {
     return z.array(ExamPlan).parse(await this.json(`/exams/plans`));
   }
@@ -1532,6 +1596,27 @@ export class PendiClient {
 
   async deleteTracker(id: string): Promise<void> {
     await this.del(`/tracker/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Move ONE day by a signed amount — the tap.
+   *
+   * Use this and not {@link updateTracker} for anything a person taps:
+   * `updateTracker` replaces the whole series, so two taps that both read `3`
+   * both write `4` and one of them is lost. The delta is applied server-side to
+   * whatever is stored, and the response is what the day now reads.
+   *
+   * Negative undoes; the result floors at 0, and a 0 result leaves the day
+   * un-logged rather than storing a zero. Manual trackers only — a derived
+   * tracker's days are computed from its signal spec.
+   */
+  async logTracker(
+    id: string,
+    input: LogTrackerRequest,
+  ): Promise<LogTrackerResponse> {
+    return LogTrackerResponse.parse(
+      await this.post(`/tracker/${encodeURIComponent(id)}/log`, input),
+    );
   }
 
   /** Merge/replace external dated readings (the "api" source's write path). */
@@ -3013,17 +3098,70 @@ export class PendiClient {
     await this.del(`/library/items/${encodeURIComponent(id)}`);
   }
 
+  // ── Chat-platform integrations ────────────────────────────────────────────
+  //
+  // The USER's half of the handshake. A bot starts a link and then hands its
+  // owner a URL; everything below happens in that person's own browser, signed
+  // in as themselves.
+  //
+  // The bot's half — starting a link, minting a session, resolving an identity
+  // — is authed by a service secret and is deliberately NOT here.
+  // `PendiClient` is user-session shaped: giving it methods that need a secret
+  // would put that secret one careless import away from a browser bundle. A bot
+  // raw-fetches `/integrations/service/*` with its own header (docs/BOT.md).
+
+  /** Every platform account this person has connected. */
+  async listIntegrations(): Promise<IntegrationLink[]> {
+    return z.array(IntegrationLink).parse(await this.json(`/integrations`));
+  }
+
+  /** Approve a pending link, as the signed-in user. Single-use: the code is
+   *  spent by the attempt, so a failure means asking the bot for a new one. */
+  async approveIntegrationLink(
+    input: ApproveIntegrationLinkRequest,
+  ): Promise<IntegrationLink> {
+    return IntegrationLink.parse(
+      await this.post(`/integrations/approve`, input),
+    );
+  }
+
+  /** Disconnect one link — the bot stops being able to act as this person on
+   *  that platform, immediately. */
+  async deleteIntegrationLink(id: string): Promise<void> {
+    await this.del(`/integrations/${encodeURIComponent(id)}`);
+  }
+
+  /** Who a platform id belongs to — "is this person on Pendi, and what do I
+   *  call them". Answers about OTHER people, so it says a name and nothing
+   *  else. */
+  async lookupIntegrationUser(
+    platform: ChatPlatformKind,
+    platformUserId: string,
+  ): Promise<IntegrationLookupResponse> {
+    const q = `platform=${encodeURIComponent(platform)}&platformUserId=${encodeURIComponent(platformUserId)}`;
+    return IntegrationLookupResponse.parse(
+      await this.json(`/integrations/lookup?${q}`),
+    );
+  }
+
   /**
    * One conversational turn, streamed. Yields typed events: `text` deltas,
    * `tool_start`/`tool_result` activity, `plan_updated` (refresh the day!),
    * `error`, and a final `done`. `health` is the compact device summary
    * (native mobile) so the assistant plans with real sleep/workout data.
+   *
+   * `opts.lookups` says whether THIS caller can answer a mid-turn `lookup`
+   * event — the browser-side media search the server delegates back over the
+   * stream, run on the user's own IP with no key. It defaults to true because
+   * every app shell can. A caller that consumes the stream without a lookup
+   * handler must pass `false`: the server otherwise waits on an answer that
+   * will never arrive, and the turn stalls rather than degrading.
    */
   async *chatStream(
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
-    opts?: { onboarding?: boolean },
+    opts?: { onboarding?: boolean; lookups?: boolean },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -3050,9 +3188,10 @@ export class PendiClient {
         // First-run setup: the server opens by asking about commitments,
         // practices, and amenities, and fills each via the tools.
         ...(opts?.onboarding ? { onboarding: true } : {}),
-        // This client answers mid-turn `lookup` events (browser-side keyless
-        // media search on the user's own IP) — see the pendi-chat handler.
-        lookups: true,
+        // Whether this client answers mid-turn `lookup` events (browser-side
+        // keyless media search on the user's own IP) — see the pendi-chat
+        // handler. True unless the caller says it cannot.
+        lookups: opts?.lookups ?? true,
       }),
       signal,
     });
