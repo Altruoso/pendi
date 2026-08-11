@@ -20,10 +20,14 @@ import { describe, expect, it } from 'vitest';
 import { NotificationPrefs, UpdateNotificationPrefsRequest } from '@pendi/types';
 import {
 	CHAT_NUDGE_COPY,
+	DEVICE_COPY,
+	type Knowledge,
 	UNAVAILABLE_COPY,
 	canOperate,
 	chatLinkKnowledge,
 	chatNudgeSection,
+	deviceDelivery,
+	enablementKnowledge,
 	prefsPatch,
 	settingTrust,
 	showsChatSwitch,
@@ -213,6 +217,99 @@ describe('what is known about this browser taking a push', () => {
 				// And the unread case is never mistaken for either.
 				expect(capability === 'unknown', label).toBe(supported && key === undefined);
 			}
+		}
+	});
+});
+
+describe('whether a transport is known to be switched on', () => {
+	it('is an answer only once its own read landed', () => {
+		expect(enablementKnowledge(settingTrust(true, false), true)).toBe('some');
+		expect(enablementKnowledge(settingTrust(true, false), false)).toBe('none');
+	});
+
+	it('is unknown while the read is in flight or after it threw', () => {
+		// `refreshWebState()` ends in `webEnabled = !!sub` after two awaits that can
+		// reject; on rejection the flag keeps its seed. Reading that seed as `off`
+		// is what put "nothing below reaches you here" in front of somebody holding
+		// a live subscription.
+		expect(enablementKnowledge(settingTrust(false, false), false)).toBe('unknown');
+		expect(enablementKnowledge(settingTrust(true, true), false)).toBe('unknown');
+		// And the seed's VALUE never leaks through, either way round.
+		expect(enablementKnowledge(settingTrust(true, true), true)).toBe('unknown');
+	});
+
+	it('never reports a state it has not read, over the whole grid', () => {
+		for (const loaded of [true, false]) {
+			for (const failed of [true, false]) {
+				for (const enabled of [true, false]) {
+					const trust = settingTrust(loaded, failed);
+					const out = enablementKnowledge(trust, enabled);
+					const label = `loaded=${loaded} failed=${failed} enabled=${enabled}`;
+					const read = loaded && !failed;
+					expect(out === 'unknown', label).toBe(!read);
+					expect(out === 'some', label).toBe(read && enabled);
+					expect(out === 'none', label).toBe(read && !enabled);
+				}
+			}
+		}
+	});
+});
+
+describe('whether anything reaches this device', () => {
+	it('says no only when both halves are settled', () => {
+		expect(deviceDelivery('some', 'none')).toBe('none');
+		// No capability is a definite no on its own: there is nothing to switch on.
+		expect(deviceDelivery('none', 'unknown')).toBe('none');
+	});
+
+	it('says yes only on a capability and an enablement both read', () => {
+		expect(deviceDelivery('some', 'some')).toBe('some');
+	});
+
+	it('stays unknown when either half is', () => {
+		// The compounding this replaces: one swallowed exception surfaced as one
+		// confident sentence about delivery.
+		expect(deviceDelivery('unknown', 'some')).toBe('unknown');
+		expect(deviceDelivery('unknown', 'none')).toBe('unknown');
+		expect(deviceDelivery('unknown', 'unknown')).toBe('unknown');
+		expect(deviceDelivery('some', 'unknown')).toBe('unknown');
+	});
+
+	it('never claims an absence from an unestablished half', () => {
+		const values: Knowledge[] = ['unknown', 'none', 'some'];
+		for (const capability of values) {
+			for (const enablement of values) {
+				const out = deviceDelivery(capability, enablement);
+				const label = `capability=${capability} enablement=${enablement}`;
+				// "nothing reaches you here" needs either a known-absent capability,
+				// or a capability present AND an enablement actually read as off.
+				expect(out === 'none', label).toBe(
+					capability === 'none' || (capability === 'some' && enablement === 'none')
+				);
+			}
+		}
+	});
+});
+
+describe('why this device cannot show a notification', () => {
+	it('offers the Home Screen remedy only where it could possibly help', () => {
+		// Both states are a `none`; the cause is a separate axis. Telling a desktop
+		// Chrome user on a keyless deployment that their DEVICE can't do it, and to
+		// install to their iPhone Home Screen, is false twice and useless a third.
+		expect(DEVICE_COPY.unsupported).toMatch(/home screen/i);
+		expect(DEVICE_COPY.serverOff).not.toMatch(/home screen|iphone/i);
+	});
+
+	it('blames the server where the server is the reason', () => {
+		expect(DEVICE_COPY.serverOff).toMatch(/server/i);
+		// And does not tell them their device is incapable, because it is not.
+		expect(DEVICE_COPY.serverOff).not.toMatch(/this device can'?t/i);
+	});
+
+	it('speaks plainly in both', () => {
+		for (const line of Object.values(DEVICE_COPY)) {
+			expect(line, line).toMatch(/^[A-Z].*\.$/s);
+			expect(line, line).not.toMatch(/\b(error|failed|invalid|null|undefined)\b|!/i);
 		}
 	});
 });

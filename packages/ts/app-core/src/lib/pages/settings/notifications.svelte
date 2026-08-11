@@ -26,10 +26,14 @@
 	import { isHour12 } from '$lib/time-format.js';
 	import {
 		CHAT_NUDGE_COPY,
+		DEVICE_COPY,
+		type Knowledge,
 		UNAVAILABLE_COPY,
 		canOperate,
 		chatLinkKnowledge,
 		chatNudgeSection,
+		deviceDelivery,
+		enablementKnowledge,
 		prefsPatch,
 		settingTrust,
 		webPushCapability
@@ -203,6 +207,11 @@
 	let vapidKey = $state<boolean | undefined>(undefined);
 	let vapidFailed = $state(false);
 	let vapidBusy = $state(false);
+	// Whether `refreshWebState()` managed to look. It ends in `webEnabled = !!sub`
+	// after two awaits that can reject, and on rejection the flag keeps its seed —
+	// so without this, a dropped request reads as a confident "off".
+	let webStateFailed = $state(false);
+	let webStateBusy = $state(false);
 
 	const serverBacked = () => {
 		const m = runtime.mode();
@@ -216,16 +225,25 @@
 	const canWebPush = $derived(!isNative && webPush === 'some');
 	const hour12 = $derived(isHour12());
 
-	// Whether this device's capability has been ESTABLISHED at all. Native answers
-	// synchronously; a browser does not, and every sentence about delivery here
-	// has to wait for the answer rather than read it off a default.
-	const deviceKnown = $derived(isNative || webPush !== 'unknown');
+	// Whether web push is switched ON here — an answer only once the read that
+	// asks has actually landed. Capability and enablement fail separately, and
+	// closing only the first left this one reading its seed as fact.
+	const webTrust = $derived(settingTrust(loaded, webStateFailed));
+	const webEnablement = $derived(enablementKnowledge(webTrust, notifications.webEnabled));
 
 	// Whether anything can actually reach the user ON THIS DEVICE. Category
 	// choices below are account-wide, so this being off doesn't make them
 	// pointless — it makes them silent here, which is what the note says.
-	const deliveryOn = $derived(
-		isNative ? notifications.nativeEnabled : canWebPush ? notifications.webEnabled : false
+	//
+	// Native needs no `Knowledge`: `nativeEnabled` is seeded synchronously from
+	// the stored opt-in and confirmed by each registration outcome, so there is no
+	// read that can fail behind it.
+	const delivery = $derived<Knowledge>(
+		isNative
+			? notifications.nativeEnabled
+				? 'some'
+				: 'none'
+			: deviceDelivery(webPush, webEnablement)
 	);
 
 	// A window whose ends match holds nothing. The switch still reads "on", so
@@ -293,6 +311,20 @@
 		}
 	}
 
+	async function loadWebState() {
+		webStateBusy = true;
+		try {
+			await notifications.refreshWebState();
+			webStateFailed = false;
+		} catch {
+			// The store's flag keeps whatever it had — a seed on first load — so the
+			// page must remember that it is not an answer.
+			webStateFailed = true;
+		} finally {
+			webStateBusy = false;
+		}
+	}
+
 	async function loadChatLinks() {
 		try {
 			chatLinks = (await api.listIntegrations()).length;
@@ -311,7 +343,7 @@
 		void loadChatLinks();
 		await loadQuiet();
 		await loadVapid();
-		await notifications.refreshWebState().catch(() => {});
+		await loadWebState();
 		loaded = true;
 	});
 
@@ -393,7 +425,18 @@
 			} else {
 				await notifications.disableWebPush();
 			}
+			// A completed toggle IS a reading: the store set the flag from the
+			// subscription it just created or removed, so an earlier failed refresh
+			// no longer leaves the value unknown.
+			webStateFailed = false;
 		} catch {
+			// A failed WRITE leaves the state unknown too, and this one really can
+			// land halfway: `enableWebPush` subscribes the browser and only then
+			// registers the device with the API, so a throw there leaves a live
+			// subscription behind a flag still reading false. Same on the way out —
+			// `disableWebPush` can reject at `unsubscribe()` after the server row is
+			// already gone. Mark it unread rather than trusting either end.
+			webStateFailed = true;
 			toast.error('Could not update notifications.');
 		} finally {
 			webBusy = false;
@@ -501,6 +544,19 @@
 				/>
 			</label>
 		{:else if canWebPush}
+			<!-- The switch is capable of being wrong on its own: a rejected
+			     `refreshWebState()` leaves the store's flag on its seed, which paints
+			     this OFF. Same treatment the category switches get — say so, hold the
+			     control, offer the read again. -->
+			{#if webEnablement === 'unknown'}
+				{@render unavailable(
+					UNAVAILABLE_COPY.webStateTitle,
+					UNAVAILABLE_COPY.webStateBody,
+					webStateBusy,
+					() => void loadWebState(),
+					''
+				)}
+			{/if}
 			<label
 				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
 			>
@@ -512,7 +568,7 @@
 				</div>
 				<Switch
 					checked={notifications.webEnabled}
-					disabled={webBusy}
+					disabled={webBusy || webEnablement === 'unknown'}
 					onCheckedChange={(v) => toggleWeb(v === true)}
 				/>
 			</label>
@@ -535,8 +591,12 @@
 				<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
 			{/if}
 		{:else}
+			<!-- Both branches are a `none`; the CAUSE is a different axis, and the
+			     remedies do not overlap. Telling a desktop Chrome user their device
+			     can't do this, and offering a Home Screen install, is false twice and
+			     useless a third time — the server simply has no key. -->
 			<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-				This device can't show Pendi notifications. On iPhone, add Pendi to your Home Screen first.
+				{notifications.webPushSupported() ? DEVICE_COPY.serverOff : DEVICE_COPY.unsupported}
 			</p>
 		{/if}
 	</section>
@@ -709,13 +769,12 @@
 		</div>
 	</section>
 
-	<!-- Gated on `loaded` because web push resolves over several awaits, and on
-	     `deviceKnown` because "notifications are off for this device" is a claim
-	     about a capability, not a default. A thrown VAPID read leaves that
-	     capability unestablished, and without this the one swallowed exception
-	     produced two unfounded statements: the section above saying this device
-	     can't show notifications, and this banner saying nothing reaches it. -->
-	{#if loaded && deviceKnown && !deliveryOn}
+	<!-- The page's most prominent claim, so it waits for a real answer. `delivery`
+	     is `none` only when BOTH halves are settled: a capability we established
+	     (or its absence), and an enablement we actually read. Either read throwing
+	     leaves it `unknown` and this stays quiet — two separate swallowed
+	     exceptions used to surface here as one confident sentence. -->
+	{#if loaded && delivery === 'none'}
 		<p class="mb-8 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
 			Notifications are off for this device, so nothing below reaches you here. These choices are
 			saved to your account, so they apply everywhere you do turn them on.

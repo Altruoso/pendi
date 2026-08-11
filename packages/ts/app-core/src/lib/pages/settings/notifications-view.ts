@@ -115,6 +115,45 @@ export function webPushCapability(supported: boolean, vapidKey: boolean | undefi
 	return vapidKey ? 'some' : 'none';
 }
 
+/**
+ * Whether a transport is switched ON, given how well its state is known.
+ *
+ * Capability and enablement are different questions that fail differently, and
+ * closing only the first left the second wide open. A browser can be perfectly
+ * capable while the read asking "is there a live subscription?" rejects:
+ * `refreshWebState()` ends in `webEnabled = !!sub` after two awaits that can
+ * throw, and on rejection the flag keeps what it had — on a first load, the
+ * `false` seed.
+ *
+ * Swallowed, that turned a dropped request into the page's most prominent
+ * claim — "Notifications are off for this device, so nothing below reaches you
+ * here" — shown to somebody who may hold a live subscription, beside a switch
+ * painted off, still operable, with nothing above it admitting the value was a
+ * guess. That is precisely the harm the thirteen category switches below are
+ * protected from, on the one control sitting above them.
+ *
+ * So the value only becomes an answer once its own read is `ready`.
+ */
+export function enablementKnowledge(trust: SettingTrust, enabled: boolean): Knowledge {
+	if (!canOperate(trust)) return 'unknown';
+	return enabled ? 'some' : 'none';
+}
+
+/**
+ * Whether anything can actually reach this device — capability and enablement
+ * resolved into the one question the delivery banner asks.
+ *
+ * `none` (and only `none`) licenses "nothing reaches you here". A capability we
+ * could not establish, or an enablement we could not read, is `unknown` and the
+ * banner stays quiet.
+ */
+export function deviceDelivery(capability: Knowledge, enablement: Knowledge): Knowledge {
+	// No capability is a definite no: there is nothing to switch on.
+	if (capability === 'none') return 'none';
+	if (capability === 'unknown') return 'unknown';
+	return enablement;
+}
+
 /* ────────────────────────────────────────────────────────────────────────────
  * The chat-app channel
  * ──────────────────────────────────────────────────────────────────────────── */
@@ -306,6 +345,28 @@ export const CHAT_NUDGE_COPY = {
  * one, and `quietSaved` holds the same factory seed, so the rollback cannot get
  * it back either.
  */
+/**
+ * The two ways this device ends up unable to show a notification. Both are a
+ * `none` — the knowledge is the same — but the CAUSE is a separate axis, and the
+ * remedy differs completely, so one sentence cannot serve both.
+ *
+ * `Knowledge` deliberately does not grow a fourth value for this: it answers how
+ * well a fact is known, not why the fact is what it is. The render site already
+ * has the browser's own `webPushSupported()` in scope to tell them apart.
+ */
+export const DEVICE_COPY = {
+	/** The browser genuinely cannot: no Service Worker or Push API — most often
+	 *  iOS Safari outside a Home Screen install, which the hint is for. */
+	unsupported:
+		"This device can't show Pendi notifications. On iPhone, add Pendi to your Home Screen first.",
+
+	/** The browser is capable and the SERVER has no VAPID key configured. Telling
+	 *  a desktop Chrome user their device can't do it, and offering an iPhone
+	 *  remedy, is false twice over and useless a third time. */
+	serverOff:
+		"This Pendi server doesn't have web push set up, so notifications can't be shown in a browser here."
+} as const;
+
 export const UNAVAILABLE_COPY = {
 	prefsTitle: "Couldn't load your choices.",
 	prefsBody:
@@ -320,6 +381,16 @@ export const UNAVAILABLE_COPY = {
 	deviceTitle: "Couldn't check this browser.",
 	deviceBody:
 		"Pendi couldn't find out whether notifications work here, so it isn't guessing either way. Have another go in a moment.",
+
+	/**
+	 * The enablement read, kept apart from the capability one above: "can this
+	 * browser be sent a push" and "is it subscribed right now" are different
+	 * questions with different remedies, and one notice for both would name the
+	 * wrong thing whichever way it was worded.
+	 */
+	webStateTitle: "Couldn't tell whether notifications are on here.",
+	webStateBody:
+		'The switch below is showing a default rather than an answer, so it stays put until this loads. Have another go in a moment.',
 
 	quietTitle: "Couldn't load your quiet hours.",
 	quietBody:
