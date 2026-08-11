@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { BalanceDay, OnboardingProfile, PlanBlock } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import Stepper from '@pendi/ui/stepper';
 	import { Button } from '@pendi/ui/button';
 	import { toast } from 'svelte-sonner';
@@ -179,15 +179,19 @@
 	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{title}</Dialog.Title>
-			<Dialog.Description>
-				<span class="font-medium text-foreground tabular-nums">{hoursish(value)}</span>
-				· {bandText}{stateNote ? `, ${stateNote}` : ''}
-			</Dialog.Description>
-		</Dialog.Header>
+<!-- Mostly a detail popup — but on you-time and social it also carries the log
+     control, the manual door for what the chat tool writes. That makes it an
+     input surface, so it takes the platform-aware shell rather than a bare
+     Dialog (AI.md), which also caps a long block list on a short screen.
+     The headline stat leads the body rather than riding in `description`:
+     ResponsiveModal takes a plain string there, and the number's emphasis is
+     the whole point of the line. -->
+<ResponsiveModal bind:open {title} class="sm:max-w-md">
+	<div class="space-y-4">
+		<p class="text-sm text-muted-foreground">
+			<span class="font-medium text-foreground tabular-nums">{hoursish(value)}</span>
+			· {bandText}{stateNote ? `, ${stateNote}` : ''}
+		</p>
 
 		{#if metric === 'sleep'}
 			<div class="space-y-1.5 text-sm">
@@ -291,5 +295,5 @@
 				the logged number wins.
 			</p>
 		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+	</div>
+</ResponsiveModal>
