@@ -16,13 +16,19 @@
 //
 // **The bottom-left cell is the one that bites.** These options are
 // `noAck: false`, and a handler that does not acknowledge raises nothing
-// anywhere — no error, no warning, no dead-letter. The channel's prefetch window
-// simply fills with unacknowledged messages and the broker stops delivering to
-// this consumer. The symptom is a bot that handled a few nudges and then went
-// quiet, which looks like a Discord problem, a linking problem, or a publisher
-// problem, and is none of them. So the ack sits in a `finally`: it happens after
-// a delivery, after a decision not to deliver, and after a thrown handler
-// alike.
+// anywhere — no error, no warning, no dead-letter. `main.ts` sets an explicit
+// `prefetchCount`, so the window fills with unacknowledged messages and the
+// broker stops delivering to this consumer; the symptom is a bot that handled a
+// few nudges and then went quiet, which looks like a Discord problem, a linking
+// problem, or a publisher problem, and is none of them.
+//
+// That bound is what makes the symptom that legible, and it is worth knowing
+// why: Nest's default prefetch is 0, meaning UNLIMITED, and under that default a
+// non-acking consumer never stops receiving at all. Nothing appears to be wrong
+// until the unacknowledged messages age out against the queue's TTL and vanish —
+// a slower, quieter version of the same failure with no threshold to observe. So
+// the ack sits in a `finally`: after a delivery, after a decision not to
+// deliver, and after a thrown handler alike.
 //
 // **Nothing is ever nacked or requeued**, and that is the same decision rather
 // than a second one. A nudge is worth ten minutes ("your block starts in ten
@@ -89,7 +95,7 @@ export class NudgeConsumerController {
       // exact failure this file's header describes, so it gets an error line
       // naming it rather than a debug one.
       this.log.error(
-        `Nudge could not be acknowledged — the queue will stop delivering once prefetch fills: ${String(err)}`,
+        `Nudge could not be acknowledged — this consumer stops receiving once the prefetch window fills: ${String(err)}`,
       );
     }
   }

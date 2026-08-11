@@ -468,28 +468,59 @@ answers this one condition with **two** codes, `50007` (the person blocked the
 app) and `50278` (their settings, or no mutual guild, forbid it), and both arrive
 with the identical message "Cannot send messages to this user" — so the adapter
 matches on discord-api-types' own `CannotSendMessagesToThisUserErrorCodes` rather
-than either number. `10013` (unknown user) is kept separate: nobody declined
-anything, the LINK points at a snowflake that does not exist.
+than either number. `10013` (unknown user) is given its own OUTCOME and its own
+log line — nobody declined anything there, the LINK points at a snowflake that
+does not exist — but it shares the same one-hour pause, and it is worth being
+plain that the pause is the wrong shape for it. A refusal can heal on its own
+(somebody reopens their DMs); a snowflake that does not exist will not start
+existing, so this is an hourly retry of a permanent condition, forever, surfaced
+nowhere but a log. The real fix is the stale link, and nothing in the product
+currently points at it — the log line names Settings › Integrations, which is as
+far as an adapter with no Pendi identity can reach.
 
-A refused person is warned about distinctly in the log and then left alone for an
-hour, which keeps one setting from becoming a stream of refused calls. Nothing is
-lost while they are: the inbox row was written before the publish and every
-registered device already heard. **What is deliberately NOT done yet is telling
-them** — a line at their next interaction saying a nudge could not be delivered
-is the right behaviour, and it wants a string in `@pendi/bot-core`'s `copy`
-rather than one written in an adapter.
+A person who cannot be reached is warned about distinctly in the log and then
+left alone for an hour, which keeps one setting from becoming a stream of refused
+calls. Nothing is lost while they are: the inbox row was written before the
+publish and every registered device already heard.
 
-**Not every kind can offer a verb, and the reasons are facts rather than
-omissions.** A nudge renders as a small embed with a link back into Pendi, plus,
-where the wire carries something addressable, one button:
+**Three copy debts, named together so they read as a list rather than a
+principle.** The rule is that words belong to `@pendi/bot-core`; the adapter is
+inside it on two of these and outside it on one, deliberately:
 
-| kind            | door                                                         | verb                             |
-| --------------- | ------------------------------------------------------------ | -------------------------------- |
-| `planBlock`     | the day, opened on the block (`?d=…&w=your-day&focus=<uid>`) | **Start focus** (`pomodoro.ctl`) |
-| `comparison`    | `/social/compare/<id>`                                       | —                                |
-| `reminder`      | `/todos`                                                     | —                                |
-| `planTogether`  | `/social`                                                    | —                                |
-| everything else | that kind's list surface                                     | —                                |
+- **Deferred.** Nobody tells a person their nudges are bouncing. A line at their
+  next interaction is the right behaviour and wants a string in `copy`; it is
+  the one item here that is missing rather than compromised.
+- **Authored in the adapter.** `START_FOCUS_LABEL` ("Start focus") lives in
+  `nudge-render.ts`. `copy.focus` has pause, resume and stop but no start,
+  because a timer had only ever been started by a typed command. It wants to be
+  `copy.focus.startButton`.
+- **Borrowed, and quietly load-bearing.** Every nudge's door is labelled with
+  `copy.track.createButton`, which `copy.ts` documents as the TRACKER-CREATION
+  door. Rewording it for trackers silently rewords every nudge in the product,
+  and there is nothing on the `copy.ts` side to warn whoever does it. A
+  `copy.nudge.*` section with a label per destination is what this should become.
+
+**A verb exists where a core ACTION can be addressed with what survives the
+narrowing — which is not the same as the kind having a target.** Today exactly
+one action qualifies, and it qualifies because it needs no id at all:
+`pomodoro.ctl` carries only an op. Every other action wants an id the wire either
+drops or never carried, so `reminder` and `comparison` get no verb despite
+arriving WITH an `entityId`, and `mediaRelease` gets none because there is
+nothing for one to act on. The door is separate and universal: every nudge gets a
+link back into Pendi, deep where a route consumes what survived, and otherwise to
+the surface that kind belongs on.
+
+| kind           | door                                                         | verb                             |
+| -------------- | ------------------------------------------------------------ | -------------------------------- |
+| `planBlock`    | the day, opened on the block (`?d=…&w=your-day&focus=<uid>`) | **Start focus** (`pomodoro.ctl`) |
+| `comparison`   | `/social/compare/<id>`                                       | —                                |
+| `reminder`     | `/todos`                                                     | —                                |
+| `planTogether` | `/social`                                                    | —                                |
+| `project`      | `/projects`                                                  | —                                |
+| `mediaRelease` | `/life?tab=you`                                              | —                                |
+| social kinds   | `/social`                                                    | —                                |
+| `dayBrief`     | `/` (the day itself, not a list)                             | —                                |
+| unknown kind   | `/` — an open set must still render                          | —                                |
 
 Three affordances that look obvious do not exist:
 
@@ -514,6 +545,25 @@ are identical for every recipient, and a suppression set keyed on the tag alone
 would deliver to whoever the queue handed over first and silently drop everyone
 else. The window is the queue's own TTL, held in memory and bounded; a restart
 forgets it, which costs at most one duplicate DM inside those ten minutes.
+
+**The tag is claimed before the send and released if the send fails.** Claiming
+first is what stops two concurrent deliveries of one notice — the broker hands
+over several messages at once and each is dispatched into its own handler, so two
+copies of a tag can be inside the delivery method together. But a claim held
+after a transient failure is worse than the duplicate it prevents:
+`messages.service.ts` sets a conversation's collapse key to the conversation id,
+so two DMs in one chat share a tag, and a 429 on the first would otherwise drop
+the second before it made a single call — nothing delivered, for a reason that
+had already resolved. So a rate limit or a socket gives the tag back; a refusal
+does not, because Discord gave a final answer and the hour-long pause takes over.
+
+**The consumer sets an explicit `prefetchCount`.** Nest's default is unlimited,
+which hands a whole backlog over at once after a restart and turns a deploy into
+a burst of concurrent DMs. A small bound caps in-flight DMs, caps how many
+messages one crash can redeliver, bounds how many collapse claims can interleave,
+and makes the non-acking failure mode the observable one — the window fills and
+delivery stops, rather than unacknowledged messages quietly aging out against the
+TTL with no threshold to notice.
 
 ## Logging a tracker
 

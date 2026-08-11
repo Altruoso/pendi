@@ -72,11 +72,25 @@ describe('DiscordBotConfig — the derived values', () => {
     ).toBe('http://api:3000/api');
   });
 
-  it('derives both product links from one origin', () => {
+  it('derives both product links from one origin, at routes that exist', () => {
+    // This test used to assert `/app` and `/plans`, and so locked in a bug: the
+    // web app has neither route, no route group and no `paths.base`. Its root
+    // page renders Today, so the app root IS the origin, and the upgrade
+    // surface is `settings/subscription`. Both destinations sent people to a
+    // client-side 404.
     expect(configWith({ PUBLIC_URL: 'https://pendi.io/' }).links()).toEqual({
-      upgradeUrl: 'https://pendi.io/plans',
-      appUrl: 'https://pendi.io/app',
+      upgradeUrl: 'https://pendi.io/settings/subscription',
+      appUrl: 'https://pendi.io',
     });
+  });
+
+  it('builds every destination from the one origin accessor', () => {
+    // One builder, so a nudge's deep link and the core's copy can never point at
+    // two different Pendis.
+    const config = configWith({ PUBLIC_URL: 'https://pendi.io///' });
+    expect(config.webOrigin()).toBe('https://pendi.io');
+    expect(config.links().appUrl).toBe(config.webOrigin());
+    expect(config.links().upgradeUrl.startsWith(config.webOrigin())).toBe(true);
   });
 
   it('falls back to 3002, and ignores a port that is not one', () => {

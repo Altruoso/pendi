@@ -3,7 +3,7 @@ import type { ChatNudgeEnvelope } from '@pendi/events';
 import type { DiscordBotConfig } from '../config/discord-bot.config';
 import type { DiscordMessage } from '../render/renderer';
 import type { BotRuntimeService } from '../runtime/bot-runtime.service';
-import { NudgeService, type DmOutcome, type NudgeDm } from './nudge.service';
+import { type DmOutcome, type NudgeDm, NudgeService } from './nudge.service';
 
 const SAM = '1111111111';
 const ALEX = '2222222222';
@@ -203,6 +203,66 @@ describe('NudgeService — when a person cannot be reached', () => {
       }),
     );
     expect(dm.recipients).toEqual([ALEX]);
+  });
+
+  it('gives the collapse tag back when the send fails transiently', async () => {
+    // The bug this guards: `messages.service.ts` sets a conversation's collapse
+    // key to the conversation id, so two DMs in one chat share a tag. Nudge one
+    // claims the tag and then hits a 429; nudge two a minute later would be
+    // dropped by the claim before any REST call, and the person hears nothing
+    // at all about either message though Discord had already recovered.
+    const dm = new FakeDm();
+    const service = build(dm);
+    const tagged = () =>
+      nudge({ data: { kind: 'message', collapseTag: 'convo-digest' } });
+
+    dm.throws = new Error('429 rate limited');
+    await service.deliver(tagged());
+    expect(dm.sent).toHaveLength(0);
+
+    dm.throws = null;
+    await service.deliver(tagged());
+    expect(dm.sent).toHaveLength(1);
+  });
+
+  it('gives the tag back when the message could not even be drawn', async () => {
+    const dm = new FakeDm();
+    const config = {
+      webOrigin: () => {
+        throw new Error('no origin');
+      },
+    } as unknown as DiscordBotConfig;
+    const runtimes = {
+      store: new MemoryPendingActionStore(),
+    } as unknown as BotRuntimeService;
+    const service = new NudgeService(config, runtimes, dm);
+    await service.deliver(
+      nudge({ data: { kind: 'message', collapseTag: 'tag' } }),
+    );
+    expect(dm.sent).toHaveLength(0);
+
+    // A working service must not inherit the claim the broken one abandoned.
+    const healthy = build(dm);
+    await healthy.deliver(
+      nudge({ data: { kind: 'message', collapseTag: 'tag' } }),
+    );
+    expect(dm.sent).toHaveLength(1);
+  });
+
+  it('keeps the tag when Discord gave a FINAL answer about the person', async () => {
+    // A refusal is not a transient failure: the notice is finished for them, and
+    // the hour-long pause is what governs what happens next.
+    const dm = new FakeDm();
+    dm.outcomes.set(SAM, 'refused');
+    const service = build(dm);
+    await service.deliver(
+      nudge({ data: { kind: 'message', collapseTag: 'tag' } }),
+    );
+    dm.outcomes.delete(SAM);
+    await service.deliver(
+      nudge({ data: { kind: 'message', collapseTag: 'tag' } }),
+    );
+    expect(dm.sent).toHaveLength(0);
   });
 
   it('does not remember a transient failure — the next nudge tries again', async () => {

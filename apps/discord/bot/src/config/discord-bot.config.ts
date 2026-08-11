@@ -60,25 +60,39 @@ export class DiscordBotConfig {
   }
 
   /**
-   * The URLs the core's copy points people at. Derived from the one origin an
-   * operator already sets for email links, so a self-hoster configures a
-   * hostname once rather than three times.
+   * The URLs the core's copy points people at, both of them real routes.
+   *
+   * **Both used to be invented, and both 404'd.** `${origin}/app` and
+   * `${origin}/plans` were written as though the web app lived under a prefix
+   * and sold plans on a page of its own. It does neither: `routes/+page.svelte`
+   * renders `Today`, so **the app root IS the origin**, and the upgrade surface
+   * is `settings/subscription` alongside the other ten settings subroutes. There
+   * is no `app` route, no `plans` route and no route group or `paths.base` that
+   * would have made either resolve. Every "Open Pendi" under `/track` and `/day`
+   * and every upgrade button on a 402 landed on a client-side 404.
+   *
+   * They are derived from {@link webOrigin} rather than spelled out, so the two
+   * destinations and every nudge's deep link are built by one function against
+   * one origin. Two builders that agree are better than two that disagree; one
+   * is better still.
    */
   links(): { upgradeUrl: string; appUrl: string } {
     const origin = this.webOrigin();
-    return { upgradeUrl: `${origin}/plans`, appUrl: `${origin}/app` };
+    return {
+      upgradeUrl: `${origin}/settings/subscription`,
+      appUrl: origin,
+    };
   }
 
   /**
-   * Where the Pendi web app is served, with no trailing slash — the origin, not
-   * a page within it.
+   * Where the Pendi web app is served, with no trailing slash — the origin, and
+   * (today) the app root itself.
    *
-   * Separate from {@link links} because the two answer different questions. A
-   * nudge's button opens a specific SURFACE (`/todos`, `/social/compare/:id`,
-   * the day with a block focused), and those paths live at the root of this
-   * origin; `links()` hands the core two fixed destinations for its own copy.
-   * Building a deep link by appending to `appUrl` would put every one of them
-   * under `/app`, which is not where any of them are.
+   * The one place that fact lives. `links()` derives both of its destinations
+   * from it, and a nudge's deep link appends its own path (`/todos`,
+   * `/social/compare/:id`, the day with a block focused) to it. `appUrl` is
+   * equal to this today because the app is served at the root; if it ever moves
+   * under a prefix, both move from here together rather than drifting apart.
    */
   webOrigin(): string {
     return (this.trimmed('PUBLIC_URL') ?? 'http://localhost:5173').replace(

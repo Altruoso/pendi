@@ -35,6 +35,30 @@ describe('ExpiringSet — the window', () => {
   });
 });
 
+describe('ExpiringSet — giving a key back', () => {
+  it('forgets a key before its window is up', () => {
+    const set = new ExpiringSet(10 * MINUTE, 100);
+    set.add('tag', 0);
+    set.delete('tag');
+    expect(set.has('tag', MINUTE)).toBe(false);
+    expect(set.size).toBe(0);
+  });
+
+  it('shrugs at a key it never held', () => {
+    const set = new ExpiringSet(10 * MINUTE, 100);
+    expect(() => set.delete('nope')).not.toThrow();
+    expect(set.size).toBe(0);
+  });
+
+  it('frees the key for a later claim', () => {
+    const set = new ExpiringSet(10 * MINUTE, 100);
+    set.add('tag', 0);
+    set.delete('tag');
+    set.add('tag', MINUTE);
+    expect(set.has('tag', 2 * MINUTE)).toBe(true);
+  });
+});
+
 describe('ExpiringSet — the ceiling', () => {
   it('never grows past its cap, even when nothing has expired', () => {
     const set = new ExpiringSet(10 * MINUTE, 3);

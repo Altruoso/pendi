@@ -13,6 +13,19 @@ import {
 import { AppModule } from './app.module';
 import { DiscordBotConfig } from './config/discord-bot.config';
 
+/**
+ * How many nudges the broker may hand over before this process acknowledges one.
+ *
+ * Ten, which is deliberately small. A nudge costs up to three REST calls to
+ * Discord and nothing else, so throughput is not the constraint — the constraint
+ * is that an unbounded window (Nest's default) hands a whole backlog over at
+ * once after a restart, turning a deploy into a burst of concurrent DMs against
+ * a rate-limited API. Ten keeps a queue moving without ever having more than ten
+ * unfinished DMs, ten redeliverable messages, or ten interleaved collapse
+ * claims.
+ */
+const NUDGE_PREFETCH = 10;
+
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
@@ -38,6 +51,17 @@ async function bootstrap() {
   // Both only when a broker is configured; without one the bot answers commands
   // exactly as before, the card is simply as fresh as the last press, and no
   // nudge is delivered because none is published either.
+  //
+  // **Nest binds EVERY `@EventPattern` in the app onto EVERY microservice**, so
+  // these two queues are cross-bound: the durable nudge queue also carries
+  // `realtime.user.#`, and the transient realtime queue also carries
+  // `chat.nudge.discord`. Nothing publishes across the tiers today, so it is
+  // unreachable — but the second half is the dangerous one, because a nudge
+  // arriving on the REALTIME queue would run the nudge handler against a
+  // `noAck: true` channel and call `ack()` on it, which is PRECONDITION_FAILED
+  // and closes the channel. Anyone adding a routing key to either tier needs to
+  // know they are adding it to both. (The ack is wrapped, so the throw is logged
+  // rather than fatal — but the channel is gone either way.)
   const rabbitUrl = app.get(ConfigService).get<string>('RABBITMQ_URL')?.trim();
   if (rabbitUrl) {
     try {
@@ -45,12 +69,25 @@ async function bootstrap() {
         realtimeConsumerOptions(rabbitUrl, 'pendi.realtime.discord-bot'),
         { inheritAppConfig: true },
       );
+      const nudges = commandConsumerOptions(
+        rabbitUrl,
+        chatNudgeQueue('discord'),
+        CHAT_NUDGE_TTL_MS,
+      );
       app.connectMicroservice<MicroserviceOptions>(
-        commandConsumerOptions(
-          rabbitUrl,
-          chatNudgeQueue('discord'),
-          CHAT_NUDGE_TTL_MS,
-        ),
+        // `prefetchCount` on top of the shared options, because how many DMs
+        // this process will have in flight at once is the ADAPTER's business,
+        // not the contract's. Nest's default is 0 — unlimited — which means an
+        // un-acked consumer never stops receiving and a backlog is handed over
+        // all at once. A bound makes the failure mode the documented one (the
+        // window fills and delivery stops), caps concurrent Discord calls so a
+        // burst cannot become a rate-limit spiral, and bounds how many nudges a
+        // crash can redeliver. It is also what makes the collapse claim in
+        // `NudgeService` finite: at most this many deliveries interleave.
+        {
+          ...nudges,
+          options: { ...nudges.options, prefetchCount: NUDGE_PREFETCH },
+        },
         { inheritAppConfig: true },
       );
       await app.startAllMicroservices();

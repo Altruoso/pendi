@@ -181,10 +181,19 @@ export class NudgeService {
         this.log.debug(`Nudge collapsed: ${tag} was already delivered.`);
         return;
       }
-      // Recorded BEFORE the send, which is the ordering that actually defends
-      // against at-least-once. The redelivery worth fearing is the one caused
-      // by dying between a successful send and its ack; a tag recorded only on
-      // success is a tag that was never written in exactly that case.
+      // Claimed BEFORE the send, because deliveries genuinely interleave.
+      //
+      // Not for the crash case — this set is process memory and dies with the
+      // process, so it defends nothing across a restart. What it defends is
+      // CONCURRENCY: the broker hands over up to `NUDGE_PREFETCH` messages at
+      // once, Nest dispatches each into its own handler, and `deliver` awaits
+      // twice (drawing, then sending). Two messages carrying one tag can
+      // therefore both be inside this method at the same time, and if the tag
+      // were only written after a successful send, both would pass the check
+      // above and both would DM. Claiming first closes that window.
+      //
+      // The claim is optimistic, so it is released below when the send fails in
+      // a way that says nothing about whether the notice was wanted.
       this.delivered.add(tag);
     }
 
@@ -192,6 +201,10 @@ export class NudgeService {
     try {
       message = await this.draw(envelope);
     } catch (err) {
+      // Nothing was said, so the claim is given back. It will very likely fail
+      // to draw again — but a claim that outlives the attempt it stood for is a
+      // notice suppressed by a bug rather than by a duplicate.
+      this.release(tag);
       this.log.error(`Nudge could not be drawn: ${String(err)}`);
       return;
     }
@@ -202,6 +215,9 @@ export class NudgeService {
         this.log.debug(`Nudge delivered to ${to} (${envelope.data?.kind}).`);
         return;
       }
+      // The claim STANDS for these two: Discord gave a final answer about this
+      // person, so the notice is finished rather than pending. The pause below
+      // is what actually governs what happens next for them.
       this.undeliverable.add(to);
       // WARN rather than debug, and distinctly worded per outcome: a person who
       // opted into being spoken to and then hears nothing is invisible unless
@@ -214,15 +230,27 @@ export class NudgeService {
         );
         return;
       }
+      // Same pause, different cause — and this one does not heal on its own: a
+      // snowflake Discord has never heard of will not start existing, so the
+      // pause simply repeats hourly for as long as the link survives. The fix is
+      // the LINK, not the retry, so the line says so and names where.
       this.log.warn(
-        `Discord does not know user ${to} — the Discord link for this account points at a snowflake that no longer exists. ` +
-          'Their nudges are paused for an hour.',
+        `Discord does not know user ${to} — this account's Discord link points at a snowflake that does not exist. ` +
+          'Nudges to it are paused for an hour and will keep failing until the person reconnects Discord in Settings › Integrations.',
       );
     } catch (err) {
-      // Transient: a rate limit, a 500, a socket. Not remembered — the person is
-      // reachable as far as we know, and the next nudge should try.
+      // Transient: a rate limit, a 500, a socket. The claim is released, because
+      // Discord said nothing about whether this notice was wanted — and a tag
+      // held after a 429 is the next copy of the same notice being dropped
+      // silently, for a reason that had already resolved itself.
+      this.release(tag);
       this.log.warn(`Nudge to ${to} failed: ${String(err)}`);
     }
+  }
+
+  /** Give back an optimistic collapse claim that never became a delivery. */
+  private release(tag: string | undefined): void {
+    if (tag) this.delivered.delete(tag);
   }
 
   /** The envelope as one Discord message. `degrade` runs exactly once, inside

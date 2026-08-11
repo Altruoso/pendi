@@ -44,6 +44,19 @@ export class ExpiringSet {
     this.sweep(now);
   }
 
+  /**
+   * Forget `key` now, before its window is up.
+   *
+   * For the caller that claimed a key optimistically and then found the work did
+   * not happen — a nudge whose tag is recorded before the send so two concurrent
+   * deliveries cannot both pass, and which must be released when that send turns
+   * out to have failed transiently. Without this, a claim is indistinguishable
+   * from a delivery.
+   */
+  delete(key: string): void {
+    this.entries.delete(key);
+  }
+
   /** How many keys are held. For tests and for a log line. */
   get size(): number {
     return this.entries.size;
