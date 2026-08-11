@@ -127,6 +127,10 @@ export const isValidConflictSpan = (c: {
   overlapEndMin: number;
 }): boolean => c.overlapEndMin > c.overlapStartMin;
 
+/**
+ * A whole generated day: greeting, weather, the predicted energy curve, the
+ * blocks, and the engine's read of them (balance, quotas, conflicts, cutoffs).
+ */
 export const GeneratedDayPlan = z.object({
   date: z.iso.date(),
   intro: z.string(),

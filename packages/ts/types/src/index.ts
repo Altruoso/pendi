@@ -53,7 +53,8 @@ export * from "./feeds.js";
 // Chat with Pendi: proposed cards, streamed events, realtime envelopes.
 export * from "./chat.js";
 
-// The people layer: public users, friend edges, blocking, reporting.
+// The people layer: public users, friend edges and the window two friends
+// are both free in, blocking, reporting.
 export * from "./social.js";
 
 // When someone is free: windows, marks, open hours, grants, meetups.

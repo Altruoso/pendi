@@ -323,10 +323,8 @@ export type ExamSlotInput = z.infer<typeof ExamSlotInput>;
  * exam flow mirrors the placement-relevant bits here.
  *
  * The rotation principle: while the slot is UNCONFIRMED, practice rotates
- * across every candidate window; once CONFIRMED it collapses to that one.
- * TODO(evidence): move to docs/GOALS.md — encoding/practice variability
- * (Battig 1966; Shea & Morgan 1979) and the synchrony effect
- * (docs/research/skill-consolidation-time-of-day-2022.pdf).
+ * across every candidate window; once CONFIRMED it collapses to that one. See
+ * docs/GOALS.md §"Why practice ROTATES until the slot is confirmed".
  */
 export const PursuitExam = z.object({
   /** Candidate sitting windows; practice rotates across these while tentative. */

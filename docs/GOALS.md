@@ -138,6 +138,20 @@ pinned to the exam's typical sitting slot (skill consolidation is
 time-of-day specific — train at the hour you must perform), re-pinned when
 the real slot is confirmed.
 
+**Why practice ROTATES until the slot is confirmed** (`PursuitExam.windows`,
+placed by `engine/schedule.ts:placeExamPractice`). You cannot train at an
+unknown test time, so while the sitting slot is tentative, practice cycles
+across every candidate window instead of guessing one. Varied practice
+reliably depresses immediate acquisition and just as reliably improves
+retention and _transfer_ (encoding variability — Battig 1966; contextual
+interference — Shea & Morgan 1979), and transfer is precisely what an unknown
+sitting hour asks for: a mind sharp at each candidate rather than rehearsed
+into one. Once the slot is CONFIRMED the rotation collapses onto it, because
+consolidation is time-of-day specific (the synchrony effect — Sci. Rep. 2022,
+`skill-consolidation-time-of-day-2022.pdf`). Free time still comes first: the
+rotation is the tiebreaker among windows that actually have a consolidated
+free slot, never a reason to drop a session onto a busy hour.
+
 An **eternal** pursuit ("perfect the piano") is a lifelong practice: the
 practice ITSELF has no `total`, no `targetDate`, and no goal distance — ever.
 It only accumulates; `applyProgressLog` never clamps or auto-completes it, and
