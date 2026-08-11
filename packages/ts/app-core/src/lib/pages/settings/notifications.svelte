@@ -1,16 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import {
 		BellRing,
 		Bookmark,
 		CalendarCheck,
 		CreditCard,
+		MessagesSquare,
 		Moon,
 		Sparkles,
 		Sunrise,
 		Users,
 		type Icon as LucideIcon
 	} from '@lucide/svelte';
+	import { Button } from '@pendi/ui/button';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
 	import TimeField from '@pendi/ui/time-field';
@@ -21,6 +24,7 @@
 	import { notifications } from '$lib/notifications.svelte.js';
 	import { prefs as appPrefs } from '$lib/prefs.svelte.js';
 	import { isHour12 } from '$lib/time-format.js';
+	import { CHAT_NUDGE_COPY, chatNudgeSection } from './chat-nudges.js';
 
 	type Row = { key: keyof NotificationPrefs; title: string; desc: string };
 	type Group = { title: string; icon: typeof LucideIcon; rows: Row[] };
@@ -135,9 +139,10 @@
 		dayBrief: false,
 		mediaReleases: false,
 		comparisons: true,
-		// A channel switch rather than a category, so it has no row in the
-		// sections above yet — seeded at the schema default, which is OFF because
-		// linking a chat account is not consent to be spoken to first.
+		// A channel switch rather than a category, so it gets its own section
+		// rather than a row among the groups below — seeded at the schema default,
+		// which is OFF because linking a chat account is not consent to be spoken
+		// to first.
 		chatNudges: false
 	});
 	let quiet = $state<NotificationQuietHoursState>({
@@ -160,6 +165,19 @@
 	let vapidAvailable = $state(false);
 	let webBusy = $state(false);
 	let nativeBusy = $state(false);
+	// Whether the stored choices came back. Kept apart from `loaded` because the
+	// two say different things: `loaded` is "the page settled", this is "what you
+	// are looking at is really yours". On a screen whose job is showing what may
+	// reach you — and, since `chatNudges`, where a granted permission is
+	// withdrawn — thirteen switches sitting at their factory positions is not a
+	// neutral fallback, it is a confident wrong answer.
+	let prefsFailed = $state(false);
+	// How many chat accounts can actually receive a nudge, and whether we managed
+	// to ask at all. `undefined` = the read has not landed; the failure is
+	// tracked separately for the reason `integrations.svelte` tracks its own —
+	// "none" and "couldn't check" are different facts.
+	let chatLinks = $state<number | undefined>(undefined);
+	let chatLinksFailed = $state(false);
 
 	const serverBacked = () => {
 		const m = runtime.mode();
@@ -182,16 +200,37 @@
 	// letting straight through.
 	const windowEmpty = $derived(quiet.enabled && quiet.from === quiet.to);
 
+	/** Which face the chat-app section wears — see `chat-nudges.ts`. */
+	const chatSection = $derived(chatNudgeSection(chatLinks, chatLinksFailed));
+
+	async function loadPrefs() {
+		try {
+			prefs = await api.getNotificationPrefs();
+			prefsFailed = false;
+		} catch {
+			// Deliberately NOT "keep defaults and carry on". The seed is a guess,
+			// and a guess shown as fact is how somebody concludes they are opted
+			// out of something they opted into.
+			prefsFailed = true;
+		}
+	}
+
+	async function loadChatLinks() {
+		try {
+			chatLinks = (await api.listIntegrations()).length;
+			chatLinksFailed = false;
+		} catch {
+			chatLinksFailed = true;
+		}
+	}
+
 	onMount(async () => {
 		if (!serverBacked()) {
 			loaded = true;
 			return;
 		}
-		try {
-			prefs = await api.getNotificationPrefs();
-		} catch {
-			/* keep defaults */
-		}
+		await loadPrefs();
+		void loadChatLinks();
 		try {
 			quiet = await api.getQuietHours();
 			quietSaved = quiet;
@@ -207,11 +246,8 @@
 		loaded = true;
 	});
 
-	// Every save PUTs the WHOLE blob, so two in flight at once means the later-
-	// landing older payload silently reverts the newer one. With eleven switches
-	// and a time wheel that fires per click, that race is routine rather than
-	// exotic, so writes go through one chain and each link sends the state as it
-	// stands when its turn comes, not as it stood when the user clicked.
+	// Writes still go through one chain, because the quiet-hours field debounces
+	// and two of those in flight at once would land out of order.
 	let saves: Promise<unknown> = Promise.resolve();
 	function enqueue(task: () => Promise<void>): void {
 		saves = saves.then(task, task);
@@ -222,7 +258,20 @@
 		prefs = { ...prefs, [key]: value };
 		enqueue(async () => {
 			try {
-				await api.setNotificationPrefs($state.snapshot(prefs));
+				// ONE key, not the whole blob. `setNotificationPrefs` is a patch in a
+				// PUT's clothing — it merges what it receives and leaves the rest
+				// stored — so sending only what moved is both correct and the fix for
+				// a real way to lose data: when the initial GET fails, `prefs` is the
+				// factory seed, and a whole-blob save would write those thirteen
+				// guesses over thirteen real answers on the strength of one click.
+				// `chatNudges` is the sharpest case, since silently rewriting it to
+				// false revokes a permission the person granted and never told them.
+				//
+				// Sending the click's OWN key and value (rather than the state as it
+				// stands when the turn comes) is what the delta makes safe: two flips
+				// of different keys are now independent patches that cannot overwrite
+				// each other, and two flips of the same key still land in click order.
+				await api.setNotificationPrefs({ [key]: value });
 			} catch {
 				// Put the switch back where it really is — a failed save must not
 				// leave the flipped state on screen.
@@ -378,6 +427,44 @@
 		{/if}
 	</section>
 
+	<!-- The second place a notice can land, so it sits beside the first rather
+	     than among the categories it qualifies: this is a channel, like the device
+	     above, and quiet hours below cuts across both. It is also the ONLY place
+	     this permission can be withdrawn — a chat account can be disconnected
+	     entirely from Settings › Integrations, but that is quitting the room to
+	     avoid a conversation. -->
+	<section class="mb-8 space-y-3">
+		{@render groupHeading(CHAT_NUDGE_COPY.heading, MessagesSquare)}
+		{#if chatSection === 'loading'}
+			<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
+		{:else if chatSection === 'unlinked'}
+			<!-- No switch: with nothing linked it would change nothing a person can
+			     observe, and a control that does nothing teaches them the setting is
+			     broken rather than empty. -->
+			<div class="rounded-xl border border-dashed p-4">
+				<p class="font-medium">{CHAT_NUDGE_COPY.unlinkedTitle}</p>
+				<p class="mt-1 text-sm text-muted-foreground">{CHAT_NUDGE_COPY.unlinkedBody}</p>
+				<Button variant="outline" class="mt-3 h-9" href={resolve('/settings/integrations')}>
+					{CHAT_NUDGE_COPY.unlinkedAction}
+				</Button>
+			</div>
+		{:else}
+			<label
+				class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+			>
+				<div class="min-w-0">
+					<Label class="font-medium">{CHAT_NUDGE_COPY.title}</Label>
+					<p class="text-sm text-muted-foreground">{CHAT_NUDGE_COPY.description}</p>
+				</div>
+				<Switch
+					checked={prefs.chatNudges}
+					disabled={!loaded || prefsFailed}
+					onCheckedChange={(v) => toggle('chatNudges', v === true)}
+				/>
+			</label>
+		{/if}
+	</section>
+
 	<!-- Quiet hours: a window that cuts across every category below, so it sits
 	     above them rather than inside one. -->
 	<section class="mb-8 space-y-3">
@@ -459,6 +546,23 @@
 		</p>
 	{/if}
 
+	<!-- Not an error banner so much as a refusal to bluff: the switches below are
+	     showing factory defaults, which is only a fallback until somebody reads
+	     one as their own answer. They stay disabled while this is up, so nobody
+	     acts on a picture we know might be wrong. -->
+	{#if prefsFailed}
+		<div class="mb-8 space-y-3 rounded-xl border border-dashed p-4">
+			<div>
+				<p class="font-medium">Couldn't load your choices.</p>
+				<p class="mt-1 text-sm text-muted-foreground">
+					These switches show what Pendi does, so they're on hold rather than guessing at your
+					settings. Have another go in a moment.
+				</p>
+			</div>
+			<Button variant="outline" class="h-9" onclick={() => void loadPrefs()}>Try again</Button>
+		</div>
+	{/if}
+
 	{#each GROUPS as group (group.title)}
 		<section class="mb-8 space-y-3">
 			{@render groupHeading(group.title, group.icon)}
@@ -472,7 +576,7 @@
 					</div>
 					<Switch
 						checked={prefs[row.key]}
-						disabled={!loaded}
+						disabled={!loaded || prefsFailed}
 						onCheckedChange={(v) => toggle(row.key, v === true)}
 					/>
 				</label>
