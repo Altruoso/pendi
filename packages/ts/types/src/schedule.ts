@@ -39,23 +39,12 @@ export const PlanConflictKind = z.enum([
 export type PlanConflictKind = z.infer<typeof PlanConflictKind>;
 
 /**
- * A clash the day cannot resolve on its own.
- *
- * Deliberately NOT a repair instruction: Pendi surfaces the collision and the
- * user decides. Overlapping blocks are a supported rendering (the timeline packs
- * them side by side), so this type is about SEMANTICS — "these two genuinely
- * fight" — not about layout.
- */
-/**
  * Separator between the uids in a {@link PlanConflict.id}.
  *
- * Exported and pinned because that id becomes the PERSISTED
- * `plan_conflict_decision.key`: changing it after release orphans every decision
- * a user has ever made, and they start being asked about clashes they already
- * settled.
+ * Pinned because that id becomes the PERSISTED `plan_conflict_decision.key`:
+ * changing it after release orphans every decision a user has ever made, and
+ * they start being asked about clashes they already settled.
  *
- * Engine-generated uids cannot contain it — they are slugs (`goal-<label>`,
- * `commit-<label>-<i>`, `extcal-<hash>`) run through charset filters. But
  * `RecurringBlock.uid` and `DayOverride.uid` are bare strings a CLIENT supplies,
  * so a uid holding a literal `|` would make `["a|b", "c"]` and `["a", "b|c"]`
  * produce the same id — one stored decision silently answering two different
@@ -75,13 +64,10 @@ export function planConflictId(
   kind: PlanConflictKind,
   blockUids: readonly string[],
 ): string {
-  // Sort RAW, escape after — deliberately in that order. Sorting the escaped
-  // forms orders `["a|", "ab"]` differently from the same array sorted raw, so
-  // `PlanConflict.blockUids` (which callers sort raw) would disagree with the
-  // order encoded in the id, and every caller would have to re-derive the
-  // canonical order differently. Escaping is injective per element and the
-  // separator cannot survive it, so the join is unambiguous either way; only the
-  // ordering differs, and matching the caller's is the useful choice.
+  // Sort RAW, escape after. Sorting the escaped forms orders `["a|", "ab"]`
+  // differently from the same array sorted raw, so `PlanConflict.blockUids`
+  // (which callers sort raw) would disagree with the order encoded in the id.
+  // Either order joins unambiguously; matching the caller's is the useful one.
   const parts = [...blockUids].sort().map((u) =>
     // `%` BEFORE `|`, or a uid holding a literal `%7C` would decode into a
     // separator and reopen the collision one level down.
@@ -90,6 +76,14 @@ export function planConflictId(
   return `${kind}:${parts.join(PLAN_CONFLICT_UID_SEPARATOR)}`;
 }
 
+/**
+ * A clash the day cannot resolve on its own.
+ *
+ * Deliberately NOT a repair instruction: Pendi surfaces the collision and the
+ * user decides. Overlapping blocks are a supported rendering (the timeline packs
+ * them side by side), so this type is about SEMANTICS — "these two genuinely
+ * fight" — not about layout.
+ */
 export const PlanConflict = z.object({
   /** Built by {@link planConflictId}. Stable across regenerations of the same
    *  day AND across days for a recurring clash, so a decision taken once keeps
@@ -101,25 +95,18 @@ export const PlanConflict = z.object({
   blockUids: z.array(z.string()).min(2),
   /**
    * The overlapping span in WAKE-UNFOLDED minutes from midnight of the plan's
-   * date: a day that runs past midnight keeps counting rather than wrapping, so
-   * a night owl's 00:30 reads as 1470, not 30. `overlapEndMin` may therefore
+   * date: a day running past midnight keeps counting rather than wrapping, so a
+   * night owl's 00:30 reads as 1470, not 30. `overlapEndMin` may therefore
    * exceed 1440, and an end of exactly 1440 means midnight (ends are exclusive).
    *
-   * This frame and not clock-minutes, because it is the only one that can
-   * express the answer. Every engine consumer of `PlanBlock.end` already
-   * un-folds it on the way in (`unfold(minutesOfISO(b.end))` in `resolve-day`,
-   * `schedule`, `projects`), and the repo's one overlap helper (`time.ts`
-   * `overlaps`) is defined on unfolded minutes — so a detector is necessarily
-   * written here. Folding back to 0–1439 before emitting is LOSSY: a 23:00→00:30
-   * against 23:45→01:00 overlaps on [1425, 1470], which folds to a start of 1425
-   * and an end of 30 — an inverted range that no bound on the individual fields
-   * can catch. The renderer folds for display; the data stays lossless.
+   * Folding back to 0–1439 before emitting is LOSSY — 23:00→00:30 against
+   * 23:45→01:00 overlaps on [1425, 1470], which folds to start 1425 / end 30, an
+   * inverted range no per-field bound can catch. The renderer folds for display;
+   * the data stays lossless.
    *
    * Bounded at 2879 (two days of minutes less one), which no single day's
    * placement can exceed. Use {@link isValidConflictSpan} for the ordering
-   * invariant — it is a free predicate rather than a `.refine()` because a
-   * refinement on an entity schema makes `.omit()`/`.partial()` throw at module
-   * evaluation.
+   * invariant.
    */
   overlapStartMin: z.number().int().min(0).max(2879),
   overlapEndMin: z.number().int().min(0).max(2879),
@@ -127,14 +114,13 @@ export const PlanConflict = z.object({
 export type PlanConflict = z.infer<typeof PlanConflict>;
 
 /**
- * Is this conflict's span coherent — a real, non-empty stretch of time?
+ * Is this conflict's span coherent — a real, non-empty stretch of time? Catches
+ * an end folded back into clock-minutes while its start was not, which reads as
+ * an overlap ending before it begins.
  *
  * A free predicate, NOT a `.refine()` on {@link PlanConflict}: a refinement on
  * an entity schema makes `.omit()` and `.partial()` throw at module evaluation,
  * which takes the API down at import and is invisible to `tsc`.
- *
- * The failure this catches is an end that was folded back into clock-minutes
- * while its start was not, which reads as an overlap that ends before it begins.
  */
 export const isValidConflictSpan = (c: {
   overlapStartMin: number;
@@ -156,23 +142,15 @@ export const GeneratedDayPlan = z.object({
   /** Human-readable notes from per-day conflict resolution ("wind-down moved…"). */
   conflictNotes: z.array(z.string()).default([]),
   /**
-   * Clashes the day could not resolve on its own, awaiting the user's call.
+   * Clashes the day could not resolve on its own, awaiting the user's call —
+   * structured and deliberately un-repaired, unlike `conflictNotes` above, which
+   * is prose ABOUT repairs the engine already made.
    *
-   * Distinct from `conflictNotes` above, which is prose ABOUT repairs the engine
-   * already made. This is structured, points at specific blocks, and is
-   * deliberately un-repaired.
-   *
-   * ABSENT MEANS "the conflict pass did not run", NOT "no conflicts". An empty
-   * array means it ran and found none. The two are genuinely different — a plan
-   * from a path that predates the pass (a cached day, an offline generation
-   * before the engine track lands) must not claim a clean bill of health — which
-   * is why this is `.optional()` rather than mirroring the `.default([])` on
-   * `conflictNotes` directly above. A default would erase that distinction, and
-   * would also make the field REQUIRED on the inferred output type, breaking
-   * every construction site (CLAUDE.md, foundation wave).
-   *
-   * So: render nothing when absent, render nothing when empty, and never infer
-   * "this day is fine" from either.
+   * **ABSENT MEANS "the conflict pass did not run", NOT "no conflicts"**; an
+   * empty array means it ran and found none. A plan from a path predating the
+   * pass (a cached day, an offline generation) must not claim a clean bill of
+   * health, which is why this is `.optional()` rather than `.default([])`.
+   * Render nothing for either, and never infer "this day is fine" from them.
    */
   conflicts: z.array(PlanConflict).optional(),
   /** Soft "prefer not to, after this" lines, derived from tonight's sleep. */
@@ -217,26 +195,23 @@ export const RecurringBlock = z.object({
   /** How this task sits with the person — see {@link TaskAppeal}. */
   appeal: TaskAppeal.optional(),
   /** Ask for a nudge shortly before this block starts. Per-block opt-IN on top
-   *  of the `planBlocks` category, which is itself off by default: a blanket
-   *  "tell me about every block" is a taskmaster, so the user marks the few
-   *  things they actually want a hand remembering. Absent/false = silent. */
+   *  of the `planBlocks` category, itself off by default: a blanket "tell me
+   *  about every block" is a taskmaster. Absent/false = silent. */
   notifyAtStart: z.boolean().optional(),
-  /** Minutes of head start for that nudge. Absent = {@link DEFAULT_NOTIFY_LEAD_MIN}. */
+  /** Minutes of head start for that nudge. Absent = `DEFAULT_NOTIFY_LEAD_MIN`
+   *  (see plans.ts). */
   notifyLeadMin: z.number().int().min(0).max(120).optional(),
   /**
-   * Which connected calendar(s) seeded this block. Present only on the
-   * IN-MEMORY masters synthesized from imported events while a day resolves; a
-   * stored recurring master is always Pendi's own, and `ScheduleRepository`
-   * strips this on write to keep that true even when a client sends one.
+   * Which connected calendar(s) seeded this block. Present only on the IN-MEMORY
+   * masters synthesized from imported events while a day resolves — a stored
+   * recurring master is always Pendi's own, and `ScheduleRepository` strips this
+   * on write to keep that true even when a client sends one. It exists on this
+   * hop because the engine rebuilds a `RecurringBlock` from an override patch
+   * before turning it into a `PlanBlock`.
    *
-   * It exists on this hop because the engine rebuilds a `RecurringBlock` from an
-   * override patch before turning it into a `PlanBlock`, so provenance would
-   * otherwise be dropped in the middle of the chain.
-   *
-   * `toPlanBlock` reads it and both of its callers set it — the `add` path from
-   * the patch, the recurring path from the merged master. Neither spreads, so a
-   * new field-by-field construction has to name `origin` or it will drop it in
-   * silence; the field is optional at every hop, so `tsc` will not object.
+   * `toPlanBlock` and both its callers set it field-by-field, never by spread,
+   * so a new construction site has to name `origin` or drop it in silence — the
+   * field is optional at every hop, so `tsc` will not object.
    */
   origin: BlockOrigin.optional(),
 });
@@ -290,15 +265,13 @@ export const OverridePatch = z
     /**
      * Which connected calendar(s) an imported event came from. Set only on the
      * IN-MEMORY `add` overrides the importer synthesizes; `OverrideRepository`
-     * strips it on write, because a row the user saved is theirs by definition
-     * and a stored calendar name would outlive the source being renamed or
-     * deleted.
+     * strips it on write, because a stored calendar name would outlive the
+     * source being renamed or deleted.
      *
      * This is the choke point — every external event becomes a block through an
      * `OverridePatch` — so without it here provenance cannot reach the timeline
-     * at all. `externalEventAnchors` mints it (one entry per calendar that
-     * delivered the meeting) and the engine's `add` path carries it onto the
-     * block. See `RecurringBlock.origin` for the hop in between.
+     * at all. `externalEventAnchors` mints it, one entry per calendar that
+     * delivered the meeting. See `RecurringBlock.origin` for the hop in between.
      */
     origin: BlockOrigin,
   })
@@ -359,14 +332,9 @@ export const PlanConflictDecision = z.object({
 });
 export type PlanConflictDecision = z.infer<typeof PlanConflictDecision>;
 
-/**
- * Input to record a decision (server assigns id + createdAt).
- *
- * The shared contract between the resolution sheet and its LLM tool: both send
- * exactly this, so the manual path and the assisted path cannot drift ("AI is a
- * feature, never a gate" — every tool maps 1:1 to a form the user can drive
- * themselves).
- */
+/** Input to record a decision (server assigns id + createdAt) — the one shape
+ *  the resolution sheet and its LLM tool both send, so the manual and assisted
+ *  paths cannot drift (AI.md). */
 export const SavePlanConflictDecisionRequest = z.object({
   key: z.string().min(1),
   resolution: PlanConflictResolution,

@@ -39,31 +39,17 @@ export const Commitment = z.object({
    *  also be social and/or leisure (the weekly team dinner, community
    *  service, a standing volunteer shift). Unset → ["obligation"]. */
   natures: z.array(NatureTag).optional(),
-  /** How this commitment sits with them — see {@link TaskAppeal}. A dreaded
-   *  coaching class is still mandatory, but it's hard to enter (extra lead-in,
-   *  a scaffold) and fast to leave (no reset period after). */
+  /** How this commitment sits with them — see {@link TaskAppeal}. */
   appeal: TaskAppeal.optional(),
   /**
-   * How many of this commitment's minutes are actually penetrable — the part
-   * that is not meetings, teaching, or being on a shop floor. The ceiling for
-   * everything placed INSIDE it: paired `during` project work, time slices,
-   * focused work of any kind.
+   * How many of this commitment's minutes are actually penetrable — the ceiling
+   * for everything placed INSIDE it (paired `during` project work, slices, any
+   * focused work). See docs/GOALS.md §"The container ceiling".
    *
-   * This is a property of the container that its slices cannot express. Without
-   * it the only available clamp is the commitment's whole span, which says an
-   * eight-hour job can absorb eight hours of side-project work and that every
-   * meeting in it vanishes.
-   *
-   * Unset means unknown, not zero — the engine falls back to the span it always
-   * used, so no existing commitment changes behaviour by gaining this field.
-   *
-   * **Zero is legal and means something: nothing may be placed inside.** A
-   * shift with no penetrable minutes is a real answer, not a missing one. The
-   * engine must SHORT-CIRCUIT on it rather than clamp to it — feeding 0 into
-   * the budget makes `capacityFill`'s remaining total stop decreasing (it
-   * spins to the 10,000-day guard), and `remaining / budget` becomes `0/0`,
-   * which sorts as NaN. Treat `headspaceMin === 0` as "this container hosts no
-   * work", place nothing `during` it, and never divide by it.
+   * Unset means unknown, not zero: the engine falls back to the whole span.
+   * **Zero is legal and means nothing may be placed inside** — SHORT-CIRCUIT on
+   * it rather than clamping to it, and never divide by it (`0/0` sorts as NaN
+   * and the fill loop stops converging).
    */
   headspaceMin: z.number().int().min(0).max(1440).optional(),
 });
@@ -104,57 +90,39 @@ export type TimeSliceTarget = z.infer<typeof TimeSliceTarget>;
  * A declared split of a container's time — the middle layer of the timeline,
  * between "a nine-hour workday" and "the task I am doing at 11am".
  *
- * A slice is NET-ZERO on the calendar by construction. It subdivides time the
- * person already gave; it never invents evening hours for work they are
- * already sitting in a building for.
- *
- * **What this is NOT.** It does not replace `Project.commitment`. That pairing
- * carries a distinction a slice cannot express — `around` means "same calendar
- * and context, but the work happens in ordinary free time", and the
- * container/target relation here always means INSIDE (docs/PROJECTS.md
- * §"Commitment projects": the distinction is physical, not stylistic). The two
- * coexist, and where both describe the same project on the same container the
- * slice is the finer statement and wins on minutes; `Commitment.headspaceMin`
- * remains the ceiling both are clamped to.
+ * NET-ZERO on the calendar by construction: it subdivides time the person
+ * already gave, and never invents evening hours. It does NOT replace
+ * `Project.commitment`, whose `around` means "same context, ordinary free
+ * time" while a slice always means INSIDE (docs/PROJECTS.md §"Commitment
+ * projects"). Where both describe the same project on the same container the
+ * slice wins on minutes, under `Commitment.headspaceMin` as the shared ceiling.
  */
 export const TimeSlice = z.object({
   id: z.string(),
   /** Persisted rows must ALSO carry a top-level `containerId` mirroring
-   *  `container.id`, and a `user`.
-   *
-   *  Two separate requirements, both learned the hard way. The flat column
-   *  follows `project_step`, which stores a top-level `projectId` beside its
-   *  object. And the composite index MUST be named `<table>_user_<col>`:
-   *  SurrealDB's planner picks between candidate indexes by NAME ORDER, so a
-   *  composite sorting before the single-column `<table>_user` is silently
-   *  never chosen and every read becomes a scan of the user's whole table.
-   *  `pursuit_user_media` has always worked for precisely that reason. */
+   *  `container.id`, and a `user`. The composite index must be named
+   *  `<table>_user_<col>`: SurrealDB's planner picks candidates by NAME ORDER,
+   *  so one sorting before the single-column `<table>_user` is silently never
+   *  chosen and every read becomes a full scan of the user's table. */
   container: TimeSliceContainer,
   target: TimeSliceTarget,
   /** Renames the target in the timeline. Applies to REFERENCE targets only;
    *  an `open` slice carries its name on the target and this field is ignored
    *  for it rather than competing with it. */
   label: z.string().max(80).optional(),
-  /** Minutes of the container's time this slice takes, per day it runs.
-   *
-   *  Where the target is a project, this and `Project.dailyBudgetMin` describe
-   *  the SAME number from two directions. The slice is the more specific
-   *  statement and wins for the days it covers; the project's own budget
-   *  governs every other day. They are alternatives, never summed — and both
-   *  are clamped by `Commitment.headspaceMin`. Surface one control, not two. */
+  /** Minutes of the container's time this slice takes, per day it runs. On a
+   *  project target this and `Project.dailyBudgetMin` are the same number from
+   *  two directions — alternatives, never summed (docs/GOALS.md §"The
+   *  container ceiling"). */
   minutesPerDay: z.number().int().min(5).max(1440),
   /** Narrows the container's own days — never widens them. Unset = every day
    *  the container runs; an empty array would say the same thing far less
    *  clearly, so it is rejected. */
   days: z.array(Weekday).min(1).optional(),
-  /** Whose time this is, and what character it has. Defaults from the
-   *  container and stays user-overridable.
-   *
-   *  Load-bearing, not decorative: an `open` slice has no target entity to
-   *  inherit a register from, so without this the engine's only options are to
-   *  guess from the container or read the label text — and inferring the
-   *  work/leisure register from the activity is the one move the evidence
-   *  directly forbids (docs/WELLBEING_EVIDENCE.md §3). */
+  /** Whose time this is, and what character it has. Defaults from the container
+   *  and stays user-overridable. Load-bearing: an `open` slice has no target
+   *  entity to inherit a register from, and guessing one from its label is the
+   *  move docs/WELLBEING_EVIDENCE.md §3 forbids. */
   natures: z.array(NatureTag).optional(),
   /** Manual ordering within the container (drag). */
   sortOrder: z.number().int().min(0).optional(),
@@ -163,13 +131,8 @@ export const TimeSlice = z.object({
 });
 export type TimeSlice = z.infer<typeof TimeSlice>;
 
-/**
- * The create/update contract for a slice — and, because `AI.md` requires every
- * LLM tool to accept input that maps 1:1 to the manual form's fields, the
- * shared shape the form and the tool both speak. Deriving them here rather
- * than letting each surface invent its own is what stops the two paths
- * drifting apart.
- */
+/** The create contract for a slice — the one shape the manual form and its LLM
+ *  tool both speak, derived here so the two paths cannot drift (AI.md). */
 export const CreateTimeSliceRequest = TimeSlice.omit({
   id: true,
   createdAt: true,
@@ -181,9 +144,9 @@ export type CreateTimeSliceRequest = z.infer<typeof CreateTimeSliceRequest>;
  *  moved between containers without being recreated (and losing its id). */
 export const UpdateTimeSliceRequest = CreateTimeSliceRequest.partial().extend({
   archived: z.boolean().optional(),
-  /** Nullable for the same reason as {@link UpdateProjectCadenceRequest}'s
-   *  window: unset means "every day the container runs", and a merge cannot
-   *  reach that state from a narrowed one without an explicit erase. */
+  /** Nullable for the same reason as `UpdateProjectCadenceRequest`'s window
+   *  (see projects.ts): unset means "every day the container runs", and a merge
+   *  cannot reach that state from a narrowed one without an explicit erase. */
   days: z.array(Weekday).min(1).nullable().optional(),
 });
 export type UpdateTimeSliceRequest = z.infer<typeof UpdateTimeSliceRequest>;
@@ -227,9 +190,8 @@ export const Goal = z.object({
   preferredWindow: TimeWindow.default("anytime"),
   /** One-way travel time (min) reserved before & after (e.g. gym, studio). */
   commuteMin: z.number().int().min(0).max(240).default(0),
-  /** Nature tags — the user's reading of this practice (never assumed:
-   *  leetcode is work for most, leisure for some madlads). Unset → a
-   *  mechanical default from the category, shown in the form. */
+  /** Nature tags — the user's reading of this practice, never assumed. Unset →
+   *  a mechanical default from the category, shown in the form. */
   natures: z.array(NatureTag).optional(),
   /** How this practice sits with them — see {@link TaskAppeal}. */
   appeal: TaskAppeal.optional(),
@@ -247,12 +209,9 @@ export const AmenityCategory = z.enum([
 ]);
 export type AmenityCategory = z.infer<typeof AmenityCategory>;
 
-/**
- * What a leisure session through this amenity/pursuit gives back — the four
- * validated recovery experiences (Sonnentag & Fritz 2007; docs/GOALS.md).
- * Activity doesn't recover you, the experience does: detachment from work,
- * relaxation, mastery (effortful but off-domain), and control (your choice).
- */
+/** What a leisure session through this amenity/pursuit gives back — the four
+ *  validated recovery experiences (Sonnentag & Fritz 2007). The experience
+ *  recovers you, not the activity. See docs/GOALS.md. */
 export const RecoveryAffordance = z.enum([
   "detachment",
   "relaxation",
@@ -264,19 +223,19 @@ export type RecoveryAffordance = z.infer<typeof RecoveryAffordance>;
 /**
  * Something the user has access to (kitchen, gym, Quest 3, Beat Saber…).
  * `tags` are free-form capability markers ("indoor", "cardio", "vr"…) the
- * engine and AI use for substitutions — e.g. a rainy day swaps an outdoor run
- * for an amenity tagged `indoor`+`cardio`. `imageUrl` is cover/box art for
- * media-enriched entries (games via IGDB).
+ * engine and AI use for substitutions — a rainy day swaps an outdoor run for an
+ * amenity tagged `indoor`+`cardio`.
  */
 export const Amenity = z.object({
   label: z.string().min(1),
   category: AmenityCategory.default("other"),
   tags: z.array(z.string()).default([]),
+  /** Cover/box art for media-enriched entries (games via IGDB). */
   imageUrl: z.string().optional(),
   /** Recovery experiences a session here affords (docs/GOALS.md). */
   affordances: z.array(RecoveryAffordance).optional(),
-  /** Game amenities classified open-ended (sim rig + Gran Turismo): a
-   *  repeatable need-satisfaction setup — never gets completion semantics. */
+  /** Open-ended: a repeatable need-satisfaction setup, so it never gets
+   *  completion semantics (the game test, docs/GOALS.md). */
   openEnded: z.boolean().optional(),
 });
 export type Amenity = z.infer<typeof Amenity>;
@@ -287,16 +246,10 @@ const OptionalClockTime = z.preprocess(
   ClockTime.optional(),
 );
 
-/**
- * What a break IS — the only thing that changes how the engine treats it.
- *  - `meal` carries the circadian food rules (eat near waking, finish well
- *    before bed, the midday one anchors the afternoon);
- *  - `drink` can carry caffeine, which the energy curve reads;
- *  - `pause` is every other reason to step away — a smoke, fresh air, a
- *    stretch. Deliberately unnamed as to substance: the label is the user's.
- * Anything not a meal is placed and protected exactly the same way; none of
- * them is treated as less legitimate than the others.
- */
+/** What a break IS — the only thing that changes how the engine treats it
+ *  (`meal` carries the circadian food rules, `drink` can carry caffeine,
+ *  `pause` is every other reason to step away). Anything not a meal is placed
+ *  and protected the same way. See docs/WELLBEING_EVIDENCE.md §9.2. */
 export const BreakKind = z.enum(["meal", "drink", "pause"]);
 export type BreakKind = z.infer<typeof BreakKind>;
 
@@ -304,12 +257,9 @@ export type BreakKind = z.infer<typeof BreakKind>;
 export const BreakAnchor = z.enum(["morning", "midday", "evening"]);
 export type BreakAnchor = z.infer<typeof BreakAnchor>;
 
-/**
- * One recurring break in the day. Breakfast, lunch and dinner are just the
- * three the engine seeds — they hold no privileged position in the shape, so
- * an 11am coffee or a 4pm tea is the same kind of thing, saved the same way,
- * and adding one costs no schema change.
- */
+/** One recurring break in the day. The seeded meals hold no privileged position
+ *  in the shape, so an 11am coffee is the same kind of thing and adding one
+ *  costs no schema change (docs/WELLBEING_EVIDENCE.md §9.2). */
 export const DayBreak = z.object({
   /** Stable across renames — the plan block's uid is `break-<id>`. */
   id: z.string().min(1).max(64),
@@ -337,10 +287,9 @@ export type DayBreak = z.infer<typeof DayBreak>;
 export const Essentials = z.object({
   breaks: z.array(DayBreak).max(12).optional(),
   // ── Superseded by `breaks`, kept so old rows survive the read ────────────
-  // These are the three meal anchors as they were stored before breaks
-  // existed. Zod strips unknown keys, so dropping them from the schema would
-  // destroy a stored profile the first time it was parsed — before anything
-  // had a chance to migrate it. `essentialsToBreaks` folds them in on read;
+  // The pre-`breaks` meal anchors. Zod strips unknown keys, so dropping them
+  // would destroy a stored profile the first time it was parsed, before
+  // anything could migrate it. `essentialsToBreaks` folds them in on read;
   // nothing writes them any more.
   /** @deprecated read-only migration source — use `breaks`. */
   breakfast: OptionalClockTime,
@@ -381,10 +330,9 @@ const LEGACY_MEAL_MIN: Record<string, number> = {
 
 /**
  * The one place a stored `Essentials` becomes a break list, so every reader
- * agrees. Already migrated → returned as-is. Otherwise the legacy meal
- * anchors are folded in (times and skips preserved), and a profile that never
- * set anything gets the seeded three. Pure and idempotent: safe to call on
- * every read, which is exactly how it's used.
+ * agrees. Already migrated → returned as-is; otherwise the legacy meal anchors
+ * are folded in with their times and skips. Pure and idempotent — safe to call
+ * on every read, which is how it is used.
  */
 export function essentialsToBreaks(essentials?: Essentials): DayBreak[] {
   if (essentials?.breaks) return essentials.breaks;
@@ -409,9 +357,8 @@ export const breakDurationMin = (b: DayBreak): number =>
 /**
  * Time quotas the user tends from the Goals tab — all **per wake→sleep cycle**
  * (the engine's native unit; calendar dates are viewports), so they stay
- * meaningful on night-shift rhythms. Every amount is optional: blanks fall
- * back to research defaults (sleep: age-banded need, Hirshkowitz 2015;
- * you-time: the 2–5 h band's 3.5 h midpoint, Sharif 2021 — docs/GOALS.md).
+ * meaningful on night-shift rhythms. Every amount is optional and blanks fall
+ * back to research defaults. See docs/GOALS.md §"Quotas".
  */
 export const ProfileQuotas = z.object({
   /** Target sleep per cycle, minutes. Default: age-banded sleep need. */
@@ -427,19 +374,16 @@ export const ProfileQuotas = z.object({
 });
 export type ProfileQuotas = z.infer<typeof ProfileQuotas>;
 
-/** Everything captured at onboarding. Lives server-side (web) or locally (native). */
 /** Where the social battery drains: people time (introvert) or alone time
- *  (extrovert). A modifier, never a box — it only decides which hours Pendi
- *  invites the user to log, and how reflections weigh them. */
+ *  (extrovert). A modifier, never a box — it changes no target, only which
+ *  hours Pendi invites the user to log (docs/GOALS.md §"The social-battery
+ *  modifier"). */
 export const Personality = z.enum(["introvert", "extrovert"]);
 export type Personality = z.infer<typeof Personality>;
 
-/**
- * A generically framed peak-focus window ("my mornings", "after coffee") —
- * NOT medical, never assumes a substance. Feeds a bounded boost-then-taper
- * kernel on the energy curve (docs/ATTENTION_STYLE.md) so demanding work is
- * routed into the window and the post-window taper is protected.
- */
+/** A generically framed peak-focus window ("my mornings", "after coffee") — NOT
+ *  medical, never assumes a substance. Feeds a bounded boost-then-taper kernel
+ *  on the energy curve (docs/ATTENTION_STYLE.md §6). */
 export const FocusWindow = z.object({
   start: ClockTime,
   durationMin: z.number().int().min(30).max(600),
@@ -447,34 +391,29 @@ export const FocusWindow = z.object({
 export type FocusWindow = z.infer<typeof FocusWindow>;
 
 /**
- * Attention style — how someone tends to work (docs/ATTENTION_STYLE.md).
- * A set of functional, self-described dials that act as engine *modifiers*,
- * mirroring the `personality` precedent: opt-in, never a diagnosis, never
- * named back to the user. Every field optional; **absent = exactly today's
- * behavior**, so existing profiles are untouched. Dials may change placement
- * and what-counts-as-restorative, but never add pressure (no new targets to
- * miss, no streaks, no red states).
+ * Attention style — how someone tends to work: functional, self-described dials
+ * acting as engine *modifiers*, opt-in, never a diagnosis, never named back to
+ * the user. Every field optional and **absent = exactly today's behavior**.
+ * Dials may change placement and what counts as restorative; they never add a
+ * target to miss, a streak, or a red state. Section refs below are
+ * docs/ATTENTION_STYLE.md.
  */
 export const FocusStyle = z.object({
-  /** Task initiation cost. `hard` turns on activation scaffolding: tiny first
-   *  steps + if-then plans (Gollwitzer & Sheeran 2006; Gawrilow & Gollwitzer
-   *  2008 in ADHD) and anchoring hard-to-start work after engaging blocks
-   *  (temptation bundling, Milkman 2014). */
+  /** Task initiation cost. `hard` turns on activation scaffolding (tiny first
+   *  step + if-then plan) and anchors hard-to-start work after engaging
+   *  blocks — §1. */
   activation: z.enum(["easy", "hard"]).optional(),
-  /** Disengagement. `sticky` adds transition buffers after high-interest
-   *  blocks and protects downstream meals/movement/wind-down from overrun
-   *  (hyperfocus; Ashinoff & Abu-Akel 2021). Cues stay soft, never alarms. */
+  /** `sticky` adds transition buffers after high-interest blocks and protects
+   *  downstream anchors from overrun; cues stay soft, never alarms — §2. */
   disengagement: z.enum(["easy", "sticky"]).optional(),
-  /** What restores. `engaged` lets mastery/control-flavored activity count as
-   *  restorative you-time, not only quiet minutes (Sonnentag & Fritz 2007's
-   *  mastery/control recovery experiences; optimal stimulation, Zentall). */
+  /** What restores. `engaged` lets mastery/control activity count toward
+   *  restorative you-time at a discount, not only quiet minutes — §3. */
   recharge: z.enum(["quiet", "engaged"]).optional(),
   /** Day shape: `shorter-varied` = more, shorter, interleaved events;
-   *  `fewer-longer` = fewer consolidated immersive blocks. Drives the event
-   *  budget (docs/ENERGY_MODEL.md §5). */
+   *  `fewer-longer` = fewer consolidated immersive blocks — §4. */
   loadShape: z.enum(["fewer-longer", "shorter-varied"]).optional(),
-  /** Time sense. `optimistic` pads estimates and transitions (planning
-   *  fallacy, Buehler 1994; time reproduction deficits in ADHD). */
+  /** `optimistic` widens buffers and effort spreads more than it shifts point
+   *  estimates — §5. */
   timeSense: z.enum(["reliable", "optimistic"]).optional(),
   /** Optional peak-focus window — see {@link FocusWindow}. Unset = no change. */
   focusWindow: FocusWindow.optional(),
@@ -565,6 +504,7 @@ export const Understanding = z.object({
 });
 export type Understanding = z.infer<typeof Understanding>;
 
+/** Everything captured at onboarding. Lives server-side (web) or locally (native). */
 export const OnboardingProfile = z.object({
   name: z.string().min(1),
   /** Date of birth (`YYYY-MM-DD`) — the source of truth for the user's age.
@@ -583,11 +523,10 @@ export const OnboardingProfile = z.object({
       },
     )
     .optional(),
-  // 13+ floor: COPPA's "child" line. Pendi targets a teen+ (student) audience
-  // and does not knowingly serve under-13s, so it avoids COPPA verifiable
-  // parental consent. Enforced server-side via this schema. A DERIVED MIRROR of
-  // `dob` when that's set (kept fresh at the data boundary); the raw stored value
-  // is the fallback for pre-DOB profiles.
+  /** 13+ floor: COPPA's "child" line — Pendi does not knowingly serve
+   *  under-13s, so it avoids verifiable parental consent. Enforced server-side
+   *  by this schema. A DERIVED MIRROR of `dob` when that is set (kept fresh at
+   *  the data boundary); the stored value is the pre-DOB fallback. */
   age: z.number().int().min(MIN_AGE).max(MAX_AGE),
   sex: Sex,
   wake: ClockTime,
@@ -635,17 +574,14 @@ export const OnboardingProfile = z.object({
    *  directly"; absent/false = always confirm. Destructive removals still
    *  confirm regardless. Surfaced to the model via the chat context block. */
   assist: z.object({ autoConfirm: z.boolean().optional() }).optional(),
-  /** Pendi's OWN evolving read of the user (narrative + notes it authors from
-   *  conversation) — NOT the user's `bio`. AI-written, user-editable, never a
-   *  diagnosis. Surfaced to the model each turn so it doesn't re-ask what it
-   *  already knows. See {@link Understanding}. */
+  /** Pendi's own read of the user — NOT the user's `bio`. Surfaced to the model
+   *  each turn so it doesn't re-ask what it knows. See {@link Understanding}. */
   understanding: Understanding.optional(),
   /** Did the user FINISH the onboarding wizard? The row can exist before the
-   *  wizard is done — the chat-fill accelerator saves it early so the AI has a
-   *  profile to write to — so mere existence must NOT count as onboarded. The
-   *  final "Finish" step sets this true; an early save sets it false; the app
-   *  gate treats `false` (and only false) as "still onboarding". Legacy
-   *  profiles have it undefined and are grandfathered as complete. */
+   *  wizard is done (the chat-fill accelerator saves it early), so mere
+   *  existence must NOT count as onboarded. The app gate treats `false` — and
+   *  only false — as "still onboarding"; legacy profiles are undefined and
+   *  grandfathered as complete. */
   onboardingComplete: z.boolean().optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;

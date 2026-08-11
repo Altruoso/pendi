@@ -14,33 +14,24 @@ import { GoalCategory } from "./time-slices.js";
 
 // ── Plans, blocks, energy ────────────────────────────────────────────────────
 
-/**
- * Default head start for a block's "about to start" nudge, in minutes. Long
- * enough to finish a sentence and walk to the next thing, short enough that it
- * is still about the block rather than a countdown to it.
- */
+/** Default head start for a block's "about to start" nudge, in minutes — long
+ *  enough to walk to the next thing, short enough not to be a countdown. */
 export const DEFAULT_NOTIFY_LEAD_MIN = 10;
 
 /**
  * Where a block came from, when it did not come from Pendi.
  *
  * Keyed by the `calendar_source` ROW, never by vendor: a new backend is a new
- * source row, not a schema change. The row's `kind` already carries which
- * transport it speaks, and nothing here should ever learn a brand name.
+ * source row, not a schema change. PLURAL because RFC 5545 makes `UID` unique
+ * per event, so one real meeting legitimately arrives from several connected
+ * calendars at once — that is ONE block knowing both sources, not two stacked.
  *
- * PLURAL because RFC 5545 makes `UID` globally unique per event, so one real
- * meeting legitimately arrives from several connected calendars at once — the
- * same standup on a work feed and a personal one is ONE block that knows both
- * sources, not two blocks stacked on each other.
- *
- * `name` is denormalized so the renderer does not have to fetch the source list
- * to label a block. That is only safe because origin is a RESOLVE-TIME value:
- * it is stamped onto in-memory blocks while a day is generated and must never
- * reach a stored row, or a renamed or deleted calendar's label would be pinned
- * in the user's data forever. The invariant is ENFORCED, not assumed —
+ * `name` is denormalized, which is only safe because origin is a RESOLVE-TIME
+ * value: it must never reach a stored row, or a renamed or deleted calendar's
+ * label would be pinned in the user's data forever. ENFORCED, not assumed —
  * `ScheduleRepository.append` and `OverrideRepository.upsert` strip it on write
- * (see `stripOrigin` in plans.repository.ts). Do not add a third persistence
- * path without stripping there too.
+ * (`stripOrigin` in plans.repository.ts). A third persistence path must strip
+ * it too.
  */
 export const BlockOrigin = z.object({
   sources: z
@@ -63,62 +54,26 @@ export const PlanBlock = z.object({
   uid: z.string().default(""),
   /**
    * The uid of the block this one sits INSIDE, when the placer knows it — a
-   * project session carved out of the commitment it is paired `during`, a task
-   * inside an allocation. Containment is what makes the timeline layered
-   * rather than flat: without it a session inside its commitment reads as two
-   * events colliding, which is what the flat lane packer renders today.
+   * project session carved out of the commitment it is paired `during`.
    *
    * A HINT, never an invariant. The renderer must also accept containment
-   * derived from time, and must degrade to a sibling when the parent is gone
-   * or the child has drifted outside it — the same stance `busyInside` takes
-   * in engine/src/projects.ts, where the container is identified by TIME and
-   * not by uid spelling.
+   * derived from time, and must degrade to a sibling when the parent is gone or
+   * the child has drifted outside it — the stance `busyInside` takes in
+   * engine/src/projects.ts, where the container is identified by TIME, not by
+   * uid spelling.
    */
   parentUid: z.string().optional(),
   /**
-   * How precisely this block is claiming its time.
+   * How precisely this block is claiming its time: `slot` happens AT this clock
+   * time, `window` happens SOMEWHERE in this span and the surface must render
+   * it that way.
    *
-   * `slot`   — it happens at this clock time. Right for work: precise
-   *            scheduling costs a work-register task nothing.
-   * `window` — it happens SOMEWHERE in this span, and the surface must render
-   *            it that way. Right for leisure, rest and breaks.
-   *
-   * This is not decoration. Giving a leisure activity a specific time makes it
-   * feel like work and measurably reduces enjoyment of the real thing, and a
-   * start time ALONE is enough to do it — "we only set the start, not the end"
-   * is not a mitigation. A day-or-window commitment removes the penalty
-   * entirely, at a known cost in follow-through
-   * (docs/WELLBEING_EVIDENCE.md §4.2).
-   *
-   * Chosen from the person's declared register (`natures`) by
-   * {@link precisionFor}, NEVER from the activity: the same show is a job for one person and an evening off for
-   * another, and only they know which (§3). The engine may still reason about
-   * a `window` block as a point when it has to place around it; the contract
-   * is about what the person is shown and held to.
-   *
-   * Optional rather than defaulted on purpose: a zod `.default()` makes the
-   * field REQUIRED on the inferred output type, which would force every one of
-   * the engine's block-construction sites to set it and break this gate's
-   * additive promise.
-   *
-   * **Absent means UNSTATED, not `slot`.** `precision ?? "slot"` would resolve
-   * every block in existence — every break, meal, rest and leisure block — to
-   * a precise time, which is the harm §4.2 describes rather than the fix. Absent must fall back to the
-   * register: `block.precision ?? precisionForBlock(block)` — the shared rule
-   * exported from this package, so the engine and the renderer cannot drift.
-   * Use `precisionForBlock`, not `precisionFor`: the former adds the one
-   * sanctioned break carve-out in the right ORDER, and a break carries no
-   * natures, so the register rule alone leaves every meal unstated and it gets
-   * a clock time from whatever resolves the absent case. An explicit
-   * value is the person overriding that derivation, and the derivation is the
-   * default because when in doubt the evidence says choose the unstructured
-   * treatment (§8.1).
-   *
-   * One writer other than the person: `placeProjectBlocks` stamps `window` on
-   * a session it nests inside a window-precision container, so a child is
-   * never drawn finer than the thing it sits in. It can only ever make a block
-   * ROUGHER, never sharper, so "carries a precision" still means "something
-   * asked for this to be softer than the register alone would give".
+   * **Absent means UNSTATED, not `slot`** — resolve it with
+   * `block.precision ?? precisionForBlock(block)` (core.ts), never
+   * `precision ?? "slot"` and never the bare `precisionFor`, which omits the
+   * break carve-out. Optional rather than defaulted because a zod `.default()`
+   * would make it required on the inferred output type and break every
+   * construction site. See docs/WELLBEING_EVIDENCE.md §9.
    */
   precision: z.enum(["slot", "window"]).optional(),
   /** True if this came from the recurring schedule (vs a one-time `add` override). */
@@ -169,9 +124,8 @@ export const PlanBlock = z.object({
    *  `focusStyle.activation === "hard"` (docs/ATTENTION_STYLE.md). */
   activationCost: z.number().min(0).max(1).optional(),
   /** Activation scaffold for hard-to-start blocks: a tiny first step and an
-   *  if-then plan (implementation intentions, Gollwitzer & Sheeran 2006;
-   *  effective in ADHD samples, Gawrilow & Gollwitzer 2008). Deterministic
-   *  templates by default; AI only refines the wording. */
+   *  if-then plan (docs/ATTENTION_STYLE.md §1). Deterministic templates by
+   *  default; AI only refines the wording. */
   activation: z
     .object({
       firstStep: z.string().max(200).optional(),
@@ -183,34 +137,29 @@ export const PlanBlock = z.object({
    *  visible, honestly marked as not-yet-startable, never shown as free
    *  time. Absent = startable. */
   blockedBy: z.string().max(300).optional(),
-  /** Intra-block phases — a gentle time-shape: an ease-in at the start (the
-   *  §1 activation scaffold's runway) and/or a landing at the end (a §2
-   *  ready-to-resume wrap-up). Engine-derived and dial-gated
-   *  (docs/ATTENTION_STYLE.md §7); the focused core is the remainder.
-   *  Absent = one undivided span. */
+  /** Intra-block phases — an ease-in at the start and/or a landing at the end,
+   *  the focused core being the remainder. Engine-derived and dial-gated
+   *  (docs/ATTENTION_STYLE.md §7). Absent = one undivided span. */
   phases: z
     .object({
       /** Minutes of ease-in at the block's start. */
       warmUpMin: z.number().int().min(1).max(60).optional(),
       /** Minutes of landing at the block's end. */
       wrapUpMin: z.number().int().min(1).max(30).optional(),
-      /** The wrap-up's ready-to-resume note (deterministic template;
-       *  Leroy & Glomb 2018): where you stopped + the very next step. */
+      /** The wrap-up's ready-to-resume note (deterministic template): where you
+       *  stopped + the very next step. */
       wrapUp: z.string().max(200).optional(),
     })
     .optional(),
   /**
-   * Which connected calendar(s) this block came in from. Absent = Pendi's own —
-   * the overwhelmingly common case, which is why this is optional rather than a
-   * defaulted empty list. See {@link BlockOrigin}.
+   * Which connected calendar(s) this block came in from. Absent = Pendi's own,
+   * the overwhelmingly common case. See {@link BlockOrigin}.
    *
-   * This is the field renderers read, and it is populated: `toPlanBlock` carries
-   * it through for a recurring master, and the `add` path carries it off the
-   * override patch every imported event arrives on. Both had to be wired by
-   * hand, because each builds its result from an enumerated field list rather
-   * than a spread — and `tsc` cannot police that, since the field is optional at
-   * every hop, so a value set upstream would vanish without a word. Anything
-   * added to that chain has to name `origin` explicitly.
+   * Every hop that carries it (`toPlanBlock`, the `add` path) had to be wired by
+   * hand: each builds its result from an enumerated field list rather than a
+   * spread, and the field is optional everywhere, so a dropped value vanishes
+   * without a word and `tsc` cannot police it. Anything added to that chain has
+   * to name `origin` explicitly.
    */
   origin: BlockOrigin.optional(),
 });
@@ -223,7 +172,6 @@ export const EnergyPoint = z.object({
 });
 export type EnergyPoint = z.infer<typeof EnergyPoint>;
 
-/** A compact summary of current weather for a day. */
 /** A notable stretch of weather within the day (from the hourly forecast). */
 export const WeatherEvent = z.object({
   startLocal: ClockTime,
@@ -243,6 +191,7 @@ export const WeatherEvent = z.object({
 });
 export type WeatherEvent = z.infer<typeof WeatherEvent>;
 
+/** A compact summary of current weather for a day. */
 export const WeatherSummary = z.object({
   tempC: z.number(),
   code: z.number().int(),
@@ -281,10 +230,9 @@ export const DayBalance = z.object({
    *  (a workday IS engagement). Purely descriptive: no band, no state —
    *  the per-skill practice envelope lives in `practice` instead. */
   focusMin: z.number().int().min(0).optional(),
-  /** Deliberate-practice streams (Ericsson 1993): per-stream minutes for
-   *  practice-shaped blocks the user chose (piano drills, CAT prep, deep
-   *  work) — NEVER aggregated across streams, because the ~4 h/day practice
-   *  envelope is per skill, and never the workday's focus. */
+  /** Deliberate-practice streams: per-stream minutes for practice-shaped blocks
+   *  the user chose — NEVER aggregated across streams, because the ~4 h/day
+   *  envelope is per skill (docs/GOALS.md). Never the workday's focus. */
   practice: z
     .array(z.object({ label: z.string(), minutes: z.number().int().min(0) }))
     .optional(),
@@ -323,14 +271,14 @@ export const QuotaReport = z.object({
   youTime: TargetBand,
   /** Connection time — its own category, never folded into you-time. */
   social: TargetBand,
-  /** The user's ceiling when set, the suggested one otherwise. `loaded`
-   *  is false on the user's own free days (no obligations scheduled) —
-   *  free days are defined by THEIR schedule, never by the calendar. */
   /** The leisure LENS — character minutes across all budgets against a soft
    *  research band. A lens, not a quota: no user target, never an alarm. */
   leisure: LensBand.optional(),
   /** Body-movement lens (WHO 2020: 150–300 moderate min/week ≈ 21–43/day). */
   movement: LensBand.optional(),
+  /** The user's ceiling when set, the suggested one otherwise. `loaded` is
+   *  false on the user's own free days (no obligations scheduled) — free days
+   *  are defined by THEIR schedule, never by the calendar. */
   obligated: z
     .object({
       plannedMin: z.number().int().min(0),
@@ -342,7 +290,6 @@ export const QuotaReport = z.object({
 });
 export type QuotaReport = z.infer<typeof QuotaReport>;
 
-/** One expanded cycle's balance — the quota-adherence history row. */
 /** User-logged reality for one cycle — hours the plan can't see. The
  *  personality modifier decides which one Pendi invites (introverts log
  *  social, extroverts log you-time); both are welcome from anyone. */
@@ -359,6 +306,7 @@ export const LogCycleActualsRequest = CycleActuals.refine(
 );
 export type LogCycleActualsRequest = z.infer<typeof LogCycleActualsRequest>;
 
+/** One expanded cycle's balance — the quota-adherence history row. */
 export const BalanceDay = z.object({
   date: z.iso.date(),
   balance: DayBalance,
