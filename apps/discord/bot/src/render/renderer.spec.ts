@@ -1,4 +1,9 @@
-import { ButtonStyle, ComponentType, TextInputStyle } from 'discord.js';
+import {
+  ButtonStyle,
+  ComponentType,
+  TextInputStyle,
+  type APIEmbed,
+} from 'discord.js';
 import {
   buttonBudget,
   capLimit,
@@ -32,6 +37,18 @@ const button = (
   action: { kind: 'pomodoro.ctl', op: 'stop' },
   textFallback: `/focus stop`,
 });
+
+/** What Discord counts against ONE message's 6000-character embed budget. */
+const size = (embeds: APIEmbed[]): number =>
+  embeds.reduce(
+    (n, e) =>
+      n +
+      (e.title?.length ?? 0) +
+      (e.description?.length ?? 0) +
+      (e.footer?.text.length ?? 0) +
+      (e.fields ?? []).reduce((k, f) => k + f.name.length + f.value.length, 0),
+    0,
+  );
 
 describe('capabilitiesFor', () => {
   it('is ephemeral in a guild and not in a DM', () => {
@@ -187,18 +204,21 @@ describe('renderReply — cards', () => {
 });
 
 describe('renderReply — the fold', () => {
-  // What `/day` sends: a date, an encouraging line, and the schedule. It used
-  // to arrive as the whole schedule in bare text with a small box under it
-  // repeating the date — two things where there is one.
+  // What `/day` actually sends: the text carries the WHOLE answer, heading
+  // included, because the poorest surface gets `text` and nothing else. The
+  // card then re-says the heading as its title. Drawn beside each other those
+  // were two boxes saying one thing; folded naively they stack into a title
+  // with the identical line directly under it, which is the same duplication
+  // one row further down.
   const day: Reply = {
-    text: '09:00 Deep work\n11:00 Walk\n13:00 Lunch with Sam',
+    text: 'Monday 11 August\n09:00 Deep work\n11:00 Walk\n13:00 Lunch with Sam',
     card: {
       title: 'Monday 11 August',
       subtitle: 'A calm one — three things and space between them.',
     },
   };
 
-  it('folds the text into the card instead of drawing both', async () => {
+  it('folds the text into the card and says the heading once', async () => {
     const rendered = await renderReply(day, caps, store());
     expect(rendered.primary.content).toBe('');
     expect(rendered.primary.embeds).toHaveLength(1);
@@ -209,6 +229,33 @@ describe('renderReply — the fold', () => {
       color: CLEMENTINE,
     });
     expect(rendered.followUps).toEqual([]);
+  });
+
+  it('drops a first line only when it is EXACTLY the title', async () => {
+    // Partial overlap has to survive: the body carries a number the title does
+    // not, and dropping it would lose the answer rather than a repeat.
+    const rendered = await renderReply(
+      {
+        text: 'Focusing — 12 min left',
+        card: { title: 'Focusing' },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.description).toBe(
+      'Focusing — 12 min left',
+    );
+  });
+
+  it('keeps the card when the text was nothing but the heading', async () => {
+    const rendered = await renderReply(
+      { text: 'Nothing planned', card: { title: 'Nothing planned' } },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe('');
+    expect(rendered.primary.embeds[0]?.title).toBe('Nothing planned');
+    expect(rendered.primary.embeds[0]?.description).toBeUndefined();
   });
 
   it('leaves a reply with no card exactly as it was', async () => {
@@ -281,6 +328,28 @@ describe('renderReply — the fold', () => {
     expect(rendered.primary.content).toBe("Two things you're watching");
     expect(rendered.primary.embeds).toHaveLength(2);
     expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+
+  it('never lets a CONTINUATION absorb its own lead-in, image or not', async () => {
+    // `degrade` builds card overflow as `{ text: "…and more:", card }`, so any
+    // tail of exactly one card lands in the fold — and an imageless card is the
+    // majority case, where `prominence` has no opinion to offer. Folded in, the
+    // lead-in becomes the last line INSIDE the final embed of the answer,
+    // promising rows that are not coming.
+    const titles = Array.from({ length: 11 }, (_, i) => `t${i}`);
+    const rendered = await renderReply(
+      {
+        text: '11 things',
+        card: { title: titles[0] },
+        cards: titles.slice(1).map((title) => ({ title })),
+      },
+      caps,
+      store(),
+    );
+    const tail = rendered.followUps.at(-1);
+    expect(tail?.embeds).toHaveLength(1);
+    expect(tail?.content).toBe('…and more:');
+    expect(tail?.embeds[0]?.description).toBeUndefined();
   });
 
   it('does not let a lone list ROW swallow the message it arrived in', async () => {
@@ -369,6 +438,55 @@ describe('renderReply — lists and pictures', () => {
     expect(drawn.map((e) => e.title)).toEqual(titles);
   });
 
+  it('keeps every message under the aggregate embed budget', async () => {
+    // Discord sums every character of every embed on a message and refuses the
+    // whole message over 6000 — the person sees NOTHING, which is the one
+    // failure mode this adapter trades clipped strings to avoid. Ten rows of
+    // four hundred characters is fine; ten of six hundred is over.
+    const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    const wordy = (title: string) => ({ title, subtitle: 'x'.repeat(600) });
+    const rendered = await renderReply(
+      {
+        text: 'Ten wordy things',
+        card: wordy(titles[0]),
+        cards: titles.slice(1).map(wordy),
+      },
+      caps,
+      store(),
+    );
+    const messages = [rendered.primary, ...rendered.followUps];
+    for (const message of messages) {
+      expect(size(message.embeds)).toBeLessThanOrEqual(6000);
+    }
+    // Spilled, never dropped — the seventh row is not less real than the sixth.
+    expect(rendered.primary.embeds.length).toBeLessThan(10);
+    expect(messages.flatMap((m) => m.embeds).map((e) => e.title)).toEqual(
+      titles,
+    );
+  });
+
+  it('clips a card that would be refused even alone on a message', async () => {
+    // Reachable only through rows: twenty-five of them, each clamped to
+    // Discord's own 1024, is 25000 before anything unusual has happened.
+    const rendered = await renderReply(
+      {
+        text: 'x',
+        card: {
+          title: 'x',
+          fields: Array.from({ length: 25 }, (_, i) => ({
+            label: `f${i}`,
+            value: 'v'.repeat(1024),
+          })),
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(size(rendered.primary.embeds)).toBeLessThanOrEqual(6000);
+    expect(rendered.primary.embeds[0]?.fields?.length).toBeGreaterThan(0);
+    expect(rendered.primary.embeds[0]?.title).toBe('x');
+  });
+
   it('puts a short row beside its neighbours and a long one on its own line', async () => {
     const rendered = await renderReply(
       {
@@ -393,22 +511,31 @@ describe('renderReply — lists and pictures', () => {
     ]);
   });
 
-  it('keeps an instant inline, measuring the value and not its markup', async () => {
-    // The source is 24 characters and renders as "2:32 PM (in 3 hours)";
-    // measuring the expansion would push every timestamp full width for length
-    // it never occupies on screen.
+  it('keeps an instant inline however it was spelled', async () => {
+    // Same instant, three spellings, one rendered width. Keying off LENGTH made
+    // the 24-character Z form inline by a zero-margin coincidence and dropped
+    // the 29-character offset form full width, for markup Discord draws
+    // identically.
     const rendered = await renderReply(
       {
         text: 'x',
         card: {
           title: 'x',
-          fields: [{ label: 'Ends', value: '2026-08-11T14:32:00.000Z' }],
+          fields: [
+            { label: 'Ends', value: '2026-08-11T14:32:00.000Z' },
+            { label: 'Also', value: '2026-08-11T20:02:00.000+05:30' },
+            { label: 'Then', value: '2026-08-11T14:32:00Z' },
+          ],
         },
       },
       caps,
       store(),
     );
-    expect(rendered.primary.embeds[0]?.fields?.[0]?.inline).toBe(true);
+    expect(rendered.primary.embeds[0]?.fields?.map((f) => f.inline)).toEqual([
+      true,
+      true,
+      true,
+    ]);
   });
 });
 
@@ -476,6 +603,23 @@ describe('renderReply — page controls', () => {
     const rendered = await renderReply(paged(1, 1), caps, store());
     expect(rendered.primary.components).toEqual([]);
     expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
+  });
+
+  it('draws no navigation for a reply that cannot describe its own list', async () => {
+    // An empty cursor encodes to an id `decodeAction` refuses, so the buttons
+    // would be dead the moment they were drawn — the same failure the bounds
+    // prevent, arriving by a different door. `degrade` sanitises page and
+    // pageCount but cannot judge a cursor, since only the command that minted
+    // it knows what it says.
+    const rendered = await renderReply(
+      {
+        text: 'Your playlist',
+        paging: { page: 2, pageCount: 5, cursor: '', textFallback: '/x' },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.components).toEqual([]);
   });
 
   it('says where you are in the footer, under the last row', async () => {

@@ -208,15 +208,22 @@ export async function renderReply(
  *  rather than part of it. The embed equivalent is an embed's `footer`. */
 const SUBTEXT = '-# ';
 
-/** Draw an already-folded reply. Internal, so `degrade` stays called once. */
+/**
+ * Draw an already-folded reply. Internal, so `degrade` stays called once.
+ *
+ * `continuation` marks a reply that is the TAIL of an answer rather than the
+ * start of one — set only where this recurses over `followUps` below. It is
+ * what tells {@link bodyCard} that this reply's text is a lead-in.
+ */
 async function renderFolded(
   reply: Reply,
   store: PendingActionStore,
+  continuation = false,
 ): Promise<RenderedReply> {
   // `replyCards`, never `reply.card`: the second one draws row one of a ten-row
   // list and calls it a playlist.
   const cards = replyCards(reply);
-  const absorbing = bodyCard(cards);
+  const absorbing = bodyCard(cards, continuation);
   const position = reply.paging
     ? `Page ${reply.paging.page} of ${reply.paging.pageCount}`
     : undefined;
@@ -226,12 +233,12 @@ async function renderFolded(
   // embed to carry the page position, the first message cuts short by exactly
   // the length of the line about to be appended to it.
   let content = '';
-  let continuation: string[];
+  let rest: string[];
   let body: string | undefined;
   if (absorbing) {
     const fold = foldInto(absorbing, reply.text);
     body = fold.body;
-    continuation = fold.rest;
+    rest = fold.rest;
   } else if (position && cards.length === 0) {
     const split = chunkWithHead(
       reply.text,
@@ -241,11 +248,11 @@ async function renderFolded(
       ),
     );
     content = split.head;
-    continuation = split.rest;
+    rest = split.rest;
   } else {
     const chunks = chunkText(reply.text);
     content = chunks[0] ?? '';
-    continuation = chunks.slice(1);
+    rest = chunks.slice(1);
   }
 
   const embeds = cards.map((card, i) =>
@@ -266,21 +273,30 @@ async function renderFolded(
     }
   }
 
+  // Discord counts every embed on a message against one budget and refuses the
+  // whole message over it, so the rows are dealt into as many messages as they
+  // need. Nearly always exactly one.
+  const messages = packEmbeds(embeds);
+
   const primary: DiscordMessage = {
     content,
-    embeds,
+    embeds: messages[0] ?? [],
     components: await toComponents(reply, store),
   };
 
-  // The rest of a long answer first — it is the same sentence continuing — and
-  // only then the follow-ups the core built.
-  const followUps: DiscordMessage[] = continuation.map((text) => ({
+  // The rest of a long answer first — it is the same sentence continuing — then
+  // the rows that did not fit beside the others, and only then the follow-ups
+  // the core built.
+  const followUps: DiscordMessage[] = rest.map((text) => ({
     content: text,
     embeds: [],
     components: [],
   }));
+  for (const spilled of messages.slice(1)) {
+    followUps.push({ content: '', embeds: spilled, components: [] });
+  }
   for (const next of reply.followUps ?? []) {
-    const rendered = await renderFolded(next, store);
+    const rendered = await renderFolded(next, store, true);
     followUps.push(rendered.primary, ...rendered.followUps);
   }
 
@@ -336,23 +352,35 @@ const GAP = '\n\n';
  * The card that takes `reply.text` as its body, or nothing when the text stays
  * in the message.
  *
- * Two questions, and the second is the interesting one.
+ * Three questions, each ruling out a different way of captioning the wrong
+ * thing.
+ *
+ * **Is this reply a CONTINUATION?** A follow-up's text is connective by
+ * construction: `degrade` builds a card overflow as `{ text: "…and more:", card
+ * }`, so ANY tail of exactly one card arrives here — imageless ones included,
+ * which is most of them (to-dos, trackers, day rows). Folded in, that lead-in
+ * becomes the last line inside the final embed of the answer, promising rows
+ * that are not coming. The question is therefore asked about the reply's
+ * POSITION, which is what actually makes the text connective, rather than
+ * inferred from a card field that has no opinion about it.
  *
  * **One card, or several?** With several, the text is not any one card's body —
  * it is the sentence over the whole list ("Three things you're watching"), and
  * folding it into the first row would caption one title with the list's own
  * summary. It stays as content, above the embeds, which is where a heading goes.
  *
- * **Is that one card a ROW or a THING?** `prominence` already answers this, and
- * it is why the core made the field required: `inset` means "small picture
- * beside the words, so ten of these still read as ten rows". A row is a row
- * whether it arrives alone or with nine siblings — the eleventh tracked title,
- * pushed to a follow-up by itself, must not suddenly swallow that message's
- * "…and more:" as its description. `hero` and no image at all mean the card IS
- * the answer, and then the answer's words belong inside it.
+ * **Is that one card a ROW?** `inset` means "small picture beside the words, so
+ * ten of these still read as ten rows", and a list that matched exactly once is
+ * still a list: "One thing you're watching" is the heading over that row, not
+ * the row's own blurb. This is about a PRIMARY reply — a row arriving in a tail
+ * is already covered above — and `hero` or no image at all means the card IS
+ * the answer, so the answer's words belong inside it.
  */
-function bodyCard(cards: BotCard[]): BotCard | undefined {
-  if (cards.length !== 1) return undefined;
+function bodyCard(
+  cards: BotCard[],
+  continuation: boolean,
+): BotCard | undefined {
+  if (continuation || cards.length !== 1) return undefined;
   const only = cards[0];
   return only.image?.prominence === 'inset' ? undefined : only;
 }
@@ -381,8 +409,34 @@ function foldInto(
     DISCORD_TEXT_LIMITS.embedDescription -
       (lead ? lead.length + GAP.length : 0),
   );
-  const { head, rest } = chunkWithHead(text, room);
+  const { head, rest } = chunkWithHead(
+    withoutRepeatedTitle(text, card.title),
+    room,
+  );
   return { body: head, rest };
+}
+
+/**
+ * Drop the body's first line when it is the card's title over again.
+ *
+ * A card re-says the answer, so a handler that writes a heading into `text` AND
+ * the same heading onto the card has written that string twice. Beside each
+ * other those were two boxes saying one thing, which is the complaint this file
+ * answers; folded, they stack into a title with an identical line directly
+ * underneath. The duplication has to be removed, not relocated.
+ *
+ * **Exact line-equality, after trimming, and nothing looser.** Partial overlap
+ * must survive: the focus card is titled "Focusing" over a body reading
+ * "Focusing — 12 min left", and the body carries a number the title does not.
+ * Only a line saying precisely what the title says has nothing left to lose,
+ * which also keeps this a fact about SHAPE rather than about any one command —
+ * it holds for whatever the card's title turns out to be.
+ */
+function withoutRepeatedTitle(text: string, title: string): string {
+  const newline = text.indexOf('\n');
+  const first = (newline === -1 ? text : text.slice(0, newline)).trim();
+  if (!first || first !== title.trim()) return text;
+  return newline === -1 ? '' : text.slice(newline + 1).trimStart();
 }
 
 /**
@@ -433,22 +487,100 @@ function imageFor(image: BotCardImage): Pick<APIEmbed, 'thumbnail' | 'image'> {
 /**
  * Whether a row reads better beside its neighbours than on a line of its own.
  *
- * Measured on the value the CARD carries, not the markup it becomes: an ISO
- * instant is 24 characters of source and renders as "2:32 PM (in 3 hours)", so
- * testing the expansion would push every timestamp full width for a length it
- * never occupies on screen.
+ * Neither the source nor the markup is the thing to measure — what matters is
+ * what Discord DRAWS, and for an instant those three numbers have nothing to do
+ * with each other. `2026-08-11T14:32:00.000Z` is 24 characters, becomes 35 of
+ * `<t:…>` markup, and renders as about 20. So an instant is recognised by
+ * IDENTITY: {@link asTimestamp} changing the string is the same test that
+ * decided to expand it, and every instant it expands renders to roughly the
+ * same short line whatever the source spelled. Measuring the source instead
+ * made this a coincidence — a numeric offset (`…+05:30`, 29 characters) drew
+ * identical markup and fell full width, and trimming `inlineFieldChars` for
+ * layout reasons would have quietly taken every timestamp with it.
+ *
+ * The label is still measured plainly: a long one breaks the column no matter
+ * how short its value is.
  */
 function toField(f: BotCardField) {
+  const drawn = asTimestamp(f.value);
+  const isInstant = drawn !== f.value;
   return {
     name: clamp(f.label, DISCORD_TEXT_LIMITS.fieldName),
     // Discord rejects an empty field value outright, and a card row with
     // nothing in it is a row that should not have been built — but refusing to
     // draw the whole card over it would be worse.
-    value: clamp(asTimestamp(f.value) || '—', DISCORD_TEXT_LIMITS.fieldValue),
+    value: clamp(drawn || '—', DISCORD_TEXT_LIMITS.fieldValue),
     inline:
       f.label.trim().length <= DISCORD_LAYOUT.inlineFieldChars &&
-      f.value.trim().length <= DISCORD_LAYOUT.inlineFieldChars,
+      (isInstant || f.value.trim().length <= DISCORD_LAYOUT.inlineFieldChars),
   };
+}
+
+/** Every character Discord counts against a message's embed budget. */
+function embedSize(embed: APIEmbed): number {
+  return (
+    (embed.title?.length ?? 0) +
+    (embed.description?.length ?? 0) +
+    (embed.footer?.text.length ?? 0) +
+    (embed.fields ?? []).reduce((n, f) => n + f.name.length + f.value.length, 0)
+  );
+}
+
+/**
+ * Clip a card that would be rejected even alone on a message.
+ *
+ * Reachable only through rows: a title and a description together cap out
+ * around 4400, but `cardFields` allows twenty-five of them and each is clamped
+ * to Discord's own 256 and 1024, which is 32000 before anything unusual has
+ * happened. Rows go from the end until it fits, and dropping all of them always
+ * fits, so this terminates. A clipped card is still a card; the alternative is a
+ * message Discord refuses, and then there is no card at all.
+ */
+function trimToTotal(embed: APIEmbed): APIEmbed {
+  if (embedSize(embed) <= DISCORD_TEXT_LIMITS.embedTotal) return embed;
+  const fields = [...(embed.fields ?? [])];
+  const trimmed: APIEmbed = { ...embed, fields };
+  while (
+    fields.length > 0 &&
+    embedSize(trimmed) > DISCORD_TEXT_LIMITS.embedTotal
+  ) {
+    fields.pop();
+  }
+  if (fields.length === 0) delete trimmed.fields;
+  return trimmed;
+}
+
+/**
+ * Deal the embeds into messages none of which Discord will refuse.
+ *
+ * The aggregate is a property of the MESSAGE, so it only became reachable when
+ * a reply started drawing more than one embed: ten rows of four hundred
+ * characters is fine, ten of six hundred is over, and over means a 400 that
+ * shows the person nothing. Overflow moves to a follow-up rather than being
+ * dropped, which is what `degrade` already does one level up when there are
+ * more cards than a platform draws — the eleventh row is not less real than the
+ * tenth, and neither is the seventh when the first six were wordy.
+ */
+function packEmbeds(embeds: APIEmbed[]): APIEmbed[][] {
+  const messages: APIEmbed[][] = [];
+  let current: APIEmbed[] = [];
+  let used = 0;
+  for (const raw of embeds) {
+    const embed = trimToTotal(raw);
+    const size = embedSize(embed);
+    const full =
+      used + size > DISCORD_TEXT_LIMITS.embedTotal ||
+      current.length >= PLATFORM_LIMITS.cards;
+    if (current.length > 0 && full) {
+      messages.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(embed);
+    used += size;
+  }
+  if (current.length > 0) messages.push(current);
+  return messages;
 }
 
 /** One card as one embed. `body` is the reply's text, for the card that takes
@@ -560,6 +692,14 @@ async function pageControls(
   store: PendingActionStore,
 ): Promise<APIButtonComponent[]> {
   if (!paging) return [];
+  // A cursor is what a page turn carries back, and an empty one encodes to an
+  // id `decodeAction` refuses outright — the same freshly-drawn-and-already-dead
+  // button the bounds above exist to prevent, arriving by a different door.
+  // `degrade` sanitises `page` and `pageCount` but has no way to judge a cursor,
+  // since only the command that minted it knows what it says. Unreachable from
+  // any command written today; a reply that cannot describe its own list draws
+  // no navigation rather than navigation that does not work.
+  if (!paging.cursor.trim()) return [];
   const buttons: APIButtonComponent[] = [];
   if (paging.page > 1) {
     buttons.push(await pageButton('Previous', paging, paging.page - 1, store));
