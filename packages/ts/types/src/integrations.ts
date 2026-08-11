@@ -112,6 +112,28 @@ export const ApproveIntegrationLinkRequest = z.object({
    *  Optional so a caller without one can still approve — see
    *  {@link IntegrationLink.timezone} for what absent means downstream. */
   timezone: z.string().max(64).optional(),
+  /**
+   * "…and Pendi may message me here." The `NotificationPrefs.chatNudges` switch,
+   * asked at the one moment a person is actually looking at the connection they
+   * are making (docs/BOT.md § Nudges).
+   *
+   * **Turns the channel ON and never off.** `chatNudges` is one account-wide
+   * switch qualifying every category, while this page is about one link — so a
+   * `false` here means "don't switch it on for me", not "silence the channel I
+   * already enabled from somewhere else". Absent and `false` are therefore the
+   * same request, and the API only ever writes `true`.
+   *
+   * **This field is inert without two surfaces in `@pendi/app-core`, and
+   * neither is optional.** The approval page has to put the question on the
+   * consent card and send the answer, or the channel can never be switched on
+   * at all; the Settings notification screen has to render `chatNudges` as its
+   * own row, or somebody who says yes here has no way to ever say no — which
+   * would make this an on-only switch on a channel that speaks first, the one
+   * shape docs/BOT.md § Nudges refuses. The switch is named, global and
+   * revocable THERE; the API is only the door that records the yes. Read this
+   * as a contract with those surfaces, not as a description of this package.
+   */
+  chatNudges: z.boolean().optional(),
 });
 export type ApproveIntegrationLinkRequest = z.infer<
   typeof ApproveIntegrationLinkRequest

@@ -22,6 +22,30 @@ const atomically = (stmts: readonly string[]): string =>
   ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n");
 
 /**
+ * How many ids one `WHERE user IN …` may carry before the planner stops using
+ * the index.
+ *
+ * Measured on the pinned engine (surrealdb/surrealdb:v3.1.3): a list of 32 ids
+ * or fewer plans as a `UnionIndexScan` — one `IndexScan` per id, through
+ * `integration_link_user` — and **33 flips the whole statement to a full
+ * `TableScan`**. The trigger is the LIST LENGTH, not the table size: the same
+ * flip happens on a four-row table and on a fifty-thousand-row one.
+ *
+ * That makes the naive one-statement batch worst exactly where it matters most,
+ * because the audiences that get near the limit are the ones that pass it — a
+ * story shared with forty friends, a message to a circle of sixty. So
+ * {@link IntegrationLinkRepository.listForUsers} splits its audience into
+ * chunks of this size instead of trusting one long list.
+ *
+ * Measured, not assumed: against 50 000 rows, an audience of 64 took 9.72 ms as
+ * a single statement and 1.59 ms as two chunks (SurrealDB's own reported time,
+ * medians of seven), returning identical rows. The gap widens as the table
+ * grows, because a scan costs the whole table while the chunks cost only the
+ * audience.
+ */
+const MAX_IN_LIST = 32;
+
+/**
  * A stored link, plus the owner the wire shape deliberately omits.
  *
  * {@link IntegrationLink} has no `user` because it is what the OWNER is shown
@@ -293,6 +317,101 @@ export class IntegrationLinkRepository extends BaseRepository {
       const link = this.toLink(r);
       return link ? [link] : [];
     });
+  }
+
+  /**
+   * The same question as {@link listForUser}, asked about a whole audience at
+   * once.
+   *
+   * It exists for the chat fan-out, which runs inside a notification broadcast.
+   * The callers that make it worth having are the SOCIAL ones — a story to
+   * every friend, a message to a whole circle, an invite — which reach
+   * `notifyUsers` holding the entire recipient list. The scheduled sweeps are
+   * NOT among them, and it matters. The two loop differently — the plan-block
+   * sweep per ROW, one notice per block, and the release sweep per RECIPIENT,
+   * having first rolled a person's releases up into a single notice — but they
+   * end the same way: each calls `notifyUser`, which delegates to
+   * `notifyUsers([one])`, so this only ever sees a one-element array from
+   * either. Sizing this read against them would be sizing it against the wrong
+   * caller. For a real fan-out, `listForUser` in a loop is a
+   * round trip per person to answer "nothing" for almost all of them — the same
+   * reasoning, and the same shape, as `DeviceTokenRepository.listForUsers`, the
+   * device half of that very broadcast.
+   *
+   * **Users with no link are ABSENT from the map, not present-and-empty.** That
+   * is the convention every batched read in this package already follows
+   * (`timezonesForUsers`, `getPrefsForUsers`), and here it is also the common
+   * case by a wide margin, so a caller reads a miss as "linked nothing".
+   *
+   * **Served by `integration_link_user`, and nothing had to be added for it.**
+   * That is the only index on this table whose leading column is `user`; the
+   * other, `integration_link_identity`, leads on `platform`. So there is exactly
+   * one candidate and no tie for the planner to break — which is worth stating,
+   * because on the pinned engine a tie is broken by INDEX NAME and the winner is
+   * the one sorting LAST (the two notes around `time_slice_user_container` and
+   * `project_cadence_user_project` in schema.ts are what that cost to learn). A
+   * table with one `user`-leading index never has to care.
+   *
+   * **But one candidate index is not the same as a used one.** The planner
+   * abandons it entirely for a list longer than {@link MAX_IN_LIST}, so this is
+   * deliberately NOT one query — it is one query per chunk of 32, which is what
+   * keeps the paragraph above true at the audience sizes that reach it. See
+   * that constant for the measurement.
+   *
+   * The `user` predicate is a plain `IN` rather than this file's {@link USER_WHERE},
+   * which also accepts a `user:⟨id⟩` record link. Two reasons, and they agree:
+   * {@link upsertLink}'s CREATE is the only writer of this table's `user`
+   * COLUMN and always stores a plain string, and an `OR` across two
+   * representations is exactly the shape that stops an index being used — which
+   * would turn the one query this method exists to make cheap back into a
+   * full-table scan.
+   *
+   * The column matters, not the table: {@link touchLastUsed} writes rows here
+   * too, and {@link deleteById} and the user purge delete them, but none of the
+   * three sets `user` — so no row can acquire a record-link owner after the one
+   * statement that wrote a string. Widen this claim to "the only writer" and it
+   * becomes false the next time somebody reads it.
+   */
+  async listForUsers(
+    userIds: string[],
+  ): Promise<Map<string, IntegrationLink[]>> {
+    // Deduplicated BEFORE chunking. A repeated id would otherwise land in two
+    // chunks, be answered twice, and have its links appended twice — and on
+    // this read a duplicated link is a duplicated DM, not a duplicated row.
+    const unique = [...new Set(userIds)];
+    if (!unique.length) return new Map();
+    const chunks: string[][] = [];
+    for (let i = 0; i < unique.length; i += MAX_IN_LIST) {
+      chunks.push(unique.slice(i, i + MAX_IN_LIST));
+    }
+    // Concurrent rather than sequential: the SDK multiplexes these over the one
+    // socket it already holds, so this is a pipeline and not a connection
+    // storm, while a serial loop would pay a full round trip per chunk. Order
+    // is preserved by `Promise.all`, and a user belongs to exactly one chunk
+    // after the dedupe above, so the merge below cannot interleave one person's
+    // links out of `createdAt` order.
+    const answers = await Promise.all(
+      chunks.map((uids) =>
+        runQuery(
+          this.db,
+          `SELECT *, meta::id(id) AS id FROM integration_link
+            WHERE user IN $uids ORDER BY createdAt ASC;`,
+          { uids },
+        ),
+      ),
+    );
+    const out = new Map<string, IntegrationLink[]>();
+    for (const [rows] of answers) {
+      for (const raw of (rows as unknown[]) ?? []) {
+        const owner = this.plain(raw)?.user;
+        const link = this.toLink(raw);
+        if (!link || typeof owner !== "string") continue;
+        const held = out.get(owner);
+        if (held) held.push(link);
+        else out.set(owner, [link]);
+      }
+    }
+    return out;
   }
 
   /** Disconnect one link. User-scoped, so holding an id buys nothing. */

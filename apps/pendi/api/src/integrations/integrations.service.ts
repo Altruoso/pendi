@@ -14,6 +14,7 @@ import {
   NotificationRepository,
   UserRepository,
 } from '@pendi/data';
+import { resolveNotificationPrefs } from '@pendi/types';
 import type {
   ApproveIntegrationLinkRequest,
   ChatPlatformKind,
@@ -246,8 +247,44 @@ export class IntegrationsService {
     });
     if (displacedUserId)
       await this.tellDisplaced(displacedUserId, row.platform);
+    if (req.chatNudges) await this.enableChatNudges(userId);
     this.changed(userId);
     return link;
+  }
+
+  /**
+   * Record a yes the approval page asked for: Pendi may speak first in the
+   * place this person is connecting.
+   *
+   * The question itself is the approval card's, in `@pendi/app-core` — this
+   * only writes down an answer it was handed. Nothing here can tell whether
+   * that card renders a checkbox yet, so a build where it does not simply never
+   * calls this; see `ApproveIntegrationLinkRequest.chatNudges` for the pair of
+   * surfaces the field depends on.
+   *
+   * MERGED, never blind-replaced. The stored blob is content-replaced
+   * downstream, so writing `{ chatNudges: true }` alone would silence every
+   * category the person had ever muted — and `resolveNotificationPrefs` is what
+   * carries a pre-split `messages: false` across to circle messages while we
+   * are here, exactly as `NotificationsService.setPrefs` does. The two paths
+   * write the same blob or they corrupt each other.
+   *
+   * Best-effort on purpose. The link is already written and this is a
+   * preference, so a failed prefs write costs a switch the person can set in
+   * Settings — never the connection they came here to make.
+   */
+  private async enableChatNudges(userId: string): Promise<void> {
+    try {
+      const current = resolveNotificationPrefs(
+        (await this.notifications?.getPrefs(userId)) ?? null,
+      );
+      await this.notifications?.setPrefs(userId, {
+        ...current,
+        chatNudges: true,
+      });
+    } catch {
+      this.log.warn(`Could not enable chat nudges for user=${userId}`);
+    }
   }
 
   /**

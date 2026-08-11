@@ -72,18 +72,34 @@ export const NOOP_CHAT_NUDGE_SINK: ChatNudgeSink = {
   nudgeUsers: async () => 0,
 };
 
+/**
+ * Which of the two a deployment gets, mirroring `pickUserCueSink` next door.
+ *
+ * A blank or whitespace-only `RABBITMQ_URL` is no broker at all — compose
+ * interpolates an unset variable to the empty string, so "the key is present"
+ * is never the question worth asking. With no broker every publish would
+ * no-op anyway (`CommandsPublisher` holds a null client), so this buys clarity
+ * rather than correctness: a deployment with no bus resolves the constant
+ * above, and the reads the real sink makes — prefs, links, profiles — are never
+ * paid for by an installation that could not have delivered anything.
+ */
+export const pickChatNudgeSink = (
+  rabbitUrl: string | undefined | null,
+  bus: ChatNudgeSink,
+  noop: ChatNudgeSink,
+): ChatNudgeSink => (rabbitUrl?.trim() ? bus : noop);
+
 /*
  * ─────────────────────────────────────────────────────────────────────────────
- * The hole this leaves, and the rules for filling it
+ * What fills this, and the rules it keeps
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * A real implementation resolves each allowed user's `IntegrationLink`s
- * (`IntegrationLinkRepository`, injectable anywhere — `DbModule` is `@Global()`
- * and exports it) and publishes one `ChatNudgeEnvelope` per surviving link
- * through `CommandsPublisher.sendChatNudge`. `NotificationsModule` then binds
- * this token to it — under a `useFactory` that falls back to the no-op when no
- * broker is configured, mirroring `pickUserCueSink` — instead of to the constant
- * above.
+ * `BusChatNudgeSink` (./chat-nudge.sink.ts) is the real implementation, bound
+ * through {@link pickChatNudgeSink} in `notifications.module.ts`. It resolves
+ * each allowed user's `IntegrationLink`s in ONE batched read
+ * (`IntegrationLinkRepository.listForUsers` — `DbModule` is `@Global()`, so the
+ * repository is injectable anywhere) and publishes one `ChatNudgeEnvelope` per
+ * surviving link through `CommandsPublisher.sendChatNudge`.
  *
  * WHERE THE CALL GOES, precisely. Inside `notifyUsers`, after the `allowed` list
  * is complete and after the `if (!allowed.length)` early return — and BEFORE the
@@ -91,8 +107,8 @@ export const NOOP_CHAT_NUDGE_SINK: ChatNudgeSink = {
  * the moment nobody in the batch has a registered device, which is the exact
  * population most likely to be reachable only through a chat account. A chat
  * fan-out placed after it would work in testing and silently skip every
- * device-less user in production. **That return must also carry `nudged`** —
- * being optional, a dropped count is invisible rather than a type error, and it
+ * device-less user in production. **That return carries `nudged`** — being
+ * optional, a dropped count would be invisible rather than a type error, and it
  * would go missing for precisely the population this exists to serve.
  *
  * WHAT IT MAY NOT TOUCH: the order above it. Preference suppression and the
@@ -102,12 +118,14 @@ export const NOOP_CHAT_NUDGE_SINK: ChatNudgeSink = {
  *
  * 1. THE CHANNEL SWITCH. `NotificationPrefs.chatNudges` is opt-IN and defaults
  *    to false. The caller does not consult it — it is not a category, and
- *    `notifyUsers` only ever reads `prefs[category]` — so a sink that forgets it
- *    speaks first to everyone who ever linked an account to run a command.
+ *    `notifyUsers` only ever reads `prefs[category]` — so a sink that forgot it
+ *    would speak first to everyone who ever linked an account to run a command.
+ *    Read for the whole batch through `getPrefsForUsers`.
  *
  * 2. THE EXCLUSION LIST. `isChatNudgeExcluded(category)` withholds `billing`
  *    whatever the switch says, because it is the one category with no
- *    `NotificationPrefs` key at all. Check it once for the batch and return 0.
+ *    `NotificationPrefs` key at all. Checked once for the batch, before any
+ *    read, and answers 0.
  *
  * 3. QUIET HOURS, AGAIN, AGAINST A DIFFERENT CLOCK. The caller's hold is real
  *    but DEVICE-DERIVED: zones come from `device_token` rows
@@ -118,10 +136,12 @@ export const NOOP_CHAT_NUDGE_SINK: ChatNudgeSink = {
  *
  *    The answer is already in the data: `IntegrationLink.timezone` is captured
  *    from the browser at approval time, per link, for exactly these people. So
- *    the sink judges quiet hours itself, per link, against that zone, skipping
- *    the check for `isQuietHoursExempt(category)` as the caller does. Fail OPEN
- *    at every step, matching `isQuietNow`: no zone on the link and none on the
- *    profile means send, because silently swallowing somebody's notifications is
- *    the worse failure. A link held this way is simply not nudged — the inbox
- *    row is already written, and `nudged` does not count it.
+ *    the sink judges quiet hours itself, per link, against that zone — falling
+ *    back to the profile's zone for a link that captured none — and skips the
+ *    check entirely for `isQuietHoursExempt(category)` as the caller does. It
+ *    fails OPEN at every step, matching `isQuietNow`: an unusable zone, no zone
+ *    on the link and none on the profile, all mean send, because silently
+ *    swallowing somebody's notifications is the worse failure. A link held this
+ *    way is simply not nudged — the inbox row is already written, and `nudged`
+ *    does not count it.
  */
