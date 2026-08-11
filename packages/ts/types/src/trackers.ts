@@ -295,8 +295,11 @@ export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
    * never a merge, so re-pointing from a group to inline sources leaves no
    * stale `groupId` behind. **This does not touch `source`, and `source` does
    * not touch this**: a server inferring the clear from `source: "manual"`
-   * would destroy a spec the caller never mentioned. The editor sends both,
-   * being the one surface that shows both controls.
+   * would destroy a spec the caller never mentioned. A cleared spec on a
+   * still-`derived` tracker is a legal state that derives an empty series, so
+   * the wire must accept the two changes separately; the editor sends both only
+   * because it is the one surface showing both controls, and its own
+   * validation — never a server check — is what stops somebody parking there.
    */
   signal: CreateTrackerRequest.shape.signal.nullable(),
 });

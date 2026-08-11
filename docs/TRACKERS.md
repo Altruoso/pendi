@@ -188,8 +188,16 @@ removed it. **Absent leaves it; `null` REMOVES it; a value replaces it.**
   a group to inline sources leaves no stale `groupId` behind. Clearing the spec
   does not touch `source`, and setting `source` does not clear the spec: a
   server inferring one from the other would destroy a spec the caller never
-  mentioned. The editor sends both, being the one surface that shows both
-  controls.
+  mentioned.
+
+  Which means a `derived` tracker whose spec is cleared and left derived is a
+  legal, reachable state — it simply derives an empty series, the same nothing
+  it shows when a spec resolves to no sources. **The wire must accept the two
+  changes in either order, or separately, and must not reject
+  `{ signal: null }` on a still-`derived` tracker.** The editor sends both
+  together only because it is the one surface showing both controls, and the
+  editor's own validation — never a server check — is what stops somebody
+  parking in that state.
 
 Nullability is layered onto the create side's OWN field schemas
 (`CreateTrackerRequest.shape.target.nullable()`), so a limit — the non-negative
