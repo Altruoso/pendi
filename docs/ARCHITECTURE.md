@@ -25,31 +25,68 @@ fully standalone operation.
 
 ## Monorepo Layout
 
-pnpm + Turborepo workspace. TypeScript packages are managed by pnpm; Rust crates
-under `packages/rust/` (and the Tauri app's `src-tauri/`) are managed by Cargo.
+pnpm + Turborepo workspace. TypeScript packages are managed by pnpm; the one Rust
+tree — the Tauri app's `apps/pendi/native/src-tauri/` — is managed by Cargo.
 
 ```
 pendi/
 ├── apps/
-│   └── pendi/
-│       ├── api/      @pendi/api      — NestJS backend (default hosted & self-hostable)
-│       ├── web/      @pendi/web      — SvelteKit SPA client
-│       └── native/   @pendi/native   — Tauri + SvelteKit desktop/mobile client
+│   ├── pendi/
+│   │   ├── api/       @pendi/api       — NestJS backend (default hosted & self-hostable)
+│   │   ├── web/       @pendi/web       — SvelteKit SPA client
+│   │   ├── native/    @pendi/native    — Tauri + SvelteKit desktop/mobile client
+│   │   ├── landing/   @pendi/landing   — the public marketing site (pendi.io)
+│   │   └── showcase/  @pendi/showcase  — the widget/tree studio and demo surface
+│   ├── admin/
+│   │   ├── api/       @pendi/admin-api — internal cross-user admin & analytics (allowlist-gated)
+│   │   └── web/       @pendi/admin-web — the admin dashboard SPA
+│   └── discord/
+│       └── bot/       @pendi/discord-bot — the Discord bot (connected mode only)
 ├── packages/
-│   └── ts/
-│       ├── types/    @pendi/types    — shared Zod schemas + inferred types (tsdown)
-│       ├── client/   @pendi/client   — backend-agnostic API client
-│       ├── app-core/ @pendi/app-core — shared cross-client logic (Svelte library)
-│       └── ui/       @pendi/ui       — shared Svelte component library
+│   ├── ts/
+│   │   ├── types/            @pendi/types            — shared Zod schemas + inferred types (tsdown)
+│   │   ├── client/           @pendi/client           — backend-agnostic API client
+│   │   ├── app-core/         @pendi/app-core         — the shared application: pages, stores, api layer
+│   │   ├── ui/               @pendi/ui               — shared Svelte component library + design system
+│   │   ├── data/             @pendi/data             — SurrealDB repositories (server + embedded wasm)
+│   │   ├── engine/           @pendi/engine           — the pure planning engine (energy, recommender)
+│   │   ├── agent/            @pendi/agent            — LLM tools, persona/context, the streaming tool loop
+│   │   ├── bot-core/         @pendi/bot-core         — platform-agnostic bot SDK (publishable; see BOT.md)
+│   │   ├── billing/          @pendi/billing          — provider-agnostic billing + entitlement core
+│   │   ├── events/           @pendi/events           — the RabbitMQ event bus and its contracts
+│   │   ├── presets/          @pendi/presets          — curated goal/amenity/feed catalogs (pure data)
+│   │   ├── media-providers/  @pendi/media-providers  — AniList / TMDB / IGDB / Open Library clients
+│   │   ├── hltb/             @pendi/hltb             — HowLongToBeat playtime estimates
+│   │   ├── reader/           @pendi/reader           — the shared RSS/Atom reader core
+│   │   ├── widgets/          @pendi/widgets          — the dashboard board framework
+│   │   ├── widget-sdk/       @pendi/widget-sdk       — the neutral contract user widgets target
+│   │   ├── florasynth/       @pendi/florasynth       — the 3D tree engine wrapper + renderer
+│   │   └── surreal-better-auth/ @pendi/surreal-better-auth — Better Auth adapter for SurrealDB v3
+│   └── florasynth/           (vendored wasm generator + textures for the tree studio)
 ├── docs/
 ├── docker/dev/Dockerfile     (shared dev image for api + web)
-├── docker-compose.yml        (dev stack: api, web, surrealdb, surrealist)
+├── docker-compose.yml        (dev stack: api, web, admin, surrealdb, surrealist, rabbitmq, minio, valkey, mailpit, nginx)
 ├── .env.example
 ├── .github/workflows/        (CI: code-quality, build, test)
 ├── pnpm-workspace.yaml       (workspaces + dependency catalog)
 ├── turbo.json
 └── package.json
 ```
+
+### The chat-platform bot
+
+`apps/discord/bot` is a **connected-mode-only** surface, and the clearest case of
+the "collaboration features gate to the connected modes" rule below: a bot exists
+so that something outside your device can act for you, which a standalone profile
+has nothing to be. It holds a service secret, exchanges a platform identity for a
+short-lived user session, and then talks to the API as that person — it never
+reads the database and never runs the engine itself.
+
+`packages/ts/bot-core` is the platform-agnostic half: the command surface, the
+link handshake, and the session cache, with the platform adapter injected. It is
+publishable, so a third party can build their own bot against hosted Pendi —
+using Better Auth's device-authorization flow, never the service secret. The
+whole model, including its security posture, is [`BOT.md`](BOT.md).
 
 Tooling: **NestJS** (API), **SvelteKit** (web), **Tauri** (native), **Turborepo**
 task running, and a pnpm **catalog** pinning shared versions. `zod` and
