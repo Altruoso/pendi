@@ -229,7 +229,6 @@ float:     TF(s) = LS(s) − ES(s)         critical ⇔ TF ≤ 0
   work routes into high-float steps first, and "give it a push" suggestions
   are offered only for critical ones.
 
-
 ### Cadences — recurring work that never becomes a step
 
 Some project work does not finish: the weekly changelog, the standing review,
@@ -241,7 +240,7 @@ buffer sums per-step safety, and CPM float is meaningless without a finish. An
 unbounded step poisons all four.
 
 A cadence is instead designed as a **standing charge on capacity**: it should
-consume the day's project minutes *before* the fill walks the chain, sitting
+consume the day's project minutes _before_ the fill walks the chain, sitting
 outside the DAG, the buffer, the Monte Carlo and `chainCompletePct` entirely.
 
 **NOT IMPLEMENTED.** The entity, its routes, its persistence and its form all
@@ -282,7 +281,7 @@ never summed. Surface one control, not two.
 
 `days` narrows the container's own days and never widens them. An `open` slice
 — purposeful time with no entity behind it, like three hours of marketing —
-carries its name on the target, because the name *is* the target.
+carries its name on the target, because the name _is_ the target.
 
 **NOT IMPLEMENTED in the fill.** Slices are declared, persisted and editable,
 and the precedence rule above is the contract the engine owes them — but
