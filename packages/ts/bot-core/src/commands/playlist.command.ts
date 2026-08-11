@@ -568,13 +568,16 @@ function trackedCard(
     // holds one card, which is exactly the case where guessing from
     // `image.prominence` used to break.
     role: "entry",
-    // `inset`, always: a hero poster makes the card about the picture, and this
-    // card is about the title and the verb beside it.
+    // `hero`, because a carousel page holds exactly one title: there is no
+    // column of rows for a small picture to keep aligned, and cover art is how
+    // somebody recognises what they are looking at before they read a word of
+    // it. A stacked list still wants `inset` — see `searchCard`, which takes
+    // the prominence from its caller for that reason.
     ...(m.imageUrl
       ? {
           image: {
             url: m.imageUrl,
-            prominence: "inset" as const,
+            prominence: "hero" as const,
             alt: m.title,
           },
         }

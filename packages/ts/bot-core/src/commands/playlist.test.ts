@@ -212,6 +212,20 @@ describe("/playlist list — a carousel of one", () => {
     expect(reply.card?.role).toBe("entry");
   });
 
+  it("gives the page's one title a full-width poster", async () => {
+    // A carousel page holds a single title, so there is no column of rows for
+    // a small picture to keep aligned — and cover art is how somebody
+    // recognises what they are looking at before reading a word of it. A
+    // STACKED list still wants `inset`; see the search-hits case below.
+    const reply = await listReply([
+      media({ imageUrl: "https://art.test/f.jpg" }),
+    ]);
+    expect(reply.card?.image).toMatchObject({
+      url: "https://art.test/f.jpg",
+      prominence: "hero",
+    });
+  });
+
   it("draws no paging for a shelf of one", async () => {
     const reply = await listReply([media()]);
     expect(reply.paging).toBeUndefined();
