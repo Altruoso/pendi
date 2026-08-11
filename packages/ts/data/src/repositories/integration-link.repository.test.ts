@@ -301,3 +301,144 @@ describe("IntegrationLinkRepository — reads", () => {
     expect(calls[0]?.params.lid).toBe("l2");
   });
 });
+
+/**
+ * The batched read the chat fan-out runs on. Its whole reason to exist is the
+ * N+1 it replaces: a broadcast sweep asks about thousands of people at once and
+ * gets "nothing" for almost all of them, so the interesting properties are that
+ * it is ONE query, that it stays index-shaped, and that it groups by owner
+ * without ever handing one person's links to another.
+ */
+describe("IntegrationLinkRepository.listForUsers — the batched read", () => {
+  const row = (user: string, over: Record<string, unknown> = {}) => ({
+    id: `l-${user}`,
+    user,
+    platform: "discord",
+    platformUserId: `p-${user}`,
+    createdAt: "2026-08-11T09:00:00.000Z",
+    ...over,
+  });
+
+  it("asks once for an audience that fits in one indexed statement", async () => {
+    const { r, calls } = repo([ok([row("bob"), row("ann")])]);
+    await r.listForUsers(["bob", "ann"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.params.uids).toEqual(["bob", "ann"]);
+  });
+
+  it("groups every link under its own owner", async () => {
+    const { r } = repo([
+      ok([
+        row("bob"),
+        row("ann"),
+        row("bob", { id: "l-bob2", platformUserId: "p-bob2" }),
+      ]),
+    ]);
+    const out = await r.listForUsers(["bob", "ann"]);
+    expect(out.get("bob")?.map((l) => l.platformUserId)).toEqual([
+      "p-bob",
+      "p-bob2",
+    ]);
+    expect(out.get("ann")?.map((l) => l.platformUserId)).toEqual(["p-ann"]);
+  });
+
+  it("leaves a user with no link ABSENT rather than present-and-empty", async () => {
+    // The convention every batched read here follows, and the common case by a
+    // wide margin: a caller reads a miss as "linked nothing".
+    const { r } = repo([ok([row("bob")])]);
+    const out = await r.listForUsers(["bob", "ann"]);
+    expect(out.has("ann")).toBe(false);
+    expect(out.size).toBe(1);
+  });
+
+  it("filters on `user IN`, the shape the index can serve", async () => {
+    // Deliberately NOT the single-user `USER_WHERE`. Measured on the pinned
+    // engine, `(user IN $uids OR user IN $recs)` plans as a full `TableScan`,
+    // so carrying the record-link half across would cost the index outright.
+    const { r, calls } = repo([ok([])]);
+    await r.listForUsers(["bob"]);
+    expect(calls[0]?.sql).toContain("user IN $uids");
+    expect(calls[0]?.sql).not.toContain("type::record('user'");
+  });
+
+  it("never puts more than 32 ids in one statement", async () => {
+    // The number is not cosmetic. Measured on surrealdb/surrealdb:v3.1.3, a
+    // list of 32 plans as `UnionIndexScan` and 33 flips the statement to a full
+    // `TableScan` — on the LIST LENGTH, regardless of table size. One long `IN`
+    // would therefore lose the index at exactly the audiences that need it.
+    const audience = Array.from({ length: 70 }, (_, i) => `u${i}`);
+    const { r, calls } = repo([ok([])], [ok([])], [ok([])]);
+    await r.listForUsers(audience);
+    expect(calls).toHaveLength(3);
+    for (const c of calls) {
+      expect((c.params.uids as string[]).length).toBeLessThanOrEqual(32);
+    }
+    // Every id asked about exactly once, and none invented.
+    expect(calls.flatMap((c) => c.params.uids as string[])).toEqual(audience);
+  });
+
+  it("merges the chunks into one map", async () => {
+    // The split is an implementation detail; the caller sees one answer.
+    const audience = Array.from({ length: 40 }, (_, i) => `u${i}`);
+    const { r } = repo([ok([row("u0")])], [ok([row("u33")])]);
+    const out = await r.listForUsers(audience);
+    expect(out.get("u0")).toHaveLength(1);
+    expect(out.get("u33")).toHaveLength(1);
+    expect(out.size).toBe(2);
+  });
+
+  it("deduplicates ACROSS chunk boundaries, not merely within one", async () => {
+    // The comment's claim is that the dedupe happens BEFORE the split, and only
+    // a repeat that would fall in a DIFFERENT chunk can tell that apart from a
+    // dedupe applied inside the chunk map. Here `u0` is repeated at index 35:
+    // split the raw list first and it lands in the second chunk too, so it is
+    // asked twice, its links are appended twice, and one person is nudged
+    // twice. A same-chunk repeat cannot fail that way and so cannot pin this.
+    const audience = [
+      ...Array.from({ length: 35 }, (_, i) => `u${i}`),
+      "u0",
+      ...Array.from({ length: 5 }, (_, i) => `u${35 + i}`),
+    ];
+    const { r, calls } = repo([ok([row("u0")])], [ok([])]);
+    const out = await r.listForUsers(audience);
+    const asked = calls.flatMap((c) => c.params.uids as string[]);
+    expect(asked.filter((id) => id === "u0")).toEqual(["u0"]);
+    // 41 entries in, 40 distinct people asked about.
+    expect(asked).toHaveLength(40);
+    expect(out.get("u0")).toHaveLength(1);
+  });
+
+  it("deduplicates before chunking, so nobody is nudged twice", async () => {
+    // A repeated id landing in two chunks would be answered twice and appended
+    // twice — and a duplicated link here is a duplicated DM, not a stray row.
+    const { r, calls } = repo([ok([row("bob"), row("bob")])]);
+    const out = await r.listForUsers(["bob", "bob", "bob"]);
+    expect(calls[0]?.params.uids).toEqual(["bob"]);
+    // The two rows in that single answer are two real links, not one counted
+    // twice — the dedupe is on the REQUEST, and the response is trusted.
+    expect(out.get("bob")).toHaveLength(2);
+  });
+
+  it("touches the database not at all for an empty audience", async () => {
+    const { r, calls } = repo();
+    expect((await r.listForUsers([])).size).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("drops a row it cannot parse instead of failing the batch", async () => {
+    // One malformed row must not cost every other person their nudge.
+    const { r } = repo([ok([{ id: "junk", user: "bob" }, row("ann")])]);
+    const out = await r.listForUsers(["bob", "ann"]);
+    expect(out.has("bob")).toBe(false);
+    expect(out.get("ann")).toHaveLength(1);
+  });
+
+  it("carries the link's captured timezone through", async () => {
+    // The chat channel judges quiet hours against exactly this field, so a read
+    // that dropped it would silently un-hold every 4am nudge.
+    const { r } = repo([ok([row("bob", { timezone: "Europe/Berlin" })])]);
+    expect((await r.listForUsers(["bob"])).get("bob")?.[0]?.timezone).toBe(
+      "Europe/Berlin",
+    );
+  });
+});

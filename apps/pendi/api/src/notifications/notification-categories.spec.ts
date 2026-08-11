@@ -12,6 +12,7 @@ jest.mock('../auth/auth.guard', () => ({
 }));
 
 import { NotificationPrefs, resolveNotificationPrefs } from '@pendi/types';
+import { NOOP_CHAT_NUDGE_SINK } from './chat-nudge.port';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { notifyFriendChange } from './friend-notice';
@@ -102,6 +103,7 @@ describe('notification categories', () => {
         fcm as never,
         off as never,
         web as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       return { svc, sent, notifications };
     }
@@ -166,6 +168,7 @@ describe('notification categories', () => {
         fcm as never,
         { transport: 'apns', enabled: false, send: jest.fn() } as never,
         { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       const out = await svc.notifyUsers(
         ['ok', 'muted'],
@@ -193,6 +196,7 @@ describe('notification categories', () => {
         { transport: 'fcm', enabled: false, send: jest.fn() } as never,
         { transport: 'apns', enabled: false, send: jest.fn() } as never,
         { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       return { svc, saved };
     }
@@ -258,6 +262,7 @@ describe('notification categories', () => {
         { transport: 'fcm', enabled: false, send: jest.fn() } as never,
         { transport: 'apns', enabled: false, send: jest.fn() } as never,
         { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       return { ctrl: new NotificationsController(svc), saved };
     }
