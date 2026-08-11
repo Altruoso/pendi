@@ -45,10 +45,12 @@ signed in as themselves.
 2. bot          →  POST /api/integrations/service/link   { platform, platformUserId, label? }
                 ←  { approveUrl, expiresAt }
 3. bot          →  hands the person approveUrl (ephemerally, DM-only)
-4. person       →  opens it, signed in, sees WHICH account is asking
-5. browser      →  POST /api/integrations/approve          { code, timezone? }
+4. person       →  opens it, signed in
+5. browser      →  GET  /api/integrations/request?code=…    → { platform, label? }
+                   …so the page can say WHICH account is asking
+6. browser      →  POST /api/integrations/approve           { code, timezone? }
                 ←  the IntegrationLink row
-6. anything     →  the identity now resolves to that user
+7. anything     →  the identity now resolves to that user
 ```
 
 **The code.** 10-minute TTL, single use, and stored only as a **SHA-256 hash**.
@@ -87,9 +89,11 @@ The service surface is exactly three routes, all under
 | `POST /integrations/service/session` | mint a short-lived session for it    |
 
 **That is the whole list, and it is deliberately short: nothing on it can
-enumerate identities or resolve a person.** Resolving a tagged user is a
-USER-authed route (below), not a service one — the secret must never be able to
-turn a platform handle into somebody's name.
+enumerate identities, resolve a person, or read anybody's data.** The two reads
+that sound like they belong here do not — peeking at a pending code and
+resolving a tagged user are both USER-authed (see "The user-authed reads"
+below). The secret must never be able to turn a platform handle into somebody's
+name.
 
 - **Unset ⇒ the routes 404.** Not 401, not 500: a deployment that has not
   configured a bot does not have these endpoints at all, and cannot be probed for
@@ -139,11 +143,40 @@ POST /api/integrations/service/session   { platform, platformUserId }
   you 4 minutes ago". An audit line is the minimum a person is owed for a thing
   that acts in their name while they are elsewhere.
 
-## Resolving somebody a person tagged
+## The user-authed reads
+
+Two reads sit outside the service trio, and both are authed as a PERSON rather
+than as the bot. They are the places where the answer is about a human being, so
+the caller has to be one.
+
+### Peeking at a pending code
+
+`GET /api/integrations/request?code=<code>` is what the approval page calls
+before it draws the button — a person cannot consent to something they cannot
+see, so the page names the platform and the label the bot supplied:
+
+```
+GET /api/integrations/request?code=…   → { platform, label? }
+```
+
+That is the entire payload. **No account data, nothing about whose code it is,
+nothing about the Pendi side of the link** — at this moment the code has been
+through nothing but a URL, and URLs get forwarded, logged and read over
+shoulders.
+
+**The route is still user-authed, behind the same guard as everything else.**
+The code is the capability token for the READ, but approving needs a signed-in
+session regardless, so requiring one here costs nothing and buys something real:
+a leaked or forwarded approval URL, opened by a stranger, shows them nothing at
+all. An expired or already-consumed code is a plain 404, and the page's answer
+is to ask the bot for a fresh link — never to explain what the code used to be,
+which would turn the endpoint into an oracle for guessing them.
+
+### Resolving somebody a person tagged
 
 `GET /api/integrations/lookup?platform=…&platformUserId=…` answers "the person I
-just tagged — is that someone I can plan with?", and it is **not** a service
-route. Two gates, and both are load-bearing:
+just tagged — is that someone I can plan with?". Two gates, and both are
+load-bearing:
 
 - **It is called with the INVOKER's own minted session.** The person asking is a
   linked Pendi user acting as themselves, exactly as they would be in the app.
@@ -157,9 +190,9 @@ people-search primitive built out of somebody's Discord handle — paste ids,
 collect names. Behind a user session and an existing friendship, it is the app
 telling you the name of someone you already know.
 
-This is why the service surface above is three routes and not four: a bot may
+This is why the service surface above is three routes and not five: a bot may
 ask for a session for an identity **that has already approved it**, and may not
-ask who anybody is.
+ask who anybody is — nor read the code it just handed out.
 
 ## The live focus timer
 

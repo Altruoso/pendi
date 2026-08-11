@@ -34,19 +34,22 @@ import type { Surreal } from "surrealdb";
  *
  * ## Why retrying is safe
  *
- * SurrealDB's optimistic engine refuses the LOSER of a race outright: a
- * conflicted batch commits NOTHING. Re-running it is therefore exactly
- * equivalent to running it once, which is what makes a retry correct here
- * rather than merely convenient. Measured on the same engine: 12 concurrent +1
+ * A retry fires on ONE condition: a statement came back with the engine's
+ * explicit conflict wording. SurrealDB refuses the loser of a race outright, so
+ * that answer means the batch committed NOTHING — re-running it is exactly
+ * equivalent to running it once. Measured on the same engine: 12 concurrent +1
  * taps landed a count of 3 without this, and 12 of 12 with it (32 of 32 at
  * 32-way).
  *
- * The one hazard a retry cannot remove is a LOST RESPONSE — a batch that
- * committed but whose answer never arrived. The retry then re-runs a write that
- * already happened. Every caller here is guarded by a version or an
- * identity-scoped predicate, so the re-run finds the world already changed and
- * reports a conflict rather than applying twice; that is the honest failure and
- * the reason those guards are not optional.
+ * Everything else is passed straight up. A rejected promise — a dropped
+ * connection, a timeout, an answer that never arrived — is NOT retried here,
+ * and that is deliberate: those are the ambiguous failures, where the batch may
+ * well have committed and nobody can tell. `TrackerRepository.logDelta` is the
+ * caller that makes this matter. A signed delta carries no idempotency key and
+ * no version guard, so re-running one that already applied would log the tap
+ * twice, and the person would see a number they did not tap. A conflict is safe
+ * to repeat precisely because it is the one failure that says, unambiguously,
+ * that nothing happened.
  */
 
 /** One statement's outcome, as `.responses()` reports it. */

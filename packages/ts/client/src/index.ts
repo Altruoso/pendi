@@ -201,6 +201,7 @@ import {
   LogTrackerResponse,
   type LogTrackerRequest,
   IntegrationLink,
+  IntegrationLinkRequestInfo,
   IntegrationLookupResponse,
   type ApproveIntegrationLinkRequest,
   type ChatPlatformKind,
@@ -3114,6 +3115,22 @@ export class PendiClient {
   // is done with the INVOKER's own minted session, and the API answers only for
   // someone they are already friends with — so it stays here, where a user
   // session belongs.
+
+  /**
+   * What a pending link code is asking for, so the approval page can name it
+   * before anybody clicks: the platform and the label the bot supplied, and
+   * nothing else.
+   *
+   * A spent or expired code is a 404 (a `PendiApiError` with `status` 404) —
+   * the page's answer is to ask for a fresh link from the bot.
+   */
+  async getIntegrationLinkRequest(
+    code: string,
+  ): Promise<IntegrationLinkRequestInfo> {
+    return IntegrationLinkRequestInfo.parse(
+      await this.json(`/integrations/request?code=${encodeURIComponent(code)}`),
+    );
+  }
 
   /** Every platform account this person has connected. */
   async listIntegrations(): Promise<IntegrationLink[]> {

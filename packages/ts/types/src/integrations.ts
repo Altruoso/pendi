@@ -80,6 +80,29 @@ export type StartIntegrationLinkResponse = z.infer<
   typeof StartIntegrationLinkResponse
 >;
 
+/**
+ * What the approval page shows BEFORE anybody clicks approve.
+ *
+ * A person cannot consent to something they cannot see, so the page reads the
+ * pending code first and names what is asking: which platform, and the display
+ * label the bot sent. That is the whole payload — **no account data, no hint of
+ * whose code it is, nothing about the Pendi side of the link** — because at the
+ * moment of this read the code has been through nothing but a URL, and a URL
+ * gets forwarded, logged and shoulder-surfed.
+ *
+ * An expired or already-consumed code is a plain 404. The page's answer to that
+ * is to ask the person for a fresh link from the bot, never to explain what the
+ * code used to be — a 404 that distinguishes "expired" from "never existed"
+ * turns the endpoint into an oracle for guessing codes.
+ */
+export const IntegrationLinkRequestInfo = z.object({
+  platform: ChatPlatformKind,
+  label: z.string().max(80).optional(),
+});
+export type IntegrationLinkRequestInfo = z.infer<
+  typeof IntegrationLinkRequestInfo
+>;
+
 /** Browser → server, as the signed-in user: "yes, that's me". Single-use — the
  *  code is consumed by the first approval, whether or not it succeeds. */
 export const ApproveIntegrationLinkRequest = z.object({
@@ -94,9 +117,21 @@ export type ApproveIntegrationLinkRequest = z.infer<
   typeof ApproveIntegrationLinkRequest
 >;
 
-/** What the approval page shows while it waits: whether this code is already
- *  spoken for, and which account it names. Deliberately thin — an unapproved
- *  code must not be a window into anybody's account. */
+/**
+ * The BOT's poll, keyed by platform identity: has this account been linked yet?
+ *
+ * This answers `GET /integrations/service/link` — a service route, authed by the
+ * shared secret and asked about an identity the bot already knows, because it is
+ * the one that started the link. It is how a bot stops saying "I'm still waiting"
+ * without minting a session it may not be entitled to.
+ *
+ * Deliberately two fields. `linked` is the only bit the bot acts on, and `label`
+ * is the name IT supplied coming back — so a "you're all set, @sam" message can
+ * be written. Nothing about the Pendi account reaches the bot here: not a user
+ * id, not a display name, not whether some OTHER identity is linked to the same
+ * person. A service caller learns the state of the link it asked for, and no
+ * more.
+ */
 export const IntegrationLinkStatusResponse = z.object({
   linked: z.boolean(),
   label: z.string().max(80).optional(),
@@ -132,8 +167,23 @@ export type MintIntegrationSessionResponse = z.infer<
   typeof MintIntegrationSessionResponse
 >;
 
-/** Who a platform id belongs to — the cheap "is this person on Pendi, and what
- *  do I call them" a bot asks before it mints anything. */
+/**
+ * Who a platform id belongs to — "the person I just tagged, is that someone I
+ * can plan with?".
+ *
+ * **User-authed, never a service route.** It is called with the INVOKER's own
+ * minted session — a linked person acting as themselves, exactly as they would
+ * in the app — and answered only when the target has linked that platform
+ * account AND has an accepted friendship with the caller. Anything else is a
+ * miss that says nothing about whether the account exists.
+ *
+ * Both gates carry weight, because of what the route really does: it maps a
+ * third-party handle to a person's real name. Behind the service secret, with no
+ * friendship gate, that is a people-search primitive — paste ids, collect names.
+ * Behind a session and an existing friendship, it is the app telling you the
+ * name of somebody you already know. See docs/BOT.md § "Resolving somebody a
+ * person tagged".
+ */
 export const IntegrationLookupResponse = z.object({
   userId: z.string(),
   name: z.string(),

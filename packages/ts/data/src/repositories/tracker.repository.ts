@@ -243,10 +243,13 @@ export class TrackerRepository extends BaseRepository {
          ELSE { 'ok' };`,
       `LET $counts = ($t.data.counts ?? {});`,
       `LET $next = math::max([0, ($counts[$date] ?? 0) + $delta]);`,
-      // The write, gated on that decision. It is a LET around an IF rather than
-      // a bare `IF { UPDATE }` statement because only the expression form is
-      // accepted inside a transaction (verified on v3.1.3; the statement form
-      // fails the batch).
+      // The write, gated on that decision. `$written` is never read: the LET is
+      // here to match `FocusStateRepository.stopAndRecord`, whose sibling write
+      // genuinely needs the expression form to capture its result. A bare
+      // `IF … { UPDATE … };` statement works fine inside a transaction — that
+      // was checked, after an earlier comment here claimed otherwise on the
+      // strength of a probe whose real error was hidden by the generic
+      // "failed transaction" message.
       //
       // A dynamic KEY, without dynamic bracket assignment: `object::from_entries`
       // builds the one-key patch and `object::extend` folds it in, leaving every

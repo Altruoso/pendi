@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   IntegrationLink,
+  IntegrationLinkRequestInfo,
   LiveFocusSession,
   LogTrackerRequest,
   RealtimeEvent,
@@ -84,6 +85,16 @@ describe("the new entity schemas carry no refinement", () => {
     expect(() => IntegrationLink.partial()).not.toThrow();
   });
 
+  it("IntegrationLinkRequestInfo survives omit / pick / partial", () => {
+    expect(() =>
+      IntegrationLinkRequestInfo.omit({ label: true }),
+    ).not.toThrow();
+    expect(() =>
+      IntegrationLinkRequestInfo.pick({ platform: true }),
+    ).not.toThrow();
+    expect(() => IntegrationLinkRequestInfo.partial()).not.toThrow();
+  });
+
   it("derives a usable request shape from LiveFocusSession", () => {
     // The realistic downstream use: a service builds the stored row from the
     // wire shape minus the fields it owns. If a refinement ever lands above,
@@ -114,6 +125,22 @@ describe("the new wire shapes say what absent means", () => {
     expect("timezone" in link).toBe(false);
     expect("label" in link).toBe(false);
     expect("lastUsedAt" in link).toBe(false);
+  });
+
+  it("keeps the approval peek to a platform and a label", () => {
+    // The whole point of this shape is what it CANNOT carry: the page reads it
+    // from a code that has been through nothing but a URL, and a URL gets
+    // forwarded and logged.
+    const info = IntegrationLinkRequestInfo.parse({
+      platform: "discord",
+      label: "sam",
+      userId: "u1",
+      platformUserId: "99",
+    });
+    expect(info).toEqual({ platform: "discord", label: "sam" });
+    expect(
+      "label" in IntegrationLinkRequestInfo.parse({ platform: "discord" }),
+    ).toBe(false);
   });
 
   it("takes a signed tracker delta and rejects one nobody could tap", () => {

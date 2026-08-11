@@ -235,9 +235,11 @@ export class FocusStateRepository extends BaseRepository {
     const stmts = [
       `LET $live = (SELECT version FROM type::record('focus_state', $uid) WHERE version = $expected);`,
       `LET $ok = array::len($live) > 0;`,
-      // Both writes hang off `$ok`, in the LET-around-IF form — the only shape a
-      // conditional write is accepted in inside a transaction (verified on
-      // v3.1.3; a bare `IF { CREATE }` statement fails the batch).
+      // Both writes hang off `$ok`. The LET-around-IF form is what lets the
+      // CREATE's result be CAPTURED, which the closing `RETURN` hands back as
+      // `recorded` — a bare `IF … { CREATE … };` statement runs perfectly well
+      // inside a transaction, it just produces nothing a later statement can
+      // name.
       ...(recorded
         ? [
             `LET $made = (IF $ok { CREATE focus_session CONTENT $${SESSION_BINDING} } ELSE { [] });`,

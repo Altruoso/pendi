@@ -1053,6 +1053,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		// Chat-platform links are collaboration by definition: they exist so
 		// something OUTSIDE this device can act for you.
+		getIntegrationLinkRequest: () => serverOnly('Chat integrations'),
 		listIntegrations: () => serverOnly('Chat integrations'),
 		approveIntegrationLink: () => serverOnly('Chat integrations'),
 		deleteIntegrationLink: () => serverOnly('Chat integrations'),
