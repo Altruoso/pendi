@@ -13,6 +13,7 @@ import path from 'node:path';
 const BIOME_DIRS = [
 	'/apps/pendi/api/',
 	'/apps/admin/api/',
+	'/apps/discord/bot/',
 	'/packages/ts/agent/',
 	'/packages/ts/bot-core/',
 	'/packages/ts/client/',

@@ -12,6 +12,7 @@
     "dev:admin": "turbo dev --filter=@pendi/admin-api --filter=@pendi/admin-web",
     "dev:admin:api": "pnpm --filter @pendi/admin-api dev",
     "dev:admin:web": "pnpm --filter @pendi/admin-web dev",
+    "dev:bot": "pnpm --filter @pendi/discord-bot dev",
     "build:admin": "turbo build --filter=@pendi/admin-api --filter=@pendi/admin-web",
     "build": "turbo build",
     "build:packages": "turbo build --filter='./packages/ts/*'",

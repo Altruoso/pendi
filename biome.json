@@ -6,6 +6,7 @@
       "apps/pendi/api/src/**",
       "apps/pendi/api/test/**",
       "apps/admin/api/src/**",
+      "apps/discord/bot/src/**",
       "packages/ts/agent/**",
       "packages/ts/bot-core/**",
       "packages/ts/client/**",
@@ -66,7 +67,11 @@
   "assist": { "enabled": false },
   "overrides": [
     {
-      "includes": ["apps/pendi/api/**", "apps/admin/api/**"],
+      "includes": [
+        "apps/pendi/api/**",
+        "apps/admin/api/**",
+        "apps/discord/bot/**"
+      ],
       "javascript": { "formatter": { "quoteStyle": "single" } }
     }
   ]
