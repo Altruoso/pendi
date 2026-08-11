@@ -108,11 +108,24 @@ async function ownFreeTime(ctx: BotCtx, days: number): Promise<Reply> {
     addDays(start, i),
   );
   const perDay = await Promise.all(
-    dates.map(async (date) => ({
-      date,
-      gaps: await ctx.api.getFreeGaps(date).catch(() => []),
-    })),
+    dates.map(async (date) => {
+      try {
+        return { date, gaps: await ctx.api.getFreeGaps(date), failed: false };
+      } catch (err) {
+        return { date, gaps: [], failed: true, error: err };
+      }
+    }),
   );
+
+  // Swallowing a day's failure is right when the others answered — one
+  // unreadable day should not cost somebody the rest of the week. It is WRONG
+  // when every day failed: an outage then renders as "no free time all week",
+  // which is a confident, wrong answer to a question we could not reach the
+  // server to ask.
+  const failures = perDay.filter((d) => d.failed);
+  if (failures.length === perDay.length && perDay.length > 0) {
+    throw failures[0].error;
+  }
 
   const lines: string[] = [];
   for (const { date, gaps } of perDay) {

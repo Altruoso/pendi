@@ -65,7 +65,22 @@ export type CommandSpec = {
       handler(ctx: BotCtx, args: ParsedArgs): Promise<Reply>;
       subcommands?: undefined;
     }
-  | { args?: undefined; handler?: undefined; subcommands: SubcommandSpec[] }
+  | {
+      args?: undefined;
+      handler?: undefined;
+      subcommands: SubcommandSpec[];
+      /**
+       * Which branch a bare invocation means.
+       *
+       * Discord will not let anybody type a group without a subcommand, so on
+       * that platform this never fires. Everywhere else it does: a text bridge,
+       * an IRC relay or a help listing can all say `/link`, and answering "that
+       * needs one of: /link status, /link unlink" to somebody who typed the
+       * command exactly as it is documented would be the bot being pedantic
+       * about its own internal shape.
+       */
+      defaultSubcommand?: string;
+    }
 );
 
 /**

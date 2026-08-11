@@ -185,6 +185,22 @@ describe("/free — the happy path", () => {
     expect(reply.text).toContain("2026-08-11: 09:00–11:00");
   });
 
+  it("does not answer 'no free time' when it could not reach the server at all", async () => {
+    // Swallowing per-day failures is right when the others answered. When ALL
+    // of them fail, the same swallow renders an outage as a confident "no
+    // shared gaps this week" — a wrong answer to a question we never got to ask.
+    await expect(
+      run(
+        {
+          getFreeGaps: async () => {
+            throw new Error("network down");
+          },
+        },
+        { days: 3 },
+      ),
+    ).rejects.toThrow("network down");
+  });
+
   it("does not let one unreadable day cost the others", async () => {
     const reply = await run(
       {

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { walkArgs } from "../args";
-import { RICH_CAPS, fakeCtx } from "../testing/fakes";
+import { RICH_CAPS, fakeClient, fakeCtx } from "../testing/fakes";
 import { describeCommand } from "../spec";
 import {
   BOT_COMMANDS,
@@ -256,9 +256,27 @@ describe("dispatchCommand", () => {
     expect(reply.text).toContain("120");
   });
 
-  it("answers an unknown subcommand as a stale invocation", async () => {
+  it("answers an unknown subcommand with what it could have been", async () => {
+    // Not "that button is from an older Pendi" — nobody pressed anything, and
+    // the useful answer is the branches that DO exist.
     const reply = await dispatchCommand(fakeCtx(), "todo", "delete", {});
-    expect(reply.text).toContain("older Pendi");
+    expect(reply.text).toContain("/todo add");
+    expect(reply.text).toContain("/todo done");
+    expect(reply.text).not.toContain("older Pendi");
+  });
+
+  it("answers an unknown command with the list of real ones", async () => {
+    const reply = await dispatchCommand(fakeCtx(), "nonsense", undefined, {});
+    expect(reply.text).toContain("/day");
+    expect(reply.text).toContain("/pendi");
+    expect(reply.text).not.toContain("older Pendi");
+  });
+
+  it("lets a bare group fall through to its default branch", async () => {
+    // `/link` predates `/link unlink` existing, and is how every doc refers to
+    // it. Turning it into a group must not make the documented form an error.
+    const found = resolveLeaf("link", undefined);
+    expect(found?.leaf.name).toBe("status");
   });
 
   it("passes the parsed value, defaults and all, to the handler", async () => {
@@ -278,6 +296,86 @@ describe("dispatchCommand", () => {
     };
     await spy.handler(ctx, { name: "water", delta: 3 });
     expect(seen).toEqual({ name: "water", delta: 3 });
+  });
+});
+
+describe("every button has a typed door behind it", () => {
+  /** Walk a reply tree and collect every textFallback it offers. */
+  function fallbacks(reply: {
+    actions?: { textFallback: string }[];
+    choices?: { options: { textFallback?: string }[] };
+    followUps?: unknown[];
+  }): string[] {
+    const out: string[] = [];
+    for (const a of reply.actions ?? []) out.push(a.textFallback);
+    for (const o of reply.choices?.options ?? []) {
+      if (o.textFallback) out.push(o.textFallback);
+    }
+    return out;
+  }
+
+  /** The command a fallback line invokes, if it is one. */
+  function resolvesToRealCommand(line: string): boolean {
+    if (!line.startsWith("/")) return false;
+    const [cmd, maybeSub] = line.slice(1).split(/\s+/);
+    const spec = BOT_COMMANDS.find((c) => c.name === cmd);
+    if (!spec) return false;
+    if (!spec.subcommands) return true;
+    // A group must be followed by a real branch, or resolve by default.
+    if (spec.subcommands.some((s) => s.name === maybeSub)) return true;
+    return spec.defaultSubcommand != null;
+  }
+
+  it("exposes /link unlink, so disconnecting is not button-only", () => {
+    const link = BOT_COMMAND_DESCRIPTORS.find((d) => d.name === "link");
+    expect(link?.subcommands?.map((s) => s.name)).toContain("unlink");
+  });
+
+  it("exposes /playlist ep, so marking an episode is not button-only", () => {
+    const playlist = BOT_COMMAND_DESCRIPTORS.find((d) => d.name === "playlist");
+    expect(playlist?.subcommands?.map((s) => s.name)).toContain("ep");
+  });
+
+  it("gives the connected /link card a runnable disconnect line", async () => {
+    const reply = await dispatchCommand(
+      fakeCtx({
+        link: { linked: true, pendiUserId: "u", token: "t", expiresAt: "" },
+      }),
+      "link",
+      "status",
+      {},
+    );
+    for (const line of fallbacks(reply)) {
+      // A URL button's fallback is a URL, which is its own kind of door.
+      if (line.startsWith("http") || line.includes("http")) continue;
+      expect(resolvesToRealCommand(line), line).toBe(true);
+    }
+  });
+
+  it("gives the episode buttons a runnable line", async () => {
+    const reply = await dispatchCommand(
+      fakeCtx({
+        api: fakeClient({
+          getTrackedMedia: async () => [
+            {
+              id: "media:1",
+              kind: "anime",
+              title: "Frieren",
+              watchedEpisodes: [1],
+              addedAt: "2026-08-01T00:00:00.000Z",
+            },
+          ],
+        } as never),
+      }),
+      "playlist",
+      "list",
+      {},
+    );
+    const lines = fallbacks(reply);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(resolvesToRealCommand(line), line).toBe(true);
+    }
   });
 });
 

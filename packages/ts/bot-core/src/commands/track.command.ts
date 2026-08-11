@@ -24,9 +24,6 @@ import type { CommandSpec } from "../spec";
 import type { BotButton, BotChoiceOption, Reply } from "../replies";
 import type { BotCtx } from "../ctx";
 
-/** Buttons past this many become a select. */
-const BUTTON_CAP = 5;
-
 const logArgs = z.object({
   name: arg.string({ desc: "Which tracker", min: 1 }),
   delta: arg
@@ -55,7 +52,7 @@ const log = defineSubcommand({
         text: copy.track.ambiguous(args.name),
         choices: {
           placeholder: copy.track.pickPlaceholder,
-          options: hit.items.slice(0, 25).map((t) => logOption(t, delta)),
+          options: hit.items.map((t) => logOption(t, delta)),
         },
       };
     }
@@ -98,12 +95,12 @@ const list = defineSubcommand({
     const reply: Reply = {
       text: [copy.track.listHeader(), ...lines].join("\n"),
     };
-    if (manual.length <= BUTTON_CAP) {
+    if (manual.length <= ctx.caps.maxButtons) {
       reply.actions = manual.map((t) => plusOneButton(t));
     } else {
       reply.choices = {
         placeholder: copy.track.pickPlaceholder,
-        options: manual.slice(0, 25).map((t) => logOption(t, 1)),
+        options: manual.map((t) => logOption(t, 1)),
       };
     }
     return reply;
@@ -161,7 +158,7 @@ function plusOneButton(t: Tracker): BotButton {
 
 function logOption(t: Tracker, delta: number): BotChoiceOption {
   return {
-    label: t.name.slice(0, 100),
+    label: t.name,
     ...(t.unit ? { description: t.unit } : {}),
     action: { kind: "tracker.log", trackerId: t.id, delta },
     textFallback: `/track log ${t.name}${delta === 1 ? "" : ` ${delta}`}`,

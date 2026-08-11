@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PendiApiError } from "@pendi/client";
 import { fakeClient, fakeCtx } from "../testing/fakes";
 import { progressPickAction } from "../actions/progress-pick.action";
+import { progressFormValues } from "./progress.command";
 import { resolveLeaf } from "./index";
 
 const PURSUIT = {
@@ -153,6 +154,65 @@ describe("/progress — walking through the right door", () => {
       watchedEpisodes: [1, 2, 3],
       captureDay: "2026-08-11",
     });
+  });
+
+  it("refuses an absurd amount before it becomes a request body", async () => {
+    // Unbounded, the media branch turned `amount` into the LENGTH of an array:
+    // five million entries and a forty-megabyte POST, from one typed number.
+    const found = resolveLeaf("progress", undefined);
+    expect(found?.leaf.args?.safeParse({ amount: 5_000_000 }).success).toBe(
+      false,
+    );
+    expect(found?.leaf.args?.safeParse({ amount: -5_000_000 }).success).toBe(
+      false,
+    );
+    expect(found?.leaf.args?.safeParse({ amount: 30 }).success).toBe(true);
+  });
+
+  it("bounds the modal's amount identically — a bound on one door is no bound", async () => {
+    expect(progressFormValues.safeParse({ amount: "5000000" }).success).toBe(
+      false,
+    );
+    expect(progressFormValues.safeParse({ amount: "30" }).success).toBe(true);
+  });
+
+  it("never marks more episodes than the title has", async () => {
+    const updateTrackedMedia = vi.fn(
+      async (_id: string, _input: { watchedEpisodes?: number[] }) => MEDIA[0],
+    );
+    await run(
+      api({
+        getTrackedMedia: async () => [
+          { ...MEDIA[0], watchedEpisodes: [1], meta: { episodes: 12 } },
+        ],
+        updateTrackedMedia,
+      }),
+      { target: "Frieren", amount: 900 },
+    );
+    const written = updateTrackedMedia.mock.calls[0][1]
+      .watchedEpisodes as number[];
+    // Twelve episodes exist; eleven were unwatched. Nothing beyond 12 invented.
+    expect(written).toHaveLength(12);
+    expect(Math.max(...written)).toBe(12);
+  });
+
+  it("says you're caught up rather than writing an empty update", async () => {
+    const updateTrackedMedia = vi.fn();
+    const reply = await run(
+      api({
+        getTrackedMedia: async () => [
+          {
+            ...MEDIA[0],
+            watchedEpisodes: [1, 2],
+            meta: { episodes: 2 },
+          },
+        ],
+        updateTrackedMedia,
+      }),
+      { target: "Frieren", amount: 5 },
+    );
+    expect(updateTrackedMedia).not.toHaveBeenCalled();
+    expect(reply.text).toContain("caught up");
   });
 
   it("quotes the server's rejection verbatim inside a warm frame", async () => {

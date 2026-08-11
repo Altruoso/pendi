@@ -46,6 +46,10 @@ export const copy = {
     unlinkConfirmButton: "Yes, disconnect",
     unlinkDone: () =>
       "Disconnected. Your Pendi account is untouched — connect again any time with /link.",
+    /** Asked to disconnect while already disconnected. The state they wanted is
+     *  the state they have, so this is a confirmation, not a correction. */
+    notConnected: () =>
+      "You're not connected here — nothing to disconnect. /link sets it up when you want it.",
     /** The device-code path, where the person types a code rather than
      *  following a personal URL. */
     deviceCode: (userCode: string) =>
@@ -118,6 +122,12 @@ export const copy = {
       `You're caught up on ${short(title, 60)} — nothing left to mark.`,
     expired: () =>
       "That search has expired — run /playlist add again and I'll fetch it fresh.",
+    ambiguous: (query: string) =>
+      `A few things match "${short(query, 40)}" — which one?`,
+    notWatching: (query: string) =>
+      `I don't see "${short(query, 40)}" among the things you're partway through. /playlist list shows them.`,
+    nothingEpisodic: () =>
+      "Nothing episodic on the go right now. /playlist add starts something.",
   },
 
   // ── Progress ────────────────────────────────────────────────────────────
@@ -194,6 +204,11 @@ export const copy = {
   ai: {
     thinking: () => "Thinking…",
     working: (what: string) => `${short(what, 60)}…`,
+    /** For a tool we have no phrasing for. De-underscoring the identifier
+     *  (`set_understanding_narrative` → "set understanding narrative") is the
+     *  backend leaking into the UI wearing a thin disguise; this line is on
+     *  screen for under a second and needs to be human, not specific. */
+    workingGeneric: () => "Working on that",
     confirmButton: "Confirm",
     dismissButton: "Not now",
     committed: (summary: string) => summary,
@@ -203,6 +218,11 @@ export const copy = {
     cardGone: () => "That one's already settled or expired — ask me again?",
     planUpdated: (date: string) =>
       `Your plan for ${date} shifted a little — /day to see it.`,
+    /** The commit path only learns THAT a plan moved, never which day's
+     *  (`ChatCommitResult.planUpdated` is a bare boolean). Naming today here
+     *  would be a guess, and wrong for every commit that shifted tomorrow. */
+    planUpdatedSomewhere: () =>
+      "That shifted your plan a little — /day to see it.",
     streamError: () =>
       "I lost my thread there, sorry. Ask me again and I'll pick it up.",
     /**
@@ -212,8 +232,10 @@ export const copy = {
      * stopped working. Pendi's rule is that AI is an accelerator, never a gate
      * (AI.md), so an unentitled person still has every command here.
      */
+    /** Names ALL eight ungated commands, not a sample. A person who reads a
+     *  partial list and doesn't see the one they use concludes it went too. */
     entitlement: () =>
-      "Chatting with Pendi needs an active subscription. Everything else here — /day, /todo, /track, /focus, /playlist, /progress — works exactly the same without it.",
+      "Chatting with Pendi needs an active subscription. Everything else here — /link, /todo, /track, /playlist, /progress, /day, /free and /focus — works exactly the same without it.",
     upgradeButton: "See plans",
     /** 429 — an entitled person hit their limit. Never an upsell: they are
      *  already paying, and selling to them here would be rude. */
@@ -242,6 +264,11 @@ export const copy = {
     failed: () => "That didn't work, sorry. Worth another try in a moment.",
     /** Bad arguments. The usage line does the teaching, so this stays short. */
     usage: (line: string) => `Not quite — ${line}`,
+    /** A command that doesn't resolve. Names the alternatives rather than the
+     *  mistake: nobody needs telling they typed something wrong, they need
+     *  telling what would have worked. */
+    usageOptions: (lead: string, options: string[]) =>
+      `${lead}: ${options.join(", ")}.`,
     /** The timezone fallback note, said ONCE per session, gently. It matters
      *  because a day bucketed wrong is a wrong answer, but it is not urgent. */
     noTimezone: () =>
