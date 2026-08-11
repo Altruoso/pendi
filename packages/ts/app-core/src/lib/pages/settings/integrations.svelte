@@ -14,12 +14,15 @@
 	import { toast } from 'svelte-sonner';
 	import type { IntegrationLink } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
+	import { Checkbox } from '@pendi/ui/checkbox';
+	import { Label } from '@pendi/ui/label';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { MessagesSquare, Link2, ShieldCheck } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { onLive } from '$lib/live.js';
 	import { runtime } from '$lib/runtime.js';
 	import {
+		CHAT_NUDGE_CONSENT,
 		linkSubtitle,
 		linkTitle,
 		peekApproval,
@@ -45,6 +48,11 @@
 	// re-reads the same code and puts the consent card straight back.
 	let declinedCode = $state<string | null>(null);
 	let confirming = $state<IntegrationLink | null>(null);
+	// The second consent on the card, and it starts as a NO every time. Nothing
+	// about approving a link implies an answer to it, so there is no state worth
+	// carrying over from a previous card — and a box that remembered a tick would
+	// re-grant the channel to a different account on somebody's behalf.
+	let chatNudges = $state(false);
 	let busy = $state(false);
 	// The instant the "ago" labels are measured against, re-stamped whenever the
 	// list is re-read. It does not tick: a settings page nobody is looking at has
@@ -84,6 +92,10 @@
 		if (c === declinedCode) return;
 		if (approval.kind !== 'none') return;
 		approval = { kind: 'loading' };
+		// A fresh card is a fresh question. Cleared here rather than only on
+		// dismiss, so a second code arriving in the same session cannot inherit a
+		// tick that was given for a different account.
+		chatNudges = false;
 		void peekApproval(api, c).then((v) => (approval = v));
 	});
 
@@ -91,7 +103,7 @@
 		if (!code || approval.kind !== 'asking') return;
 		const asking = { platform: approval.platform, label: approval.label };
 		approval = { kind: 'approving', ...asking };
-		approval = await submitApproval(api, code, asking);
+		approval = await submitApproval(api, code, asking, { chatNudges });
 		if (approval.kind === 'approved') {
 			clearCode();
 			await refresh();
@@ -187,6 +199,40 @@
 						</p>
 					</div>
 				</div>
+
+				<!-- The second consent, and it gets a second control.
+				     "This may act as me" and "and it may speak first" are different
+				     grants: the first is what the person came here for, the second is
+				     Pendi starting a conversation nobody asked for. Folding it into the
+				     Approve button as fine print would collect a permission by making
+				     it the price of the one on screen — so it is its own block, with
+				     its own verb, above the buttons rather than beneath them.
+
+				     Unticked every time, and it only ever GRANTS. `chatNudges` is one
+				     account-wide switch while this page is about one link, so the API
+				     writes `true` and never `false`: leaving this alone cannot revoke a
+				     yes given earlier from somewhere else. That is exactly why the copy
+				     sends the reader to Settings for the off switch instead of letting
+				     this box look like one. -->
+				<div
+					class="flex items-start gap-2.5 rounded-lg border border-primary/25 bg-background/60 p-3"
+				>
+					<Checkbox
+						bind:checked={chatNudges}
+						id="approve-chat-nudges"
+						disabled={approval.kind === 'approving'}
+						class="mt-0.5"
+					/>
+					<div class="min-w-0 space-y-1">
+						<Label for="approve-chat-nudges" class="font-medium">
+							{CHAT_NUDGE_CONSENT.label(approval.platform)}
+						</Label>
+						<p class="text-sm leading-relaxed text-muted-foreground">
+							{CHAT_NUDGE_CONSENT.body}
+						</p>
+					</div>
+				</div>
+
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button variant="ghost" disabled={approval.kind === 'approving'} onclick={dismiss}>
 						Not me

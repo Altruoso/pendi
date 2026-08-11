@@ -312,12 +312,29 @@ which they never find.
 **Speaking first needs its own yes, so `chatNudges` is opt-in.** Every account
 linked before nudges existed was linked so the _person_ could ask the bot things.
 Reading that as permission to start DMing them would be inventing a consent
-nobody gave, and the only opt-out such a person has — short of finding a settings
-screen they have no reason to visit — is disconnecting the account they wanted
-for something else. So the switch defaults to off, it is a channel switch rather
-than a category (it qualifies all of them, the way quiet hours does), and the
-place it really belongs is the approval page: the one moment a person is looking
-at the connection they are making is the moment to ask whether it may talk back.
+nobody gave, and it would leave them nothing but disconnecting the account they
+wanted for something else — a settings screen they had no reason to visit is no
+remedy for a permission they never knowingly granted. So the switch defaults to
+off, and it is a channel switch rather than a category (it qualifies all of them,
+the way quiet hours does).
+
+**Both ends of that yes exist, and they are deliberately not the same control.**
+It is ASKED on the approval page, which is where it belongs: the one moment a
+person is looking at the connection they are making is the moment to ask whether
+it may talk back. The question is a checkbox that starts unticked, sits in its
+own block above the buttons, and carries its own verb — approving a link and
+agreeing to be messaged are two consents, so they get two controls rather than
+one button with fine print under it.
+
+It is WITHDRAWN in Settings › Notifications › Chat apps, and that is the only
+surface that can take it back. `IntegrationsService.approve` acts only
+`if (req.chatNudges)`, so the box grants and never revokes, and the browser omits
+the field entirely rather than sending a `false` that would mean nothing on the
+wire. The asymmetry is the point: `chatNudges` is one account-wide switch while
+an approval card is about one link, so an untouched box while connecting a second
+account must not silence the first. Copy on both pages is written to that rule —
+the card names Settings as the place it comes off rather than letting the box
+look like an off switch.
 
 **And one category is withheld whatever the switch says.** `billing` is the
 single category with no preference key at all — a pre-charge notice is legally

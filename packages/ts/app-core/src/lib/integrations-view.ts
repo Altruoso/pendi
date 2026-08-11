@@ -89,29 +89,83 @@ export function browserTimezone(): string | undefined {
 	}
 }
 
-/** The approval body: the code, plus the zone when we have one. */
-export function approvalRequest(code: string, timezone?: string): ApproveIntegrationLinkRequest {
-	return timezone ? { code, timezone } : { code };
+/**
+ * The approval body: the code, the zone when we have one, and the chat-nudge
+ * yes when one was actually given.
+ *
+ * **`chatNudges` is omitted rather than sent as `false`, and that is the honest
+ * shape rather than a saving.** The field turns the channel ON and never off —
+ * `IntegrationsService.approve` acts only `if (req.chatNudges)` — so absent and
+ * `false` are the same request, exactly as `ApproveIntegrationLinkRequest`
+ * documents. Sending `false` would dress a no-op as an instruction, and the next
+ * person to read a captured payload would reasonably conclude that an unticked
+ * box revokes a permission. It does not: `chatNudges` is one account-wide switch
+ * and this page is about one link, so the only place a granted yes comes off is
+ * Settings › Notifications.
+ */
+export function approvalRequest(
+	code: string,
+	timezone?: string,
+	chatNudges?: boolean
+): ApproveIntegrationLinkRequest {
+	return {
+		code,
+		...(timezone ? { timezone } : {}),
+		...(chatNudges ? { chatNudges: true } : {})
+	};
 }
 
 /**
  * Spend the code. Single-use: a failure means asking the bot for a new link
  * rather than pressing the button again, so a failed approval lands on the same
  * "expired" card a spent code does.
+ *
+ * The two consents travel together because they are answered on one card, but
+ * they are not the same grant: `code` is "this may act as me", `chatNudges` is
+ * "and it may speak first". An options bag rather than two more positionals, so
+ * the browser zone keeps defaulting itself at the real call site — a default the
+ * page opted out of would be a default nothing tests.
  */
 export async function submitApproval(
 	port: ApprovalPort,
 	code: string,
 	asking: { platform: ChatPlatformKind; label?: string },
-	timezone: string | undefined = browserTimezone()
+	opts: { timezone?: string; chatNudges?: boolean } = {}
 ): Promise<ApprovalView> {
+	const { timezone = browserTimezone(), chatNudges = false } = opts;
 	try {
-		await port.approveIntegrationLink(approvalRequest(code, timezone));
+		await port.approveIntegrationLink(approvalRequest(code, timezone, chatNudges));
 		return { kind: 'approved', platform: asking.platform, label: asking.label };
 	} catch (err) {
 		return isMissing(err) ? { kind: 'expired' } : { kind: 'failed' };
 	}
 }
+
+/**
+ * The second consent on the approval card, kept here with the other decisions so
+ * its truth claims can be tested without mounting a page — the same reason
+ * `CHAT_NUDGE_COPY` lives beside the notifications view.
+ *
+ * Every clause is a claim about the API's chat-nudge sink, and each one is
+ * answerable there: the DM itself is `BusChatNudgeSink` handing an envelope per
+ * link to the bus; "same quiet hours" is its third gate reading the same stored
+ * `NotificationQuietHours` the device path uses; "where, not what" is true
+ * because `notifyUsers` has already decided who hears anything before the sink
+ * is reached, so the channel only ever subtracts; and billing is held back by
+ * `isChatNudgeExcluded` at the gate above.
+ *
+ * The last clause is the one that must never be dropped. This box only ever
+ * grants, so it cannot be the off switch, and copy that let somebody believe it
+ * was would leave them unticking a box that changes nothing while the DMs
+ * continue. It names the place that CAN take the permission back.
+ */
+export const CHAT_NUDGE_CONSENT = {
+	/** Its own verb, in the first person, because it is answering a different
+	 *  question from the button below it. */
+	label: (platform: ChatPlatformKind): string =>
+		`Let Pendi message me on ${platformName(platform)}`,
+	body: 'Anything Pendi would notify you about can arrive as a direct message there, under the same quiet hours — this changes where a notice reaches you, not what gets sent. Billing notices stay off this channel, and Settings › Notifications is where you turn it back off.'
+} as const;
 
 /** "<label> on Discord" when the bot sent a name, else just the platform — the
  *  row's own doc: absent label means render the platform and the link's age. */

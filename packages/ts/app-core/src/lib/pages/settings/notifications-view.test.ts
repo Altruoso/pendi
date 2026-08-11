@@ -497,11 +497,19 @@ describe('what the chat-app section is allowed to say', () => {
 		expect(title).not.toMatch(/\.$/);
 	});
 
-	it('promises no question the approval page does not yet ask', () => {
-		// Nothing sends `chatNudges` from the approval flow, so copy describing a
-		// consent prompt at link time would be discovered only by being surprised.
-		expect(unlinkedBody).not.toMatch(/\basks?\b|\basked\b/i);
-		expect(unlinkedBody).toMatch(/unless you turn it on/i);
+	it('promises the question the approval page really does ask', () => {
+		// This assertion used to run the other way, and it was right to: nothing
+		// sent `chatNudges` from the approval flow, so describing a consent prompt
+		// at link time would have been discovered only by being surprised.
+		//
+		// The approval card now carries an unticked `CHAT_NUDGE_CONSENT` box, so
+		// the sentence is a description of the flow rather than a promise nobody
+		// keeps. Leaving the old assertion in place would have pinned the copy to a
+		// fact that stopped being true — the same fault pointing the other way,
+		// sending somebody to a page to answer a question they were told not to
+		// expect. The empty state's only way forward IS that page.
+		expect(unlinkedBody).toMatch(/\basks\b/i);
+		expect(unlinkedBody).toMatch(/unless you say yes/i);
 	});
 
 	it('names what would be sent, rather than leaving a pronoun hanging', () => {

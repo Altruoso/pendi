@@ -87,14 +87,21 @@ a deploy.
 table despite not being a category at all.** It is the thirteenth key in
 `NotificationPrefs` and gates a whole delivery channel rather than one kind of
 notice — the way quiet hours cuts across every category, except that this one is
-a single boolean and belongs beside the switches it qualifies. Every chat account
-linked before it existed was linked so the _person_ could ask a bot things.
-Defaulting it ON would have read that as permission to start the conversation,
-retroactively, for everyone — and unlike a broadcast a person can silence from
-the screen below, their only remedy would have been disconnecting an account they
-wanted for something else. See [BOT.md § Nudges](BOT.md#nudges); the consent
-really belongs at the moment of linking, and the approval page is where it should
-be asked.
+a single boolean. It is a row in this table and a section of its own on screen:
+the settings page puts it up beside "This device", the other place a notice can
+land, rather than down among the categories it qualifies. Filing a channel as a
+fourteenth switch would read as one more kind of notice, which is exactly what it
+is not.
+
+Every chat account linked before it existed was linked so the _person_ could ask
+a bot things. Defaulting it ON would have read that as permission to start the
+conversation, retroactively, for everyone, and their only remedy would have been
+disconnecting an account they wanted for something else. Both halves of the
+consent now exist: it is asked at the moment of linking, by an unticked checkbox
+on the approval page, and withdrawn from the Chat apps section of this screen —
+the only surface that can take it back, since the approval box grants and never
+revokes. See [BOT.md § Nudges](BOT.md#nudges) for why the grant and the
+withdrawal are deliberately different controls.
 
 `planBlocks` is the strictest of the three. The category switch is only the first
 of three deliberate acts; the per-block `notifyAtStart` flag on an event override

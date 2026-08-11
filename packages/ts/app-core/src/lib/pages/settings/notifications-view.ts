@@ -369,6 +369,13 @@ export const CHAT_NUDGE_COPY = {
 	 * Shown beside the switch when a `yes` is stored but nothing is connected.
 	 * Says plainly that nothing is being sent, without implying the switch is
 	 * pointless — turning it off is exactly what this face is for.
+	 *
+	 * The second sentence is a promise about a file that is not this one. What
+	 * makes "keeps it off" true is that the approval card's consent box starts
+	 * UNTICKED and only ever grants — `approvalRequest` omits `chatNudges`
+	 * entirely unless somebody ticked it, so reconnecting cannot resume the DMs
+	 * on its own. A default flipped over there would quietly falsify this
+	 * sentence over here, which is why `integrations-view.test.ts` pins it.
 	 */
 	strandedNote:
 		'Nothing is connected right now, so nothing is being sent. Turning this off keeps it off if you connect a chat app again.',
@@ -378,13 +385,17 @@ export const CHAT_NUDGE_COPY = {
 	 * directions, and a control that does nothing teaches a person the setting is
 	 * broken rather than empty.
 	 *
-	 * It deliberately does NOT promise that connecting will ask about messaging.
-	 * Nothing sends `chatNudges` from the approval flow, and copy describing a
-	 * question nobody is asked is discovered only by being surprised later.
+	 * It DOES promise that connecting will ask, because connecting now asks. The
+	 * approval card carries its own unticked consent box (`CHAT_NUDGE_CONSENT` in
+	 * `integrations-view.ts`), which is the only way this key is ever switched on
+	 * from outside this row. The promise was withheld while nothing sent
+	 * `chatNudges` from that flow; withholding it now would be the same fault
+	 * pointing the other way — sending somebody to a page to answer a question
+	 * they were told not to expect.
 	 */
 	unlinkedTitle: 'Nothing to message you on yet.',
 	unlinkedBody:
-		'Connect a chat app and your notifications can arrive there as a direct message. Nothing is sent unless you turn it on, and this never turns itself on.',
+		'Connect a chat app and Pendi asks, on the spot, whether your notifications may arrive there as a direct message. Nothing is sent unless you say yes, and this never turns itself on.',
 	unlinkedAction: 'Connect a chat app'
 } as const;
 
