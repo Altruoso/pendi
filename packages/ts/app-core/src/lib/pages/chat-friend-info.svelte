@@ -29,6 +29,7 @@
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import AvailabilityGantt from '$lib/components/circles/availability-gantt.svelte';
 	import ComparisonsSection from '$lib/components/comparisons/comparisons-section.svelte';
+	import WatchingTogetherSection from '$lib/components/media-comparisons/watching-together-section.svelte';
 	import OpenHoursNote from '$lib/components/circles/open-hours-note.svelte';
 	import BackButton from '$lib/components/back-button.svelte';
 	import ReportDialog from '$lib/components/moderation/report-dialog.svelte';
@@ -323,6 +324,25 @@
 			<section class="space-y-3">
 				<h2 class="text-sm font-medium">Tracking together</h2>
 				<ComparisonsSection
+					scope="friend"
+					audienceId={id}
+					audienceLabel={firstName(friend.user.name)}
+					currentUserId={auth.user.id}
+				/>
+			</section>
+
+			<Separator class="my-6" />
+
+			<!-- Titles the two of you are somewhere in. A sibling of the section
+			     above and deliberately not folded into it: that one compares a METRIC
+			     each of you picked, this one follows ONE title you both have, and the
+			     only question it answers is how far along the other person is. It is
+			     also where the spoiler courtesy lives — a position past yours is
+			     covered until you ask for it — which has no meaning at all for a
+			     number of glasses of water. -->
+			<section class="space-y-3">
+				<h2 class="text-sm font-medium">Watching together</h2>
+				<WatchingTogetherSection
 					scope="friend"
 					audienceId={id}
 					audienceLabel={firstName(friend.user.name)}

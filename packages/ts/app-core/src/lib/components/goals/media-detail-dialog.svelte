@@ -20,6 +20,7 @@
 	import { api } from '$lib/api.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import CoverPicker, { type CoverSelection } from './cover-picker.svelte';
+	import OpenToCompany from '$lib/components/media-comparisons/open-to-company.svelte';
 
 	// The watchlist's metadata + per-episode progress dialog (moved here with
 	// the tracker from the Reader page). Reads/writes through the media store
@@ -529,6 +530,12 @@
 					/>
 				</div>
 			{/if}
+
+			<!-- Being findable on this ONE title, and whoever that finds. It sits on
+			     the title's own surface because that is the grain the consent has:
+			     per title, not per account, so somebody can be open about the show
+			     and private about the book. -->
+			<OpenToCompany item={t} />
 
 			{#if onPromote && !t.completedAt && !isPursuit(t)}
 				<!-- The quiet bridge into the Goals tab: tracking ≠ obligation; a
