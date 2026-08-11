@@ -78,8 +78,11 @@ const trialAccessField = { trialAccessUntil: z.iso.datetime().optional() };
 
 /**
  * A single billing source on the subscription record — provider-agnostic. Every
- * source shares `SubSourceBase`; provider-specific fields are optional and set
- * only by the relevant adapter. Keyed by `BillingProviderKind` in
+ * source shares `SubSourceBase`; the rest are optional because each belongs to
+ * one adapter family (web/desktop billing writes `customerId`/
+ * `currentPeriodEnd`/`cancelAtPeriodEnd`, a store writes `store`/`multiStore`, a
+ * comp writes `code`/`kind`) — see docs/BILLING.md §"One record, many
+ * providers" for the whole table. Keyed by `BillingProviderKind` in
  * `SubscriptionRecord.sources`, so a NEW provider is a new key, never a new
  * field on the record.
  */
@@ -386,8 +389,8 @@ export const EntitlementDTO = z.object({
   /** Whether this identity may still start (or resume) its ONE free trial:
    *  never trialed, or still inside the window its first activation opened.
    *  False once the window is spent or the identity is refund/dispute-flagged.
-   *  Only set while the user is Free, who then sees `trialEndsAt` = the
-   *  ORIGINAL window end. */
+   *  Only set while the user is Free; a RETURNING Free user inside the window
+   *  sees `trialEndsAt` = the ORIGINAL window end. */
   trialEligible: z.boolean().optional(),
   /** Dunning/grace copy, e.g. "update your card to keep Pendi AI". */
   billingWarning: z.string().optional(),

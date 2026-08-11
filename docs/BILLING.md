@@ -34,6 +34,28 @@ a new value, never a schema change.** The record used to carry named `dodo` /
 `rc` / `comp` slots, which meant a fourth provider was a migration; the keyed map
 replaced them.
 
+**Which adapter family writes which field on a `SubSource`.** Everything in
+`SubSourceBase` (`status`, `expiresAt`, `graceUntil`, `updatedAt`) is written by
+every adapter — that shared floor is what lets `isSourceActive` be uniform. The
+rest are optional because they belong to one family, and a new adapter author
+should be able to see the boundary before deciding where their fields go:
+
+| Family                                                   | Writes                                                |
+| -------------------------------------------------------- | ----------------------------------------------------- |
+| Web/desktop billing (`dodo`, and `stripe` when it lands) | `customerId`, `currentPeriodEnd`, `cancelAtPeriodEnd` |
+| A store, via `rc`                                        | `store`, `multiStore`                                 |
+| A comp grant                                             | `code`, `kind`                                        |
+
+Crossing a line is a bug worth catching in review: a store adapter writing
+`currentPeriodEnd` is claiming a period the store never told us about.
+
+Two fields sit outside the table on purpose. `subId` is written by any provider
+that has a subscription identifier at all, web or store — but the identifiers are
+not alike, and RevenueCat's is the **product** id rather than a per-purchase one
+(see § "Revocation is sticky"). The trial fields (`noFreeTrial`,
+`trialAccessUntil`) are server-owned rather than adapter-owned; see § "One free
+trial per identity, ever".
+
 AI.md cites two shapes as the reference-correct patterns to copy:
 
 - **`NormalizedSubEvent`**, here — one `provider` discriminant plus the fields
