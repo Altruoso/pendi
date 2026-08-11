@@ -49,9 +49,19 @@ import {
 const BLANK_TITLE = 'Say what needs doing, in as few words as you like.';
 const BLANK_STEP = 'Give this step a few words, or remove it.';
 
-/** Zod's "Too small: expected string to have >=1 characters" is a sentence
- *  about a schema; every other message here stays Zod's, because a length limit
- *  it states in numbers is already something a person can act on. */
+/**
+ * The two refusals only this form can word, because the sentence depends on
+ * WHERE the empty box is: `title` is the to-do, `subtasks.n.title` is a step,
+ * and they ask for different things. That is the whole of what stays here.
+ *
+ * Everything else falls through — `undefined` — to the house map installed at
+ * client boot (`@pendi/types`' `form-voice.ts`), which words each bound once
+ * beside the rule that raises it and reads the number off the schema. This map
+ * used to end with "every other message here stays Zod's, because a length limit
+ * it states in numbers is already something a person can act on"; a step past
+ * 200 characters answered "Too big: expected string to have <=200 characters",
+ * and that was never something to act on so much as something to decode.
+ */
 export const todoFormError: z.core.$ZodErrorMap = (issue) => {
 	if (issue.code !== 'too_small') return undefined;
 	const path = issue.path ?? [];

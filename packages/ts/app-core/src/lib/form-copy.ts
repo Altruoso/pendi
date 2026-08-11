@@ -44,12 +44,35 @@
  * word a refusal" finds every answer in one place, which is the whole reason
  * the two halves are not two files.
  *
+ * ── And a third route, under both ───────────────────────────────────────────
+ *
+ * Neither of the two above scales to a bound nobody thought to word. `say()`
+ * used to hand back `issue.message` for any rule with no entry, which is how
+ * "Too small: expected number to be >=1" reached somebody who typed `-3` into
+ * "Every (days)". `@pendi/types`' {@link formVoice} is the fallback now: one
+ * sentence per RULE, kept beside the rule, read by this package AND by
+ * `@pendi/widgets` (which cannot import from here — app-core depends on it).
+ *
+ * A per-form {@link CopyMap} entry still wins, because a form that has written
+ * one has said something the shared sentence cannot: it knows which of two
+ * fields on ITS screen the rule landed on. The house sentence is what a form
+ * gets for free by not writing one.
+ *
  * Pure and dependency-light on purpose (no `$lib`, no Svelte): `vitest.config.ts`
  * runs without SvelteKit's resolution, so the callers import it relatively. The
  * issue half stays structurally typed (see {@link Issue}) even though the schema
  * half must name `z.ZodString` — a helper that BUILDS a schema has no way not to.
  */
 import { z } from 'zod';
+import { formVoice, tooLong } from '@pendi/types';
+
+/**
+ * The shared sentence for a length ceiling, re-exported so this module stays
+ * the one place a form asks "how do we word a refusal". It LIVES in
+ * `@pendi/types` because `@pendi/widgets` needs it too and cannot import from
+ * here; nothing about which callers use it has changed.
+ */
+export { tooLong };
 
 /** One refusal, addressed to the form field that produced it. */
 export type FormIssue = { path: (string | number)[]; message: string };
@@ -72,12 +95,15 @@ export type PathRemap = (path: readonly PropertyKey[]) => (string | number)[];
 export type FormResult<T> = { ok: true; request: T } | { ok: false; issues: FormIssue[] };
 
 /** The shape of a zod issue, structurally — so this module does not pin a zod
- *  version's type exports. `expected` rides only on `invalid_type`. */
+ *  version's type exports. `expected` rides only on `invalid_type`, and the two
+ *  bounds only on `too_small`/`too_big`, where {@link formVoice} reads them. */
 type Issue = {
 	code: string;
 	path: readonly PropertyKey[];
 	message: string;
 	expected?: string;
+	minimum?: number | bigint;
+	maximum?: number | bigint;
 };
 
 type Parsable = {
@@ -114,7 +140,13 @@ function say(issue: Issue, candidate: unknown, copy: CopyMap, path: (string | nu
 		if (issue.expected === 'int') return 'Whole numbers only.';
 		if (issue.expected === 'number') return "That isn't a number.";
 	}
-	return issue.message;
+	// The house sentence for the RULE, keyed on the WIRE path rather than the
+	// form's: `formVoice` lives with the schemas, so what it knows is which field
+	// of which shape declared the bound — `recurrence.minutesPerPeriod`, not the
+	// flat input this form happens to show it in. Last, so a form that wrote its
+	// own entry above keeps it, and `issue.message` still stands for a rule
+	// nobody has worded.
+	return formVoice(issue) ?? issue.message;
 }
 
 /** Issues already pulled off a `safeParse` failure, re-voiced. */
@@ -148,28 +180,6 @@ export function formIssues(
 // ── Sentences written INTO the schema ────────────────────────────────────────
 // The other route in. A field built by `capped` needs no `CopyMap` entry,
 // because the wording travels on the check itself.
-
-/**
- * How a length ceiling on a free-text field is SAID to a person — in one place,
- * for every form that has one, whichever route it takes to the screen.
- *
- * There is deliberately no `maxlength` on the inputs these bound. A hard stop is
- * not feedback: while typing, the character that never appears is an absence —
- * nothing on screen, nothing announced — and on a paste it is silent truncation,
- * the machine keeping the characters that fit and discarding the rest without a
- * word. Accepting the whole paste and saying it is a little long leaves the
- * words intact and lets the PERSON choose which of them matter, which is what
- * "surface, never silently repair" means for a text box.
- *
- * Shared rather than per-form because six forms arrived at this same sentence
- * independently — a comparison's name and unit, an exam's name, the name on a
- * split of committed time, a Life-tab note, a break's label — and then two more
- * (a meetup's title, a reader folder's name) arrived at a DIFFERENT one with the
- * number typed in by hand. One sentence in one place is the difference between
- * softening the wording once and finding the other seven next year.
- */
-export const tooLong = (thing: string, max: number) =>
-	`That ${thing} is a little long — ${max} characters or fewer.`;
 
 /**
  * A ceiling only where the wire declares one, and never a number typed twice.
