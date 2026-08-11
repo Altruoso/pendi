@@ -22,8 +22,8 @@ import {
 	CHAT_NUDGE_COPY,
 	UNAVAILABLE_COPY,
 	canOperate,
+	chatLinkKnowledge,
 	chatNudgeSection,
-	hasKnownChatLink,
 	prefsPatch,
 	settingTrust,
 	showsChatSwitch
@@ -175,34 +175,56 @@ describe('which face the chat-app section wears', () => {
 	});
 });
 
-describe('whether a chat link is known to exist', () => {
-	// Kept apart from `showsChatSwitch` because the two diverge in exactly the
-	// states that matter, and conflating them put a false sentence on the page:
-	// the switch is visible for a stranded yes and for a failed list read, and
-	// neither is evidence that a chat account exists to carry a time zone.
-	it('is true only when the read worked and counted at least one', () => {
-		expect(hasKnownChatLink(1, false)).toBe(true);
-		expect(hasKnownChatLink(9, false)).toBe(true);
+describe('what is known about the chat links', () => {
+	it('says `some` only when the read worked and counted at least one', () => {
+		expect(chatLinkKnowledge(1, false)).toBe('some');
+		expect(chatLinkKnowledge(9, false)).toBe('some');
 	});
 
-	it('is false with nothing connected, nothing counted, or nothing readable', () => {
-		expect(hasKnownChatLink(0, false)).toBe(false);
-		expect(hasKnownChatLink(undefined, false)).toBe(false);
-		expect(hasKnownChatLink(undefined, true)).toBe(false);
+	it('says `none` only for a zero it actually counted', () => {
+		expect(chatLinkKnowledge(0, false)).toBe('none');
+	});
+
+	it('says `unknown` for a read that failed or has not landed', () => {
+		expect(chatLinkKnowledge(undefined, false)).toBe('unknown');
+		expect(chatLinkKnowledge(undefined, true)).toBe('unknown');
 		// A count from before a failure is not a count we still trust.
-		expect(hasKnownChatLink(3, true)).toBe(false);
+		expect(chatLinkKnowledge(3, true)).toBe('unknown');
+		expect(chatLinkKnowledge(0, true)).toBe('unknown');
+	});
+
+	it('never lets an unknown be mistaken for an absence', () => {
+		// The bug this type exists to make unrepresentable. A boolean predicate
+		// reads correctly in its true branch and lies in its false one: `!known`
+		// merged "confirmed zero" with both unknowns, so the `else` beside it
+		// asserted "Pendi doesn't know this account's time zone yet, so nothing is
+		// being held" at people whose links were being held all along.
+		for (const links of [undefined, 0, 3]) {
+			for (const failed of [true, false]) {
+				const knowledge = chatLinkKnowledge(links, failed);
+				const label = `links=${links} failed=${failed}`;
+				// An absence may be claimed ONLY from a zero that was really counted.
+				expect(knowledge === 'none', label).toBe(!failed && links === 0);
+				// And a presence ONLY from a positive count that was really read.
+				expect(knowledge === 'some', label).toBe(!failed && links !== undefined && links > 0);
+			}
+		}
 	});
 
 	it('never asserts a link in a state that merely shows the switch', () => {
-		// The regression in one line: every face that shows a switch WITHOUT a
-		// counted link must not be mistaken for evidence of one.
+		// Kept apart from `showsChatSwitch` because the two diverge in exactly the
+		// states that matter: the switch is visible for a stranded yes and for a
+		// failed list read, and neither is evidence that a chat account exists to
+		// carry a time zone.
 		const stranded = chatNudgeSection(0, false, true);
 		expect(showsChatSwitch(stranded)).toBe(true);
-		expect(hasKnownChatLink(0, false)).toBe(false);
+		expect(chatLinkKnowledge(0, false)).not.toBe('some');
 
 		const unreadable = chatNudgeSection(undefined, true, false);
 		expect(showsChatSwitch(unreadable)).toBe(true);
-		expect(hasKnownChatLink(undefined, true)).toBe(false);
+		expect(chatLinkKnowledge(undefined, true)).not.toBe('some');
+		// …and just as importantly, is not an absence either.
+		expect(chatLinkKnowledge(undefined, true)).not.toBe('none');
 	});
 });
 

@@ -137,25 +137,45 @@ export function chatNudgeSection(
  * A **control-visibility** predicate, and only that. It is deliberately true for
  * `switch-unlinked`, which is the face for "nothing is connected" — so it must
  * never be used to gate a factual claim about links existing. For that, ask
- * {@link hasKnownChatLink}.
+ * {@link chatLinkKnowledge}.
  */
 export function showsChatSwitch(section: ChatNudgeSection): boolean {
 	return section === 'switch' || section === 'switch-unlinked';
 }
 
 /**
- * Whether a chat account is KNOWN to exist — we asked, the read worked, and the
- * answer was at least one.
+ * What is actually KNOWN about the person's chat links — three answers, because
+ * there are three states and a boolean can only ever hold two.
  *
- * Separate from {@link showsChatSwitch} because the two questions diverge in
- * precisely the states that matter. A stranded `yes` shows the switch with
- * nothing connected; a failed list read shows the switch having counted nothing
- * at all. Anything asserting a fact about the person's links — "your chat apps
- * still follow the zone you connected in" — has to ask this one, or it makes a
- * promise on behalf of accounts that do not exist.
+ * - `some` — we asked, the read worked, and the answer was at least one.
+ * - `none` — we asked, the read worked, and the answer was zero.
+ * - `unknown` — the read threw, or has not landed. **Not a `none`.**
+ *
+ * This is deliberately a tri-state rather than a predicate, and the reason is a
+ * bug that has now appeared three times in this file wearing three different
+ * hats. A boolean predicate reads correctly in its true branch and lies in its
+ * false one: negating "is a link known to exist" merges "confirmed zero" with
+ * both unknowns, so the `else` beside it asserts an ABSENCE it never established.
+ * That is how the page came to tell somebody with a linked chat account that
+ * "Pendi doesn't know this account's time zone yet, so nothing is being held" —
+ * false against the server, which judges their quiet hours against the zone
+ * captured on the link itself.
+ *
+ * So: assert presence only on `some`, assert absence only on `none`, and render
+ * nothing on `unknown`. A sentence that has no `unknown` branch is a sentence
+ * that will be wrong while a fetch is in flight.
+ *
+ * Kept apart from {@link showsChatSwitch} for the same reason: that one answers
+ * whether a CONTROL is visible, and it is true in states where no link exists.
  */
-export function hasKnownChatLink(links: number | undefined, listFailed: boolean = false): boolean {
-	return !listFailed && links !== undefined && links > 0;
+export type ChatLinkKnowledge = 'unknown' | 'none' | 'some';
+
+export function chatLinkKnowledge(
+	links: number | undefined,
+	listFailed: boolean = false
+): ChatLinkKnowledge {
+	if (listFailed || links === undefined) return 'unknown';
+	return links > 0 ? 'some' : 'none';
 }
 
 /* ────────────────────────────────────────────────────────────────────────────

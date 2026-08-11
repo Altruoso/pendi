@@ -28,8 +28,8 @@
 		CHAT_NUDGE_COPY,
 		UNAVAILABLE_COPY,
 		canOperate,
+		chatLinkKnowledge,
 		chatNudgeSection,
-		hasKnownChatLink,
 		prefsPatch,
 		settingTrust
 	} from './notifications-view.js';
@@ -228,6 +228,11 @@
 	const chatSection = $derived(
 		chatNudgeSection(chatLinks, chatLinksFailed, prefsFailed ? undefined : prefs.chatNudges)
 	);
+
+	/** What is actually known about the person's links, for the sentences that
+	 *  assert a fact about them. Never `chatSection`: that answers which control
+	 *  to draw, and it shows a switch in states where no link exists. */
+	const chatKnowledge = $derived(chatLinkKnowledge(chatLinks, chatLinksFailed));
 
 	async function loadPrefs() {
 		prefsBusy = true;
@@ -478,6 +483,13 @@
 					onCheckedChange={(v) => toggleWeb(v === true)}
 				/>
 			</label>
+		{:else if !loaded}
+			<!-- Same rule as the zone lines and the delivery banner below: this is an
+			     ABSENCE claim, and `canWebPush` needs `vapidAvailable`, which is false
+			     until an awaited fetch in `onMount` says otherwise. Ungated, every
+			     browser that CAN take push was told it couldn't for the length of that
+			     round trip, and then had it retracted. -->
+			<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
 		{:else}
 			<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
 				This device can't show Pendi notifications. On iPhone, add Pendi to your Home Screen first.
@@ -528,8 +540,15 @@
 					<p class="text-sm text-muted-foreground">{CHAT_NUDGE_COPY.description}</p>
 					<!-- Only the WINDOW is shared with the device path; the clock is not.
 					     For someone with a chat account and no app, this is the whole
-					     reason their nights are protected at all. -->
-					<p class="mt-1 text-sm text-muted-foreground">{CHAT_NUDGE_COPY.clockNote}</p>
+					     reason their nights are protected at all.
+
+					     "The time zone you connected in" is a claim that a connection
+					     EXISTS, so it needs a counted link — this face also covers a
+					     stranded yes (nothing connected) and a failed list read
+					     (nothing counted). -->
+					{#if chatKnowledge === 'some'}
+						<p class="mt-1 text-sm text-muted-foreground">{CHAT_NUDGE_COPY.clockNote}</p>
+					{/if}
 					{#if chatSection === 'switch-unlinked'}
 						<!-- A stored yes with nothing connected. The switch stays, because
 						     turning it OFF is a real act even when turning it on is not. -->
@@ -610,28 +629,25 @@
 						for a nudge, and billing notices.
 					</p>
 				{/if}
-				<!-- Both lines describe the DEVICE clock, which is the only one they
-				     used to have to describe. A chat app carries its own zone, captured
-				     when it was connected, so the no-zone line — "nothing is being
-				     held" — is wrong for somebody whose only link is a chat account:
-				     their nights are protected by that zone.
-
-				     Gated on a link actually COUNTED, never on the switch being
-				     visible. The switch also shows for a stranded yes (nothing
-				     connected) and for a failed list read (nothing counted), and
-				     asserting "your chat apps still follow the zone you connected
-				     in" in either state contradicts this same page one section up. -->
+				<!-- `quiet.zone` comes from device rows ONLY, so it says nothing at all
+				     about chat links, which carry their own zone captured at approval.
+				     Three sentences for three states, and the third one renders
+				     nothing: "Pendi doesn't know this account's time zone" is an
+				     ABSENCE, and an absence may only be claimed from a count we
+				     actually took. Asserting it from a failed or in-flight read told
+				     the person the channel exists to reach — a chat account, no app —
+				     that nothing was being held, while the server was holding it. -->
 				{#if quiet.zone}
 					<p class="mt-2 text-sm text-muted-foreground">
 						Times are read in {quiet.zone}, from the device you used most recently. Open Pendi
 						somewhere else and that follows you.
 					</p>
-				{:else if hasKnownChatLink(chatLinks, chatLinksFailed)}
+				{:else if chatKnowledge === 'some'}
 					<p class="mt-2 text-sm text-muted-foreground">
 						No device has told Pendi its time zone yet, so nothing is held on one. Your chat apps
 						still follow the zone you connected in.
 					</p>
-				{:else}
+				{:else if chatKnowledge === 'none'}
 					<p class="mt-2 text-sm text-muted-foreground">
 						Pendi doesn't know this account's time zone yet, so nothing is being held. Turn on
 						notifications on a device and its clock becomes the one these times follow.
