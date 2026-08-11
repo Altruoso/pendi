@@ -55,6 +55,55 @@ export function chunkText(
   return hasFence ? repairFences(chunks).repaired : chunks;
 }
 
+/**
+ * Split `text` into a first piece of at most `headLimit`, then the rest as
+ * pieces of at most `tailLimit`.
+ *
+ * The renderer's fold needs this and {@link chunkText} cannot serve it: an
+ * embed's description holds 4096 characters and a message holds 2000, so the
+ * first cut and every cut after it answer to different numbers.
+ *
+ * It has to be ONE function rather than `cutAtBoundary` followed by
+ * `chunkText`, and the reason is the fence repair. `chunkText` repairs its own
+ * chunks believing it started outside a fence; handed the remainder of a cut
+ * that landed INSIDE one, it would reopen nothing, and a code block spanning
+ * the description into the first follow-up would come out as a fence in the
+ * embed and prose in the message after it. Repairing again over the join then
+ * cascades, because the pieces it is correcting are already balanced. One
+ * sequence, cut at two budgets, repaired once.
+ */
+export function chunkWithHead(
+  text: string,
+  headLimit: number,
+  tailLimit: number = DISCORD_MESSAGE_LIMIT,
+): { head: string; rest: string[] } {
+  if (headLimit <= 0 || tailLimit <= 0) {
+    throw new RangeError('chunkWithHead needs positive limits');
+  }
+  if (!text.trim()) return { head: '', rest: [] };
+
+  const hasFence = text.includes(FENCE);
+  const reserve = hasFence ? FENCE_REPAIR_RESERVE : 0;
+  const headBudget = Math.max(1, headLimit - reserve);
+  const tailBudget = Math.max(1, tailLimit - reserve);
+
+  const pieces: string[] = [];
+  let rest = text;
+  let budget = headBudget;
+  while (rest.length > budget) {
+    const cut = cutAtBoundary(rest, budget);
+    if (!cut) break;
+    if (cut.head) pieces.push(cut.head);
+    rest = rest.slice(cut.consumed).trimStart();
+    // Every cut after the first is a message rather than a description.
+    budget = tailBudget;
+  }
+  if (rest.trim()) pieces.push(rest.trimEnd());
+
+  const repaired = hasFence ? repairFences(pieces).repaired : pieces;
+  return { head: repaired[0] ?? '', rest: repaired.slice(1) };
+}
+
 /** One cut: what to send now, and how much of the input that used up. */
 export interface Cut {
   /** The text to send, with the seam's whitespace trimmed off the end. */

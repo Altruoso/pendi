@@ -6,6 +6,7 @@ import {
   decodeAction,
   DISCORD_LIMITS,
   MemoryPendingActionStore,
+  PAGE_CONTROL_SLOTS,
   type BotButton,
   type Reply,
 } from '@pendi/bot-core';
@@ -104,7 +105,7 @@ describe('renderReply — text', () => {
 });
 
 describe('renderReply — cards', () => {
-  it('draws a card as one clementine embed', async () => {
+  it('draws a card as one clementine embed, and says the answer once', async () => {
     const reply: Reply = {
       text: 'Focusing — 12 min left',
       card: {
@@ -117,10 +118,13 @@ describe('renderReply — cards', () => {
       },
     };
     const rendered = await renderReply(reply, caps, store());
+    // The text is IN the embed, not beside it — and the subtitle, which the
+    // text already contains word for word, is not repeated under it.
+    expect(rendered.primary.content).toBe('');
     expect(rendered.primary.embeds).toEqual([
       {
         title: 'Focusing',
-        description: '12 min left',
+        description: 'Focusing — 12 min left',
         color: CLEMENTINE,
         fields: [
           { name: 'Phase', value: 'Focusing', inline: true },
@@ -179,6 +183,403 @@ describe('renderReply — cards', () => {
       store(),
     );
     expect(rendered.primary.embeds[0]?.fields?.[0]?.value).toBe('—');
+  });
+});
+
+describe('renderReply — the fold', () => {
+  // What `/day` sends: a date, an encouraging line, and the schedule. It used
+  // to arrive as the whole schedule in bare text with a small box under it
+  // repeating the date — two things where there is one.
+  const day: Reply = {
+    text: '09:00 Deep work\n11:00 Walk\n13:00 Lunch with Sam',
+    card: {
+      title: 'Monday 11 August',
+      subtitle: 'A calm one — three things and space between them.',
+    },
+  };
+
+  it('folds the text into the card instead of drawing both', async () => {
+    const rendered = await renderReply(day, caps, store());
+    expect(rendered.primary.content).toBe('');
+    expect(rendered.primary.embeds).toHaveLength(1);
+    expect(rendered.primary.embeds[0]).toEqual({
+      title: 'Monday 11 August',
+      description:
+        'A calm one — three things and space between them.\n\n09:00 Deep work\n11:00 Walk\n13:00 Lunch with Sam',
+      color: CLEMENTINE,
+    });
+    expect(rendered.followUps).toEqual([]);
+  });
+
+  it('leaves a reply with no card exactly as it was', async () => {
+    const rendered = await renderReply({ text: 'All done ✓' }, caps, store());
+    expect(rendered.primary.content).toBe('All done ✓');
+    expect(rendered.primary.embeds).toEqual([]);
+  });
+
+  it('links the title where the card points, and nowhere else', async () => {
+    const rendered = await renderReply(
+      { text: 'Tracking it.', card: { title: 'The Bear', url: 'https://x/1' } },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.url).toBe('https://x/1');
+  });
+
+  it('spends the description, then continues in messages', async () => {
+    // A description holds 4096 and a message holds 2000, so the ceilings the
+    // two cuts answer to are different numbers. The alternative — refusing to
+    // fold anything over 4096 — would give the fullest days the bare-text
+    // layout this change exists to remove.
+    const text = 'word '.repeat(1400).trim();
+    const rendered = await renderReply(
+      { text, card: { title: 'A long one' } },
+      caps,
+      store(),
+    );
+    const description = rendered.primary.embeds[0]?.description ?? '';
+    expect(description.length).toBeGreaterThan(2000);
+    expect(description.length).toBeLessThanOrEqual(4096);
+    expect(rendered.followUps.length).toBeGreaterThan(0);
+    for (const message of rendered.followUps) {
+      expect(message.content.length).toBeLessThanOrEqual(2000);
+      expect(message.embeds).toEqual([]);
+    }
+    // Nothing but whitespace is dropped across the seam.
+    const drawn = [description, ...rendered.followUps.map((m) => m.content)];
+    expect(drawn.join('').replace(/\s+/g, '')).toBe(text.replace(/\s+/g, ''));
+  });
+
+  it('repairs a code fence the description cut in half', async () => {
+    // Without this the embed ends on an unterminated fence and the message
+    // after it renders the rest of the block as prose — the same answer, shown
+    // two different ways, for no reason the reader can see.
+    const text = `${'a '.repeat(2020)}\`\`\`\n${'code line\n'.repeat(60)}\`\`\``;
+    const rendered = await renderReply(
+      { text, card: { title: 'Fenced' } },
+      caps,
+      store(),
+    );
+    const description = rendered.primary.embeds[0]?.description ?? '';
+    expect(description.endsWith('```')).toBe(true);
+    expect(rendered.followUps[0]?.content.startsWith('```')).toBe(true);
+  });
+
+  it('keeps the text as a heading when there is more than one card', async () => {
+    // With several cards the text is the sentence over the LIST, not any one
+    // row's body; folding it into row one would caption a single title with the
+    // whole list's summary.
+    const rendered = await renderReply(
+      {
+        text: "Two things you're watching",
+        card: { title: 'The Bear' },
+        cards: [{ title: 'Andor' }],
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe("Two things you're watching");
+    expect(rendered.primary.embeds).toHaveLength(2);
+    expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+
+  it('does not let a lone list ROW swallow the message it arrived in', async () => {
+    // The eleventh tracked title, pushed to a follow-up by itself. `inset` says
+    // "I am a row", and a row is a row whether or not it has siblings — so
+    // "…and more:" stays a message rather than becoming that title's blurb.
+    const rendered = await renderReply(
+      {
+        text: '…and more:',
+        card: {
+          title: 'Andor',
+          image: { url: 'https://img/andor.jpg', prominence: 'inset' },
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe('…and more:');
+    expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+});
+
+describe('renderReply — lists and pictures', () => {
+  const row = (title: string): NonNullable<Reply['cards']>[number] => ({
+    title,
+    subtitle: 'Season 2 · 4 of 10',
+    url: `https://pendi.io/m/${title}`,
+    image: { url: `https://img/${title}.jpg`, prominence: 'inset', alt: title },
+  });
+
+  it('draws a list as one embed per row, each with its own poster', async () => {
+    const titles = ['The Bear', 'Andor', 'Severance'];
+    const rendered = await renderReply(
+      {
+        text: "Three things you're watching",
+        card: row(titles[0]),
+        cards: titles.slice(1).map(row),
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds).toHaveLength(3);
+    expect(rendered.primary.embeds.map((e) => e.title)).toEqual(titles);
+    for (const embed of rendered.primary.embeds) {
+      // Small and right-aligned, so three rows still read as three rows.
+      expect(embed.thumbnail?.url).toBe(`https://img/${embed.title}.jpg`);
+      expect(embed.image).toBeUndefined();
+      expect(embed.color).toBe(CLEMENTINE);
+    }
+  });
+
+  it('draws a hero as the full-width image, not a thumbnail', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'Tracking it.',
+        card: {
+          title: 'The Bear',
+          image: { url: 'https://img/poster.jpg', prominence: 'hero' },
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.image?.url).toBe(
+      'https://img/poster.jpg',
+    );
+    expect(rendered.primary.embeds[0]?.thumbnail).toBeUndefined();
+  });
+
+  it('draws every row a platform admits to, and loses none of the rest', async () => {
+    const titles = Array.from({ length: 14 }, (_, i) => `t${i}`);
+    const rendered = await renderReply(
+      {
+        text: '14 things',
+        card: row(titles[0]),
+        cards: titles.slice(1).map(row),
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds).toHaveLength(DISCORD_LIMITS.cards);
+    const drawn = [
+      ...rendered.primary.embeds,
+      ...rendered.followUps.flatMap((m) => m.embeds),
+    ];
+    expect(drawn.map((e) => e.title)).toEqual(titles);
+  });
+
+  it('puts a short row beside its neighbours and a long one on its own line', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'x',
+        card: {
+          title: 'x',
+          fields: [
+            { label: 'Phase', value: 'Focusing' },
+            {
+              label: 'Why',
+              value: 'Because the afternoon is where this one always slips',
+            },
+          ],
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.fields?.map((f) => f.inline)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('keeps an instant inline, measuring the value and not its markup', async () => {
+    // The source is 24 characters and renders as "2:32 PM (in 3 hours)";
+    // measuring the expansion would push every timestamp full width for length
+    // it never occupies on screen.
+    const rendered = await renderReply(
+      {
+        text: 'x',
+        card: {
+          title: 'x',
+          fields: [{ label: 'Ends', value: '2026-08-11T14:32:00.000Z' }],
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.fields?.[0]?.inline).toBe(true);
+  });
+});
+
+describe('renderReply — page controls', () => {
+  const paged = (page: number, pageCount: number): Reply => ({
+    text: 'Your playlist',
+    card: { title: `Page ${page}` },
+    paging: { page, pageCount, cursor: 'c1', textFallback: '/playlist list' },
+  });
+
+  const labels = (rendered: { primary: { components: unknown[] } }) =>
+    (
+      rendered.primary.components as {
+        components: { label?: string; custom_id?: string }[];
+      }[]
+    ).flatMap((r) => r.components.map((c) => c.label));
+
+  const idFor = (
+    rendered: { primary: { components: unknown[] } },
+    label: string,
+  ) =>
+    (
+      rendered.primary.components as {
+        components: { label?: string; custom_id?: string }[];
+      }[]
+    )
+      .flatMap((r) => r.components)
+      .find((c) => c.label === label)?.custom_id ?? '';
+
+  it('offers only Next on the first page', async () => {
+    const rendered = await renderReply(paged(1, 5), caps, store());
+    expect(labels(rendered)).toEqual(['Next']);
+    // Unbounded `page - 1` here would encode page 0, which `decodeAction`
+    // refuses — a freshly drawn button answering "that button is from an older
+    // Pendi".
+    expect(decodeAction(idFor(rendered, 'Next'))).toEqual({
+      kind: 'page.turn',
+      cursor: 'c1',
+      page: 2,
+    });
+  });
+
+  it('offers only Previous on the last page', async () => {
+    const rendered = await renderReply(paged(5, 5), caps, store());
+    expect(labels(rendered)).toEqual(['Previous']);
+    expect(decodeAction(idFor(rendered, 'Previous'))).toEqual({
+      kind: 'page.turn',
+      cursor: 'c1',
+      page: 4,
+    });
+  });
+
+  it('offers both in the middle', async () => {
+    const rendered = await renderReply(paged(3, 5), caps, store());
+    expect(labels(rendered)).toEqual(['Previous', 'Next']);
+    expect(decodeAction(idFor(rendered, 'Previous'))).toMatchObject({
+      page: 2,
+    });
+    expect(decodeAction(idFor(rendered, 'Next'))).toMatchObject({ page: 4 });
+  });
+
+  it('draws no controls at all for a list that fits on one page', async () => {
+    // `degrade` drops the affordance at a pageCount of 1, so no dead button is
+    // ever drawn — the same rule the bounds above apply one step in.
+    const rendered = await renderReply(paged(1, 1), caps, store());
+    expect(rendered.primary.components).toEqual([]);
+    expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
+  });
+
+  it('says where you are in the footer, under the last row', async () => {
+    const rendered = await renderReply(
+      { ...paged(3, 5), cards: [{ title: 'second' }] },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
+    expect(rendered.primary.embeds[1]?.footer).toEqual({ text: 'Page 3 of 5' });
+  });
+
+  it('says where you are in subtext when there is no embed to hold it', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'Your to-dos',
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/todo list',
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds).toEqual([]);
+    expect(rendered.primary.content).toBe('Your to-dos\n-# Page 2 of 4');
+  });
+
+  it('leaves room for that line rather than overflowing the message', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'word '.repeat(600).trim(),
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/todo list',
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content.length).toBeLessThanOrEqual(2000);
+    expect(rendered.primary.content.endsWith('\n-# Page 2 of 4')).toBe(true);
+  });
+
+  it('survives row packing beside a select and a full set of buttons', async () => {
+    // `degrade` holds PAGE_CONTROL_SLOTS back out of maxButtons when paging
+    // survives, so eighteen actions plus two controls is twenty — four rows,
+    // which is what a select leaves.
+    const rendered = await renderReply(
+      {
+        ...paged(3, 5),
+        actions: Array.from({ length: MAX_BUTTONS }, (_, i) => button(`b${i}`)),
+        choices: {
+          placeholder: 'Pick a to-do',
+          options: [
+            {
+              label: 'Buy milk',
+              action: { kind: 'todo.done', todoId: 'todo:1' },
+              textFallback: '/todo done buy milk',
+            },
+          ],
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.components).toHaveLength(DISCORD_LAYOUT.actionRows);
+    for (const row of rendered.primary.components) {
+      expect(row.components.length).toBeLessThanOrEqual(
+        DISCORD_LAYOUT.buttonsPerRow,
+      );
+    }
+    const drawn = labels(rendered);
+    expect(drawn).toContain('Previous');
+    expect(drawn).toContain('Next');
+    // Eighteen of the reply's own buttons, plus the two controls.
+    expect(drawn.filter((l) => l?.startsWith('b'))).toHaveLength(
+      MAX_BUTTONS - PAGE_CONTROL_SLOTS,
+    );
+  });
+
+  it('drops a verb rather than the navigation when the budget is overspent', async () => {
+    // A guard, not a policy: with caps composed correctly this cannot happen.
+    // If it does, a missing verb is an inconvenience and a missing "next" is a
+    // list you cannot reach the end of.
+    const roomy = { ...caps, maxButtons: 60 };
+    const rendered = await renderReply(
+      {
+        ...paged(3, 5),
+        actions: Array.from({ length: 58 }, (_, i) => button(`b${i}`)),
+      },
+      roomy,
+      store(),
+    );
+    expect(rendered.primary.components).toHaveLength(DISCORD_LAYOUT.actionRows);
+    const drawn = labels(rendered);
+    expect(drawn.slice(-2)).toEqual(['Previous', 'Next']);
+    expect(drawn).toHaveLength(
+      DISCORD_LAYOUT.actionRows * DISCORD_LAYOUT.buttonsPerRow,
+    );
   });
 });
 

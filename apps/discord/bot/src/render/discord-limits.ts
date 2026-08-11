@@ -57,6 +57,8 @@ export const DISCORD_TEXT_LIMITS = {
   embedDescription: 4096,
   fieldName: 256,
   fieldValue: 1024,
+  /** An embed's footer — where "Page 2 of 5" goes, drawn small and grey. */
+  footerText: 2048,
   /** Derived: the core folds a button's label to this, so drawing it any wider
    *  would clip a string the core already considered final. */
   buttonLabel: CORE_DISCORD_LIMITS.labelChars,
@@ -71,6 +73,16 @@ export const DISCORD_TEXT_LIMITS = {
 export const DISCORD_LAYOUT = {
   actionRows: 5,
   buttonsPerRow: 5,
+  /**
+   * How long a card row can be and still read as a column.
+   *
+   * Discord lays `inline` fields three to a line, so each one gets roughly a
+   * third of the embed's width; past about this many characters the value wraps
+   * and the three columns stop lining up. Not a ceiling Discord enforces — it
+   * is the point where side-by-side stops being an improvement, which is a
+   * layout fact about the same vendor and belongs beside the rest of them.
+   */
+  inlineFieldChars: 24,
   /** Arguments one slash command (or one of its subcommands) may declare, and
    *  choices one argument may offer. Registration, never rendering. */
   commandOptions: 25,
