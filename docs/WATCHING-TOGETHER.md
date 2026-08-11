@@ -382,9 +382,14 @@ Indexes, and the reasoning that is not obvious from reading them:
   `_user`, on the belief that the FIRST name wins. It is removed with
   `REMOVE INDEX IF EXISTS`, the way `time_slice_container` was, because
   `DEFINE … IF NOT EXISTS` never drops an old name. The tracker comparison's
-  membership pair has the same mis-sorted shape; that is a shipped feature and
-  its fix is ledgered separately, so `schema.ts` now carries a correction note
-  beside it rather than a quiet edit.
+  membership pair has the same mis-sorted shape; that is a shipped feature, so
+  renaming it is a behaviour change with its own reindex and belongs in its own
+  commit. It is tracked in
+  [#207](https://github.com/Altruoso/pendi/issues/207), which carries the
+  controls, the true rule and the naming trap: appending `_user` to the narrow
+  index would NOT fix it, because that name sorts before `_user` as well.
+  `schema.ts` and `tracker-comparison.repository.ts` both carry a correction
+  note beside the mis-sorted pair rather than a quiet edit.
 
 There is deliberately **no UNIQUE constraint** stopping two comparisons over the
 same title with the same people. A friend-scope comparison stores no `audienceId`

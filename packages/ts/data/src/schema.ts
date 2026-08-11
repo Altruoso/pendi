@@ -224,10 +224,12 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- pursuit/time_slice, and the reason the fix there was a composite named to
     -- sort AFTER (pursuit_user / pursuit_user_media).
     --
-    -- The tracker fix is ledgered separately and deliberately NOT made here:
+    -- The tracker fix is tracked in #207 and deliberately NOT made here:
     -- changing these two names is a behaviour change to a shipped feature and
-    -- belongs in its own change. media_comparison_member_user_media below is the
-    -- corrected shape; follow that one.
+    -- belongs in its own change, with its own reindex. #207 carries the
+    -- controls, the true rule and the naming trap (_tracker_user would NOT work
+    -- -- it sorts before _user too). media_comparison_member_user_media below is
+    -- the corrected shape; follow that one.
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_tracker ON tracker_comparison_member FIELDS tracker;
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_user ON tracker_comparison_member FIELDS user;
     -- Chat-platform links. Read two ways, both hot: by owner (the Settings

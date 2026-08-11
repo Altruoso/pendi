@@ -358,13 +358,21 @@ export class MediaComparisonMemberRepository extends BaseRepository {
    * otherwise turn one person's progress into another person's.
    *
    * `media_comparison_member_user_media` carries the read, as a full two-column
-   * seek. **`user` is bound first in the predicate to match the index's column
-   * order**, and the index is a single composite rather than a pair of
-   * single-column ones on purpose: on the pinned 3.1.3 the planner breaks a tie
-   * between covering indexes by taking the alphabetically LAST, so a narrow
-   * `_media` sorting before `_user` would never be chosen and this read would
-   * degrade to a scan of every row the user has plus a filter. schema.ts argues
-   * it where the index is defined.
+   * seek.
+   *
+   * What DOES decide that is the index's NAME: on the pinned 3.1.3 the planner
+   * breaks a tie between covering indexes by taking the alphabetically LAST, so
+   * a narrow `_media` sorting before `_user` would never be chosen and this read
+   * would degrade to a scan of every row the user has plus a filter. schema.ts
+   * argues it where the index is defined.
+   *
+   * **The predicate is written `user` first purely to read in the same order as
+   * the index it uses. It is NOT a performance requirement** — verified on the
+   * pinned engine, both orders normalise to the identical plan
+   * (`IndexScan access ['<user>','<media>']`, no filter), with literals and with
+   * bound params alike. The planner does not read source order. Stated flatly
+   * because the opposite claim stood here for one commit, and a false planner
+   * rule in a foundation is how three tracks inherit a cargo cult.
    */
   async listByMedia(
     userId: string,

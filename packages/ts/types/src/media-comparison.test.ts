@@ -293,6 +293,63 @@ describe("MediaComparisonMemberProgress — a position, not a series", () => {
     ).toBe(false);
   });
 
+  /**
+   * The ranking refusal, made executable.
+   *
+   * Every other rule in this entity has a guard; this one had only prose, in a
+   * docblock a contributor adding `aheadBy` would be editing straight past. And
+   * it is the rule most likely to be broken by somebody being helpful: the
+   * subject is identical by construction, so a relative field is trivial to
+   * compute here and impossible to compute in a tracker comparison, where mixed
+   * units make the numbers unpairable. That is the whole reason none of the
+   * tracker comparison's defences carry over.
+   *
+   * Two sweeps, because a name list only catches the spellings somebody thought
+   * of. Every entry is a field that would render one member AGAINST another
+   * rather than reporting where they are — which is the line: a position is a
+   * fact about one person, a comparison of positions is a verdict about two.
+   */
+  it("carries no ranking or relative field, by any of their names", () => {
+    for (const field of [
+      "rank",
+      "ranking",
+      "place",
+      "placement",
+      "position",
+      "standing",
+      "score",
+      "aheadBy",
+      "behindBy",
+      "isAhead",
+      "isBehind",
+      "lead",
+      "gap",
+      "delta",
+      "percent",
+      "percentage",
+      "winner",
+      "isFirst",
+      "fastest",
+      "streak",
+    ]) {
+      expect(
+        field in MediaComparisonMemberProgress.shape,
+        `MediaComparisonMemberProgress.${field} would rank people`,
+      ).toBe(false);
+    }
+    // The unanticipated spellings the list above cannot cover. Anything whose
+    // NAME is comparative is a verdict wearing a field's clothes.
+    const comparative =
+      /rank|place|standing|score|ahead|behind|lead|percent|winner|fastest|streak|versus|compared/i;
+    const offenders = Object.keys(MediaComparisonMemberProgress.shape).filter(
+      (k) => comparative.test(k),
+    );
+    expect(
+      offenders,
+      `these read as comparisons between members, not positions: ${offenders.join(", ")}`,
+    ).toEqual([]);
+  });
+
   it("keeps the episode LIST off the wire", () => {
     // Two scalars answer both real questions; exactly which episodes somebody
     // skipped or went back to is a read of their habits nobody asked for.

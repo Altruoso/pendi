@@ -289,9 +289,23 @@ export class ComparisonMemberRepository extends BaseRepository {
    * Scoped by user as well as tracker even though a tracker id already belongs
    * to exactly one account: this runs on someone else's write path, and a
    * membership row that somehow named a tracker its user does not own would
-   * otherwise turn one person's log into another person's series. The
-   * `tracker_comparison_member_tracker` index carries the read (it sorts before
-   * the `_user` one, which is how the planner picks it).
+   * otherwise turn one person's log into another person's series.
+   *
+   * **This read is NOT served by `tracker_comparison_member_tracker`, despite
+   * what this comment used to say.** The claim was that the narrow index "sorts
+   * before the `_user` one, which is how the planner picks it"; that is
+   * backwards. Verified on the pinned 3.1.3: where several indexes cover a
+   * predicate column the planner takes the alphabetically LAST, so `_tracker`
+   * sorting before `_user` means it is never chosen, and this plans as a scan of
+   * the user index plus a filter — the same failure the rename block in
+   * schema.ts records for `pursuit`/`time_slice`.
+   *
+   * The fix is a single composite named to sort AFTER `_user`, and it is
+   * deliberately not made here: renaming a shipped index is a behaviour change
+   * that belongs in its own commit, with its own reindex. See #207, which
+   * carries the controls and the exact fix.
+   * `media_comparison_member_user_media` is the corrected shape; follow that
+   * one rather than copying the pair below.
    */
   async listByTracker(
     userId: string,

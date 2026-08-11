@@ -139,10 +139,22 @@ describe("listByMedia — the read on somebody else's write path", () => {
     expect(calls[0]!.params).toEqual({ mid: "m1", uid: "u1" });
   });
 
-  it("binds user FIRST, matching the composite index's column order", async () => {
-    // media_comparison_member_user_media is on (user, media). The predicate is
-    // written in that order so the seek is the full two columns rather than a
-    // prefix seek plus a filter.
+  it("reads in the same column order as the index it uses", async () => {
+    /**
+     * `media_comparison_member_user_media` is on (user, media), and this
+     * predicate is written in that order to match it.
+     *
+     * **This is a READABILITY assertion, not a performance one, and the
+     * distinction is the point.** Verified on the pinned 3.1.3: both predicate
+     * orders normalise to the identical plan — the full two-column seek, no
+     * filter — with literals and with bound params alike. The planner does not
+     * read source order, and there is no prefix-seek-plus-filter alternative to
+     * avoid.
+     *
+     * It is asserted anyway because a reader checking this query against the
+     * index should not have to transpose it in their head, and because the
+     * comment that used to sit here claimed the opposite and was believed.
+     */
     const { r, calls } = members([memberRow]);
     await r.listByMedia("u1", "m1");
     const sql = flat(calls[0]!.sql);
