@@ -37,7 +37,10 @@
 	let approval = $state<ApprovalView>({ kind: 'none' });
 	let confirming = $state<IntegrationLink | null>(null);
 	let busy = $state(false);
-	// Re-read on each render pass so "3 minutes ago" doesn't set at first paint.
+	// The instant the "ago" labels are measured against, re-stamped whenever the
+	// list is re-read. It does not tick: a settings page nobody is looking at has
+	// no reason to re-render every minute, and any change worth seeing arrives as
+	// an `integrations.changed` refresh anyway.
 	let now = $state(Date.now());
 
 	const code = $derived(page.url.searchParams.get('approve'));
