@@ -24,6 +24,8 @@
 		coachingCreate,
 		coachingUpdate,
 		DurationMinField,
+		examDateCreate,
+		examDateUpdate,
 		ExamLabelField,
 		windowLabel,
 		windowsPayload
@@ -171,7 +173,8 @@
 					const drop = coachingUpdate(coaching);
 					await api.updateExamPlan(plan.id, {
 						label: d.label,
-						examDate: d.examDate || undefined,
+						// null clears a date entered by mistake — see `examDateUpdate`.
+						examDate: examDateUpdate(d.examDate),
 						windows: wins,
 						durationMin: d.durationMin,
 						cadencePerWeek: d.cadencePerWeek,
@@ -189,7 +192,7 @@
 						// is the user's reviewed value and wins regardless.
 						examId: preset?.id,
 						label: d.label,
-						examDate: d.examDate || undefined,
+						examDate: examDateCreate(d.examDate),
 						windows: wins,
 						durationMin: d.durationMin,
 						cadencePerWeek: d.cadencePerWeek,

@@ -140,11 +140,38 @@ export function trackerFormDefaults(t?: TrackerSeed | null) {
 	return defaults(trackerFormSeed(t), zod4(TrackerForm));
 }
 
-/** The unit the tracker carries: whatever the person typed for a self-logged or
- *  external tracker, the catalog signal's own unit for an ambient one (which is
- *  reference data, not something the form owns). */
-function unitFor(data: TrackerFormData, signalUnit?: string): string | undefined {
+/** The unit the tracker carries when it is being MADE: whatever the person typed
+ *  for a self-logged or external tracker, the catalog signal's own unit for an
+ *  ambient one (which is reference data, not something the form owns). Nothing
+ *  to remove on a create, so an empty box is simply absence. */
+function unitCreate(data: TrackerFormData, signalUnit?: string): string | undefined {
 	return (data.source === 'derived' ? signalUnit : data.unit?.trim()) || undefined;
+}
+
+/**
+ * The same word on the UPDATE path, where its absence is a STATEMENT.
+ *
+ * Two gestures land here and neither used to travel. Emptying the unit box on a
+ * self-logged tracker, and switching one to an ambient signal that has no unit
+ * of its own: both say "there is no word for these numbers any more", and both
+ * went out as `undefined`, which a merge reads as "I didn't touch this". The old
+ * word stayed standing beside numbers it no longer described.
+ *
+ * **A tracker's unit is not a caption.** {@link sameUnit} matches a comparison's
+ * members by it, so a stale word does not merely mislabel a chart — it changes
+ * who is measured against whose goal. A tracker that explicitly names a
+ * different unit from the comparison's gets no shared default (`memberCriterion`
+ * rule 3); one that names nothing is compatible with everybody. Leaving a
+ * removed unit in place therefore keeps somebody excluded from a fallback they
+ * had just made themselves eligible for.
+ *
+ * `undefined` is not among the answers, and that is deliberate: the editor
+ * always renders the unit seeded from the tracker, so an empty box is only ever
+ * a box somebody emptied. `null` on a tracker that never had a unit removes
+ * nothing — the same reasoning `target` above is built on.
+ */
+function unitUpdate(data: TrackerFormData, signalUnit?: string): string | null {
+	return unitCreate(data, signalUnit) ?? null;
 }
 
 /**
@@ -164,7 +191,7 @@ export function trackerCreatePayload(
 		name: data.name.trim(),
 		emoji: data.emoji || undefined,
 		color: data.color,
-		unit: unitFor(data, signalUnit),
+		unit: unitCreate(data, signalUnit),
 		source: data.source,
 		signal: data.source === 'derived' ? data.signal : undefined,
 		target: typeof data.target === 'number' ? data.target : undefined
@@ -172,14 +199,16 @@ export function trackerCreatePayload(
 }
 
 /**
- * The same meta as `updateTracker` takes it — where an empty goal field is a
+ * The same meta as `updateTracker` takes it — where an empty field is a
  * STATEMENT, not silence.
  *
- * The editor always renders the goal field seeded from the tracker, so it is
- * only ever empty because somebody emptied it: `null`, which removes the goal.
- * `0` stays `0` (an abstinence goal), and a negative is passed through
- * unchanged for the schema to reject — clamping it here is the silent repair
- * this function was rewritten to delete.
+ * Two of them, and they are the two {@link UpdateTrackerRequest} made nullable.
+ * The goal: the editor always renders it seeded from the tracker, so it is only
+ * ever empty because somebody emptied it — `null`, which removes it. `0` stays
+ * `0` (an abstinence goal), and a negative is passed through unchanged for the
+ * schema to reject; clamping it here is the silent repair this function was
+ * rewritten to delete. The unit says the same thing for the same reason — see
+ * {@link unitUpdate}, which is the half a `Tracker`'s READERS care about.
  */
 export function trackerUpdatePayload(
 	data: TrackerFormData,
@@ -187,6 +216,7 @@ export function trackerUpdatePayload(
 ): UpdateTrackerRequest {
 	return {
 		...trackerCreatePayload(data, signalUnit),
+		unit: unitUpdate(data, signalUnit),
 		target: typeof data.target === 'number' ? data.target : null
 	};
 }
