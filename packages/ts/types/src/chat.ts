@@ -371,6 +371,16 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    *  for both — splitting them would leak WHICH member logged to everyone on
    *  the stream. */
   z.object({ type: z.literal("comparison.changed"), comparisonId: z.string() }),
+  /** The signed-in user's LIVE focus timer moved: started, paused, resumed,
+   *  re-pointed or stopped — from another device, or from a chat platform.
+   *  Payload-less on purpose, and doubly so here: a timer's meaning is derived
+   *  from the stored row and one clock, so a client that patched from an event
+   *  would be counting on its own again. Refetch `GET /focus/live`. */
+  z.object({ type: z.literal("focus.changed") }),
+  /** The user's linked chat-platform accounts changed — a new link approved, or
+   *  one revoked (possibly by an approval that MOVED it to another account).
+   *  Payload-less: refetch `GET /integrations`. */
+  z.object({ type: z.literal("integrations.changed") }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 

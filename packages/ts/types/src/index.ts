@@ -78,6 +78,14 @@ export * from "./circles.js";
 // Todos, reminders, focus sessions, exam plans, and the journal.
 export * from "./todos.js";
 
+// The live pomodoro one person is inside right now, and the pure function that
+// says what it means at a given instant.
+export * from "./focus.js";
+
+// Linking a chat-platform account to a Pendi account, and the short-lived
+// sessions a bot exchanges that link for.
+export * from "./integrations.js";
+
 // The catalog of ambient signals a tracker can be fed from.
 export * from "./tracker-signals.js";
 
