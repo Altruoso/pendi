@@ -119,6 +119,12 @@ export {
   type TrackerComparisonRow,
   type ComparisonMemberRow,
 } from "./repositories/tracker-comparison.repository";
+export {
+  MediaComparisonRepository,
+  MediaComparisonMemberRepository,
+  type MediaComparisonRow,
+  type MediaComparisonMemberRow,
+} from "./repositories/media-comparison.repository";
 export { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 export {
   DayCopyRepository,

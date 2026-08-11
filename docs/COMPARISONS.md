@@ -24,6 +24,15 @@ without asking them to put a tracker in. One participant and several watchers is
 a whole comparison, not a half-built one — nothing may treat a one-line chart as
 an error, an empty state, or a comparison waiting to become real.
 
+**A second feature inherits all of this.** "Watching together" — one TITLE two
+people follow side by side — reuses this consent model exactly, importing
+`ComparisonScope`, `ComparisonMemberStatus`, `ComparisonMemberKind`,
+`ComparisonRole`, `InviteToComparisonRequest` and the two kind predicates rather
+than declaring its own. [`WATCHING-TOGETHER.md`](WATCHING-TOGETHER.md) argues only
+what differs there (the title identity, the position-not-pace shape, the
+discovery consent); everything below is the shared half, so a change to it
+changes both.
+
 ### Four decisions everything downstream inherits
 
 1. **The audience is keyed by an enum, never a field per kind.** One `scope`

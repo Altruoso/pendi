@@ -106,6 +106,37 @@ export const STATEMENTS: readonly string[] = [
   `DELETE tracker_comparison_member WHERE user = $uid
      OR comparison IN $delComparisonIds;`,
   `DELETE tracker_comparison WHERE meta::id(id) IN $delComparisonIds;`,
+  // Watching a title together — the same three statements over the media
+  // comparison, and HERE for the same reason: the collection reads `circle`,
+  // and the circle rows are deleted two statements below. Move this block after
+  // them and the subquery silently returns nothing, stranding every
+  // circle-scoped comparison of a departing owner.
+  //
+  // A separate `LET` from the tracker block's rather than one shared list,
+  // because the two id spaces are different tables: a `meta::id` collision
+  // between a `tracker_comparison` and a `media_comparison` is unlikely rather
+  // than impossible, and reusing one variable would make it a cross-table
+  // delete. Same shape, separate scope.
+  //
+  // What goes and what stays is the tracker block's answer exactly: every
+  // comparison the user OWNS, every comparison scoped to a circle they own, and
+  // their own membership row in anyone else's — leaving other people's
+  // comparisons standing, minus this user's row and progress. The
+  // `scope = 'circle'` guard is what makes `audienceId` mean a circle id, and is
+  // not redundant: the column is keyed by the scope enum, so the day a second
+  // audience stores ITS id there this predicate still selects only circles.
+  //
+  // `tracked_media` is purged separately above, which is deliberate and not a
+  // gap: a member row points AT a media row, so dropping the membership is what
+  // ends the sharing, and the library going with it is the same delete either
+  // way.
+  `LET $delMediaComparisonIds = (SELECT VALUE meta::id(id) FROM media_comparison
+     WHERE owner = $uid
+       OR (scope = 'circle'
+           AND audienceId IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid)));`,
+  `DELETE media_comparison_member WHERE user = $uid
+     OR comparison IN $delMediaComparisonIds;`,
+  `DELETE media_comparison WHERE meta::id(id) IN $delMediaComparisonIds;`,
   `DELETE circle_member WHERE user = $uid
      OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
   `DELETE circle WHERE owner = $uid;`,
@@ -214,6 +245,8 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "availability_mark",
   "tracker_comparison",
   "tracker_comparison_member",
+  "media_comparison",
+  "media_comparison_member",
   "hangout",
   "invite",
   "circle_member",

@@ -110,6 +110,13 @@ import {
   type CreateComparisonRequest,
   type InviteToComparisonRequest,
   type UpdateComparisonRequest,
+  MediaComparison,
+  MediaComparisonProgressResponse,
+  MediaCompanionsResponse,
+  type AcceptMediaComparisonRequest,
+  type BindMediaComparisonRequest,
+  type CreateMediaComparisonRequest,
+  type UpdateMediaComparisonRequest,
   DashboardState,
   FeedRecommendation,
   FocusSession,
@@ -2677,6 +2684,193 @@ export class PendiClient {
       await this.json(
         `/tracker-comparisons/${encodeURIComponent(id)}/series?${q}`,
       ),
+    );
+  }
+
+  // ── Watching together (one title, side by side) ──────────────────────────
+
+  /**
+   * The same block again over a TITLE rather than a metric, and deliberately
+   * the same shape: every method is a MANUAL door, anything that changes the
+   * shared subject is the STEWARD's (ask the viewer's own member row's
+   * `role === 'owner'`, never `comparison.owner`), and anything a member does
+   * to their OWN row is always theirs. Everything but the three exits answers
+   * with the whole comparison; decline, leave and delete answer with nothing.
+   *
+   * Two differences worth carrying into a UI. **Inviting takes
+   * `InviteToComparisonRequest` — the tracker comparison's own type**, because
+   * naming people and the kind they join as is one question with one answer;
+   * there is no `InviteToMediaComparisonRequest` to look for. And **progress is
+   * a POSITION, not a series**: {@link getMediaComparisonProgress} takes no
+   * window, because how far through a title somebody is has no per-day shape
+   * (see `MediaComparisonMemberProgress`).
+   */
+
+  /** Every title the signed-in user is watching with somebody, pending
+   *  invitations included — a pending row is how the invitation is surfaced. */
+  async listMediaComparisons(): Promise<MediaComparison[]> {
+    return z
+      .array(MediaComparison)
+      .parse(await this.json(`/media-comparisons`));
+  }
+
+  async getMediaComparison(id: string): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.json(`/media-comparisons/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /** Start one, binding your own copy in the same act. The TITLE is derived
+   *  from `mediaId` — the server reads the identity off your row rather than
+   *  taking it twice and having to choose when the two disagree. */
+  async createMediaComparison(
+    input: CreateMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(await this.post(`/media-comparisons`, input));
+  }
+
+  /** Refresh the shared DISPLAY (steward only) — a stale title, or art the
+   *  creator's row lacked. A merge: an omitted key keeps what is stored, and
+   *  `imageUrl: null` drops the shared art back to each viewer's own. The
+   *  title's identity is not patchable at all; a different title is a different
+   *  comparison. */
+  async updateMediaComparison(
+    id: string,
+    patch: UpdateMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.patch(`/media-comparisons/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  /** Steward only — ends it for everybody. A member who wants out uses
+   *  {@link leaveMediaComparison}. */
+  async deleteMediaComparison(id: string): Promise<void> {
+    await this.del(`/media-comparisons/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Accept an invitation.
+   *
+   * `mediaId` is OPTIONAL, and its absence is the whole of how somebody joins
+   * as a WATCHER — following how far the others have got while showing none of
+   * their own. Send one to join as a participant, which is also how a person
+   * invited to watch chooses to take part instead. Whoever was invited as a
+   * PARTICIPANT must send one and the server refuses them without it: an empty
+   * body never quietly converts somebody into a watcher.
+   *
+   * Somebody who does not track the title yet has nothing to send and needs no
+   * special door — they add it to their playlist the ordinary way and then
+   * {@link bindMediaComparisonMedia}, or they accept as a watcher.
+   *
+   * Which one the viewer was invited as is on their OWN member row's `kind`,
+   * carried on the pending row itself.
+   */
+  async acceptMediaComparison(
+    id: string,
+    input: AcceptMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.post(
+        `/media-comparisons/${encodeURIComponent(id)}/accept`,
+        input,
+      ),
+    );
+  }
+
+  async declineMediaComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/media-comparisons/${encodeURIComponent(id)}/decline`,
+      {},
+    );
+  }
+
+  async leaveMediaComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/media-comparisons/${encodeURIComponent(id)}/leave`,
+      {},
+    );
+  }
+
+  /** Point your row at your own copy of the title. Always yours to do, and
+   *  nobody else's binding is yours to change. There is nothing to CHOOSE —
+   *  a playlist holds at most one row per title — so this is a confirmation,
+   *  and the case it genuinely repairs is a binding left dangling by
+   *  untracking the title and adding it back. */
+  async bindMediaComparisonMedia(
+    id: string,
+    input: BindMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.patch(
+        `/media-comparisons/${encodeURIComponent(id)}/media`,
+        input,
+      ),
+    );
+  }
+
+  /** Invite more people (steward). Takes the tracker comparison's
+   *  `InviteToComparisonRequest`, which is the same request — ids, not emails,
+   *  and anyone on either side of a block with the caller is skipped in
+   *  silence. */
+  async inviteToMediaComparison(
+    id: string,
+    input: InviteToComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.post(
+        `/media-comparisons/${encodeURIComponent(id)}/invite`,
+        input,
+      ),
+    );
+  }
+
+  /**
+   * Where each participant has got to: how much they have marked, how far in
+   * they are, and whether they have finished.
+   *
+   * **No window, and no `tz`** — unlike the tracker comparison's series, which
+   * buckets days in the caller's local reckoning. A position is a single state,
+   * so there are no local days to bucket; the one day-shaped field
+   * (`lastWatchedDay`) is already in its OWNER's local reckoning, recorded when
+   * they marked it.
+   *
+   * Not every member appears: a watcher shows nothing, so they are in
+   * `comparison.members` and nowhere in `progress`, which is why the two are
+   * joined on `userId` and never by index. **The whole payload is PER-VIEWER** —
+   * members hidden from the signed-in user are absent — so a cache holding it by
+   * comparison id alone is only ever safe within one signed-in session.
+   */
+  async getMediaComparisonProgress(
+    id: string,
+  ): Promise<MediaComparisonProgressResponse> {
+    return MediaComparisonProgressResponse.parse(
+      await this.json(`/media-comparisons/${encodeURIComponent(id)}/progress`),
+    );
+  }
+
+  /**
+   * Which friends are also watching one title and are open to company on it —
+   * the step BEFORE any comparison exists, and the answer to "we're watching
+   * the same thing?".
+   *
+   * It carries no progress and never will: where somebody has got to is what a
+   * comparison is for, and a comparison is accepted before it is read.
+   *
+   * **The answer is empty unless the viewer's OWN row for the title is
+   * `openToCompany` too.** The disclosure is symmetric by design — nobody
+   * learns what is on somebody's playlist without being findable on it
+   * themselves — so an empty list is the ordinary answer, and a surface meeting
+   * it should offer the toggle rather than report a failure. `MediaCompanion`
+   * in `@pendi/types` states all four consent clauses.
+   */
+  async findMediaCompanions(
+    provider: string,
+    externalId: string,
+  ): Promise<MediaCompanionsResponse> {
+    const q = `provider=${encodeURIComponent(provider)}&externalId=${encodeURIComponent(externalId)}`;
+    return MediaCompanionsResponse.parse(
+      await this.json(`/media-comparisons/companions?${q}`),
     );
   }
 

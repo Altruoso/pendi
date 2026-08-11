@@ -1,0 +1,268 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MediaComparison, MediaComparisonProgressResponse } from '@pendi/types';
+
+/**
+ * The positions read: when it fetches, when it deliberately does not, and what
+ * survives a retry.
+ *
+ * A surface renders its failure notice from `progressSettled`, so this marker is
+ * not bookkeeping — it is the thing a person sees. Its whole contract is a
+ * four-way split that is easy to get backwards:
+ *
+ *  - a read in flight and a read that FAILED must be distinguishable, or a
+ *    surface can only draw a blank it cannot explain;
+ *  - a settled failure must not re-fetch on every unrelated re-render;
+ *  - a WRITE must clear it, because writes do not fetch and would otherwise
+ *    never restart a failed read;
+ *  - a RETRY must NOT clear it, because the notice — and the button being
+ *    pressed, with its own in-flight label — is rendered from it.
+ *
+ * That last one shipped backwards and is the reason this file exists.
+ *
+ * Plugin-free vitest, so `$state` is the identity and the singleton deps are
+ * mocked — the `tracker-deltas.test.ts` pattern.
+ */
+const h = vi.hoisted(() => {
+	(globalThis as Record<string, unknown>).$state = <T>(v: T): T => v;
+	return {
+		getMediaComparisonProgress: vi.fn<(id: string) => Promise<MediaComparisonProgressResponse>>(),
+		acceptMediaComparison: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>(),
+		listMediaComparisons: vi.fn<() => Promise<MediaComparison[]>>()
+	};
+});
+
+class ServerRequiredError extends Error {}
+
+vi.mock('./api.js', () => ({
+	ServerRequiredError,
+	api: {
+		getMediaComparisonProgress: (id: string) => h.getMediaComparisonProgress(id),
+		acceptMediaComparison: (id: string, input: unknown) => h.acceptMediaComparison(id, input),
+		listMediaComparisons: () => h.listMediaComparisons()
+	}
+}));
+
+const ID = 'c1';
+
+const comparison = (): MediaComparison => ({
+	id: ID,
+	scope: 'friend',
+	owner: 'u1',
+	mediaKind: 'anime',
+	provider: 'anilist',
+	externalId: '1',
+	title: 'Frieren',
+	createdAt: '2026-08-01T00:00:00.000Z',
+	members: []
+});
+
+const answer = (): MediaComparisonProgressResponse => ({
+	comparison: comparison(),
+	progress: [{ userId: 'u1', watched: 3, furthest: 3 }]
+});
+
+/** A fresh module per test — the store is a singleton holding its own caches. */
+async function freshStore() {
+	vi.resetModules();
+	const { mediaComparisons } = await import('./media-comparisons.svelte.js');
+	return mediaComparisons;
+}
+
+/** A promise this test controls, so the IN-FLIGHT window can be asserted rather
+ *  than inferred. The defect this file pins was only visible there. */
+function deferred<T>() {
+	let resolve!: (v: T) => void;
+	let reject!: (e: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	h.getMediaComparisonProgress.mockResolvedValue(answer());
+	h.listMediaComparisons.mockResolvedValue([]);
+});
+
+describe('the first read', () => {
+	it('is undefined and unsettled while in flight, then settles with the answer', async () => {
+		const store = await freshStore();
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValue(d.promise);
+
+		expect(store.progress(ID)).toBeUndefined();
+		// In flight is NOT settled — the distinction the whole notice rests on.
+		expect(store.progressSettled(ID)).toBe(false);
+
+		d.resolve(answer());
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+	});
+
+	it('deduplicates concurrent readers', async () => {
+		const store = await freshStore();
+		store.progress(ID);
+		store.progress(ID);
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('a failed read', () => {
+	it('settles without an answer, which is how a surface tells it from loading', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+		expect(store.progress(ID)).toBeUndefined();
+	});
+
+	it('does not re-fire on a later read of the same dead endpoint', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+		store.progress(ID);
+		store.progress(ID);
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(1);
+	});
+
+	/** A mode with no comparison backend is a settled "there is nothing here",
+	 *  not a failure to retry. */
+	it('caches null for a ServerRequiredError', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new ServerRequiredError('local'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+		expect(store.progress(ID)).toBeNull();
+	});
+});
+
+describe('retryProgress keeps the marker the notice is drawn from', () => {
+	/**
+	 * **The regression this file was written for.**
+	 *
+	 * `retryProgress` used to reuse `#invalidateProgress`, which clears the
+	 * marker synchronously before the fetch. Where only the positions read had
+	 * failed, that made the surface's `trouble` go undefined the instant the
+	 * button was pressed — unmounting the sentence AND the button carrying its
+	 * own `disabled` and "Checking…", so the in-flight affordance added for
+	 * exactly this branch could never appear, and the person got a blank column
+	 * for the whole failure latency instead.
+	 *
+	 * Asserted MID-FLIGHT, because that is the only window it was ever wrong in.
+	 */
+	it('stays settled for the whole of a retry', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValue(d.promise);
+		const inFlight = store.retryProgress(ID);
+
+		// The notice — and the button being pressed — must still be rendered here.
+		expect(store.progressSettled(ID)).toBe(true);
+		expect(store.progress(ID)).toBeUndefined();
+
+		d.resolve(answer());
+		await inFlight;
+		// Now there is data, so the notice goes away because the surface HAS
+		// something to draw, not because the marker was cleared out from under it.
+		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+		expect(store.progressSettled(ID)).toBe(true);
+	});
+
+	it('leaves the notice standing when the retry fails too', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+
+		await store.retryProgress(ID);
+		expect(store.progressSettled(ID)).toBe(true);
+		expect(store.progress(ID)).toBeUndefined();
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
+	});
+
+	/**
+	 * **The PLAYLIST branch, which the cases above never reach.**
+	 *
+	 * The notice retries both reads, so this method is also called when the
+	 * positions are perfectly good and the playlist is what failed. Dropping the
+	 * cached answer there made `progress()` undefined for the length of the round
+	 * trip — and a surface that tells the two failures apart can only read a
+	 * settled read with no answer as that read having failed. The person tapped
+	 * "Your playlist didn't load…" and watched it become "Couldn't load how far
+	 * everyone has got.", a past-tense claim about a read that had succeeded.
+	 *
+	 * Asserted MID-FLIGHT, because that is the whole of the window it was wrong
+	 * in, and the invariant it protects is: a settled read with no cached answer
+	 * means the read failed.
+	 */
+	it('keeps a good answer through a retry, so a healthy read never reads as failed', async () => {
+		const store = await freshStore();
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progress(ID)).not.toBeUndefined());
+
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValue(d.promise);
+		const inFlight = store.retryProgress(ID);
+
+		// The answer that already succeeded is still here, so nothing can mistake
+		// its absence for a failure of the read that produced it.
+		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+		expect(store.progressSettled(ID)).toBe(true);
+
+		const moved = answer();
+		moved.progress = [{ userId: 'u1', watched: 9, furthest: 9 }];
+		d.resolve(moved);
+		await inFlight;
+		// Replaced when its replacement lands, never blanked in between.
+		expect(store.progress(ID)?.progress[0].furthest).toBe(9);
+	});
+
+	it('actually re-asks the server, unlike a plain read of a settled failure', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(1);
+
+		h.getMediaComparisonProgress.mockResolvedValue(answer());
+		await store.retryProgress(ID);
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
+		expect(store.progress(ID)).not.toBeUndefined();
+	});
+});
+
+describe('a write clears the marker, because a write does not fetch', () => {
+	/**
+	 * The mirror of the rule above, and why the clear belongs in
+	 * `#invalidateProgress` rather than being deleted outright: `accept`, `bind`
+	 * and a playlist edit all change what the positions are and none of them
+	 * reads them, so the marker is what turns their invalidation into the next
+	 * read.
+	 */
+	it('lets a failed read restart after accepting', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+
+		h.acceptMediaComparison.mockResolvedValue(comparison());
+		h.getMediaComparisonProgress.mockResolvedValue(answer());
+		await store.accept(ID, { mediaId: 'm1' });
+
+		expect(store.progressSettled(ID)).toBe(false);
+		// And the next read of the surface fetches again rather than sitting on a
+		// failure that is no longer current.
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progress(ID)).not.toBeUndefined());
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
+	});
+});

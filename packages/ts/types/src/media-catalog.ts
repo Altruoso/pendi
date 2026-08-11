@@ -136,6 +136,26 @@ export const TrackedMedia = z.object({
   /** Set when everything's watched (auto) or the user marks it done. */
   completedAt: z.iso.datetime().optional(),
   addedAt: z.iso.datetime(),
+  /**
+   * Whether the user is open to being FOUND on this title by friends who are
+   * also watching it — the consent behind `MediaCompanionsResponse`
+   * (media-comparisons.ts), and the only thing that makes any part of a private
+   * playlist visible to anybody.
+   *
+   * **ABSENT AND `false` BOTH MEAN NO**, and absent is what every existing row
+   * says — a privacy switch has to fail closed, so nothing back-fills this and
+   * nothing may read a missing value as consent. `.optional()` rather than
+   * `.default(false)` for the reason AI.md gives about new fields on existing
+   * entities: a default would make it required on the inferred type and break
+   * every construction site.
+   *
+   * Its whole scope is ONE disclosure, to one audience: an accepted friend who
+   * has ALSO turned it on for the SAME title may learn that this title is on
+   * this playlist. It publishes nothing about the rest of the library, nothing
+   * about progress (that needs a comparison, which is separately accepted), and
+   * nothing to anybody who is not already a friend.
+   */
+  openToCompany: z.boolean().optional(),
 });
 export type TrackedMedia = z.infer<typeof TrackedMedia>;
 
@@ -151,6 +171,18 @@ export const UpdateTrackedRequest = z.object({
    *  counter buckets locally). Supplied by the client layer; see `localDayISO`
    *  (trackers.ts). */
   captureDay: z.iso.date().optional(),
+  /**
+   * Turn being findable on this title by friends on or off — the MANUAL door for
+   * `TrackedMedia.openToCompany`, and the only door there is (nothing infers it,
+   * and no AI tool may own it).
+   *
+   * Omitted leaves the stored value alone, like every other field here; `false`
+   * withdraws consent, and withdrawing must keep working forever, so this is a
+   * plain boolean rather than a set-only flag. It has no bearing on comparisons
+   * that already exist — those were separately accepted and are left by their
+   * members, not by going quiet here.
+   */
+  openToCompany: z.boolean().optional(),
 });
 export type UpdateTrackedRequest = z.infer<typeof UpdateTrackedRequest>;
 

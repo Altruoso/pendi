@@ -5,7 +5,7 @@ import type { DbHandle } from "../db-handle";
 import { ActivityCounterRepository } from "./activity-counter.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
-const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, coverItemId, url, meta, watchedEpisodes, completedAt, addedAt`;
+const FIELDS = `meta::id(id) AS id, kind, provider, externalId, title, imageUrl, coverItemId, url, meta, watchedEpisodes, completedAt, addedAt, openToCompany`;
 
 /** Media the user tracks for releases. Normal surreal record ids. */
 export class TrackedMediaRepository extends BaseRepository {
@@ -143,6 +143,102 @@ export class TrackedMediaRepository extends BaseRepository {
     );
   }
 
+  /**
+   * Turn "friends may find me on this title" on or off for one of the user's
+   * own rows — the single write behind `TrackedMedia.openToCompany`, and the
+   * only thing that makes any part of a private playlist visible to anybody.
+   *
+   * Scoped by user in the predicate like every other write here, so a row id
+   * belonging to somebody else is a no-op rather than a cross-account grant.
+   *
+   * `false` is STORED rather than unset, and that is deliberate even though
+   * absent and `false` mean the same thing to every reader: MERGE cannot remove
+   * a key, so an unset would have to be a `SET NONE`, and withdrawing consent is
+   * the one operation here that must never depend on a second statement landing.
+   */
+  async setOpenToCompany(
+    userId: string,
+    id: string,
+    value: boolean,
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE tracked_media MERGE { openToCompany: $v }
+        WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
+      { tid: id, uid: userId, v: value },
+    );
+  }
+
+  /**
+   * Which of these CANDIDATES track a title and are open to company on it — the
+   * read behind "who else is watching this".
+   *
+   * **The consent gate is the signature.** It cannot answer without being handed
+   * a candidate set, so there is no page size, offset or title that walks it into
+   * strangers: the caller passes the viewer's ACCEPTED friends minus anyone on
+   * either side of a block, and the widest possible answer is a subset of people
+   * the viewer already knows. Contrast {@link usersTracking}, which asks the same
+   * question of the whole deployment and must never reach a person.
+   *
+   * **The SYMMETRY is enforced here too, not left to the caller.** The viewer is
+   * put into the same `IN` list as the candidates, and if their OWN row for this
+   * title does not come back `openToCompany = true` the answer is empty — nobody
+   * learns what is on somebody's playlist without being findable on it
+   * themselves. It costs no extra query, and it is the clause the whole privacy
+   * model was invented around, so it does not belong in a comment asking someone
+   * else to remember it. That the viewer's own row is a `tracked_media` row in
+   * the very table this method already reads is what makes it enforceable at
+   * all.
+   *
+   * ONE clause is genuinely the caller's and cannot be checked from here: that
+   * `candidateUserIds` really are the viewer's accepted, unblocked friends. This
+   * method cannot see a friendship or a block. `MediaCompanionsResponse` in
+   * `@pendi/types` states all four clauses together.
+   *
+   * On the plan: the bounded id list drives the read rather than a scan of every
+   * row that ever named this title — the planner answers `user IN $uids` as a
+   * UNION of per-candidate `tracked_media_user` seeks (verified on the pinned
+   * 3.1.3; `tracked_media_unique` is not what serves it, despite leading with
+   * the same column). `user` is matched as a plain id STRING because that is the
+   * only form the single write choke (`track`) produces — the same assumption
+   * `usersTracking` makes when it skips anything else.
+   */
+  async openCompanions(
+    provider: string,
+    externalId: string,
+    viewerUserId: string,
+    candidateUserIds: string[],
+  ): Promise<string[]> {
+    if (!candidateUserIds.length) return [];
+    // The viewer rides along in the same lookup, so the symmetry check costs a
+    // set membership rather than a round trip. They are excluded from the
+    // ANSWER below regardless of how they got into the candidate list.
+    const uids = [...new Set([viewerUserId, ...candidateUserIds])];
+    const [rows] = await this.db.query<[Array<{ user?: unknown }>]>(
+      `SELECT user FROM tracked_media
+        WHERE user IN $uids AND provider = $provider AND externalId = $eid
+          AND openToCompany = true;`,
+      { uids, provider, eid: externalId },
+    );
+    const open = new Set<string>();
+    for (const row of rows ?? []) {
+      if (typeof row.user === "string") open.add(row.user);
+    }
+    // Fail CLOSED, and before anything is reported: a viewer who has not opened
+    // this title (or does not track it at all) is told about nobody.
+    if (!open.has(viewerUserId)) return [];
+    const allowed = new Set(candidateUserIds);
+    allowed.delete(viewerUserId);
+    const out = new Set<string>();
+    for (const row of rows ?? []) {
+      // Re-check membership in TS as well: the predicate is the gate, and a
+      // second reading of it costs nothing next to the thing it protects.
+      if (typeof row.user === "string" && allowed.has(row.user)) {
+        out.add(row.user);
+      }
+    }
+    return [...out];
+  }
+
   /** Link a row's custom cover to a library item the user owns (or clear the
    *  link — MERGE can't unset, so the clear is an explicit SET NONE). Only
    *  the LINK lives here; the library item is the user's asset and is never
@@ -208,6 +304,14 @@ export class TrackedMediaRepository extends BaseRepository {
    * Reverse lookup for the release-notification sweep: which users track each
    * of these titles, with just enough state to decide whether to tell them.
    * Batched — one query covers a whole sweep window.
+   *
+   * **CONSENT-FREE, and it must stay that way and stay out of anything a person
+   * reads.** It answers across the WHOLE deployment with no friendship, block or
+   * opt-in filter anywhere, because its one caller notifies each returned user
+   * about their OWN row — nobody ever learns who else came back. Backing a "who
+   * else is watching this" surface with it would hand a stranger the reverse
+   * index of every private playlist. That question has its own read with the
+   * gate built into its signature: {@link openCompanions}.
    *
    * The WHERE matches the RAW columns (`provider IN … AND externalId IN …`) so
    * the `tracked_media_unique` index can serve it; an earlier

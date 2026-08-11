@@ -367,9 +367,17 @@ export const AcceptComparisonRequest = z.object({
 });
 export type AcceptComparisonRequest = z.infer<typeof AcceptComparisonRequest>;
 
-/** Invite more people. Ids, not emails: a comparison is only ever offered to
- *  someone the inviter already shares a friendship or a circle with, so there
- *  is nobody to reach who does not already have an account. */
+/**
+ * Invite more people. Ids, not emails: a comparison is only ever offered to
+ * someone the inviter already shares a friendship or a circle with, so there is
+ * nobody to reach who does not already have an account.
+ *
+ * **Shared with the MEDIA comparison** (media-comparisons.ts), which declares no
+ * invitation type of its own: naming people and the kind they join as is one
+ * question with one answer, and a second identical type is the clone AI.md's
+ * reuse rule exists to prevent. So a change here reaches both features — which
+ * is the point, and worth knowing before making one.
+ */
 export const InviteToComparisonRequest = z.object({
   userIds: z.array(z.string()).min(1).max(50),
   /** What everybody named here joins as — the same field, the same meaning and
