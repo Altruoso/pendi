@@ -3,11 +3,16 @@
 	// `focusState` (a server-held row, cached), so this component owns nothing
 	// but the two idle pickers and whether its own sheet is open.
 	//
-	// That is what makes the timer survive: closing the sheet, navigating away,
-	// reloading the tab or picking the phone up instead all keep the same run,
-	// because none of them is where the run was kept. The countdown is derived
-	// from the row on every tick rather than decremented here, so a sleeping
-	// laptop wakes up correct.
+	// That is what makes the timer survive: closing the sheet or navigating away
+	// keep the same run, because neither is where the run is kept. The countdown
+	// is derived from the row on every tick rather than decremented here, so a
+	// sleeping laptop wakes up correct.
+	//
+	// Reloading the tab and picking up a different device keep it too, but only
+	// where the row is on a server. A standalone profile (byok / on-device) holds
+	// the session in memory, so it lasts as long as the page does and has no
+	// other device to travel to — the store's header states that trade honestly,
+	// and this component draws whichever of the two it is given without caring.
 	//
 	// Recording is the server's job now — `stop('finish')` returns what it wrote
 	// down, which is why there is no `recordFocus` call left in this file.
@@ -51,8 +56,11 @@
 	}
 
 	async function finish() {
-		const { recorded } = await focusState.stop('finish');
+		// Close FIRST: `stop` clears the session the moment it is called, so a
+		// sheet still open would sit on the idle pickers for the whole round trip
+		// — a flash of "start a timer" as a reward for finishing one.
 		open = false;
+		const { recorded } = await focusState.stop('finish');
 		if (!recorded) return;
 		const n = recorded.completedIntervals;
 		toast.success(`${n} focus interval${n > 1 ? 's' : ''} in the bank.`);
@@ -140,8 +148,10 @@
 
 <!-- The session survives dismissal: a small floating pill (docked above the nav
      pill and clear of the system bar) keeps the countdown in view and reopens
-     the timer on tap. It now follows the RUN rather than the page — the row is
-     on the server, so a reload or a trip to another tab finds it still here. -->
+     the timer on tap. It now follows the RUN rather than the page: wherever
+     this component is mounted, it draws whatever session the store holds —
+     which, on a server-backed profile, is one a reload or another tab finds
+     still going. -->
 {#if !open && running}
 	<button
 		type="button"
