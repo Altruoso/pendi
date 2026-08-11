@@ -23,6 +23,7 @@ import {
 	UNAVAILABLE_COPY,
 	canOperate,
 	chatNudgeSection,
+	hasKnownChatLink,
 	prefsPatch,
 	settingTrust,
 	showsChatSwitch
@@ -145,24 +146,63 @@ describe('which face the chat-app section wears', () => {
 		expect(chatNudgeSection(0, true, false)).toBe('switch');
 	});
 
-	it('withholds the switch only when it could do nothing in either direction', () => {
-		const cases: [number | undefined, boolean, boolean][] = [];
+	it('keeps the switch when the stored opt-in could not be read', () => {
+		// The unknown is NOT a no. Coercing it to `false` would render "Nothing to
+		// message you on yet" and "this never turns itself on" at somebody who
+		// really does have a stored yes — the settled-belief-that-it-is-off harm
+		// the fourth face exists to prevent, reopened by any prefs blip.
+		expect(chatNudgeSection(0, false, undefined)).toBe('switch-unlinked');
+	});
+
+	it('claims the empty state only on a stored no it actually read', () => {
+		const cases: [number | undefined, boolean, boolean | undefined][] = [];
 		for (const links of [undefined, 0, 1]) {
 			for (const failed of [true, false]) {
-				for (const stored of [true, false]) cases.push([links, failed, stored]);
+				for (const stored of [true, false, undefined]) cases.push([links, failed, stored]);
 			}
 		}
 		for (const [links, failed, stored] of cases) {
 			const section = chatNudgeSection(links, failed, stored);
 			const label = `links=${links} failed=${failed} stored=${stored}`;
-			// The switch is absent only where the account is confirmed empty AND no
-			// permission is outstanding. Everywhere else it must be reachable.
-			const confirmedEmptyAndUngranted = !failed && links === 0 && !stored;
+			// Absent only where the account is confirmed empty AND a `false` was
+			// really read. `undefined` is not a `false`.
+			const confirmedEmptyAndUngranted = !failed && links === 0 && stored === false;
 			if (section !== 'loading') {
 				expect(showsChatSwitch(section), label).toBe(!confirmedEmptyAndUngranted);
 			}
 			expect(section === 'unlinked', label).toBe(confirmedEmptyAndUngranted);
 		}
+	});
+});
+
+describe('whether a chat link is known to exist', () => {
+	// Kept apart from `showsChatSwitch` because the two diverge in exactly the
+	// states that matter, and conflating them put a false sentence on the page:
+	// the switch is visible for a stranded yes and for a failed list read, and
+	// neither is evidence that a chat account exists to carry a time zone.
+	it('is true only when the read worked and counted at least one', () => {
+		expect(hasKnownChatLink(1, false)).toBe(true);
+		expect(hasKnownChatLink(9, false)).toBe(true);
+	});
+
+	it('is false with nothing connected, nothing counted, or nothing readable', () => {
+		expect(hasKnownChatLink(0, false)).toBe(false);
+		expect(hasKnownChatLink(undefined, false)).toBe(false);
+		expect(hasKnownChatLink(undefined, true)).toBe(false);
+		// A count from before a failure is not a count we still trust.
+		expect(hasKnownChatLink(3, true)).toBe(false);
+	});
+
+	it('never asserts a link in a state that merely shows the switch', () => {
+		// The regression in one line: every face that shows a switch WITHOUT a
+		// counted link must not be mistaken for evidence of one.
+		const stranded = chatNudgeSection(0, false, true);
+		expect(showsChatSwitch(stranded)).toBe(true);
+		expect(hasKnownChatLink(0, false)).toBe(false);
+
+		const unreadable = chatNudgeSection(undefined, true, false);
+		expect(showsChatSwitch(unreadable)).toBe(true);
+		expect(hasKnownChatLink(undefined, true)).toBe(false);
 	});
 });
 

@@ -92,38 +92,70 @@ export type ChatNudgeSection = 'loading' | 'unlinked' | 'switch-unlinked' | 'swi
 /**
  * `links` is the number of connected chat accounts, `undefined` until the read
  * lands; `listFailed` is whether that read threw; `storedOptIn` is the stored
- * `chatNudges` value, and the caller must pass `false` when the prefs read
- * failed, because a factory seed is not a stored answer.
+ * `chatNudges` value, and **`undefined` there means "we could not read it"** —
+ * the caller must pass `undefined`, never `false`, when the prefs read failed.
  *
- * Two asymmetries decide this, and both run the same way — toward keeping the
- * control visible:
+ * That tri-state is the whole point. A factory seed is not an answer, and
+ * coercing the unknown to `false` reopens exactly the harm the fourth face
+ * exists to prevent: prefs blip + nothing linked would render "Nothing to
+ * message you on yet" and "this never turns itself on" at somebody who really
+ * does have a stored `yes`, leaving them with the settled belief it is off.
  *
- * A failed READ is not an empty account. That is the distinction
+ * So the empty state requires POSITIVE knowledge of a `false`. Three asymmetries
+ * decide this and all three run the same way — toward keeping the control
+ * visible, because every wrong guess in the other direction hides a permission:
+ *
+ * A failed link READ is not an empty account. That is the distinction
  * `integrations.svelte` draws, and collapsing it would hide the switch from
  * somebody who has links, on the strength of one timeout.
+ *
+ * An unreadable PREFERENCE is not a `no`, for the same reason.
  *
  * And a stored `yes` with nothing connected is NOT a dead toggle. The
  * remove-empty-chrome argument only holds while the switch is inert in both
  * directions; with a `true` stored, turning it OFF is a real and observable act.
  * Hiding it there would leave somebody who granted this and later disconnected
- * with a permission they can neither see nor withdraw — and, because the empty
- * state's copy says nothing turns itself on, the settled belief that it is off.
- * Reconnecting would then resume the DMs with no fresh yes ever given.
+ * with a permission they can neither see nor withdraw, and reconnecting would
+ * resume the DMs with no fresh yes ever given.
  */
 export function chatNudgeSection(
 	links: number | undefined,
 	listFailed: boolean = false,
-	storedOptIn: boolean = false
+	storedOptIn: boolean | undefined = undefined
 ): ChatNudgeSection {
 	if (listFailed) return 'switch';
 	if (links === undefined) return 'loading';
 	if (links > 0) return 'switch';
-	return storedOptIn ? 'switch-unlinked' : 'unlinked';
+	// links === 0. Only a read `false` earns the empty state; `true` and
+	// `undefined` both keep the switch reachable.
+	return storedOptIn === false ? 'unlinked' : 'switch-unlinked';
 }
 
-/** Whether a face shows the real switch, in any of its variants. */
+/**
+ * Whether a face shows the real switch, in any of its variants.
+ *
+ * A **control-visibility** predicate, and only that. It is deliberately true for
+ * `switch-unlinked`, which is the face for "nothing is connected" — so it must
+ * never be used to gate a factual claim about links existing. For that, ask
+ * {@link hasKnownChatLink}.
+ */
 export function showsChatSwitch(section: ChatNudgeSection): boolean {
 	return section === 'switch' || section === 'switch-unlinked';
+}
+
+/**
+ * Whether a chat account is KNOWN to exist — we asked, the read worked, and the
+ * answer was at least one.
+ *
+ * Separate from {@link showsChatSwitch} because the two questions diverge in
+ * precisely the states that matter. A stranded `yes` shows the switch with
+ * nothing connected; a failed list read shows the switch having counted nothing
+ * at all. Anything asserting a fact about the person's links — "your chat apps
+ * still follow the zone you connected in" — has to ask this one, or it makes a
+ * promise on behalf of accounts that do not exist.
+ */
+export function hasKnownChatLink(links: number | undefined, listFailed: boolean = false): boolean {
+	return !listFailed && links !== undefined && links > 0;
 }
 
 /* ────────────────────────────────────────────────────────────────────────────

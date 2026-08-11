@@ -29,9 +29,9 @@
 		UNAVAILABLE_COPY,
 		canOperate,
 		chatNudgeSection,
+		hasKnownChatLink,
 		prefsPatch,
-		settingTrust,
-		showsChatSwitch
+		settingTrust
 	} from './notifications-view.js';
 
 	type Row = { key: keyof NotificationPrefs; title: string; desc: string };
@@ -221,12 +221,12 @@
 	const prefsTrust = $derived(settingTrust(loaded, prefsFailed));
 	const quietTrust = $derived(settingTrust(loaded, quietFailed));
 
-	/** Which face the chat-app section wears. The stored opt-in only counts as
-	 *  stored when the prefs read actually worked: a factory `false` is not an
-	 *  answer, and treating it as one would hide the switch from the very person
-	 *  whose permission we failed to read. */
+	/** Which face the chat-app section wears. When the prefs read failed the
+	 *  stored opt-in is passed as `undefined` — genuinely UNKNOWN, not `false`:
+	 *  the seed is a guess, and handing it over as an answer would hide the
+	 *  switch from the very person whose permission we could not read. */
 	const chatSection = $derived(
-		chatNudgeSection(chatLinks, chatLinksFailed, !prefsFailed && prefs.chatNudges)
+		chatNudgeSection(chatLinks, chatLinksFailed, prefsFailed ? undefined : prefs.chatNudges)
 	);
 
 	async function loadPrefs() {
@@ -313,9 +313,17 @@
 		// Never write a window we never read. Unlike the prefs patch, this PUTs the
 		// window whole, so a save from an unread page replaces a real stored window
 		// with the factory seed — and `quietSaved` is that same seed, so the
-		// rollback above cannot bring the real one back. The controls are disabled
-		// in this state; the guard is here because the time fields commit on a
-		// 500ms timer that can outlive the state that armed it.
+		// rollback below cannot bring the real one back.
+		//
+		// Today this is belt AND braces rather than the only belt: `quietFailed` is
+		// set only in `loadQuiet`'s catch, reachable from mount or the retry button,
+		// and that button renders only once trust is ALREADY `unavailable` — so
+		// `ready` never reverts and the disabled controls cannot arm the timer in
+		// the first place. It is kept because the cost of being wrong here is a
+		// stored window that no rollback can recover, and because any future
+		// re-read (a live event, a focus refresh) would create exactly the
+		// transition this assumes. Reading `quietTrust` here rather than capturing
+		// it is what makes that hold: the check happens when the timer FIRES.
 		if (!canOperate(quietTrust)) return;
 		enqueue(async () => {
 			const sent = $state.snapshot(quiet);
@@ -605,14 +613,20 @@
 				<!-- Both lines describe the DEVICE clock, which is the only one they
 				     used to have to describe. A chat app carries its own zone, captured
 				     when it was connected, so the no-zone line — "nothing is being
-				     held" — is flatly wrong for somebody whose only link is a chat
-				     account: their nights are protected by that zone. -->
+				     held" — is wrong for somebody whose only link is a chat account:
+				     their nights are protected by that zone.
+
+				     Gated on a link actually COUNTED, never on the switch being
+				     visible. The switch also shows for a stranded yes (nothing
+				     connected) and for a failed list read (nothing counted), and
+				     asserting "your chat apps still follow the zone you connected
+				     in" in either state contradicts this same page one section up. -->
 				{#if quiet.zone}
 					<p class="mt-2 text-sm text-muted-foreground">
 						Times are read in {quiet.zone}, from the device you used most recently. Open Pendi
 						somewhere else and that follows you.
 					</p>
-				{:else if showsChatSwitch(chatSection)}
+				{:else if hasKnownChatLink(chatLinks, chatLinksFailed)}
 					<p class="mt-2 text-sm text-muted-foreground">
 						No device has told Pendi its time zone yet, so nothing is held on one. Your chat apps
 						still follow the zone you connected in.
