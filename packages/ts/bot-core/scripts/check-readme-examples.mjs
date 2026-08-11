@@ -33,8 +33,13 @@
 //
 //     - run: mkdir -p packages/ts/bot-core/.readme-harness
 //     - run: cd packages/ts/bot-core/.readme-harness && npm init -y &&
-//            npm install discord.js@14.19.3 typescript
+//            npm install discord.js@14.19.3 typescript@5.9.2
 //     - run: pnpm --filter @pendi/bot-core check:readme
+//
+// BOTH versions are pinned, and typescript is the one that bites: the tsconfig
+// written below uses `baseUrl`, which TypeScript 7 removed, so an unpinned
+// install fails before it reads a single example — with an error about our
+// harness rather than about the README.
 //
 // ── How blocks are compiled ────────────────────────────────────────────────
 //
@@ -246,7 +251,9 @@ if (!existsSync(join(harness, "node_modules", "discord.js"))) {
   console.error(
     `discord.js is not installed in ${harness}.\n` +
       `Run:  mkdir -p ${harness} && cd ${harness} && npm init -y && ` +
-      `npm install discord.js@14.19.3 typescript`,
+      `npm install discord.js@14.19.3 typescript@5.9.2\n` +
+      `Both pins matter: the tsconfig this script writes uses \`baseUrl\`, ` +
+      `which TypeScript 7 removed.`,
   );
   process.exit(2);
 }

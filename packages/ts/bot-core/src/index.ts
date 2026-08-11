@@ -65,6 +65,7 @@ export {
   capLimit,
   cardToLines,
   degrade,
+  PAGE_CONTROL_SLOTS,
   replyCards,
 } from "./replies";
 

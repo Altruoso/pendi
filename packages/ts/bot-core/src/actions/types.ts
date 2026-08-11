@@ -60,9 +60,12 @@ export type BotAction =
    * `page` is the 1-based page being ASKED FOR, not the one being left. An
    * adapter draws "previous" as `page - 1` and "next" as `page + 1`.
    *
-   * Small, like everything here: the encoding is `1|page.turn|<cursor>|<page>`,
-   * so the fixed part costs 16 characters and the cursor gets the rest of the
-   * budget. See {@link pageCursorBudget}, which computes exactly how much.
+   * Small, like everything here: the encoding is `1|page.turn|<cursor>|<page>`
+   * and the cursor gets whatever the id budget has left. Ask
+   * `pageCursorBudget()` for that figure rather than subtracting the fixed part
+   * by hand — it measures the real encoding, whereas a number written into
+   * prose is one wire-format change away from being wrong, and being wrong here
+   * means a cursor one character over budget that silently spills to the store.
    */
   | { kind: "page.turn"; cursor: string; page: number }
   /** Confirm one previewed change from an AI turn. */

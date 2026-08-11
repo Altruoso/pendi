@@ -200,6 +200,20 @@ export interface BotForm {
 }
 
 /**
+ * Button slots {@link degrade} holds back for page controls, when a reply stays
+ * paged.
+ *
+ * Two: previous and next. It is a fact about the model rather than about any
+ * vendor — a linear sequence of pages has exactly two directions to move in —
+ * which is why it lives here and not on {@link PlatformLimits}.
+ *
+ * Exported so an adapter with different chrome can do the sum against a named
+ * number instead of a 2 copied out of prose, which is precisely the drift this
+ * package keeps getting bitten by.
+ */
+export const PAGE_CONTROL_SLOTS = 2;
+
+/**
  * This reply is one page of a longer answer.
  *
  * Neutral on purpose. The reply DECLARES where it sits and how to ask for
@@ -207,9 +221,24 @@ export interface BotForm {
  * Discord, a line of text on IRC, and something else again on the platform
  * nobody has written an adapter for yet. Core supplies the fact, each adapter
  * supplies the gesture.
+ *
+ * **The button budget you receive already pays for the page controls.** When
+ * paging survives folding, {@link degrade} holds {@link PAGE_CONTROL_SLOTS}
+ * buttons back before clamping `actions`, so an adapter drawing prev/next
+ * alongside `reply.actions` fits without doing arithmetic of its own. A
+ * platform that draws MORE than two page controls — first/last, or a jump menu
+ * — is over its budget again, and the fix is the same one `maxButtons` exists
+ * for: pass a smaller `maxButtons` reflecting what its own chrome costs.
  */
 export interface BotPaging {
-  /** Which page this is, 1-based. */
+  /**
+   * Which page this is, 1-based.
+   *
+   * {@link degrade} floors this (and `pageCount`) before an adapter sees it, so
+   * what arrives is always a number the codec will accept. A `page` of 0 drawn
+   * as "previous" would encode as page -1, which `decodeAction` refuses — a
+   * freshly drawn button answering "that button is from an older Pendi".
+   */
   page: number;
   /**
    * How many pages there are in total.
@@ -498,20 +527,27 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   // them flattened and writes them back split. A reply carrying only `card` —
   // which is every reply written before `cards` existed — goes through here and
   // comes out byte-identical to what the single-card branch used to produce.
+  // The two slots are `delete`d rather than set to `undefined` when empty, so a
+  // reply that never had a card does not come back wearing `card: undefined`.
+  // Every read in this package is truthiness-based and would not care, but the
+  // claim above is "identical", and a key that only appears after folding is
+  // enough to break a `toStrictEqual` or anything enumerating keys.
   let cardOverflow: BotCard[] = [];
   const cards = replyCards(out);
   if (caps.tier === "text") {
     for (const c of cards) {
       text = appendLines(text, cardToLines(c, maxCardFields));
     }
-    out.card = undefined;
-    out.cards = undefined;
+    delete out.card;
+    delete out.cards;
   } else {
     const clamped = cards.map((c) => clampCardFields(c, maxCardFields));
     const kept = clamped.slice(0, maxCards);
     cardOverflow = clamped.slice(maxCards);
-    out.card = kept[0];
-    out.cards = kept.length > 1 ? kept.slice(1) : undefined;
+    if (kept.length > 0) out.card = kept[0];
+    else delete out.card;
+    if (kept.length > 1) out.cards = kept.slice(1);
+    else delete out.cards;
   }
 
   // ── Form ────────────────────────────────────────────────────────────────
@@ -557,29 +593,13 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
     }
   }
 
-  // ── Actions ─────────────────────────────────────────────────────────────
-  let overflow: BotButton[] = [];
-  if (out.actions && out.actions.length > 0) {
-    // A platform that draws no buttons is a text platform as far as buttons are
-    // concerned. Folding here rather than trying to fit them is what stops a
-    // `maxButtons` of 0 from chunking a list into empty slices forever — which
-    // it did, exhausting the heap in seconds.
-    if (caps.tier === "text" || maxButtons < 1) {
-      text = appendLines(
-        text,
-        out.actions.map((b) => `→ ${b.textFallback}`),
-      );
-      out.actions = undefined;
-    } else {
-      const clamped = out.actions.map((b) => clampButton(b, maxLabel));
-      overflow = clamped.slice(maxButtons);
-      out.actions = clamped.slice(0, maxButtons);
-    }
-  }
-
   // ── Paging ──────────────────────────────────────────────────────────────
-  // Last, so the page line lands under the list it belongs to rather than
-  // between the list and the instructions for acting on it.
+  // Decided HERE but written last. Whether paging survives has to be known
+  // before buttons are clamped, because page controls need slots out of the
+  // same `maxButtons` the reply's own buttons are about to spend — and the line
+  // it folds to has to land under those buttons' fallbacks rather than between
+  // the list and the instructions for acting on it.
+  let pageLine: string | undefined;
   if (out.paging) {
     const page = limit(out.paging.page, 1);
     // A `pageCount` below the page we are on is nonsense from somewhere
@@ -594,12 +614,51 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
     } else if (caps.tier === "text" || maxButtons < 1) {
       // No buttons to turn a page with, so the turn becomes an instruction. The
       // command supplies its own syntax; core supplies only where you are.
-      text = appendLines(text, [
-        `Page ${page} of ${pageCount} — ${out.paging.textFallback}`,
-      ]);
+      pageLine = `Page ${page} of ${pageCount} — ${out.paging.textFallback}`;
       out.paging = undefined;
+    } else {
+      // The surviving branch hands the ADAPTER the same floored numbers the
+      // text line would have printed. Passing the caller's raw object through
+      // was a real bug: a `page` of 0, 1.7 or NaN reached an adapter, which drew
+      // "previous" as `page - 1`, and `decodeAction` then refused its own
+      // freshly drawn button as "from an older Pendi". Sanitising for one tier
+      // and not the other is worse than not sanitising at all, because it hides
+      // where the bad value came from.
+      out.paging = { ...out.paging, page, pageCount };
     }
   }
+
+  // ── Actions ─────────────────────────────────────────────────────────────
+  // Page controls come out of the same budget as everything else, so a reply
+  // that stayed paged has fewer slots for its own buttons. Without this the
+  // adapter was handed a full row of buttons AND a live `paging`, and had to
+  // find room nobody reserved — which on Discord means the overflow row is
+  // dropped silently and the page buttons simply vanish.
+  const actionBudget = out.paging
+    ? Math.max(0, maxButtons - PAGE_CONTROL_SLOTS)
+    : maxButtons;
+
+  let overflow: BotButton[] = [];
+  if (out.actions && out.actions.length > 0) {
+    // A platform that draws no buttons is a text platform as far as buttons are
+    // concerned. Folding here rather than trying to fit them is what stops a
+    // `maxButtons` of 0 from chunking a list into empty slices forever — which
+    // it did, exhausting the heap in seconds. A budget spent down to nothing by
+    // page controls lands in the same place, and for the same reason.
+    if (caps.tier === "text" || actionBudget < 1) {
+      text = appendLines(
+        text,
+        out.actions.map((b) => `→ ${b.textFallback}`),
+      );
+      out.actions = undefined;
+    } else {
+      const clamped = out.actions.map((b) => clampButton(b, maxLabel));
+      overflow = clamped.slice(actionBudget);
+      out.actions = clamped.slice(0, actionBudget);
+    }
+  }
+
+  if (pageLine) text = appendLines(text, [pageLine]);
 
   out.text = text;
 
@@ -623,8 +682,8 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
     });
   }
   while (overflow.length > 0) {
-    const chunk = overflow.slice(0, maxButtons);
-    overflow = overflow.slice(maxButtons);
+    const chunk = overflow.slice(0, actionBudget);
+    overflow = overflow.slice(actionBudget);
     tail.push({ text: MORE, actions: chunk, audience: out.audience });
   }
 

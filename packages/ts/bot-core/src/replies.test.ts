@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { BUTTON_CAPS, RICH_CAPS, TEXT_CAPS } from "./testing/fakes";
+import { decodeAction, encodeAction } from "./actions/codec";
 import {
   cardToLines,
   degrade,
+  PAGE_CONTROL_SLOTS,
   replyCards,
   type BotCard,
   type Reply,
@@ -621,5 +623,140 @@ describe("paging", () => {
         [out, ...(out.followUps ?? [])].flatMap((r) => replyCards(r)),
       ).toHaveLength(4);
     }
+  });
+});
+
+describe("paging and the button budget", () => {
+  const pageFallback = "/playlist list page:3";
+
+  function pagedWith(
+    paging: Partial<Reply["paging"]> & object,
+    actions = 0,
+  ): Reply {
+    return {
+      text: "x",
+      paging: {
+        page: 2,
+        pageCount: 5,
+        cursor: "playlist:tv",
+        textFallback: pageFallback,
+        ...paging,
+      },
+      ...(actions
+        ? {
+            actions: Array.from({ length: actions }, (_, i) => ({
+              label: `b${i}`,
+              style: "secondary" as const,
+              action: { kind: "todo.done" as const, todoId: `t:${i}` },
+              textFallback: `/todo done ${i}`,
+            })),
+          }
+        : {}),
+    };
+  }
+
+  it("hands the adapter page numbers the codec will accept", () => {
+    // The bug this closes: sanitising for the text line only meant a rich
+    // adapter drew "previous" from a raw page of 0 — encoding page -1, which
+    // decodeAction refuses, so a button answered "from an older Pendi" the
+    // instant it was drawn.
+    for (const bad of [0, -3, Number.NaN, 1.7]) {
+      for (const caps of [RICH_CAPS, BUTTON_CAPS]) {
+        const out = degrade(pagedWith({ page: bad as number }), caps);
+        const page = out.paging?.page as number;
+        expect(Number.isInteger(page)).toBe(true);
+        expect(page).toBeGreaterThanOrEqual(1);
+        // Round-trips as a real button, in both directions the adapter draws.
+        for (const p of [page, page + 1]) {
+          const id = encodeAction({
+            kind: "page.turn",
+            cursor: out.paging?.cursor as string,
+            page: p,
+          });
+          expect(decodeAction(id)).toEqual({
+            kind: "page.turn",
+            cursor: "playlist:tv",
+            page: p,
+          });
+        }
+      }
+    }
+  });
+
+  it("floors a nonsensical total the same way on a rich platform", () => {
+    const out = degrade(pagedWith({ page: 3, pageCount: 5.9 }), RICH_CAPS);
+    expect(Number.isInteger(out.paging?.pageCount)).toBe(true);
+    expect(out.paging?.pageCount).toBeGreaterThanOrEqual(out.paging?.page ?? 0);
+  });
+
+  it("reserves room for the page controls before clamping buttons", () => {
+    // The adapter must not be handed a full row of buttons AND live paging:
+    // Discord drops the overflow row silently, so the page buttons vanish.
+    const caps: ReplyCapabilities = { ...RICH_CAPS, maxButtons: 5 };
+    const out = degrade(pagedWith({}, 5), caps);
+    expect(out.paging).toBeDefined();
+    expect(out.actions).toHaveLength(5 - PAGE_CONTROL_SLOTS);
+    // Nothing is lost — the displaced buttons ride on follow-ups as ever.
+    const all = [out, ...(out.followUps ?? [])].flatMap((r) => r.actions ?? []);
+    expect(all).toHaveLength(5);
+  });
+
+  it("spends the whole budget on buttons when nothing is paged", () => {
+    const caps: ReplyCapabilities = { ...RICH_CAPS, maxButtons: 5 };
+    const out = degrade({ ...pagedWith({}, 5), paging: undefined }, caps);
+    expect(out.actions).toHaveLength(5);
+  });
+
+  it("gives the same budget back when paging folds away", () => {
+    // A single page is dropped, so its controls cost nothing. Both fields have
+    // to say so: a `page` of 2 over a `pageCount` of 1 is a real list whose
+    // total is wrong, and degrade believes the larger rather than deleting the
+    // affordance out from under it.
+    const caps: ReplyCapabilities = { ...RICH_CAPS, maxButtons: 5 };
+    const out = degrade(pagedWith({ page: 1, pageCount: 1 }, 5), caps);
+    expect(out.paging).toBeUndefined();
+    expect(out.actions).toHaveLength(5);
+  });
+
+  it("folds buttons to text when the page controls take the last slot", () => {
+    // Budget spent to nothing is the same event as a platform with no buttons:
+    // every instruction survives as a line rather than being dropped.
+    const caps: ReplyCapabilities = { ...RICH_CAPS, maxButtons: 2 };
+    const out = degrade(pagedWith({}, 3), caps);
+    expect(out.actions).toBeUndefined();
+    expect(out.paging).toBeDefined();
+    for (let i = 0; i < 3; i++) expect(out.text).toContain(`/todo done ${i}`);
+  });
+
+  it("keeps the page line under the button fallbacks it belongs with", () => {
+    const out = degrade(pagedWith({}, 2), TEXT_CAPS);
+    expect(out.text.indexOf("/todo done 0")).toBeLessThan(
+      out.text.indexOf("Page 2 of 5"),
+    );
+  });
+
+  it("stays idempotent once the budget is reserved", () => {
+    const caps: ReplyCapabilities = { ...RICH_CAPS, maxButtons: 5 };
+    const once = degrade(pagedWith({}, 5), caps);
+    expect(degrade(once, caps)).toEqual(once);
+  });
+});
+
+describe("degrade leaves a reply's shape alone", () => {
+  it("adds no card keys to a reply that never had one", () => {
+    // Inert for every read in this package, which is truthiness-based — but a
+    // key that only appears after folding breaks toStrictEqual and anything
+    // enumerating keys, and the comment above the card branch claims identity.
+    for (const caps of [RICH_CAPS, BUTTON_CAPS, TEXT_CAPS]) {
+      const out = degrade({ text: "hi" }, caps);
+      expect(Object.hasOwn(out, "card")).toBe(false);
+      expect(Object.hasOwn(out, "cards")).toBe(false);
+    }
+  });
+
+  it("drops the card key when a card folds away entirely", () => {
+    const out = degrade({ text: "hi", card: { title: "t" } }, TEXT_CAPS);
+    expect(Object.hasOwn(out, "cards")).toBe(false);
+    expect(out.card).toBeUndefined();
   });
 });

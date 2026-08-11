@@ -370,7 +370,7 @@ const MY_LIMITS: PlatformLimits = {
   actionIdChars: 96, // characters in a button's opaque id
   buttons: 5, // buttons on one message
   choiceOptions: 25, // options in one select
-  cards: 10, // cards on one message
+  cards: 10, // cards on one message — NEW, and required
   cardFields: 25, // rows on one card
   formFields: 5, // inputs in one form
   labelChars: 80, // characters in a button/option label
@@ -381,6 +381,14 @@ const MY_LIMITS: PlatformLimits = {
 `DISCORD_LIMITS` is that set, already filled in. Omit `limits` and the core
 falls back to `CONSERVATIVE_LIMITS` — the smallest of everything we know, so the
 result fits anywhere and looks cramped on a platform that could have shown more.
+
+> **Breaking, if you write that literal yourself:** `cards` is a new **required**
+> member of `PlatformLimits`. Every other member is required too, and `capLimit`
+> needs a number to fall back to, so an optional one would have been a second
+> class of limit — but it does mean a full `PlatformLimits` literal written
+> against an earlier version no longer compiles until you add it. Spreading
+> `DISCORD_LIMITS`, or passing the `Partial` that `ReplyCapabilities.limits`
+> accepts, is unaffected.
 
 `degrade(reply, caps)` folds a reply to fit, and it is **the adapter's job, not
 the runtime's** — the same runtime process can serve a rich guild and a
@@ -465,6 +473,14 @@ instead of forever. And write `textFallback` in your command's real syntax
 (`/playlist list page:3`) — at the text tier it is the only way to turn a page,
 and core cannot invent an argument name it doesn't know. A `pageCount` of 1 is
 dropped entirely, so a list that happened to fit never draws a dead "next".
+
+**The button budget already pays for the page controls.** Where paging survives,
+`degrade` holds `PAGE_CONTROL_SLOTS` (2 — previous and next) back before
+clamping `actions`, so drawing page buttons beside `reply.actions` fits without
+any arithmetic of your own. `page` and `pageCount` are floored on the way out
+too, so what you receive is always something `encodeAction` will accept. If your
+platform draws more than two page controls, say so the usual way: pass a smaller
+`maxButtons`.
 
 **Forms.** When a reply carries `form`, use **the action id you just
 dispatched** as the modal's own id. The submission then comes straight back.
@@ -732,7 +748,8 @@ The surface includes, among others:
   `encodeActionRef`, `decodeAction`, `pageCursorBudget`, `ActionTooLargeError`,
   and the types `BotAction`, `ActionSpec`.
 - **Rendering** — `degrade`, `cardToLines`, `replyCards`, `capLimit`,
-  `DISCORD_LIMITS`, `CONSERVATIVE_LIMITS`, and the types `Reply`, `BotButton`,
+  `PAGE_CONTROL_SLOTS`, `DISCORD_LIMITS`, `CONSERVATIVE_LIMITS`, and the types
+  `Reply`, `BotButton`,
   `BotCard`, `BotCardImage`, `BotImageProminence`, `BotPaging`, `BotChoices`,
   `BotChoiceOption`, `BotForm`, `BotFormField`, `ReplyCapabilities`,
   `PlatformLimits`, `ReplyAudience`.
