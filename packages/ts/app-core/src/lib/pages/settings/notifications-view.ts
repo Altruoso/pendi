@@ -57,6 +57,22 @@ export function prefsPatch(
  */
 export type SettingTrust = 'loading' | 'unavailable' | 'ready';
 
+/**
+ * What the page actually KNOWS about some fact it wants to talk about.
+ *
+ * One type for every such fact on this page, because the bug it prevents has now
+ * arrived three times wearing three different hats — chat links, then the zone
+ * lines, then web-push capability — and each time the shape was the same: a
+ * boolean holding a three-state fact, whose false branch quietly asserts an
+ * absence nobody established.
+ *
+ * The rule that goes with it, and it is the whole point: **assert presence only
+ * on `some`, assert absence only on `none`, and render nothing on `unknown`.** A
+ * sentence with no `unknown` branch is a sentence that will be wrong while a
+ * fetch is in flight, and wrong forever if that fetch threw.
+ */
+export type Knowledge = 'unknown' | 'none' | 'some';
+
 export function settingTrust(loaded: boolean, failed: boolean): SettingTrust {
 	// Failure outranks `loaded`: the page marks itself loaded once every read has
 	// been ATTEMPTED, which is not the same as every read having worked.
@@ -68,6 +84,35 @@ export function settingTrust(loaded: boolean, failed: boolean): SettingTrust {
  *  the three states. Only `ready` is operable. */
 export function canOperate(trust: SettingTrust): boolean {
 	return trust === 'ready';
+}
+
+/**
+ * Whether THIS browser can be sent a web push — the same three answers, for the
+ * same reason.
+ *
+ * `getVapidKey()` has two failure modes that a boolean flattens into one, and
+ * they mean opposite things. It resolves `null` when the server has no key
+ * configured, which is a real `none`; it THROWS on a network or server fault,
+ * which is a real `unknown`. Collapsing them with `!!(await …)` inside a
+ * swallowing `catch` told a perfectly capable browser "This device can't show
+ * Pendi notifications" — permanently, since nothing re-attempts the read — and
+ * dragged the delivery banner along with it, because a capability nobody
+ * established also reads as "off".
+ *
+ * `supported` is the browser's own sync answer (no Service Worker / Push API,
+ * or iOS Safari outside a Home Screen install). It is authoritative on its own:
+ * a browser that cannot do push at all is a `none` whatever the server says, and
+ * that is the case the on-screen copy's iPhone hint is actually for.
+ *
+ * `vapidKey` is `undefined` while the read is in flight OR after it failed —
+ * both are "we have not been told". The component keeps the failure apart from
+ * the flight separately, because one deserves a retry and the other deserves a
+ * skeleton.
+ */
+export function webPushCapability(supported: boolean, vapidKey: boolean | undefined): Knowledge {
+	if (!supported) return 'none';
+	if (vapidKey === undefined) return 'unknown';
+	return vapidKey ? 'some' : 'none';
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -168,12 +213,11 @@ export function showsChatSwitch(section: ChatNudgeSection): boolean {
  * Kept apart from {@link showsChatSwitch} for the same reason: that one answers
  * whether a CONTROL is visible, and it is true in states where no link exists.
  */
-export type ChatLinkKnowledge = 'unknown' | 'none' | 'some';
 
 export function chatLinkKnowledge(
 	links: number | undefined,
 	listFailed: boolean = false
-): ChatLinkKnowledge {
+): Knowledge {
 	if (listFailed || links === undefined) return 'unknown';
 	return links > 0 ? 'some' : 'none';
 }
@@ -217,6 +261,19 @@ export const CHAT_NUDGE_COPY = {
 		'Quiet hours here follow the time zone you connected in, so they hold even if you never install the app.',
 
 	/**
+	 * Shown in the QUIET HOURS section, beside the device zone, when chat links
+	 * are known to exist.
+	 *
+	 * The two clocks really are different: the settings screen resolves its zone
+	 * from device rows, while each chat link carries the zone captured when it was
+	 * approved. Without this, a person with a registered device and a linked chat
+	 * app read "times are read in {zone}… and that follows you" in one section and
+	 * "quiet hours here follow the time zone you connected in" in another, with
+	 * nothing on the page admitting the two are not the same answer.
+	 */
+	zoneSplitNote: 'Your chat apps each keep the zone you connected them in.',
+
+	/**
 	 * Shown beside the switch when a `yes` is stored but nothing is connected.
 	 * Says plainly that nothing is being sent, without implying the switch is
 	 * pointless — turning it off is exactly what this face is for.
@@ -253,6 +310,16 @@ export const UNAVAILABLE_COPY = {
 	prefsTitle: "Couldn't load your choices.",
 	prefsBody:
 		"These switches show what Pendi does, so they're on hold rather than guessing at your settings. Have another go in a moment.",
+
+	/**
+	 * The web-push capability read. It gets a retry for the same reason the other
+	 * two do: without one, a single thrown `getVapidKey()` left the section
+	 * permanently silent about a browser that can take notifications perfectly
+	 * well, and nothing short of a page reload asked again.
+	 */
+	deviceTitle: "Couldn't check this browser.",
+	deviceBody:
+		"Pendi couldn't find out whether notifications work here, so it isn't guessing either way. Have another go in a moment.",
 
 	quietTitle: "Couldn't load your quiet hours.",
 	quietBody:

@@ -26,7 +26,8 @@ import {
 	chatNudgeSection,
 	prefsPatch,
 	settingTrust,
-	showsChatSwitch
+	showsChatSwitch,
+	webPushCapability
 } from './notifications-view.js';
 
 const KEYS = Object.keys(NotificationPrefs.shape) as (keyof NotificationPrefs)[];
@@ -175,6 +176,47 @@ describe('which face the chat-app section wears', () => {
 	});
 });
 
+describe('what is known about this browser taking a push', () => {
+	it('says `some` only for a key the server really returned', () => {
+		expect(webPushCapability(true, true)).toBe('some');
+	});
+
+	it('treats a configured-off server as a real answer, not a shrug', () => {
+		// `getVapidKey()` resolving null means web push is off on this deployment.
+		// That IS knowledge, and the section may say so.
+		expect(webPushCapability(true, false)).toBe('none');
+	});
+
+	it('trusts the browser when it says it cannot, whatever the server says', () => {
+		// No Service Worker / Push API, or iOS Safari outside a Home Screen
+		// install. Known synchronously, so it never waits on a fetch.
+		expect(webPushCapability(false, undefined)).toBe('none');
+		expect(webPushCapability(false, true)).toBe('none');
+		expect(webPushCapability(false, false)).toBe('none');
+	});
+
+	it('says `unknown` while the key read is unanswered', () => {
+		// Covers BOTH in-flight and thrown. The bug this replaces collapsed a
+		// thrown read into the same falsy flag as a configured-off server, and told
+		// a capable browser it was incapable — permanently, since nothing retried.
+		expect(webPushCapability(true, undefined)).toBe('unknown');
+	});
+
+	it('never claims an absence it has not established', () => {
+		for (const supported of [true, false]) {
+			for (const key of [true, false, undefined]) {
+				const capability = webPushCapability(supported, key);
+				const label = `supported=${supported} key=${key}`;
+				// An absence needs either the browser's own no, or a read that landed.
+				expect(capability === 'none', label).toBe(!supported || key === false);
+				expect(capability === 'some', label).toBe(supported && key === true);
+				// And the unread case is never mistaken for either.
+				expect(capability === 'unknown', label).toBe(supported && key === undefined);
+			}
+		}
+	});
+});
+
 describe('what is known about the chat links', () => {
 	it('says `some` only when the read worked and counted at least one', () => {
 		expect(chatLinkKnowledge(1, false)).toBe('some');
@@ -253,6 +295,18 @@ describe('what the chat-app section is allowed to say', () => {
 		// Load-bearing against the Billing section on the same page, which says its
 		// notices are not ours to switch off.
 		expect(description).toMatch(/billing/i);
+	});
+
+	it('admits the two clocks are different where both are on screen', () => {
+		// The device zone and a link's zone are resolved from different rows and can
+		// genuinely differ. `clockNote` states the chat one in its own section; this
+		// is what stops the quiet-hours section from presenting the device zone as
+		// the whole answer while `clockNote` says otherwise a screen away.
+		expect(CHAT_NUDGE_COPY.zoneSplitNote).toMatch(/chat apps/i);
+		expect(CHAT_NUDGE_COPY.zoneSplitNote).toMatch(/zone/i);
+		// It describes chat only — the device half is the sentence beside it, and
+		// two sentences both claiming to be "the" clock is the bug being fixed.
+		expect(CHAT_NUDGE_COPY.zoneSplitNote).not.toMatch(/\bdevice/i);
 	});
 
 	it('names the clock, because only the window is shared', () => {

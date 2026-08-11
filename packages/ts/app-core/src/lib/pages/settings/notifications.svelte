@@ -31,7 +31,8 @@
 		chatLinkKnowledge,
 		chatNudgeSection,
 		prefsPatch,
-		settingTrust
+		settingTrust,
+		webPushCapability
 	} from './notifications-view.js';
 
 	type Row = { key: keyof NotificationPrefs; title: string; desc: string };
@@ -170,7 +171,6 @@
 		zone: null
 	});
 	let loaded = $state(false);
-	let vapidAvailable = $state(false);
 	let webBusy = $state(false);
 	let nativeBusy = $state(false);
 	// Whether the stored choices came back. Kept apart from `loaded` because the
@@ -195,6 +195,14 @@
 	// "none" and "couldn't check" are different facts.
 	let chatLinks = $state<number | undefined>(undefined);
 	let chatLinksFailed = $state(false);
+	// Whether the server has a web-push key. `undefined` covers BOTH "not read
+	// yet" and "the read threw" — the two are the same to anyone deciding what to
+	// claim on screen, and only differ in what to offer next, which is what
+	// `vapidFailed` is for. `getVapidKey()` resolving null is a real answer (web
+	// push is off on this deployment) and must not be confused with either.
+	let vapidKey = $state<boolean | undefined>(undefined);
+	let vapidFailed = $state(false);
+	let vapidBusy = $state(false);
 
 	const serverBacked = () => {
 		const m = runtime.mode();
@@ -202,8 +210,16 @@
 	};
 	const onDevice = runtime.mode() === 'on-device';
 	const isNative = !!runtime.notifications();
-	const canWebPush = $derived(!isNative && notifications.webPushSupported() && vapidAvailable);
+	// What we actually know about this browser's push capability, rather than what
+	// a falsy flag implies about it.
+	const webPush = $derived(webPushCapability(notifications.webPushSupported(), vapidKey));
+	const canWebPush = $derived(!isNative && webPush === 'some');
 	const hour12 = $derived(isHour12());
+
+	// Whether this device's capability has been ESTABLISHED at all. Native answers
+	// synchronously; a browser does not, and every sentence about delivery here
+	// has to wait for the answer rather than read it off a default.
+	const deviceKnown = $derived(isNative || webPush !== 'unknown');
 
 	// Whether anything can actually reach the user ON THIS DEVICE. Category
 	// choices below are account-wide, so this being off doesn't make them
@@ -262,6 +278,21 @@
 		}
 	}
 
+	async function loadVapid() {
+		vapidBusy = true;
+		try {
+			// `null` is an answer — web push is off on this deployment — so it lands
+			// as a definite `false`, never as "we don't know".
+			vapidKey = !!(await api.getVapidKey());
+			vapidFailed = false;
+		} catch {
+			vapidKey = undefined;
+			vapidFailed = true;
+		} finally {
+			vapidBusy = false;
+		}
+	}
+
 	async function loadChatLinks() {
 		try {
 			chatLinks = (await api.listIntegrations()).length;
@@ -279,11 +310,7 @@
 		await loadPrefs();
 		void loadChatLinks();
 		await loadQuiet();
-		try {
-			vapidAvailable = !!(await api.getVapidKey());
-		} catch {
-			/* web push stays hidden */
-		}
+		await loadVapid();
 		await notifications.refreshWebState().catch(() => {});
 		loaded = true;
 	});
@@ -414,8 +441,14 @@
      ruinous as an answer. They stay disabled while it is up, so nobody acts on
      a picture we already know might be wrong. One per read, because a single
      notice covering both would vouch for whichever set nobody checked. -->
-{#snippet unavailable(title: string, body: string, busy: boolean, retry: () => void)}
-	<div class="mb-8 space-y-3 rounded-xl border border-dashed p-4">
+{#snippet unavailable(
+	title: string,
+	body: string,
+	busy: boolean,
+	retry: () => void,
+	margin: string = 'mb-8'
+)}
+	<div class="{margin} space-y-3 rounded-xl border border-dashed p-4">
 		<div>
 			<p class="font-medium">{title}</p>
 			<p class="mt-1 text-sm text-muted-foreground">{body}</p>
@@ -483,13 +516,24 @@
 					onCheckedChange={(v) => toggleWeb(v === true)}
 				/>
 			</label>
-		{:else if !loaded}
-			<!-- Same rule as the zone lines and the delivery banner below: this is an
-			     ABSENCE claim, and `canWebPush` needs `vapidAvailable`, which is false
-			     until an awaited fetch in `onMount` says otherwise. Ungated, every
-			     browser that CAN take push was told it couldn't for the length of that
-			     round trip, and then had it retracted. -->
-			<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
+		{:else if webPush === 'unknown'}
+			<!-- Same rule as the zone lines: "this device can't show notifications" is
+			     an ABSENCE claim, so it waits for an answer. `getVapidKey()` resolving
+			     null IS one (web push is off here) and lands as `none` below; a THROWN
+			     read is not, and used to be swallowed into the same falsy flag —
+			     telling a capable browser it was incapable, permanently, since nothing
+			     re-attempted the read. A retry, like the other two failed reads get. -->
+			{#if vapidFailed}
+				{@render unavailable(
+					UNAVAILABLE_COPY.deviceTitle,
+					UNAVAILABLE_COPY.deviceBody,
+					vapidBusy,
+					() => void loadVapid(),
+					''
+				)}
+			{:else}
+				<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
+			{/if}
 		{:else}
 			<p class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
 				This device can't show Pendi notifications. On iPhone, add Pendi to your Home Screen first.
@@ -638,10 +682,18 @@
 				     the person the channel exists to reach — a chat account, no app —
 				     that nothing was being held, while the server was holding it. -->
 				{#if quiet.zone}
+					<!-- Scoped to devices in its own words, which is what makes the
+					     unknown case safe: it says nothing about chat either way, so it
+					     stays true whether or not a link exists. Unscoped, "that follows
+					     you" generalised a device clock over a channel that pins its own
+					     at approval, and contradicted the chat section one screen up. -->
 					<p class="mt-2 text-sm text-muted-foreground">
-						Times are read in {quiet.zone}, from the device you used most recently. Open Pendi
-						somewhere else and that follows you.
+						On your devices these times are read in {quiet.zone}, from the one you used most
+						recently — open Pendi somewhere else and that follows you.
 					</p>
+					{#if chatKnowledge === 'some'}
+						<p class="mt-2 text-sm text-muted-foreground">{CHAT_NUDGE_COPY.zoneSplitNote}</p>
+					{/if}
 				{:else if chatKnowledge === 'some'}
 					<p class="mt-2 text-sm text-muted-foreground">
 						No device has told Pendi its time zone yet, so nothing is held on one. Your chat apps
@@ -657,9 +709,13 @@
 		</div>
 	</section>
 
-	<!-- Gated on `loaded`: web push resolves over several awaits, so an ungated
-	     banner tells every browser user they're unreachable and then takes it back. -->
-	{#if loaded && !deliveryOn}
+	<!-- Gated on `loaded` because web push resolves over several awaits, and on
+	     `deviceKnown` because "notifications are off for this device" is a claim
+	     about a capability, not a default. A thrown VAPID read leaves that
+	     capability unestablished, and without this the one swallowed exception
+	     produced two unfounded statements: the section above saying this device
+	     can't show notifications, and this banner saying nothing reaches it. -->
+	{#if loaded && deviceKnown && !deliveryOn}
 		<p class="mb-8 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
 			Notifications are off for this device, so nothing below reaches you here. These choices are
 			saved to your account, so they apply everywhere you do turn them on.
