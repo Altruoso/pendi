@@ -1,0 +1,138 @@
+// `/free` — when you, or you and somebody you tagged, are free.
+//
+// **The single most important line in this file is the one that gives two
+// different failures the same answer.** Tagging somebody who has not connected
+// Pendi, and tagging somebody who has but is not connected to you in the app,
+// both produce a 404 — and both produce identical copy.
+//
+// That is a privacy property, not a convenience. The lookup maps a platform
+// handle to a real person's name; the API gates it behind BOTH a user session
+// and an accepted friendship for exactly that reason (docs/BOT.md § "Resolving
+// somebody a person tagged"). If the bot's replies distinguished the two cases,
+// anyone could paste platform ids and learn which of them belong to Pendi
+// users — reassembling the people-search primitive the API refused to be, out
+// of nothing but the difference between two error messages.
+//
+// So: one warm line for both, and it says what to do next.
+
+import { z } from "zod";
+import { PendiApiError } from "@pendi/client";
+import type { MutualFreeWindow } from "@pendi/types";
+import { arg } from "../args";
+import { copy } from "../copy";
+import { addDays } from "../time";
+import { defineCommand } from "../spec";
+import type { CommandSpec } from "../spec";
+import type { Reply } from "../replies";
+import type { BotCtx } from "../ctx";
+
+/** A week is the useful default: far enough to plan something, near enough that
+ *  the answer still means anything. */
+const DEFAULT_DAYS = 7;
+/** Beyond a fortnight the list stops being readable in a chat message. */
+const MAX_DAYS = 14;
+
+const args = z.object({
+  user: arg
+    .userRef({ desc: "Who to compare with — leave empty for just you" })
+    .optional(),
+  days: arg
+    .integer({
+      desc: `How many days ahead (default ${DEFAULT_DAYS})`,
+      min: 1,
+      max: MAX_DAYS,
+    })
+    .optional(),
+});
+
+export const freeCommand: CommandSpec = defineCommand({
+  name: "free",
+  description: "See when you're free, or when you and a friend both are",
+  args,
+  async handler(ctx, a): Promise<Reply> {
+    const days = a.days ?? DEFAULT_DAYS;
+    if (!a.user) return ownFreeTime(ctx, days);
+
+    let name: string;
+    let userId: string;
+    try {
+      const found = await ctx.api.lookupIntegrationUser(
+        ctx.platform.kind,
+        a.user.platformUserId,
+      );
+      name = found.name;
+      userId = found.userId;
+    } catch (err) {
+      // A 404 is "no shared view", and deliberately does not distinguish WHY.
+      // See the file header — the indistinguishability is the feature.
+      if (err instanceof PendiApiError && err.status === 404) {
+        return { text: copy.free.noSharedView() };
+      }
+      throw err;
+    }
+
+    let windows: MutualFreeWindow[];
+    try {
+      windows = await ctx.api.getMutualAvailability(userId, days);
+    } catch (err) {
+      // The friendship can lapse between the two calls, and the answer to that
+      // is the same sentence — for the same reason.
+      if (err instanceof PendiApiError && err.status === 404) {
+        return { text: copy.free.noSharedView() };
+      }
+      throw err;
+    }
+
+    if (windows.length === 0) return { text: copy.free.none() };
+
+    return {
+      text: [
+        copy.free.header(a.user.display ?? name),
+        ...groupByDay(windows),
+      ].join("\n"),
+    };
+  },
+});
+
+/**
+ * Your own free gaps, day by day.
+ *
+ * `getFreeGaps` answers one date at a time, so this fans out over the window.
+ * Bounded by `MAX_DAYS`, and each day's failure is swallowed rather than
+ * failing the whole answer — a single unreadable day should not cost somebody
+ * the other six.
+ */
+async function ownFreeTime(ctx: BotCtx, days: number): Promise<Reply> {
+  const start = ctx.zone.today();
+  const dates = Array.from({ length: Math.min(days, MAX_DAYS) }, (_, i) =>
+    addDays(start, i),
+  );
+  const perDay = await Promise.all(
+    dates.map(async (date) => ({
+      date,
+      gaps: await ctx.api.getFreeGaps(date).catch(() => []),
+    })),
+  );
+
+  const lines: string[] = [];
+  for (const { date, gaps } of perDay) {
+    if (gaps.length === 0) continue;
+    lines.push(`${date}: ${gaps.map((g) => `${g.start}–${g.end}`).join(", ")}`);
+  }
+  if (lines.length === 0) return { text: copy.free.none() };
+  return { text: [copy.free.selfHeader(), ...lines].join("\n") };
+}
+
+/** One line per day, windows joined — a shape that stays readable at seven
+ *  days and does not pretend to be a calendar. */
+function groupByDay(windows: MutualFreeWindow[]): string[] {
+  const byDate = new Map<string, string[]>();
+  for (const w of windows) {
+    const bucket = byDate.get(w.date) ?? [];
+    bucket.push(`${w.start}–${w.end}`);
+    byDate.set(w.date, bucket);
+  }
+  return [...byDate.entries()].map(
+    ([date, spans]) => `${date}: ${spans.join(", ")}`,
+  );
+}
