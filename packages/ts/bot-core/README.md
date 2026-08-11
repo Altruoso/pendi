@@ -481,9 +481,9 @@ if (i.isModalSubmit()) {
 ```
 
 A form is an action mid-conversation, which is why it needs no routing of its
-own. (`form` above is the same `BotForm` you built the modal from — keep it in
-whatever per-interaction state your bot already has, or re-derive it by
-dispatching the decoded action again.)
+own — and why the submission needs nothing remembered between the two halves.
+The modal's field ids are read back off the interaction, so no `BotForm` has to
+survive the round trip in your own state.
 
 ## Writing a custom platform adapter
 
@@ -532,11 +532,12 @@ const port = (respond: (body: unknown) => Promise<void>) => ({
 });
 
 // 3. Route slash commands and block actions into the runtime.
-// @readme-expect-error — `kind` is a `ChatPlatformKind`, which today is just
-// `"discord"`. A new platform is a new value on that enum in @pendi/types —
-// one line — plus this adapter. Until it is added, this sketch does not
-// typecheck, and the README's own compile check asserts that it doesn't:
-// the day someone adds "slack", this comment has to go.
+// @readme-expect-error TS2322 slack
+// `kind` is a `ChatPlatformKind`, which today is just `"discord"`. A new
+// platform is a new value on that enum in @pendi/types — one line — plus this
+// adapter. Until it is added, this sketch does not typecheck, and the README's
+// own compile check asserts it fails with exactly that error: the day someone
+// adds "slack", this comment stops being true and the check says so.
 app.command("/pendi", async ({ command, ack, respond }) => {
   await ack();
   await runtime.handleCommand({
