@@ -15,6 +15,13 @@ export * from "./format.js";
 // See ./robust-stats.ts.
 export * from "./robust-stats.js";
 
+// One sentence per bound, said in Pendi's voice instead of zod's, living beside
+// the rules it voices so both client packages can read it and neither has to
+// hand-write a message onto every `.max()`. Installed by the client shells at
+// boot (`installFormVoice`); the API leaves it off and keeps zod's precision in
+// its logs. See ./form-voice.ts.
+export * from "./form-voice.js";
+
 /**
  * Shared Zod schemas for Pendi.
  *

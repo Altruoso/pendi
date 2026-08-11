@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import type { Todo } from '@pendi/types';
+import { z } from 'zod';
+import { zod4Client } from 'sveltekit-superforms/adapters';
+import { CreateTodoRequest, installFormVoice, type Todo } from '@pendi/types';
 import {
 	TodoForm,
 	emptied,
@@ -14,6 +16,13 @@ import {
 } from './todo-form.js';
 
 const REMIND = '2026-08-12T09:00:00.000Z';
+
+/** Every bound this form enforces, read off the request the API enforces. Not
+ *  one of these numbers is written here. */
+const EST = CreateTodoRequest.shape.estimatedMin.unwrap();
+const FIRST_STEP_MAX = CreateTodoRequest.shape.firstStep.unwrap().maxLength;
+const IF_THEN_MAX = CreateTodoRequest.shape.ifThen.unwrap().maxLength;
+const STEP_MAX = CreateTodoRequest.shape.subtasks.unwrap().element.shape.title.maxLength;
 
 function todo(over: Partial<Todo> = {}): Todo {
 	return {
@@ -461,5 +470,104 @@ describe('the priority', () => {
 
 	it('falls back to the normal one rather than sending nothing', () => {
 		expect(todoDraft(form({ priority: undefined }), false).priority).toBe(2);
+	});
+});
+
+/**
+ * What the editor SAYS, once the client shell has booted.
+ *
+ * Every bound on this form other than the two blanks {@link todoFormError}
+ * words used to answer as a parser — "Too big: expected number to be <=480" on
+ * the estimate, "Too big: expected string to have <=200 characters" on a step —
+ * because `todoFormError` returns undefined for everything it does not own and
+ * there was nothing underneath it. There is now: `@pendi/types`' `form-voice.ts`,
+ * installed by `initRuntime` at client boot.
+ *
+ * These run the WHOLE stack the editor runs — the same `zod4Client(TodoForm, {
+ * error: todoFormError })` the component hands superforms — because the claim is
+ * about composition. A per-parse map and a global map are two sources of one
+ * message, and a form is only as warm as the sentence that actually arrives.
+ */
+describe('the sentences the editor shows once a client has booted', () => {
+	const STOCK_ZOD = /^Too (big|small)\b|^Invalid input\b/i;
+
+	beforeAll(() => installFormVoice());
+	// Process-wide, so it must not outlive this file: the API parses these same
+	// shapes and keeps zod's precision by never asking for the voice.
+	afterAll(() => z.config({ customError: undefined }));
+
+	/** The message superforms would put under one field, through the editor's own
+	 *  validator rather than a re-implementation of it. */
+	const said = async (over: Partial<TodoFormData>, path: string) => {
+		const result = await zod4Client(TodoForm, { error: todoFormError }).validate(
+			form(over) as never
+		);
+		return result.success
+			? undefined
+			: result.issues.find((i) => (i.path ?? []).join('.') === path)?.message;
+	};
+
+	const CASES = [
+		{
+			what: 'a to-do estimated at a minute',
+			over: { estimatedMin: EST.minValue! - 1 },
+			path: 'estimatedMin',
+			says: `${EST.minValue} minutes is the shortest stretch worth setting aside.`
+		},
+		{
+			what: 'a to-do estimated at more than a working day',
+			over: { estimatedMin: EST.maxValue! + 1 },
+			path: 'estimatedMin',
+			says: 'Eight hours is as long as one sitting goes — longer than that wants to be more than one to-do.'
+		},
+		{
+			what: 'an activation step written out in full',
+			over: { firstStep: 'x'.repeat(FIRST_STEP_MAX! + 1) },
+			path: 'firstStep',
+			says: `That first step is a little long — ${FIRST_STEP_MAX} characters or fewer.`
+		},
+		{
+			what: 'an if-then plan written out in full',
+			over: { ifThen: 'x'.repeat(IF_THEN_MAX! + 1) },
+			path: 'ifThen',
+			says: `That if-then plan is a little long — ${IF_THEN_MAX} characters or fewer.`
+		},
+		{
+			what: 'one checklist row that is really a paragraph',
+			over: { subtasks: [{ title: 'x'.repeat(STEP_MAX! + 1), done: false }] },
+			path: 'subtasks.0.title',
+			says: `That step is a little long — ${STEP_MAX} characters or fewer.`
+		}
+	] as const;
+
+	for (const c of CASES) {
+		it(`answers ${c.what} in Pendi's words`, async () => {
+			const message = await said(c.over as Partial<TodoFormData>, c.path);
+			expect(message).toBe(c.says);
+			expect(message).not.toMatch(STOCK_ZOD);
+		});
+	}
+
+	it('still lets this form word the two blanks only it can place', () => {
+		// `title` and `subtasks.n.title` are both a `min(1)` on a string, and they
+		// are not the same request to a reader. The per-parse map outranks the
+		// global one, which is what keeps that distinction possible at all.
+		const messages = (input: unknown) =>
+			(TodoForm.safeParse(input, { error: todoFormError }).error?.issues ?? []).map(
+				(i) => i.message
+			);
+		expect(messages(form({ title: '' }))[0]).toMatch(/Say what needs doing/);
+		expect(messages(form({ subtasks: [{ title: '', done: false }] }))[0]).toMatch(
+			/Give this step a few words/
+		);
+	});
+
+	it('reads every ceiling off the request rather than out of this file', () => {
+		// The bounds above are read from `CreateTodoRequest`, so a ceiling that
+		// moves on the wire fails here instead of leaving a green test asserting a
+		// number nothing enforces any more.
+		for (const bound of [EST.minValue, EST.maxValue, FIRST_STEP_MAX, IF_THEN_MAX, STEP_MAX]) {
+			expect(bound).toEqual(expect.any(Number));
+		}
 	});
 });

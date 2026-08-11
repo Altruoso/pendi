@@ -65,23 +65,19 @@ export type CadenceFormData = z.infer<typeof CadenceFields>;
  * that applies it is shared — `form-copy.ts` — so this form and its siblings
  * cannot end up voicing the same kind of refusal two different ways.
  *
- * What is NOT covered here, stated plainly rather than left to be discovered:
- * the four numeric bounds on the recurrence arms (`minutesPerPeriod` 5–175200,
- * `periodDays` 1–365, `minutesPerOccurrence` 5–1440, `everyNDays` 1–365) and
- * `title`'s 160-character ceiling still answer in zod's own words, because
- * `say()` returns `issue.message` for any code it has no entry for. Every one of
- * them is reachable by typing — these are plain number inputs with no clamp — so
- * "Too big: expected number to be <=175200" is a sentence a person can actually
- * meet here.
+ * Only TWO entries, and that is the point. The five refusals this file used to
+ * list as an open gap — the four numeric bounds on the recurrence arms
+ * (`minutesPerPeriod` 5–175200, `periodDays` 1–365, `minutesPerOccurrence`
+ * 5–1440, `everyNDays` 1–365) and `title`'s 160-character ceiling — are worded
+ * once in `@pendi/types`' `form-voice.ts`, beside the rules that raise them, and
+ * `say()` reaches them for every form rather than only this one. They moved
+ * together, as this file asked: a bound message and a `CopyMap` entry are no
+ * longer two mechanisms with one shared vocabulary between them.
  *
- * That is a gap, not a policy. The sibling surfaces that compose their own
- * schema (`exam-plan-payload`, `time-slice-payload`, `comparison-forms`) all
- * write a sentence for every bound a person can reach, and this form should
- * read the same way; it cannot borrow theirs, because a bound message and a
- * `CopyMap` entry are two different mechanisms, which is the shared vocabulary
- * a foundation pass owes both. `title`'s ceiling could take `cappedCopy` today —
- * it is left with the others so the four numbers and the one length are fixed as
- * one voice rather than one of five moving on its own.
+ * What stays here is what only this form knows. `title` and `days` are the two
+ * fields whose EMPTY case needs a sentence, and an empty field is not a bound —
+ * it is a question this form is asking ("Give it a name") in words that suit the
+ * thing being named. The house map has nothing to say about it and should not.
  */
 const COPY: CopyMap = {
 	'title:too_small': 'Give it a name.',

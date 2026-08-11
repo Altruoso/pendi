@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-import type { ProjectCadenceRecurrence } from '@pendi/types';
+import { CreateProjectCadenceRequest, type ProjectCadenceRecurrence } from '@pendi/types';
+import { tooLong } from '../../form-copy.js';
 import {
 	CadenceForm,
 	cadenceIssues,
@@ -12,6 +13,14 @@ import {
 	updateRequestOf,
 	type CadenceFormData
 } from './cadence-form.js';
+
+/** The three arms, addressed by index because a `.find()` over a discriminated
+ *  union's options does not narrow. The order is asserted below, so a reordered
+ *  union fails loudly rather than testing a different rule. */
+const ARMS = CreateProjectCadenceRequest.shape.recurrence.options;
+const VOLUME = ARMS[0].shape;
+const WEEKDAYS = ARMS[1].shape;
+const INTERVAL = ARMS[2].shape;
 
 /** A form that is valid on every arm, so each test changes exactly one thing. */
 function fields(over: Partial<CadenceFormData> = {}): CadenceFormData {
@@ -164,6 +173,136 @@ describe('cadenceIssues', () => {
 		expect(messageAt(fields({ shape: 'volume', periodDays: undefined }), 'periodDays')).toBe(
 			'Fill this in.'
 		);
+	});
+
+	// ── The five refusals that used to answer as a parser ────────────────────
+	//
+	// Every one of these is reachable by typing — the recurrence fields are plain
+	// number inputs with no clamp, and the title input carries no `maxlength` —
+	// so "Too big: expected number to be <=175200" was a sentence a person could
+	// actually meet here. This file used to say so in a comment above `COPY` and
+	// argue that the five should move together rather than one at a time. They
+	// did: the wording lives in `@pendi/types`' `form-voice.ts`, beside the rules,
+	// and `say()` reaches it for every form rather than only this one.
+	//
+	// The figures are read off the wire schema at every edge, so a bound that
+	// moves fails here rather than leaving prose that quietly lies.
+	describe("the recurrence bounds, in Pendi's words", () => {
+		const STOCK_ZOD = /^Too (big|small)\b|^Invalid input\b/i;
+
+		it('reads the arms in the order this file assumes', () => {
+			expect([VOLUME.kind.value, WEEKDAYS.kind.value, INTERVAL.kind.value]).toEqual([
+				'volume',
+				'weekdays',
+				'interval'
+			]);
+		});
+
+		const CASES = [
+			{
+				what: 'a volume of a minute or two',
+				at: (n: number) => fields({ shape: 'volume', minutesPerPeriod: n }),
+				path: 'minutesPerPeriod',
+				bound: VOLUME.minutesPerPeriod.minValue,
+				over: -1,
+				says: (min: number) => `${min} minutes is the shortest stretch worth setting aside.`
+			},
+			{
+				what: 'more minutes than a cadence can stand for',
+				at: (n: number) => fields({ shape: 'volume', minutesPerPeriod: n, periodDays: 365 }),
+				path: 'minutesPerPeriod',
+				bound: VOLUME.minutesPerPeriod.maxValue,
+				over: 1,
+				says: () => 'A year of eight-hour days is as much time as one cadence carries.'
+			},
+			{
+				what: 'a period of no days at all',
+				at: (n: number) => fields({ shape: 'volume', periodDays: n, minutesPerPeriod: 5 }),
+				path: 'periodDays',
+				bound: VOLUME.periodDays.minValue,
+				over: -1,
+				says: () => 'A day is the shortest a period gets.'
+			},
+			{
+				what: 'a period longer than a year',
+				at: (n: number) => fields({ shape: 'volume', periodDays: n }),
+				path: 'periodDays',
+				bound: VOLUME.periodDays.maxValue,
+				over: 1,
+				says: () => 'A year is as long as a period gets.'
+			},
+			{
+				what: 'a sitting of under five minutes',
+				at: (n: number) => fields({ shape: 'weekdays', minutesPerOccurrence: n }),
+				path: 'minutesPerOccurrence',
+				bound: WEEKDAYS.minutesPerOccurrence.minValue,
+				over: -1,
+				says: (min: number) => `${min} minutes is the shortest stretch worth setting aside.`
+			},
+			{
+				what: 'more minutes in a day than a day has',
+				at: (n: number) => fields({ shape: 'weekdays', minutesPerOccurrence: n }),
+				path: 'minutesPerOccurrence',
+				bound: WEEKDAYS.minutesPerOccurrence.maxValue,
+				over: 1,
+				says: () => "A day only has 24 hours' worth of minutes in it."
+			},
+			{
+				what: 'the -3 somebody typed into “Every (days)”',
+				at: (n: number) => fields({ shape: 'interval', everyNDays: n }),
+				path: 'everyNDays',
+				bound: INTERVAL.everyNDays.minValue,
+				over: -1,
+				says: () => 'Every day is as often as this comes round.'
+			},
+			{
+				what: 'a gap longer than a year',
+				at: (n: number) => fields({ shape: 'interval', everyNDays: n }),
+				path: 'everyNDays',
+				bound: INTERVAL.everyNDays.maxValue,
+				over: 1,
+				says: () => 'Once a year is as rare as this gets.'
+			}
+		] as const;
+
+		for (const c of CASES) {
+			it(`says ${c.what} without describing the parser`, () => {
+				const bound = c.bound as number;
+				expect(bound).toEqual(expect.any(Number));
+				// At the bound the form is happy, so the sentence below is the only
+				// thing the edge changed.
+				expect(cadenceIssues(c.at(bound))).toEqual([]);
+				const said = messageAt(c.at(bound + c.over), c.path);
+				expect(said).toBe(c.says(bound));
+				expect(said).not.toMatch(STOCK_ZOD);
+			});
+		}
+
+		it('says a title past its ceiling in the same words every long name gets', () => {
+			// The fifth of the five. The 160 is not written here — it comes off the
+			// request rather than out of this file — but the sentence IS, rather than
+			// being built with `tooLong`: asserting the shared helper against itself
+			// would move both sides together, and a change to it would leave this
+			// green while the form said something else.
+			const max = CreateProjectCadenceRequest.shape.title.maxLength ?? 0;
+			expect(max).toBeGreaterThan(0);
+			const said = messageAt(fields({ title: 'a'.repeat(max + 1) }), 'title');
+			expect(said).toBe(`That title is a little long — ${max} characters or fewer.`);
+			expect(said).not.toMatch(STOCK_ZOD);
+			// And it is still the ONE sentence every long name gets, not a second
+			// one that happens to read the same today.
+			expect(said).toBe(tooLong('title', max));
+		});
+
+		it('leaves the sentences this form owns where they are', () => {
+			// An EMPTY field is not a bound — it is a question this form is asking,
+			// in words that suit the thing being named. The house map has nothing to
+			// say about it and must not start.
+			expect(messageAt(fields({ title: '   ' }), 'title')).toBe('Give it a name.');
+			expect(messageAt(fields({ shape: 'weekdays', days: [] }), 'days')).toBe(
+				'Pick at least one day.'
+			);
+		});
 	});
 
 	// ── The window, which the schema cannot hold ─────────────────────────────
