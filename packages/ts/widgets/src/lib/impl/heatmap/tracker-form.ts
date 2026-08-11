@@ -14,6 +14,7 @@ import {
 	CreateTrackerRequest,
 	UpdateTrackerRequest,
 	type Tracker,
+	type TrackerAggregate,
 	type TrackerSignalSpec,
 	type TrackerSource
 } from '@pendi/types';
@@ -140,22 +141,75 @@ export function trackerFormDefaults(t?: TrackerSeed | null) {
 	return defaults(trackerFormSeed(t), zod4(TrackerForm));
 }
 
+/**
+ * Does the signal's own unit still describe the number after the fold?
+ *
+ * An ambient tracker stores what the FOLD produced, not what one source counts,
+ * and two of the four folds produce a different QUANTITY than the signal
+ * measures (`foldSeries` in `@pendi/engine` is where each one is computed):
+ *
+ *  - **sum** — the sources added up. Minutes plus minutes are minutes. Keeps it.
+ *  - **max** — the biggest of them that day. The peak of some minutes is still
+ *    minutes. Keeps it.
+ *  - **any** — `1` if any source moved that day, else `0`. A presence flag,
+ *    counted in nothing at all.
+ *  - **distinct** — how many of the sources moved. A count OF SOURCES: the
+ *    signal's unit says what each source counts, never how many of them there
+ *    were, so "3" here is three shows and not three minutes.
+ *
+ * So the answer turns on the fold ALONE, never on how many sources it was given
+ * to fold — `any` over a group of one is still a 0/1 flag, and `foldSeries`
+ * takes its single-source fast path only for `sum`.
+ *
+ * **A unit is not a caption**, which is why this is worth a function.
+ * {@link sameUnit} matches a comparison's members by it, so "min" left standing
+ * on a count of shows changes who is measured against whose goal — and the
+ * fractional axis then divides by a denominator in the wrong unit. Saying
+ * nothing is compatible with everybody; saying the WRONG word is not.
+ *
+ * Written as a switch with no `default` on purpose: a fifth fold added to
+ * `TrackerAggregate` stops compiling here, so the question gets ANSWERED rather
+ * than inherited. An absent fold is the schema's own default
+ * (`TrackerSignalSpec.aggregate` defaults to `sum`), which keeps the unit.
+ */
+export function foldKeepsUnit(aggregate?: TrackerAggregate): boolean {
+	switch (aggregate) {
+		case 'any':
+		case 'distinct':
+			return false;
+		case 'sum':
+		case 'max':
+		case undefined:
+			return true;
+	}
+}
+
 /** The unit the tracker carries when it is being MADE: whatever the person typed
  *  for a self-logged or external tracker, the catalog signal's own unit for an
- *  ambient one (which is reference data, not something the form owns). Nothing
- *  to remove on a create, so an empty box is simply absence. */
+ *  ambient one (which is reference data, not something the form owns) — and for
+ *  that one only where the fold leaves the unit describing the number, see
+ *  {@link foldKeepsUnit}. The caller hands over the catalog's word
+ *  unconditionally BECAUSE the decision is made here: the fold that settles it
+ *  is `data.signal`'s, which this already holds, and a rule spelled at each call
+ *  site is a rule a call site can forget — which is exactly how a "Did any" 0/1
+ *  tracker went out labelled in minutes. Nothing to remove on a create, so an
+ *  empty box is simply absence. */
 function unitCreate(data: TrackerFormData, signalUnit?: string): string | undefined {
-	return (data.source === 'derived' ? signalUnit : data.unit?.trim()) || undefined;
+	const ambient = foldKeepsUnit(data.signal?.aggregate) ? signalUnit : undefined;
+	return (data.source === 'derived' ? ambient : data.unit?.trim()) || undefined;
 }
 
 /**
  * The same word on the UPDATE path, where its absence is a STATEMENT.
  *
- * Two gestures land here and neither used to travel. Emptying the unit box on a
- * self-logged tracker, and switching one to an ambient signal that has no unit
- * of its own: both say "there is no word for these numbers any more", and both
- * went out as `undefined`, which a merge reads as "I didn't touch this". The old
- * word stayed standing beside numbers it no longer described.
+ * Three gestures land here and none of them used to travel. Emptying the unit
+ * box on a self-logged tracker; switching one to an ambient signal that has no
+ * unit of its own; and folding an ambient signal by "Did any" or "How many",
+ * which leaves the signal's unit describing a number the tracker no longer holds
+ * ({@link foldKeepsUnit}). All three say "there is no word for these numbers any
+ * more", and all three went out as `undefined`, which a merge reads as "I didn't
+ * touch this". The old word stayed standing beside numbers it no longer
+ * described.
  *
  * **A tracker's unit is not a caption.** {@link sameUnit} matches a comparison's
  * members by it, so a stale word does not merely mislabel a chart — it changes

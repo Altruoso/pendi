@@ -51,6 +51,7 @@
 	import { HEAT_COLORS, baseColor } from './palette.js';
 	import {
 		TrackerForm,
+		foldKeepsUnit,
 		trackerCreatePayload,
 		trackerFormDefaults,
 		trackerFormError,
@@ -119,7 +120,11 @@
 			if (!f.valid) return;
 			saveError = '';
 			// An ambient tracker's unit is the catalog signal's, which is reference
-			// data rather than something the form owns.
+			// data rather than something the form owns — so this hands over the
+			// catalog's word and nothing else. WHETHER it still describes the number
+			// is the fold's business, and the payload builder settles that from the
+			// signal the form carries (`foldKeepsUnit`), so no call site has to
+			// remember the rule.
 			const signalUnit = signalDef?.unit;
 			try {
 				if (showForm || !pickedId) {
@@ -202,18 +207,26 @@
 		if (include === 'specific') return sRefs.length > 0;
 		return !signalDef.needsRef; // include === 'all'
 	});
+	// The fold that will actually TRAVEL, which is not always the one the chips
+	// show. A lone specific ref is ONE source and there is nothing to fold it with:
+	// "Did any" would replace its real daily count with a 0/1 flag and "How many"
+	// with a flat 1, so a plain total is the only honest answer there — which is
+	// why the "Combine as" row isn't offered at all (`canFold`). Everything that
+	// reads the fold — `buildSignal` below, and the unit this labels the goal with
+	// — has to answer for the one that gets STORED, not for the chip.
+	const effectiveFold = $derived(canFold ? sFold : 'sum');
 	// The unit a "daily goal" is counted in. For a self-logged/external tracker it's
 	// whatever unit the user typed; for an ambient signal it's the signal's own unit
-	// (min / episodes / messages…) — EXCEPT when it folds sources by "Did any" (a 0/1
-	// presence) or "How many" (a count of active sources), where the number isn't in
-	// that unit, so we show none rather than mislabel it. Empty when there isn't one.
-	const foldChangesUnit = $derived(canFold && (sFold === 'any' || sFold === 'distinct'));
+	// (min / episodes / messages…) — EXCEPT where the fold makes the number mean
+	// something else, which is `foldKeepsUnit`'s call rather than a second copy of
+	// its reasoning here. Empty when there isn't one, and this label and the unit
+	// the tracker SAVES now come to that conclusion the same way.
 	const effectiveUnit = $derived(
 		surface !== 'derived'
 			? ($formData.unit ?? '').trim()
-			: foldChangesUnit
-				? ''
-				: (signalDef?.unit ?? '')
+			: foldKeepsUnit(effectiveFold)
+				? (signalDef?.unit ?? '')
+				: ''
 	);
 	// What the "daily goal" field actually does, in plain language (shown on the
 	// info hint). Blank and `0` are both available and they are not the same
@@ -371,23 +384,23 @@
 	}
 
 	function buildSignal(): TrackerSignalSpec {
+		// `effectiveFold` throughout, never `sFold`: whether the picked fold survives
+		// is judged in ONE place, so the signal that gets stored and the unit the
+		// editor labels the goal with can never disagree about which fold applies.
 		if (include === 'group' && sGroupId)
-			return { system: sSystem, metric: sMetric, aggregate: sFold, groupId: sGroupId };
+			return { system: sSystem, metric: sMetric, aggregate: effectiveFold, groupId: sGroupId };
 		if (include === 'filter' && sFilterKind)
 			return {
 				system: sSystem,
 				metric: sMetric,
-				aggregate: sFold,
+				aggregate: effectiveFold,
 				sources: [{ system: sSystem, metric: sMetric, filter: { kind: sFilterKind } }]
 			};
 		if (include === 'specific' && sRefs.length)
-			// A single specific ref is ONE source; a "Did any"/"How many"/peak fold there
-			// would collapse its real daily count to 0/1, so only keep the fold when it
-			// actually folds more than one source.
 			return {
 				system: sSystem,
 				metric: sMetric,
-				aggregate: sRefs.length > 1 ? sFold : 'sum',
+				aggregate: effectiveFold,
 				sources: sRefs.map((ref) => ({ system: sSystem, metric: sMetric, ref }))
 			};
 		// Whole system: one implicit source → always a plain sum.
