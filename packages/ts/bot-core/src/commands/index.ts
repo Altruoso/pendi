@@ -15,26 +15,41 @@ import { describeCommand } from "../spec";
 import { dayCommand } from "./day.command";
 import { focusCommand } from "./focus.command";
 import { freeCommand } from "./free.command";
+import { hangoutCommand } from "./hangout.command";
 import { linkCommand } from "./link.command";
 import { pendiCommand } from "./pendi.command";
 import { playlistCommand } from "./playlist.command";
 import { progressCommand } from "./progress.command";
+import { projectCommand } from "./project.command";
+import { releasesCommand } from "./releases.command";
+import { remindCommand } from "./remind.command";
 import { todoCommand } from "./todo.command";
 import { trackCommand } from "./track.command";
 
 /**
  * Every command, in the order a help listing should read them: connect first,
  * then the everyday verbs, then the conversational one.
+ *
+ * Within the middle, related pairs sit together — `/releases` beside
+ * `/playlist` because one is what the other has been waiting for, `/project`
+ * beside `/progress` because they log against the same steps, `/hangout` beside
+ * `/free` because both answer "when are we all around". A help listing is read
+ * top to bottom by somebody who does not yet know what any of it does, and
+ * neighbours are the cheapest explanation there is.
  */
 export const BOT_COMMANDS: CommandSpec[] = [
   linkCommand,
   todoCommand,
   trackCommand,
   playlistCommand,
+  releasesCommand,
   progressCommand,
+  projectCommand,
   dayCommand,
   freeCommand,
+  hangoutCommand,
   focusCommand,
+  remindCommand,
   pendiCommand,
 ];
 

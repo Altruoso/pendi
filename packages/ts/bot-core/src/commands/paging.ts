@@ -11,6 +11,13 @@
 //     pl:*:*             → every bucket, every kind
 //     pl:anime           → the one-segment form buttons were drawn with before
 //                          the list grew a status filter; still every bucket
+//     rl:7:14            → `/releases back:7 ahead:14`, some page of it
+//     pj:project:01hq…   → `/project open …`, one step a page
+//     hg:circle:01hq…    → `/hangout list …`, one plan a page
+//
+// The last two carry a record id, which has a colon inside it — which is what
+// the "first colon only" rule below is for, and why those two parsers take
+// their tail whole rather than splitting it again.
 //
 // Two properties worth keeping as more lists arrive:
 //
@@ -29,10 +36,25 @@ import { copy } from "../copy";
 import type { BotCtx } from "../ctx";
 import type { Reply } from "../replies";
 import {
+  HANGOUT_LIST_CURSOR,
+  parseHangoutCursor,
+  renderHangoutPage,
+} from "./hangout.command";
+import {
   PLAYLIST_LIST_CURSOR,
   parsePlaylistCursor,
   renderPlaylistPage,
 } from "./playlist.command";
+import {
+  PROJECT_STEPS_CURSOR,
+  parseProjectCursor,
+  renderProjectPage,
+} from "./project.command";
+import {
+  RELEASES_CURSOR,
+  parseReleasesCursor,
+  renderReleasesPage,
+} from "./releases.command";
 
 /**
  * One pageable list: given the rest of its own cursor and a page number, render
@@ -59,6 +81,30 @@ const PAGED_LISTS = new Map<string, PageRenderer>([
     (ctx, rest, page) => {
       const filter = parsePlaylistCursor(rest);
       return filter ? renderPlaylistPage(ctx, filter, page) : null;
+    },
+  ],
+  [
+    RELEASES_CURSOR,
+    (ctx, rest, page) => {
+      const win = parseReleasesCursor(rest);
+      return win ? renderReleasesPage(ctx, win, page) : null;
+    },
+  ],
+  [
+    // `pj:project:01hq…` — the tail is a record id with a colon in it, which is
+    // exactly why `turnPage` below splits on the FIRST colon only and hands the
+    // rest over whole.
+    PROJECT_STEPS_CURSOR,
+    (ctx, rest, page) => {
+      const projectId = parseProjectCursor(rest);
+      return projectId ? renderProjectPage(ctx, projectId, page) : null;
+    },
+  ],
+  [
+    HANGOUT_LIST_CURSOR,
+    (ctx, rest, page) => {
+      const circleId = parseHangoutCursor(rest);
+      return circleId ? renderHangoutPage(ctx, circleId, page) : null;
     },
   ],
 ]);

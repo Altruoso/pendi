@@ -10,6 +10,7 @@ import type { Reply } from "../replies";
 import type { ActionSpec } from "../spec";
 import { aiCommitAction } from "./ai-commit.action";
 import { aiDismissAction } from "./ai-dismiss.action";
+import { hangoutRsvpAction } from "./hangout-rsvp.action";
 import { linkUnlinkAction } from "./link-unlink.action";
 import { mediaTrackAction } from "./media-track.action";
 import { pageTurnAction } from "./page-turn.action";
@@ -17,6 +18,8 @@ import { playlistEpAction } from "./playlist-ep.action";
 import { playlistPursueAction } from "./playlist-pursue.action";
 import { pomodoroCtlAction } from "./pomodoro-ctl.action";
 import { progressPickAction } from "./progress-pick.action";
+import { projectStepAction } from "./project-step.action";
+import { reminderDismissAction } from "./reminder-dismiss.action";
 import { todoDoneAction } from "./todo-done.action";
 import { trackerLogAction } from "./tracker-log.action";
 import type { BotAction } from "./types";
@@ -31,6 +34,9 @@ export const BOT_ACTIONS: ActionSpec[] = [
   playlistPursueAction,
   progressPickAction,
   pomodoroCtlAction,
+  reminderDismissAction,
+  projectStepAction,
+  hangoutRsvpAction,
   pageTurnAction,
   aiCommitAction,
   aiDismissAction,
