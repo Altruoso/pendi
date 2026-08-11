@@ -130,6 +130,14 @@ describe("/free — the happy path", () => {
     );
     expect(reply.text).toContain("2026-08-11: 09:00–10:30, 14:00–15:00");
     expect(reply.text).toContain("2026-08-12: 11:00–12:00");
+    // The same days as card rows, which is the pair they always were — and a
+    // title that names the window, because "no gaps" means something different
+    // over two days than over a fortnight.
+    expect(reply.card?.title).toBe("You and @sam — the next 7 days");
+    expect(reply.card?.fields).toEqual([
+      { label: "2026-08-11", value: "09:00–10:30, 14:00–15:00" },
+      { label: "2026-08-12", value: "11:00–12:00" },
+    ]);
   });
 
   it("prefers the display name the platform gave over the account's", async () => {
@@ -183,6 +191,10 @@ describe("/free — the happy path", () => {
     );
     expect(reply.text).toContain("When you're free");
     expect(reply.text).toContain("2026-08-11: 09:00–11:00");
+    expect(reply.card?.title).toBe("Your free time — the next 2 days");
+    expect(reply.card?.fields).toEqual([
+      { label: "2026-08-11", value: "09:00–11:00" },
+    ]);
   });
 
   it("does not answer 'no free time' when it could not reach the server at all", async () => {

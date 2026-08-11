@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 import { PendiApiError } from "@pendi/client";
 import { walkArgs } from "../args";
 import type { BotCtx } from "../ctx";
-import type { Reply } from "../replies";
-import { fakeClient, fakeCtx } from "../testing/fakes";
+import { DISCORD_LIMITS } from "../limits";
+import type { Reply, ReplyCapabilities } from "../replies";
+import { fakeClient, fakeCtx, RICH_CAPS } from "../testing/fakes";
 import { describeCommand } from "../spec";
 import {
   BOT_COMMANDS,
@@ -373,6 +374,11 @@ const MEDIA_ROW = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** A platform that draws cards — what a list's page size is derived from. The
+ *  default fixture caps supply no `limits`, so they report the conservative
+ *  `cards: 1` and would page every list one row at a time. */
+const CARD_CAPS: ReplyCapabilities = { ...RICH_CAPS, limits: DISCORD_LIMITS };
+
 const LIVE_FOCUS = {
   startedAt: "2026-08-11T09:00:00.000Z",
   workMin: 25,
@@ -521,9 +527,24 @@ const DOOR_CASES: DoorCase[] = [
     name: "/playlist list — past the budget, one select",
     command: "playlist",
     subcommand: "list",
+    // Card limits, so nine titles are one page and the fork under test is the
+    // button/select one rather than the paging one.
+    ctx: { caps: CARD_CAPS },
     api: {
       getTrackedMedia: async () =>
         Array.from({ length: 9 }, (_, i) =>
+          MEDIA_ROW({ id: `media:${i}`, title: `Show ${i}` }),
+        ),
+    },
+  },
+  {
+    name: "/playlist list — more than one page, with its page controls",
+    command: "playlist",
+    subcommand: "list",
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getTrackedMedia: async () =>
+        Array.from({ length: 24 }, (_, i) =>
           MEDIA_ROW({ id: `media:${i}`, title: `Show ${i}` }),
         ),
     },
@@ -694,6 +715,10 @@ function allFallbacks(reply: Reply): string[] {
   for (const o of reply.choices?.options ?? []) {
     if (o.textFallback) out.push(o.textFallback);
   }
+  // Paging is an affordance like any other: on a surface with no buttons its
+  // fallback is the ONLY way to reach page two, so a line that doesn't parse
+  // is a page nobody can get to.
+  if (reply.paging) out.push(reply.paging.textFallback);
   // Overflow rows carry real buttons and were never walked before.
   for (const f of reply.followUps ?? []) out.push(...allFallbacks(f));
   return out;
@@ -701,7 +726,10 @@ function allFallbacks(reply: Reply): string[] {
 
 /** Every affordance in a reply tree, whether or not it declared a fallback. */
 function affordanceCount(reply: Reply): number {
-  let n = (reply.actions ?? []).length + (reply.choices?.options ?? []).length;
+  let n =
+    (reply.actions ?? []).length +
+    (reply.choices?.options ?? []).length +
+    (reply.paging ? 1 : 0);
   for (const f of reply.followUps ?? []) n += affordanceCount(f);
   return n;
 }

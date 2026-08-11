@@ -88,13 +88,24 @@ const list = defineSubcommand({
     }
 
     const day = ctx.zone.today();
-    const lines = manual.map((t) => {
-      const n = t.data.counts[day] ?? 0;
-      return `• ${t.name}: ${n}${t.unit ? ` ${t.unit}` : ""}`;
-    });
+    const counts = manual.map((t) => ({
+      name: t.name,
+      value: `${t.data.counts[day] ?? 0}${t.unit ? ` ${t.unit}` : ""}`,
+    }));
 
     const reply: Reply = {
-      text: [copy.track.listHeader(), ...lines].join("\n"),
+      text: [
+        copy.track.listHeader(),
+        ...counts.map((c) => `• ${c.name}: ${c.value}`),
+      ].join("\n"),
+      // A tracker and its count is the `label: value` pair a card field IS —
+      // the bullets above are the same thing joined with a colon by hand. The
+      // words carry every tracker whatever the platform's row limit turns out
+      // to be, so the card can be clamped without costing anybody a count.
+      card: {
+        title: copy.track.cardTitle(day),
+        fields: counts.map((c) => ({ label: c.name, value: c.value })),
+      },
     };
     if (manual.length <= buttonBudget(ctx.caps)) {
       reply.actions = manual.map((t) => plusOneButton(t));

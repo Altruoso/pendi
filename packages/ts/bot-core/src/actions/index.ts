@@ -12,6 +12,7 @@ import { aiCommitAction } from "./ai-commit.action";
 import { aiDismissAction } from "./ai-dismiss.action";
 import { linkUnlinkAction } from "./link-unlink.action";
 import { mediaTrackAction } from "./media-track.action";
+import { pageTurnAction } from "./page-turn.action";
 import { playlistEpAction } from "./playlist-ep.action";
 import { pomodoroCtlAction } from "./pomodoro-ctl.action";
 import { progressPickAction } from "./progress-pick.action";
@@ -28,6 +29,7 @@ export const BOT_ACTIONS: ActionSpec[] = [
   playlistEpAction,
   progressPickAction,
   pomodoroCtlAction,
+  pageTurnAction,
   aiCommitAction,
   aiDismissAction,
   linkUnlinkAction,

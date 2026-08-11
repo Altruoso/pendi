@@ -64,17 +64,28 @@ export const dayCommand: CommandSpec = defineCommand({
     // Compact "HH:MM–HH:MM  Title" lines, rendered in the PERSON's zone — the
     // block times are instants, and an instant printed in the server's zone is
     // the right moment shown as the wrong number.
-    const lines = plan.blocks.map((b) => {
-      const start = clockAt(b.start, ctx.zone.timezone);
-      const end = clockAt(b.end, ctx.zone.timezone);
-      return `${start}–${end}  ${b.title}`;
-    });
+    const spans = plan.blocks.map((b) => ({
+      when: `${clockAt(b.start, ctx.zone.timezone)}–${clockAt(b.end, ctx.zone.timezone)}`,
+      title: b.title,
+    }));
 
     return {
-      text: [copy.day.header(date), ...lines].join("\n"),
+      // The whole day in words, every block of it. That matters more here than
+      // anywhere else in the package: the card's rows are clamped to the
+      // platform's `cardFields`, so on a surface that reports ten a fourteen-
+      // block day would lose four of them — and this line is what makes that
+      // clamp a cosmetic one rather than four appointments quietly missing.
+      text: [
+        copy.day.header(date),
+        ...spans.map((s) => `${s.when}  ${s.title}`),
+      ].join("\n"),
       card: {
         title: copy.day.header(date),
         ...(plan.intro ? { subtitle: plan.intro } : {}),
+        // The schedule IS the card. It used to carry the title and the intro
+        // and stop there, which made it a decorated repeat of the first line
+        // while the day itself sat underneath as raw text.
+        fields: spans.map((s) => ({ label: s.when, value: s.title })),
       },
     };
   },

@@ -85,11 +85,11 @@ export const freeCommand: CommandSpec = defineCommand({
 
     if (windows.length === 0) return { text: copy.free.none() };
 
+    const who = a.user.display ?? name;
+    const byDay = groupByDay(windows);
     return {
-      text: [
-        copy.free.header(a.user.display ?? name),
-        ...groupByDay(windows),
-      ].join("\n"),
+      text: [copy.free.header(who), ...byDay.map(dayLine)].join("\n"),
+      card: freeCard(copy.free.windowTitle(who, days), byDay),
     };
   },
 });
@@ -127,25 +127,51 @@ async function ownFreeTime(ctx: BotCtx, days: number): Promise<Reply> {
     throw failures[0].error;
   }
 
-  const lines: string[] = [];
+  const byDay: DayEntry[] = [];
   for (const { date, gaps } of perDay) {
     if (gaps.length === 0) continue;
-    lines.push(`${date}: ${gaps.map((g) => `${g.start}–${g.end}`).join(", ")}`);
+    byDay.push({ date, spans: gaps.map((g) => `${g.start}–${g.end}`) });
   }
-  if (lines.length === 0) return { text: copy.free.none() };
-  return { text: [copy.free.selfHeader(), ...lines].join("\n") };
+  if (byDay.length === 0) return { text: copy.free.none() };
+  return {
+    text: [copy.free.selfHeader(), ...byDay.map(dayLine)].join("\n"),
+    card: freeCard(copy.free.windowTitle(undefined, days), byDay),
+  };
+}
+
+/** One day, and the stretches that are open in it. */
+interface DayEntry {
+  date: string;
+  spans: string[];
 }
 
 /** One line per day, windows joined — a shape that stays readable at seven
  *  days and does not pretend to be a calendar. */
-function groupByDay(windows: MutualFreeWindow[]): string[] {
+function groupByDay(windows: MutualFreeWindow[]): DayEntry[] {
   const byDate = new Map<string, string[]>();
   for (const w of windows) {
     const bucket = byDate.get(w.date) ?? [];
     bucket.push(`${w.start}–${w.end}`);
     byDate.set(w.date, bucket);
   }
-  return [...byDate.entries()].map(
-    ([date, spans]) => `${date}: ${spans.join(", ")}`,
-  );
+  return [...byDate.entries()].map(([date, spans]) => ({ date, spans }));
+}
+
+function dayLine(d: DayEntry): string {
+  return `${d.date}: ${d.spans.join(", ")}`;
+}
+
+/**
+ * The same days as rows.
+ *
+ * A day and its open stretches is a `label: value` pair and always was — the
+ * text form joins them with a colon by hand, which is a card field spelled out
+ * in punctuation. The words above carry every day regardless, so a platform
+ * with a low `cardFields` clamps the card without losing anybody a day.
+ */
+function freeCard(title: string, byDay: DayEntry[]) {
+  return {
+    title,
+    fields: byDay.map((d) => ({ label: d.date, value: d.spans.join(", ") })),
+  };
 }

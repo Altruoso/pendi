@@ -252,6 +252,27 @@ describe("/track — the atomic tap", () => {
     expect(reply.text).not.toContain("9");
   });
 
+  it("puts the counts on a card as the label/value pairs they are", async () => {
+    const reply = await run("track", "list", {
+      listTrackers: async () => [
+        tracker({ data: { counts: { "2026-08-11": 3 } } }),
+        tracker({
+          id: "tracker:2",
+          name: "Steps",
+          unit: undefined,
+          data: { counts: {} },
+        }),
+      ],
+    });
+    // Named by the DAY, so a message scrolled back to next week still says
+    // which day it counted.
+    expect(reply.card?.title).toBe("Your trackers — 2026-08-11");
+    expect(reply.card?.fields).toEqual([
+      { label: "Water", value: "3 glasses" },
+      { label: "Steps", value: "0" },
+    ]);
+  });
+
   it("points at the app for creating trackers — the manual door stays canonical", async () => {
     const reply = await run("track", "list", { listTrackers: async () => [] });
     expect(reply.text).toContain("Pendi app");
@@ -389,6 +410,45 @@ describe("/day", () => {
     );
     // 03:30Z is 09:00 in Asia/Kolkata.
     expect(reply.text).toContain("09:00–10:30  Deep work");
+    // The schedule is the card's body, not a title repeating the first line of
+    // the message with nothing under it.
+    expect(reply.card?.fields).toEqual([
+      { label: "09:00–10:30", value: "Deep work" },
+    ]);
+    expect(reply.card?.subtitle).toBe("A gentle one.");
+  });
+
+  it("keeps every block in the words, whatever a card's row limit turns out to be", async () => {
+    // `degrade` clamps a card to `cardFields` — ten, on a platform that
+    // supplies no limits. The text is what makes that a cosmetic clamp rather
+    // than four appointments quietly missing.
+    const blocks = Array.from({ length: 14 }, (_, i) => ({
+      id: `b${i}`,
+      uid: `u${i}`,
+      title: `Block ${i}`,
+      start: `2026-08-11T0${i % 10}:00:00.000Z`,
+      end: `2026-08-11T0${i % 10}:30:00.000Z`,
+    }));
+    const reply = await run(
+      "day",
+      undefined,
+      {
+        getProfile: async () => ({ location: {} }),
+        generateDayPlan: async () => ({
+          date: "2026-08-11",
+          intro: "",
+          blocks,
+          targetEvents: 7,
+          energyCurve: [],
+          conflictNotes: [],
+          cutoffs: [],
+        }),
+      },
+      {},
+    );
+    for (let i = 0; i < 14; i++) {
+      expect(reply.text).toContain(`Block ${i}`);
+    }
   });
 
   it("calls an empty day open, not wasted", async () => {

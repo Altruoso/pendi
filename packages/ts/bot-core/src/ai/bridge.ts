@@ -25,7 +25,8 @@ import { PendiAiError, PendiApiError } from "@pendi/client";
 import type { ChatCard } from "@pendi/types";
 import { copy } from "../copy";
 import type { BotCtx } from "../ctx";
-import type { BotButton, Reply } from "../replies";
+import { capLimit } from "../replies";
+import type { BotButton, BotCard, Reply } from "../replies";
 import { UpdateThrottle } from "./throttle";
 
 /**
@@ -205,22 +206,50 @@ async function previewRow(
   return { text: card.title, card: previewCard(card), actions };
 }
 
-function previewCard(card: Extract<ChatCard, { kind: "preview" }>) {
+function previewCard(card: Extract<ChatCard, { kind: "preview" }>): BotCard {
   return {
     title: card.title,
     subtitle: `${card.action} · ${card.anchor}`,
     fields: card.fields.map((f) => ({ label: f.label, value: f.value })),
+    // One change, previewed on its own — so its art gets the full width rather
+    // than the inset a row of several would need. The server sends this for
+    // media previews and it used to be dropped on the floor here, which is how
+    // "add Frieren to your playlist" arrived as a wall of words about a show
+    // with a poster nobody saw.
+    ...(card.imageUrl
+      ? {
+          image: {
+            url: card.imageUrl,
+            prominence: "hero" as const,
+            alt: card.title,
+          },
+        }
+      : {}),
   };
 }
 
-/** A media picker becomes a select — one row per tile, each carrying its own
- *  commit payload. */
+/**
+ * A media picker becomes a select — one row per tile, each carrying its own
+ * commit payload — with the same tiles drawn as cards above it, so the pictures
+ * the server sent are actually visible while you choose.
+ *
+ * Bounded before the loop the way `/playlist add` is, and by two different
+ * numbers. Every option offered costs a pending-store entry, so the OPTIONS are
+ * held to what a select will take; the CARDS are held to what the platform will
+ * draw, which is smaller. Clamping them together would cost somebody a way to
+ * pick a title in order to avoid showing a row without a picture — and a
+ * picture is the thing we are allowed to run out of.
+ */
 async function pickerReply(
   ctx: BotCtx,
   card: Extract<ChatCard, { kind: "media_picker" }>,
 ): Promise<Reply> {
+  const items = card.items.slice(0, capLimit(ctx.caps, "choiceOptions"));
+  const withCards = capLimit(ctx.caps, "cards");
+
   const options = [];
-  for (const item of card.items) {
+  const cards: BotCard[] = [];
+  for (const item of items) {
     const nonce = await ctx.store.put(item.commit);
     options.push({
       label: item.title,
@@ -228,9 +257,31 @@ async function pickerReply(
       action: { kind: "ai.commit" as const, nonce },
       textFallback: `/playlist add ${item.title}`,
     });
+    if (cards.length < withCards) {
+      cards.push({
+        title: item.title,
+        ...(item.subtitle ? { subtitle: item.subtitle } : {}),
+        ...(item.imageUrl
+          ? {
+              image: {
+                url: item.imageUrl,
+                prominence: "inset" as const,
+                alt: item.title,
+              },
+            }
+          : {}),
+      });
+    }
   }
+
   return {
     text: "Which one?",
+    ...(cards.length > 0
+      ? {
+          card: cards[0],
+          ...(cards.length > 1 ? { cards: cards.slice(1) } : {}),
+        }
+      : {}),
     choices: { placeholder: copy.playlist.pickPlaceholder, options },
   };
 }

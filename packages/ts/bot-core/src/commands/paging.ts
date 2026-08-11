@@ -1,0 +1,87 @@
+// Turning a page, from whichever list drew it.
+//
+// A `page.turn` action carries a cursor the CORE never parses (see
+// actions/types.ts): the command that drew the page is the only thing that
+// knows what it says. This file is the one place that knowledge is looked up —
+// a cursor's leading segment names the list, and the rest belongs to that list
+// alone.
+//
+//     pl:anime   → `/playlist list kind:anime`, some page of it
+//     pl:*       → `/playlist list`, some page of it
+//
+// Two properties worth keeping as more lists arrive:
+//
+// **A cursor is validated, never trusted.** It arrives from a platform, having
+// been round-tripped through a button id somebody could in principle type by
+// hand. Each list resolves its own segment and answers `null` for anything it
+// cannot read, which lands in the same warm line as a button from an older
+// build — because that is what it is.
+//
+// **Turning a page RE-RENDERS; it never remembers.** There is no stored page
+// state, so a page turned three days later shows the list as it is now, not as
+// it was when the button was drawn. That is the same rule every button in this
+// package follows.
+
+import { copy } from "../copy";
+import type { BotCtx } from "../ctx";
+import type { Reply } from "../replies";
+import {
+  PLAYLIST_LIST_CURSOR,
+  parsePlaylistCursor,
+  renderPlaylistPage,
+} from "./playlist.command";
+
+/**
+ * One pageable list: given the rest of its own cursor and a page number, render
+ * it. `null` means the cursor's tail is not something this list can read.
+ */
+type PageRenderer = (
+  ctx: BotCtx,
+  rest: string,
+  page: number,
+) => Promise<Reply> | null;
+
+/**
+ * Every list that can be paged, by the segment that names it.
+ *
+ * A Map rather than an object literal, and that is not a style preference: the
+ * key comes off the wire, and `{}["constructor"]` is a function. Looked up in a
+ * plain object, a cursor reading `constructor:anything` would find
+ * `Object`, call it, and hand back a truthy non-Reply as though a list had
+ * rendered it. A Map has no inherited keys to find.
+ */
+const PAGED_LISTS = new Map<string, PageRenderer>([
+  [
+    PLAYLIST_LIST_CURSOR,
+    (ctx, rest, page) => {
+      const filter = parsePlaylistCursor(rest);
+      return filter ? renderPlaylistPage(ctx, filter.kind, page) : null;
+    },
+  ],
+]);
+
+/**
+ * Render the page a `page.turn` asked for.
+ *
+ * `page` is already known to be a positive integer — `decodeAction` refuses
+ * anything else — and each list clamps it against its own current length, so a
+ * button pointing past the end of a list that has since shrunk lands on the
+ * last page rather than on nothing.
+ */
+export async function turnPage(
+  ctx: BotCtx,
+  cursor: string,
+  page: number,
+): Promise<Reply> {
+  // Split on the FIRST colon only: everything after it belongs to the list, and
+  // a list whose own grammar uses colons should not have it taken apart here.
+  const sep = cursor.indexOf(":");
+  const id = sep === -1 ? cursor : cursor.slice(0, sep);
+  const rest = sep === -1 ? "" : cursor.slice(sep + 1);
+
+  const rendered = PAGED_LISTS.get(id)?.(ctx, rest, page);
+  if (rendered) return rendered;
+  // A cursor for a list this build doesn't have is a button from an older
+  // Pendi, exactly as an undecodable id is.
+  return { text: copy.general.staleButton() };
+}

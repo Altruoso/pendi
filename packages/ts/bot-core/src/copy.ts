@@ -26,6 +26,28 @@ function short(s: string, max = 60): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
+/** Days, said the way a person would. */
+function days(n: number): string {
+  return `${n} ${n === 1 ? "day" : "days"}`;
+}
+
+/**
+ * The media kinds, in words.
+ *
+ * Only `tv` needs anything cleverer than a capital letter, which is the whole
+ * reason this is a table rather than a `toUpperCase` on the first character.
+ */
+const KIND_WORDS: Record<string, string> = {
+  anime: "Anime",
+  manga: "Manga",
+  movie: "Movie",
+  tv: "TV",
+  game: "Game",
+  book: "Book",
+  webtoon: "Webtoon",
+  fiction: "Fiction",
+};
+
 export const copy = {
   // ── Linking ─────────────────────────────────────────────────────────────
   link: {
@@ -88,6 +110,10 @@ export const copy = {
     listEmpty: () =>
       "No trackers yet. You can create them in the Pendi app, then log them from here.",
     listHeader: () => "Today so far:",
+    /** The card over today's counts. Names the DAY rather than repeating "today"
+     *  — a message somebody scrolls back to next week should still say which
+     *  day it counted, and "today" would then be quietly wrong. */
+    cardTitle: (date: string) => `Your trackers — ${date}`,
     notFound: (query: string) =>
       `I don't see a tracker called "${short(query, 40)}". /track list shows yours.`,
     ambiguous: (query: string) =>
@@ -108,13 +134,65 @@ export const copy = {
   playlist: {
     searchEmpty: (query: string) =>
       `Nothing came back for "${short(query, 40)}". A different spelling, or the original title, usually does it.`,
+    /**
+     * The lead over a set of search hits.
+     *
+     * Says how many are being offered whenever that is fewer than came back. A
+     * truncated list that doesn't admit it is a list somebody keeps scrolling
+     * for, and then searches again for.
+     */
+    searchHeader: (query: string, shown: number, found: number) =>
+      found > shown
+        ? `A few matches for "${short(query, 40)}" — the closest ${shown} of ${found}:`
+        : `A few matches for "${short(query, 40)}":`,
     pickPlaceholder: "Pick a title",
     addButton: "Add to playlist",
     added: (title: string) => `Added "${short(title, 80)}" to your playlist.`,
     listEmpty: () =>
       "Your playlist is empty. /playlist add finds something to put in it.",
-    listHeader: () => "In your playlist:",
+    /** Empty because of the FILTER, not because the playlist is. Telling
+     *  somebody with forty titles and no manga that their playlist is empty is
+     *  simply untrue, and sends them looking for the titles they know are
+     *  there. */
+    listEmptyKind: (kind: string) =>
+      `Nothing under ${kind} in your playlist yet. /playlist add finds something to put there.`,
+    /**
+     * The lead over the list itself.
+     *
+     * The rows are cards, so this line's whole job is to say what you are
+     * looking at and how much of it — never to re-list the titles underneath
+     * it. Where a platform draws no cards, `degrade` folds every row into the
+     * words below this line, so nothing is lost by keeping it short.
+     */
+    listHeader: (shown: number, total: number, kind?: string) => {
+      const what = kind ? `In your playlist, ${kind} only` : "In your playlist";
+      return shown < total ? `${what} — ${shown} of ${total}:` : `${what}:`;
+    },
+    /** A kind in words, falling through to the kind itself for one this build
+     *  has no word for — a kind added to the enum tomorrow should read a little
+     *  plainly, never disappear. */
+    kindWord: (kind: string) => KIND_WORDS[kind] ?? kind,
+    kindLabel: "Kind",
+    progressLabel: "Progress",
+    progressOf: (seen: number, total: number) => `${seen} of ${total}`,
+    /** No total to count against — the provider never said how long it runs. */
+    progressSoFar: (seen: number) => `${seen} so far`,
+    /** Nothing marked yet. An observation, not a prompt: a title sitting
+     *  untouched in a playlist is a plan, not a failure. */
+    progressNone: () => "Not started yet",
+    progressFinished: () => "Finished ✓",
     episodeButton: "+1 ep",
+    /**
+     * The same button, told which title it moves.
+     *
+     * Four buttons all reading "+1 ep" say nothing about which of four shows
+     * they belong to, which is exactly how somebody marks an episode of the
+     * wrong thing. The title is elided from the MIDDLE where it doesn't fit —
+     * see `episodeLabel` in playlist.command.ts for why the tail is the wrong
+     * end to cut.
+     */
+    episodeButtonFor: (title: string) => `+1 ep · ${title}`,
+    episodePlaceholder: "Mark an episode",
     episodeLogged: (title: string, ep: number) =>
       `${short(title, 60)} — episode ${ep} ✓`,
     /** Everything watched. Warm, and offers the natural next thing. */
@@ -171,6 +249,13 @@ export const copy = {
       "No shared gaps in that stretch — it happens. Try a wider window?",
     header: (name: string) => `When you and ${short(name, 40)} are both free:`,
     selfHeader: () => "When you're free:",
+    /** The card over the days. It names the WINDOW, which the text header
+     *  doesn't — "no gaps" means something different over two days than over a
+     *  fortnight, and the card is where that fits. */
+    windowTitle: (name: string | undefined, ahead: number) =>
+      name
+        ? `You and ${short(name, 40)} — the next ${days(ahead)}`
+        : `Your free time — the next ${days(ahead)}`,
   },
 
   // ── The focus timer ─────────────────────────────────────────────────────
