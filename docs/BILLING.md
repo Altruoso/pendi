@@ -198,6 +198,15 @@ entitlement:
   that reconcile writes as `expired`. The write stays honest to the entitlement;
   the flag raises the `store_unmapped_sub` alert so a human fixes the mapping.
 
+**A revocation we cannot attribute is never quietly dropped.** When a refund or
+dispute arrives for a customer no user can be resolved from, money has moved and
+no entitlement changed — the one failure that must not pass silently. The
+webhook answers non-2xx so the provider keeps retrying (a later delivery may
+land after the customer mapping does), and the same path persists an
+`orphaned_revocation` billing alert so an admin sees it while those retries run.
+The alert is what makes the failure visible; the retries are what may still fix
+it without anyone touching a record.
+
 ## Not every delivery is a snapshot
 
 `NormalizedSubEvent.partial` marks a **status-only assertion** whose payload does

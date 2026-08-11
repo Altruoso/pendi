@@ -37,7 +37,7 @@ pendi/
 │       └── native/   @pendi/native   — Tauri + SvelteKit desktop/mobile client
 ├── packages/
 │   └── ts/
-│       ├── types/    @pendi/types    — shared Zod schemas + inferred types (tsup)
+│       ├── types/    @pendi/types    — shared Zod schemas + inferred types (tsdown)
 │       ├── client/   @pendi/client   — backend-agnostic API client
 │       ├── app-core/ @pendi/app-core — shared cross-client logic (Svelte library)
 │       └── ui/       @pendi/ui       — shared Svelte component library

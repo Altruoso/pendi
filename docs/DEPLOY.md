@@ -65,6 +65,16 @@ Notes:
   SPA fallback (web) — so no separate SPA toggle is needed.
 - `turbo build --filter=$PKG` builds the shared `@pendi/*` packages first (via
   `dependsOn: ["^build"]`); `svelte-kit sync` runs from the install `prepare` hook.
+- **Mutable images need a cache-key bump, not a purge.** nginx stamps images
+  `max-age=604800` with no `must-revalidate`, so a browser holding one never asks
+  again for a week and no redeploy or CDN purge can reach it. For assets served
+  from a stable URL whose bytes can change, the app appends `?v=<version>` from
+  `AssetConfig.version` (`packages/ts/types/src/branding.ts`) and an admin bumps
+  the number. It is deliberately a plain integer rather than a timestamp or hash:
+  it has to be readable in a log, comparable at a glance, and typeable by a human
+  in a hurry. Absent means "never bumped" and the parameter is omitted entirely.
+  This reaches only URLs the app builds at runtime — an asset referenced from a
+  static page's own HTML or CSS needs a content-hashed filename instead.
 
 ## 3. DNS & TLS
 

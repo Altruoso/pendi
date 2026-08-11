@@ -99,7 +99,8 @@ You don't need to rediscover this. All paths are relative to the repo root
 - `apps/pendi/api` — NestJS API (hosted server).
 - `apps/pendi/web` — SvelteKit web shell; `apps/pendi/native` — SvelteKit + Tauri shell.
   Both are thin: each route just mounts a shared page, e.g. `apps/pendi/{web,native}/src/routes/life/+page.svelte` is `<Life />` importing `@pendi/app-core/pages/life`.
-- `packages/ts/types` — one big barrel of zod schemas + inferred types (`src/index.ts`).
+- `packages/ts/types` — zod schemas + inferred types, one file per domain under
+  `src/`, re-exported by the `src/index.ts` barrel.
 - `packages/ts/data` — SurrealDB entities + repositories (shared by API + native).
 - `packages/ts/engine` — pure deterministic domain logic (shared server + local).
 - `packages/ts/agent` — the entire AI layer (tools, loop, prompt-builders), shared by
@@ -112,12 +113,11 @@ You don't need to rediscover this. All paths are relative to the repo root
 
 Pursuits are the single best analog. Study the whole vertical slice before designing:
 
-- **Types:** `packages/ts/types/src/index.ts` — `Pursuit` (`:1426`), `PursuitProgress`
-  (`:1365`), `PursuitLogEntry` (`:1376`), `PursuitStatus` (`:1386`),
-  `CreatePursuitRequest` (`:1454`), `UpdatePursuitRequest` (`:1471`),
-  `ReorderPursuitsRequest` (`:1478`), `LogPursuitProgressRequest` (`:1486`). Note the
-  `nature` tags (`personal|social|obligation|leisure`), `targetDate`, `log[]`,
-  `sortOrder`, `status`.
+- **Types:** `packages/ts/types/src/pursuits.ts` — `Pursuit`, `PursuitProgress`,
+  `PursuitLogEntry`, `PursuitStatus`, `CreatePursuitRequest`, `UpdatePursuitRequest`,
+  `ReorderPursuitsRequest`, `LogPursuitProgressRequest`, entity and DTOs in the one
+  file. Note the `nature` tags (`personal|social|obligation|leisure`), `targetDate`,
+  `log[]`, `sortOrder`, `status`.
 - **Data/repo:** `packages/ts/data/src/repositories/pursuits.repository.ts` — extends
   `base.repository.ts`; table `pursuit`; user-scoped via
   `USER_WHERE = "(user = $uid OR user = type::record('user', $uid))"`; every row parsed
@@ -247,11 +247,11 @@ hosted API and the on-device BYOK client.
   `owner|member`; enforcement helpers `requireMember` / `requireOwner`. This is exactly
   the shape for `project_member`.
 - **Derived conversation ids:** conversations are never stored; ids are computed
-  (`dm:<a>:<b>`, `circle:<id>`) — `types/src/index.ts:1882-1921`, and
+  (`dm:<a>:<b>`, `circle:<id>`) — `types/src/messages.ts`, and
   `MessagesService.audienceOf` resolves the audience on demand. A project thread would be
   `project:<projectId>` with `audienceOf` calling the project-member repo.
 - **Realtime:** SSE, one per-user stream. `RealtimeService.emitToUsers(ids, event)`
-  (`realtime.service.ts`); coarse `RealtimeEvent` union (`types:1731-1795`); the client
+  (`realtime.service.ts`); coarse `RealtimeEvent` union (`types/src/chat.ts`); the client
   refetches the slice on receipt (`live.ts`, `onLive(type, handler)`). Fan-out idiom:
   after a mutation, resolve affected user ids and emit. "Task assigned to you" =
   `emitToUser(assigneeId, event)` + a `NotificationsService` push.
@@ -264,7 +264,8 @@ hosted API and the on-device BYOK client.
 
 ### 3.6 The "add a feature" file checklist (from the pursuits/circles slices)
 
-1. `packages/ts/types/src/index.ts` — zod entities + request DTOs.
+1. `packages/ts/types/src/<domain>.ts` — zod entities + request DTOs, plus the
+   `src/index.ts` barrel line if the domain is new.
 2. `packages/ts/data/src/repositories/<feature>.repository.ts` — extend `BaseRepository`,
    copy the `USER_WHERE` + zod-parse idioms.
 3. `packages/ts/data/src/schema.ts` — `DEFINE TABLE IF NOT EXISTS ... SCHEMALESS;` +
@@ -470,9 +471,9 @@ These are computed fresh by the engine from the stored project + steps (+ member
 The floor. Must work on-device (Tauri) with **no server and no AI key**. Follow the
 pursuits slice end to end (§3.2, §3.6).
 
-### 6.1 Types (`packages/ts/types/src/index.ts`)
+### 6.1 Types (`packages/ts/types/src/projects.ts`)
 
-Add near the Pursuits block (`~:1333`): `Project`, `ProjectStep`, `ProjectLogEntry`,
+Its own domain file beside `pursuits.ts`: `Project`, `ProjectStep`, `ProjectLogEntry`,
 `ProjectStatus`, plus request DTOs — `CreateProjectRequest`, `UpdateProjectRequest`,
 `CreateProjectStepRequest`, `UpdateProjectStepRequest`, `ReorderProjectStepsRequest`,
 `LogProjectProgressRequest`. Reuse `NatureTags`, `Weekday`, `PursuitStatus`-style unions.
@@ -607,7 +608,7 @@ purely by client gating.
 - `project_member` table with composite id `[projectId, userId]` (copy `circle_member`),
   carrying the capacity/skill profile (§5.3). Add `assignee` + `requiredSkill` to
   `project_step`.
-- Realtime: extend the `RealtimeEvent` union (`types:1731`) with
+- Realtime: extend the `RealtimeEvent` union (`types/src/chat.ts`) with
   `project.changed{projectId}` and `project.task.changed{projectId, stepId, assigneeId?}`.
 
 ### 7.2 Engine — the group allocation

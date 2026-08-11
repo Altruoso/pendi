@@ -69,7 +69,8 @@ polish here, they are load-bearing.
 
 So the implementer knows exactly what to touch. All engine code is pure and lives
 in `packages/ts/engine/src/`; the data model is Zod in
-`packages/ts/types/src/index.ts`.
+`packages/ts/types/src/`, one file per domain (the profile in `time-slices.ts`,
+the day in `plans.ts`).
 
 - **Energy curve** — `energy-model.ts::predictEnergy` builds a two-process circadian
   baseline (`baselineEnergy`, `healthAdjustedBaseline`) and perturbs it with
@@ -114,10 +115,11 @@ deadlineUrgency`. Purely importance-and-deadline; no interest/novelty term, no
 
 ## 5. Proposed data model: `profile.focusStyle`
 
-Add one optional block to `OnboardingProfile` in `packages/ts/types/src/index.ts`
-(beside `personality` ~L380 and `quotas` ~L362). All fields optional; **absent =
-exactly today's behavior**, so every existing profile is untouched and back-compat
-is automatic. Proposed starting shape (validate/rename during research):
+Add one optional block to `OnboardingProfile` in
+`packages/ts/types/src/time-slices.ts` (beside `personality` and `quotas`). All
+fields optional; **absent = exactly today's behavior**, so every existing profile
+is untouched and back-compat is automatic. Proposed starting shape
+(validate/rename during research):
 
 ```ts
 // Attention style. A modifier, never a diagnosis; never named back to the user.

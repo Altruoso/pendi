@@ -220,7 +220,7 @@ Correct in both directions: it restates an existing goal, and for a tracker that
 has none, `null` clears nothing.
 
 **The seed goes FIRST.** `defaults(data, adapter, options?)` is the real
-signature, and it is what every existing call in this repo passes
+signature, and it is what every existing seeded call in this repo passes
 (`defaults(seed(), zod4(…))`). Reversed, the second argument is read as
 `SuperSchemaOptions` (`{ id?, defaults? }`), the seed is discarded, and the form
 starts on the schema's own `{ target: null }` — precisely the silent clear this

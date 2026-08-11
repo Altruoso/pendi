@@ -5,7 +5,7 @@ steps with dependencies, three-point effort, and (optionally) a deadline the
 engine schedules toward. This document is the science of record; the
 deterministic parts are implemented 1:1 in `packages/ts/engine/src/projects.ts`
 (constants in `catalog.ts` `PROJECT_TUNING`), the data model is Zod in
-`packages/ts/types/src/index.ts` (`Project`, `ProjectStep`, `ProjectSchedule`),
+`packages/ts/types/src/projects.ts` (`Project`, `ProjectStep`, `ProjectSchedule`),
 and the vendored sources live in [`docs/research/`](research/README.md#projects--scheduling-estimation--health-projectsmd)
 with per-number extractions in
 [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).
