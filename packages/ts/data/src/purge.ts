@@ -56,6 +56,12 @@ export const STATEMENTS: readonly string[] = [
   `DELETE notification WHERE user = $uid;`,
   `DELETE type::record('notification_prefs', $uid);`,
   `DELETE type::record('notification_quiet_hours', $uid);`,
+  `DELETE type::record('appearance_prefs', $uid);`,
+  // Purged BY the owner column, not through whatever the picture was of: a row
+  // reachable only through a parent leaks every orphan, permanently — and a
+  // card image outliving its account is a picture of a deleted person still
+  // answering on a public URL.
+  `DELETE card_image WHERE ${USER_WHERE};`,
   `DELETE chat_message WHERE ${USER_WHERE};`,
   `DELETE type::record('health_snapshot', $uid);`,
   `DELETE type::record('dashboard', $uid);`,
@@ -229,6 +235,8 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "notification",
   "notification_prefs",
   "notification_quiet_hours",
+  "appearance_prefs",
+  "card_image",
   "chat_message",
   "health_snapshot",
   "dashboard",

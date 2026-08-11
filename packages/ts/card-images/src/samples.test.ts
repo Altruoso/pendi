@@ -1,0 +1,255 @@
+// Renders the reference card in several appearances, checks the bytes, and
+// leaves the pictures on disk for a person to look at.
+//
+// A rendering package whose tests only assert shapes is a rendering package
+// nobody has seen the output of. These run on every `pnpm test`, so the samples
+// are never stale, and `pnpm --filter @pendi/card-images samples` is the
+// shortcut when looking is the point.
+//
+// Samples are NOT committed. They are derived from the card definitions and the
+// token table, both of which are in git, and a binary that changes on every
+// layout tweak is noise in a diff nobody can read anyway.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  type AppearancePrefs,
+  DEFAULT_APPEARANCE,
+  resolveAppearancePrefs,
+} from "@pendi/types";
+import { describe, expect, it } from "vitest";
+import { progressCard, type ProgressCardSpec } from "./cards/index.js";
+import { renderCard } from "./render.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const OUT = resolve(here, "../samples");
+
+const DAYS = [
+  "2026-08-03",
+  "2026-08-04",
+  "2026-08-05",
+  "2026-08-06",
+  "2026-08-07",
+  "2026-08-08",
+  "2026-08-09",
+];
+
+const SPEC: ProgressCardSpec = {
+  title: "Reading",
+  unit: "pages",
+  days: DAYS,
+  // Thursday is missing on purpose: an unlogged day must draw as a track, not
+  // as a zero.
+  counts: {
+    "2026-08-03": 22,
+    "2026-08-04": 31,
+    "2026-08-05": 18,
+    "2026-08-07": 40,
+    "2026-08-08": 26,
+    "2026-08-09": 34,
+  },
+  goal: 25,
+  // A note ADDS something. It must not re-spell the datum printed directly
+  // above it — "6 of 7 days" followed by "six days out of seven" is a caption
+  // for a number the reader has already read, and this fixture is what every
+  // later card will copy the pattern from.
+  note: "Your longest sittings land on the days you start before noon.",
+};
+
+/** PNG magic, then the IHDR width/height — enough to know resvg produced a real
+ *  raster at the size we asked for, without a decoder. */
+function pngSize(png: Buffer): { width: number; height: number } {
+  expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
+const appearance = (patch: Partial<AppearancePrefs>): AppearancePrefs =>
+  resolveAppearancePrefs({ ...DEFAULT_APPEARANCE, ...patch });
+
+const CASES: { name: string; appearance: AppearancePrefs }[] = [
+  { name: "dawn-clementine", appearance: DEFAULT_APPEARANCE },
+  {
+    name: "dusk-sage",
+    appearance: appearance({ theme: "dusk", accent: "sage" }),
+  },
+  {
+    name: "umber-honey",
+    appearance: appearance({ theme: "umber", accent: "honey" }),
+  },
+  {
+    name: "contrast-slate",
+    appearance: appearance({ theme: "contrast", accent: "slate" }),
+  },
+  {
+    name: "sand-terracotta-neobrutalist",
+    appearance: appearance({
+      theme: "sand",
+      accent: "terracotta",
+      style: "neobrutalist",
+    }),
+  },
+  {
+    name: "light-sky-opendyslexic",
+    appearance: appearance({
+      theme: "light",
+      accent: "sky",
+      appFont: "opendyslexic",
+    }),
+  },
+  {
+    name: "system-following-dark",
+    appearance: appearance({
+      theme: "system",
+      resolvedTheme: "dark",
+      accent: "lavender",
+    }),
+  },
+];
+
+describe("the progress card", () => {
+  mkdirSync(OUT, { recursive: true });
+
+  it.each(CASES)("renders in $name", async ({ name, appearance: prefs }) => {
+    const card = await renderCard(progressCard, SPEC, prefs);
+    const size = pngSize(card.png);
+    // The rasterised size must be the logical size × scale, whatever the card
+    // computed — asserted against `size()` rather than a literal, so the two
+    // cannot drift the way they did when the height was hard-coded.
+    const logical = progressCard.size(SPEC);
+    expect(size).toEqual({
+      width: logical.width * 2,
+      height: logical.height * 2,
+    });
+    expect(card.width).toBe(logical.width * 2);
+    expect(card.svg).toContain("<svg");
+    writeFileSync(resolve(OUT, `progress-${name}.png`), card.png);
+    // The vector goes out beside the raster: it is what makes a layout question
+    // answerable by reading rather than by squinting at pixels.
+    writeFileSync(resolve(OUT, `progress-${name}.svg`), card.svg);
+  });
+
+  // Both the empty slot and the goal line are DASHED, and a dash is a claim
+  // about pixels that only the vector can settle. satori drops the
+  // `borderStyle` shorthand without complaining and draws a solid outline
+  // instead — which the first version shipped, under a comment explaining why
+  // dashed was the right choice. No colour assertion would ever have caught it.
+  it("actually dashes what it says it dashes", async () => {
+    const card = await renderCard(progressCard, SPEC, DEFAULT_APPEARANCE);
+    const dashes = card.svg.match(/stroke-dasharray/g) ?? [];
+    // One unlogged day in the fixture, plus the goal line.
+    expect(dashes).toHaveLength(2);
+
+    const noGoal = await renderCard(
+      progressCard,
+      { ...SPEC, goal: undefined },
+      DEFAULT_APPEARANCE,
+    );
+    expect(noGoal.svg.match(/stroke-dasharray/g) ?? []).toHaveLength(1);
+  });
+
+  it("draws an empty window without inventing anything", async () => {
+    const empty: ProgressCardSpec = {
+      title: "Stretching",
+      days: DAYS,
+      counts: {},
+      note: "Log whenever you like — there is no streak here to break.",
+    };
+    const card = await renderCard(progressCard, empty, DEFAULT_APPEARANCE);
+    expect(pngSize(card.png).width).toBe(progressCard.size(empty).width * 2);
+    // Not "0 of 7 days logged" — see DESIGN.md on empty states.
+    expect(card.alt).toBe(
+      "Stretching — nothing logged yet; all 7 days still open.",
+    );
+    expect(card.alt).not.toMatch(/\b0 of\b/);
+    // The vector matters most on THIS sample: its entire content is the dashed
+    // slots, which is the exact thing that shipped invisible once already.
+    writeFileSync(resolve(OUT, "progress-empty.svg"), card.svg);
+    writeFileSync(resolve(OUT, "progress-empty.png"), card.png);
+  });
+
+  it("says in words what the picture says", () => {
+    expect(progressCard.alt(SPEC)).toBe(
+      "Reading — 6 of 7 days logged, 28.5 pages on a typical day, goal 25 pages a day.",
+    );
+  });
+
+  // The digest is a cache key, and `resolvedTheme` cannot reach the drawing for
+  // anyone whose theme is not `system`. Three records, one picture, one key —
+  // otherwise every OS light/dark flip evicts the card cache of every user with
+  // an explicit theme.
+  it("does not key on a field that cannot change the picture", async () => {
+    const base = appearance({ theme: "dusk", accent: "sage" });
+    const withLightMirror = appearance({
+      theme: "dusk",
+      accent: "sage",
+      resolvedTheme: "light",
+    });
+    const withDarkMirror = appearance({
+      theme: "dusk",
+      accent: "sage",
+      resolvedTheme: "dark",
+    });
+    const [a, b, c] = await Promise.all(
+      [base, withLightMirror, withDarkMirror].map((p) =>
+        renderCard(progressCard, SPEC, p),
+      ),
+    );
+    expect(b.svg).toBe(a.svg);
+    expect(c.svg).toBe(a.svg);
+    expect(b.digest).toBe(a.digest);
+    expect(c.digest).toBe(a.digest);
+  });
+
+  // …and the converse, so the fix above cannot have gone too far: a mirror that
+  // DOES reach the drawing must still key apart.
+  it("still keys on a mirror that `system` actually resolves through", async () => {
+    const light = await renderCard(
+      progressCard,
+      SPEC,
+      appearance({ theme: "system", resolvedTheme: "light" }),
+    );
+    const dark = await renderCard(
+      progressCard,
+      SPEC,
+      appearance({ theme: "system", resolvedTheme: "dark" }),
+    );
+    expect(light.digest).not.toBe(dark.digest);
+    // And `system`→light shares a key with an outright Light choice, because
+    // they are the same picture.
+    const explicit = await renderCard(
+      progressCard,
+      SPEC,
+      appearance({ theme: "light" }),
+    );
+    expect(explicit.digest).toBe(light.digest);
+  });
+
+  // Two people looking at the same tracker in different themes must not collide
+  // in a cache, and the same person twice must hit.
+  it("digests the appearance as well as the data", async () => {
+    const a = await renderCard(progressCard, SPEC, DEFAULT_APPEARANCE);
+    const b = await renderCard(progressCard, SPEC, DEFAULT_APPEARANCE);
+    const c = await renderCard(
+      progressCard,
+      SPEC,
+      appearance({ accent: "lavender" }),
+    );
+    expect(a.digest).toBe(b.digest);
+    expect(a.digest).not.toBe(c.digest);
+  });
+
+  // The scale is a rasterisation choice, not a layout one: the same card at 1x
+  // and 2x must be the same drawing.
+  it("scales without relaying out", async () => {
+    const one = await renderCard(progressCard, SPEC, DEFAULT_APPEARANCE, {
+      scale: 1,
+    });
+    const two = await renderCard(progressCard, SPEC, DEFAULT_APPEARANCE, {
+      scale: 2,
+    });
+    expect(one.svg).toBe(two.svg);
+    expect(pngSize(one.png).width).toBe(400);
+    expect(pngSize(two.png).width).toBe(800);
+  });
+});
