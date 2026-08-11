@@ -25,6 +25,7 @@
 	import HangoutForm from './hangout-form.svelte';
 	import HangoutRow from './hangout-row.svelte';
 	import ComparisonsSection from '$lib/components/comparisons/comparisons-section.svelte';
+	import WatchingTogetherSection from '$lib/components/media-comparisons/watching-together-section.svelte';
 
 	let {
 		circle,
@@ -515,6 +516,25 @@
 			Tracking together
 		</h3>
 		<ComparisonsSection
+			scope="circle"
+			audienceId={circle.id}
+			audienceLabel={circle.name}
+			{currentUserId}
+		/>
+	</section>
+
+	<Separator />
+
+	<!-- Watching together: ONE title the circle is following side by side. A
+	     sibling of the section above, not a fold into it — that one compares a
+	     metric each member picked for themselves, this one follows a single
+	     title everybody has a copy of, and it covers a position past your own
+	     until you ask to see it. -->
+	<section class="space-y-2">
+		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+			Watching together
+		</h3>
+		<WatchingTogetherSection
 			scope="circle"
 			audienceId={circle.id}
 			audienceLabel={circle.name}

@@ -155,9 +155,12 @@
 		mediaReleases: false,
 		comparisons: true,
 		// A channel switch rather than a category, so it gets its own section
-		// rather than a row among the groups below — seeded at the schema default,
-		// which is OFF because linking a chat account is not consent to be spoken
-		// to first.
+		// rather than a row among the groups below. Seeded at the schema default
+		// rather than at a guess: this is the value on screen for the moment
+		// before the server's prefs land, and showing a channel as ON before
+		// anyone has consented to it is the retroactive enrolment that a `false`
+		// default exists to prevent — linking a chat account is not consent to
+		// be spoken to first.
 		chatNudges: false
 	});
 	let quiet = $state<NotificationQuietHoursState>({

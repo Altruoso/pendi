@@ -101,6 +101,12 @@ function fieldsOf(a: BotAction): string[] {
       return [a.subject, a.id, a.extra ?? ""];
     case "pomodoro.ctl":
       return [a.op];
+    case "reminder.dismiss":
+      return [a.reminderId];
+    case "project.step":
+      return [a.projectId, a.stepId, a.op];
+    case "hangout.rsvp":
+      return [a.hangoutId, a.going ? "1" : "0"];
     case "page.turn":
       return [a.cursor, String(a.page)];
     case "ai.commit":
@@ -215,6 +221,9 @@ const KINDS = new Set<BotActionKind>([
   "playlist.pursue",
   "progress.pick",
   "pomodoro.ctl",
+  "reminder.dismiss",
+  "project.step",
+  "hangout.rsvp",
   "page.turn",
   "ai.commit",
   "ai.dismiss",
@@ -285,6 +294,36 @@ export function decodeAction(raw: string): BotAction | null {
       }
       return { kind: "pomodoro.ctl", op };
     }
+    case "reminder.dismiss":
+      return fields[0]
+        ? { kind: "reminder.dismiss", reminderId: fields[0] }
+        : null;
+    case "project.step": {
+      // All three or nothing. A step addressed by one id is a step we cannot
+      // find, and an unknown verb is a button from a build that had one we
+      // don't — both are "not a button we can act on", which is what null says.
+      const op = fields[2];
+      if (!fields[0] || !fields[1]) return null;
+      if (op !== "log" && op !== "done" && op !== "reopen") return null;
+      return {
+        kind: "project.step",
+        projectId: fields[0],
+        stepId: fields[1],
+        op,
+      };
+    }
+    case "hangout.rsvp":
+      // The answer is checked before the id, the way `link.unlink` checks its
+      // own: an empty field would read as "not going" through a truthiness
+      // test, and silently declining on somebody's behalf is the one failure
+      // this button must not have.
+      if (fields[1] !== "0" && fields[1] !== "1") return null;
+      if (!fields[0]) return null;
+      return {
+        kind: "hangout.rsvp",
+        hangoutId: fields[0],
+        going: fields[1] === "1",
+      };
     case "page.turn": {
       // The `tracker.log` trap again, and worth repeating rather than trusting
       // the reader to remember it: `Number("")` is 0, so a truncated id would

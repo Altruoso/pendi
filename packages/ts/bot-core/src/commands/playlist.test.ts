@@ -585,7 +585,7 @@ describe("/playlist list — the verb fits the thing", () => {
     ]);
     expect(reply.card?.fields).toContainEqual({
       label: "Progress",
-      value: "Not started yet",
+      value: "Nothing marked yet",
     });
   });
 
@@ -1036,7 +1036,7 @@ describe("/playlist pursue — the door onto counting time", () => {
     }
   });
 
-  it("offers every candidate as a line somebody can retype", async () => {
+  it("offers every candidate as a row that promotes it in one tap", async () => {
     const { ctx } = pursueCtx([
       media({ id: "m:1", title: "Read Rust Book" }),
       media({ id: "m:2", title: "Reading Rainbow" }),
@@ -1044,11 +1044,31 @@ describe("/playlist pursue — the door onto counting time", () => {
     const reply = await dispatchCommand(ctx, "playlist", "pursue", {
       title: "read",
     });
-    // No picker: promoting carries no action of its own, so a menu would be
-    // rows that do nothing.
-    expect(reply.choices).toBeUndefined();
-    expect(reply.text).toContain("/playlist pursue Read Rust Book");
-    expect(reply.text).toContain("/playlist pursue Reading Rainbow");
+    // A picker, because promoting HAS an action of its own — the same
+    // `playlist.pursue` that `itemVerb` has always drawn as "Start counting".
+    // This branch used to claim the opposite and print lines to retype.
+    expect(reply.choices?.options.map((o) => o.action)).toEqual([
+      { kind: "playlist.pursue", mediaId: "m:1" },
+      { kind: "playlist.pursue", mediaId: "m:2" },
+    ]);
+    // The placeholder names what the tap writes, and every row keeps the typed
+    // door a surface with no menus needs.
+    expect(reply.choices?.placeholder).toBe("Pick one to start counting");
+    expect(reply.choices?.options.map((o) => o.textFallback)).toEqual([
+      "/playlist pursue Read Rust Book",
+      "/playlist pursue Reading Rainbow",
+    ]);
+  });
+
+  it("taps through to the same promotion the button does", async () => {
+    // The point of the picker: its row and the "Start counting" button are one
+    // write, not two paths that could drift.
+    const { ctx } = pursueCtx([media({ id: "m:1", title: "Read Rust Book" })]);
+    const reply = await dispatchAction(ctx, {
+      kind: "playlist.pursue",
+      mediaId: "m:1",
+    });
+    expect(reply.text).toContain("Read Rust Book");
   });
 
   it("points at the playlist when the title is not in it", async () => {

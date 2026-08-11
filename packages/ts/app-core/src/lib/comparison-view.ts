@@ -206,15 +206,22 @@ export function pendingFor(list: TrackerComparison[], userId: string): TrackerCo
  *
  * A locally-fresh row the server did not mention is appended rather than lost,
  * which is what keeps a just-created comparison on screen.
+ *
+ * **Generic over the row, and shared with the media comparison store rather
+ * than copied into it.** Nothing here reads anything but `id`: the three ways a
+ * late list answer can overrule a deliberate local act are a property of
+ * list-reading, not of trackers, and "watching together" reaches every one of
+ * them through the same doors (decline, leave, create). A second copy of this
+ * would be a second place for a rule this subtle to be fixed in only one of.
  */
-export function reconcileList(
-	rows: TrackerComparison[],
-	held: ReadonlyMap<string, TrackerComparison | null>,
+export function reconcileList<T extends { id: string }>(
+	rows: T[],
+	held: ReadonlyMap<string, T | null>,
 	moved: (id: string) => boolean
-): { list: TrackerComparison[]; prime: TrackerComparison[]; forget: string[] } {
+): { list: T[]; prime: T[]; forget: string[] } {
 	const serverIds = new Set(rows.map((c) => c.id));
-	const list: TrackerComparison[] = [];
-	const prime: TrackerComparison[] = [];
+	const list: T[] = [];
+	const prime: T[] = [];
 	for (const row of rows) {
 		if (!moved(row.id)) {
 			prime.push(row);

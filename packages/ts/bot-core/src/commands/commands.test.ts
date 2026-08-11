@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { PendiApiError } from "@pendi/client";
 import { walkArgs } from "../args";
+import { copy } from "../copy";
 import type { BotCtx } from "../ctx";
 import { DISCORD_LIMITS } from "../limits";
 import type { Reply, ReplyCapabilities } from "../replies";
@@ -24,19 +25,47 @@ function parse(command: string, sub: string | undefined, raw: unknown) {
 }
 
 describe("the registry", () => {
-  it("registers the nine documented commands", () => {
+  it("registers the thirteen documented commands", () => {
     expect(BOT_COMMANDS.map((c) => c.name)).toEqual([
       "link",
       "todo",
       "track",
       "playlist",
+      "releases",
       "progress",
+      "project",
       "day",
       "free",
+      "hangout",
       "focus",
+      "remind",
       "pendi",
     ]);
   });
+
+  it("names every ungated command in the entitlement line", () => {
+    // copy.ai.entitlement() claims to list ALL of them, and its own comment
+    // says why: somebody who reads a partial list and doesn't see the command
+    // they use concludes that one went behind the paywall too. That claim is
+    // exactly the kind that rots silently when a command is added, so it is
+    // asserted against the registry rather than trusted.
+    const line = copy.ai.entitlement();
+    for (const c of BOT_COMMANDS) {
+      if (c.name === "pendi") continue; // the one command the 402 is about
+      expect(line, `entitlement copy omits /${c.name}`).toContain(`/${c.name}`);
+    }
+  });
+
+  // NOTE: there is deliberately no "required arguments come first" assertion
+  // here, and a previous revision was wrong to add one. Discord's rule is real,
+  // but it is not the core's to keep: the adapter's `mapArgs` sorts
+  // `[...required, ...optional]` before building the payload, and its docstring
+  // says outright that core schemas are written "in the order that reads well
+  // rather than in the order Discord demands". `spec-mapper.spec.ts` already
+  // asserts the invariant against the real mapped payload, recursing into
+  // subcommands. Asserting it here would fail an author who wrote a leaf in the
+  // order that reads best — which the adapter explicitly permits — over a
+  // constraint that never reaches this package.
 
   it("requires a link for everything but /link", () => {
     for (const d of BOT_COMMAND_DESCRIPTORS) {
@@ -301,6 +330,30 @@ describe("dispatchCommand", () => {
     }
   });
 
+  it("only defaults to a branch a bare invocation can actually run", () => {
+    // A `defaultSubcommand` exists so `/link` and `/project` still mean
+    // something typed bare. That only works where the branch needs no
+    // arguments: point it at one with a required field and the bare form
+    // resolves a leaf, fails its parse, and answers with `usageLine` — zod's
+    // vocabulary ("what should be a string, and when should be a string"),
+    // which copy.ts's header rules out of the bot's mouth entirely.
+    //
+    // `/remind` did exactly that, defaulting to `set`. Without the default it
+    // reaches `unknownCommandReply` and names its three branches, which is what
+    // that function is for.
+    for (const spec of BOT_COMMANDS) {
+      if (!spec.subcommands || !spec.defaultSubcommand) continue;
+      const leaf = spec.subcommands.find(
+        (s) => s.name === spec.defaultSubcommand,
+      );
+      const required = walkArgs(leaf!.args as never).filter((a) => a.required);
+      expect(
+        required.map((r) => r.name),
+        `/${spec.name} defaults to "${spec.defaultSubcommand}", which cannot run bare`,
+      ).toEqual([]);
+    }
+  });
+
   it("passes the parsed value, defaults and all, to the handler", async () => {
     // The soundness claim behind `defineSubcommand`'s erasure: a handler always
     // receives the output of its OWN schema.
@@ -392,6 +445,105 @@ const MEDIA_PURSUIT = (over: Record<string, unknown> = {}) => ({
  *  default fixture caps supply no `limits`, so they report the conservative
  *  `cards: 1` and would page every list one row at a time. */
 const CARD_CAPS: ReplyCapabilities = { ...RICH_CAPS, limits: DISCORD_LIMITS };
+
+const REMINDER = (over: Record<string, unknown> = {}) => ({
+  id: "reminder:1",
+  message: "Call the dentist",
+  dueAt: "2026-08-12T03:30:00.000Z",
+  email: false,
+  status: "pending",
+  createdAt: "2026-08-11T00:00:00.000Z",
+  ...over,
+});
+
+const RELEASE = (over: Record<string, unknown> = {}) => ({
+  provider: "p",
+  externalId: "e",
+  kind: "anime",
+  title: "Frieren",
+  label: "Ep 5",
+  // Before the fixture context's fixed "now", so it lands in the aired half —
+  // which is the half that carries the doors.
+  releaseAt: "2026-08-10T12:00:00.000Z",
+  ...over,
+});
+
+const PROJECT_ROW = (over: Record<string, unknown> = {}) => ({
+  project: {
+    id: "project:1",
+    title: "Kitchen",
+    status: "active",
+    nature: ["obligation"],
+    log: [],
+    createdAt: "2026-08-01T00:00:00.000Z",
+  },
+  stepsTotal: 2,
+  stepsDone: 0,
+  remainingMin: 120,
+  health: "on-track",
+  ...over,
+});
+
+const PROJECT_STEP = (over: Record<string, unknown> = {}) => ({
+  id: "step:1",
+  projectId: "project:1",
+  title: "Tile the floor",
+  order: 0,
+  dependsOn: [],
+  status: "todo",
+  loggedMin: 0,
+  createdAt: "2026-08-01T00:00:00.000Z",
+  ...over,
+});
+
+const PROJECT_DETAIL = (steps: Record<string, unknown>[]) => ({
+  project: PROJECT_ROW().project,
+  steps,
+  schedule: {
+    projectId: "project:1",
+    steps: [],
+    totalRemainingMin: 120,
+    bufferDays: 0,
+    bufferConsumedPct: 0,
+    chainCompletePct: 0,
+    health: "on-track",
+    notes: [],
+  },
+});
+
+const CIRCLE = (over: Record<string, unknown> = {}) => ({
+  id: "circle:1",
+  name: "Sunday crew",
+  role: "owner",
+  shareAvailability: true,
+  members: [
+    {
+      user: { id: "user:1", name: "You", email: "you@example.test" },
+      role: "owner",
+    },
+    {
+      user: { id: "user:2", name: "Sam", email: "sam@example.test" },
+      role: "member",
+    },
+  ],
+  pendingInvites: [],
+  createdAt: "2026-08-01T00:00:00.000Z",
+  ...over,
+});
+
+const HANGOUT = (over: Record<string, unknown> = {}) => ({
+  id: "hangout:1",
+  circleId: "circle:1",
+  title: "Board games",
+  organizer: { id: "user:2", name: "Sam", email: "sam@example.test" },
+  startLocal: "19:00",
+  durationMin: 120,
+  recurrence: { kind: "once", date: "2026-08-14" },
+  myRsvp: "pending",
+  rsvps: [],
+  createdAt: "2026-08-11T00:00:00.000Z",
+  ...over,
+});
 
 const LIVE_FOCUS = {
   startedAt: "2026-08-11T09:00:00.000Z",
@@ -614,6 +766,32 @@ const DOOR_CASES: DoorCase[] = [
     },
   },
   {
+    name: "/playlist pursue — ambiguous, a select that promotes",
+    command: "playlist",
+    subcommand: "pursue",
+    args: { title: "read" },
+    api: {
+      getTrackedMedia: async () => [
+        MEDIA_ROW({ id: "media:1", kind: "game", title: "Read Rust Book" }),
+        MEDIA_ROW({ id: "media:2", kind: "game", title: "Reading Rainbow" }),
+      ],
+      getPursuits: async () => [],
+    },
+  },
+  {
+    name: "/hangout rsvp — ambiguous plan, a select carrying the answer",
+    command: "hangout",
+    subcommand: "rsvp",
+    args: { what: "board", going: true },
+    api: {
+      getCircles: async () => [CIRCLE()],
+      getHangouts: async () => [
+        HANGOUT({ id: "hangout:1", title: "Board games" }),
+        HANGOUT({ id: "hangout:2", title: "Board games night" }),
+      ],
+    },
+  },
+  {
     name: "/playlist ep — ambiguous, a select",
     command: "playlist",
     subcommand: "ep",
@@ -734,6 +912,175 @@ const DOOR_CASES: DoorCase[] = [
           code: "FOCUS_VERSION_CONFLICT",
         });
       },
+    },
+  },
+  {
+    name: "/remind set — the undo, offered where the mistake would be noticed",
+    command: "remind",
+    subcommand: "set",
+    args: { what: "Call the dentist", when: "tomorrow 9am" },
+    api: { createReminder: async () => REMINDER() },
+  },
+  {
+    name: "/remind list — a handful, one Clear each",
+    command: "remind",
+    subcommand: "list",
+    api: {
+      getReminders: async () => [
+        REMINDER({ id: "reminder:1", message: "Call the dentist" }),
+        REMINDER({ id: "reminder:2", message: "Water the plants" }),
+      ],
+    },
+  },
+  {
+    name: "/remind list — past the button budget, one select",
+    command: "remind",
+    subcommand: "list",
+    api: {
+      getReminders: async () =>
+        Array.from({ length: 9 }, (_, i) =>
+          REMINDER({ id: `reminder:${i}`, message: `Thing ${i}` }),
+        ),
+    },
+  },
+  {
+    name: "/remind clear — ambiguous, a select to disambiguate",
+    command: "remind",
+    subcommand: "clear",
+    args: { what: "call" },
+    api: {
+      getReminders: async () => [
+        REMINDER({ id: "reminder:1", message: "Call the dentist" }),
+        REMINDER({ id: "reminder:2", message: "Call the landlord" }),
+      ],
+    },
+  },
+  {
+    name: "/releases — an aired episode carries the playlist's own +1 ep",
+    command: "releases",
+    args: {},
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getReleases: async () => [RELEASE()],
+      getTrackedMedia: async () => [MEDIA_ROW()],
+    },
+  },
+  {
+    name: "/releases — more than one page, with its page controls",
+    command: "releases",
+    args: {},
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getReleases: async () =>
+        Array.from({ length: 14 }, (_, i) =>
+          RELEASE({ externalId: `e${i}`, label: `Ep ${i}` }),
+        ),
+      // One tracked row per release, so every line has a title behind it.
+      getTrackedMedia: async () =>
+        Array.from({ length: 14 }, (_, i) =>
+          MEDIA_ROW({
+            id: `media:${i}`,
+            externalId: `e${i}`,
+            title: `Show ${i}`,
+          }),
+        ),
+    },
+  },
+  {
+    name: "/project list — a select that opens one",
+    command: "project",
+    subcommand: "list",
+    api: { getProjects: async () => [PROJECT_ROW()] },
+  },
+  {
+    name: "/project open — the two verbs the carousel offers an open step",
+    command: "project",
+    subcommand: "open",
+    args: { project: "kitchen" },
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getProjects: async () => [PROJECT_ROW()],
+      getProject: async () => PROJECT_DETAIL([PROJECT_STEP()]),
+    },
+  },
+  {
+    name: "/project open — more than one step, with its page controls",
+    command: "project",
+    subcommand: "open",
+    args: { project: "kitchen" },
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getProjects: async () => [PROJECT_ROW()],
+      getProject: async () =>
+        PROJECT_DETAIL([
+          PROJECT_STEP({ id: "step:1", title: "Tile the floor", order: 0 }),
+          PROJECT_STEP({ id: "step:2", title: "Paint the walls", order: 1 }),
+        ]),
+    },
+  },
+  {
+    name: "/project log — logged, and the verbs still open to the step",
+    command: "project",
+    subcommand: "log",
+    args: { project: "kitchen", step: "tile", minutes: 25 },
+    api: {
+      getProjects: async () => [PROJECT_ROW()],
+      getProject: async () => PROJECT_DETAIL([PROJECT_STEP()]),
+      logProjectStep: async () =>
+        PROJECT_DETAIL([PROJECT_STEP({ loggedMin: 25 })]),
+    },
+  },
+  {
+    name: "/project log — done, and the way back from it",
+    command: "project",
+    subcommand: "log",
+    args: { project: "kitchen", step: "tile", done: true },
+    api: {
+      getProjects: async () => [PROJECT_ROW()],
+      getProject: async () => PROJECT_DETAIL([PROJECT_STEP()]),
+      logProjectStep: async () =>
+        PROJECT_DETAIL([
+          PROJECT_STEP({
+            status: "done",
+            completedAt: "2026-08-11T10:00:00.000Z",
+          }),
+        ]),
+    },
+  },
+  {
+    name: "/hangout list — both answers, on the plan in view",
+    command: "hangout",
+    subcommand: "list",
+    args: {},
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getCircles: async () => [CIRCLE()],
+      getHangouts: async () => [HANGOUT()],
+    },
+  },
+  {
+    name: "/hangout list — already going, so only the other answer is offered",
+    command: "hangout",
+    subcommand: "list",
+    args: {},
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getCircles: async () => [CIRCLE()],
+      getHangouts: async () => [HANGOUT({ myRsvp: "going" })],
+    },
+  },
+  {
+    name: "/hangout list — more than one plan, with its page controls",
+    command: "hangout",
+    subcommand: "list",
+    args: {},
+    ctx: { caps: CARD_CAPS },
+    api: {
+      getCircles: async () => [CIRCLE()],
+      getHangouts: async () => [
+        HANGOUT({ id: "hangout:1", title: "Board games" }),
+        HANGOUT({ id: "hangout:2", title: "Cinema" }),
+      ],
     },
   },
   {
@@ -867,7 +1214,16 @@ describe("every affordance has a typed door behind it", () => {
       "playlist list",
       "playlist ep",
       "playlist pursue",
+      "releases",
       "progress",
+      "project list",
+      "project open",
+      "project log",
+      "remind set",
+      "remind list",
+      "remind clear",
+      "hangout list",
+      "hangout rsvp",
       "day",
       "focus status",
       "focus start",

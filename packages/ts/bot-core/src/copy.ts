@@ -62,6 +62,88 @@ function window(ahead: number): string {
 }
 
 /**
+ * The days and months the bot SAYS.
+ *
+ * Deliberately separate from the tables commands/when.ts parses with. That one
+ * is an input vocabulary and has to accept "sept", "tues" and "thur"; this one
+ * is output and should never print any of them. Two tables that serve opposite
+ * directions are not duplication — collapsing them would mean either refusing
+ * an abbreviation somebody typed or printing one nobody would write.
+ */
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** The same two tables abbreviated, for lines that appear six at a time. */
+const SHORT_WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const SHORT_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/** Which weekday a `YYYY-MM-DD` falls on, 0 = Sunday. Read as UTC midnight, so
+ *  the host's own offset cannot shift a Friday into a Thursday. */
+function weekdayIndex(date: string): number {
+  return new Date(`${date}T00:00:00Z`).getUTCDay();
+}
+
+/** The iCalendar day codes Pendi stores a recurring plan with, in words. */
+const WEEKDAY_BY_CODE: Record<string, string> = {
+  MO: "Mon",
+  TU: "Tue",
+  WE: "Wed",
+  TH: "Thu",
+  FR: "Fri",
+  SA: "Sat",
+  SU: "Sun",
+};
+
+/** "3 of 8 steps done" — written once because two lines say it, and two copies
+ *  of a counted noun is how one of them ends up reading "1 steps". */
+function stepsDone(done: number, total: number): string {
+  return `${done} of ${total} ${total === 1 ? "step" : "steps"} done`;
+}
+
+/** `HH:MM` from minutes past midnight — the clock half of a moment. */
+function clock(minutes: number): string {
+  const h = Math.floor(minutes / 60) % 24;
+  const m = Math.round(minutes) % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/**
  * The media kinds, in words.
  *
  * `tv` needs more than a capital letter, and `fiction` needs more than that
@@ -355,8 +437,15 @@ export const copy = {
     progressSoFar: (seen: number, kind: string) =>
       `${seen} ${unit(kind).many} so far`,
     /** Nothing marked yet. An observation, not a prompt: a title sitting
-     *  untouched in a playlist is a plan, not a failure. */
-    progressNone: () => "Not started yet",
+     *  untouched in a playlist is a plan, not a failure.
+     *
+     *  It reports the RECORD, not the person. "Not started yet" asserted
+     *  something Pendi cannot know — plenty of people are three episodes in
+     *  and have simply not said so — where an absent mark is the only fact
+     *  actually in evidence. The web says the same words for the same state
+     *  (`media-comparison-view.ts`), so a person meeting it in both places
+     *  meets one sentence. */
+    progressNone: () => "Nothing marked yet",
     progressFinished: () => "Finished ✓",
     /**
      * Everything this row knows about is watched, and the run is still open.
@@ -418,14 +507,16 @@ export const copy = {
     pursuitProgressSoFar: (current: number, unit: string) =>
       `${amount(current)} ${punit(unit, current)} so far`,
     /**
-     * Several playlist titles match what `/playlist pursue` was given.
+     * The placeholder over the picker `/playlist pursue` opens when several
+     * titles match.
      *
-     * Every candidate is a line somebody can retype, not a description of one.
-     * Promotion carries no button of its own, so this text IS the picker — and
-     * a picker whose rows are prose is a picker nobody can use.
+     * Names the verb, the way every writing picker in this package does. An
+     * earlier revision drew no picker at all here and justified it with
+     * "promotion carries no button of its own" — which was false in the same
+     * file: `itemVerb` has always drawn "Start counting" on exactly this
+     * action. The rows tap through to the identical write.
      */
-    pursueAmbiguous: (query: string, commands: string[]) =>
-      `A few things match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
+    pursuePlaceholder: "Pick one to start counting",
     /** `/playlist pursue` against a name that isn't in the playlist. */
     notInPlaylist: (query: string) =>
       `I don't see "${short(query, 40)}" in your playlist. /playlist list shows what's there, and /playlist add puts something new in it.`,
@@ -566,10 +657,12 @@ export const copy = {
      * stopped working. Pendi's rule is that AI is an accelerator, never a gate
      * (AI.md), so an unentitled person still has every command here.
      */
-    /** Names ALL eight ungated commands, not a sample. A person who reads a
-     *  partial list and doesn't see the one they use concludes it went too. */
+    /** Names ALL twelve ungated commands, not a sample. A person who reads a
+     *  partial list and doesn't see the one they use concludes it went too —
+     *  which is why this line grows with the registry rather than staying at
+     *  the comfortable length it had when there were eight. */
     entitlement: () =>
-      "Chatting with Pendi needs an active subscription. Everything else here — /link, /todo, /track, /playlist, /progress, /day, /free and /focus — works exactly the same without it.",
+      "Chatting with Pendi needs an active subscription. Everything else here — /link, /todo, /track, /playlist, /releases, /progress, /project, /day, /free, /focus, /remind and /hangout — works exactly the same without it.",
     upgradeButton: "See plans",
     /** 429 — an entitled person hit their limit. Never an upsell: they are
      *  already paying, and selling to them here would be rude. */
@@ -577,6 +670,467 @@ export const copy = {
       "You've used up this stretch's chat with Pendi — it comes back shortly. The other commands are all still here.",
     /** 409 — a turn is already in flight for this person. */
     busy: () => "I'm still mid-thought on your last message — one sec.",
+  },
+
+  // ── Saying when ─────────────────────────────────────────────────────────
+  when: {
+    /**
+     * A resolved moment, in words — "Wednesday 12 August at 09:00".
+     *
+     * **This line exists so a misparse is visible before it costs anything.**
+     * Every command that reads a `when` echoes it back: a reminder filed for
+     * the wrong day is not a bad answer on screen, it is a message that never
+     * arrives, and the only moment a person can catch that is the moment they
+     * set it. Weekday first because that is the half people check.
+     *
+     * The zone is deliberately NOT printed. It would be an IANA identifier on
+     * a line about somebody's Tuesday, and the one case where it matters —
+     * Pendi not knowing the zone at all — is already said once a session by
+     * {@link general.noTimezone}.
+     */
+    moment: (date: string, minutes: number) =>
+      `${WEEKDAY_NAMES[weekdayIndex(date)]} ${Number(date.slice(8, 10))} ${
+        MONTH_NAMES[Number(date.slice(5, 7)) - 1]
+      } at ${clock(minutes)}`,
+    /**
+     * A day alone, short — "Mon 10 Aug".
+     *
+     * The form a LIST wants. Six rows of "Monday 10 August at 00:00" is a
+     * column of near-identical prose where the only part that differs is buried
+     * in the middle, and a release's clock time is usually a provider's
+     * midnight rather than anything a person planned around. The long form
+     * stays for the one place a single moment is the whole message.
+     */
+    shortDay: (date: string) =>
+      `${SHORT_WEEKDAY_NAMES[weekdayIndex(date)]} ${Number(date.slice(8, 10))} ${
+        SHORT_MONTH_NAMES[Number(date.slice(5, 7)) - 1]
+      }`,
+    /**
+     * A set of weekdays, in words — "Mon, Wed".
+     *
+     * Takes the iCalendar codes Pendi stores (`MO`…`SU`), because that is what
+     * a recurring plan carries. Anything the table has no word for is passed
+     * through rather than dropped: a code this build doesn't know should read a
+     * little oddly, never disappear from a sentence about when to turn up.
+     */
+    weekdays: (codes: readonly string[]) =>
+      codes.map((c) => WEEKDAY_BY_CODE[c] ?? c).join(", "),
+    /**
+     * Nothing in it named a time.
+     *
+     * Names what WOULD have worked rather than what didn't. A person who
+     * mistypes a time needs the shapes that parse, not a verdict on the one
+     * they tried — and this is the line that teaches the whole grammar, so it
+     * is worth the extra few words.
+     */
+    unclear: (input: string) =>
+      `I couldn't tell when "${short(input, 40)}" is. These all work: "in 20 minutes", "tomorrow 9am", "friday", "18:30", "20 aug", "2026-08-20".`,
+    /**
+     * A slash-or-dot date. Refused rather than guessed — see when.ts.
+     *
+     * Names both punctuations, because `AMBIGUOUS_DATE` matches both: a person
+     * who typed `20.8` and read a sentence about slashes would reasonably
+     * conclude the bot was answering somebody else's mistake.
+     */
+    ambiguousDate: () =>
+      'A date written with slashes or dots could be day-then-month or month-then-day, and the two are months apart — so I\'d rather not guess. Try "20 aug" or "2026-08-20".',
+    /** A specific moment already behind us. No scolding: they typed a real
+     *  time, it simply happened to be yesterday's. */
+    past: () =>
+      'That moment\'s already gone. Give me one ahead — "tomorrow 9am", or "friday".',
+    /** Past the horizon. Says the limit, because the useful reply to "in 9999
+     *  weeks" is the number that would have been accepted. */
+    tooFar: () =>
+      "That's further out than I can hold onto — two years is my limit.",
+  },
+
+  // ── Reminders ───────────────────────────────────────────────────────────
+  remind: {
+    /** Set. Leads with the thing, closes with the moment, because the moment is
+     *  the half worth checking. */
+    set: (message: string, moment: string) =>
+      `I'll nudge you about "${short(message, 80)}" — ${moment}.`,
+    /** Names the LEAF, not the group: `/remind` on its own is a group with no
+     *  default, so it lists its branches rather than setting anything. */
+    listEmpty: () =>
+      "Nothing waiting. /remind set puts one in whenever you want — say what, and when.",
+    listHeader: (shown: number, total: number) =>
+      total > shown
+        ? `Waiting for you (showing ${shown} of ${total}):`
+        : "Waiting for you:",
+    andMore: (n: number) => `…and ${n} more in the app.`,
+    /** One row of the list. The moment is already in the person's own zone. */
+    line: (message: string, moment: string) =>
+      `• ${short(message, 80)} — ${moment}`,
+    dismissButton: "Clear",
+    pickPlaceholder: "Pick a reminder",
+    dismissed: (message: string) => `Cleared "${short(message, 80)}".`,
+    /** Dismissing one that has already gone. Two devices, one reminder, and the
+     *  person did the right thing both times — so this confirms, not corrects. */
+    alreadyGone: () => "That one's already cleared.",
+  },
+
+  // ── What's out ──────────────────────────────────────────────────────────
+  releases: {
+    /**
+     * The lead over the two groups.
+     *
+     * Names the window, because "nothing aired" means something different over
+     * three days than over a month. Four branches rather than one template:
+     * both bounds can legitimately be zero, and "the last 0 days and the next
+     * 0" is a sentence no template avoids producing.
+     */
+    header: (back: number, ahead: number) => {
+      // ── The rule: always name where the window STARTS ─────────────────────
+      //
+      // The window runs from `today − back` at midnight to `today + ahead` at
+      // end of day, so **today is inside it whatever either bound is**. A
+      // heading therefore has to account for today, or it contradicts the
+      // "N out now" line directly beneath it and the "out today" claim below
+      // that.
+      //
+      // A past side does that for free: "since yesterday" and "the last 7 days"
+      // are spans ending now, so both carry today with them. Where there is no
+      // past side — `back: 0` — the heading has to say today itself, and that
+      // is where an earlier revision went wrong: `ahead: 1` rendered as a bare
+      // "tomorrow.", a discrete other day that excludes today BY NAME, over a
+      // reply counting something already out. `back: 0 ahead: 14` was the same
+      // defect one notch weaker, "the next 14 days" being at least readable as
+      // a span from now.
+      //
+      // So the whole of `back: 0` names today rather than `ahead === 1` being
+      // special-cased. That is the deliberate choice: one statable rule, and no
+      // corner where the heading starts after the window does.
+      //
+      // Each side also says its own unit rather than eliding onto the other's.
+      // The elided form ("the last 7 days and the next 14") is tidy while both
+      // are plural and breaks the moment either is not: "the last 1 day and the
+      // next 14" reads as fourteen day. A day either side has a word people
+      // actually use, and using it makes this line agree with
+      // {@link allCaughtUp}, which says "since yesterday" for the same window.
+      const past = back === 1 ? "since yesterday" : `the last ${back} days`;
+      const future = ahead === 1 ? "tomorrow" : `the next ${ahead} days`;
+      if (back > 0 && ahead > 0) {
+        return `Your playlist — ${past} and ${future}.`;
+      }
+      if (back > 0) return `Your playlist — ${past}.`;
+      if (ahead > 0) return `Your playlist — today and ${future}.`;
+      return "Your playlist — today.";
+    },
+    /**
+     * How the WINDOW splits — "8 out now · 3 coming up".
+     *
+     * **Counts the whole set, never the page.** Both arguments are bare
+     * numbers, so this docstring is the only thing a caller has to go on — and
+     * an earlier revision of it said "how the page splits… because the ROWS are
+     * the cards below it", which stopped being true the moment the call site
+     * was rescoped: on page two the counted rows are precisely NOT the cards
+     * below it. `pagePosition` is what says which slice you are looking at.
+     *
+     * It is still a heading and only a heading. An earlier draft printed every
+     * release here AND drew a card for each one, which said everything twice on
+     * any surface that draws both and three times at the text tier, where
+     * `degrade` folds the cards back into these same words. `role: "entry"`
+     * means `text` is the heading OVER the list.
+     *
+     * Either side is dropped when it is empty rather than reading "0 coming
+     * up", which is a count of nothing presented as news.
+     */
+    split: (aired: number, coming: number) =>
+      [
+        aired > 0 ? `${aired} out now` : null,
+        coming > 0 ? `${coming} coming up` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    /**
+     * Nothing in the window. Not a disappointment — a quiet fortnight is a fine
+     * thing to be told about plainly.
+     *
+     * Branches on the window for the same reason {@link header} does, and needs
+     * it more: this line is the WHOLE reply, so the header's care never reaches
+     * the person. Asserting "nothing's due just yet" to somebody who asked for
+     * `ahead:0` reports on a future they did not ask about.
+     */
+    none: (back: number, ahead: number) => {
+      if (back > 0 && ahead > 0)
+        return "Nothing out of your playlist landed in that stretch, and nothing's due just yet.";
+      if (back > 0)
+        return "Nothing out of your playlist landed in that stretch.";
+      if (ahead > 0) return "Nothing out of your playlist is due just yet.";
+      return "Nothing out of your playlist today.";
+    },
+    /** Nothing tracked at all, which is a different sentence: there is nowhere
+     *  for a release to come FROM yet. */
+    notTracking: () =>
+      "Nothing in your playlist to watch for yet. /playlist add starts it off.",
+    pickPlaceholder: "Mark one you've watched",
+    /**
+     * What one row of that picker does — "Next episode 5".
+     *
+     * Says the number the row will actually advance to, in the KIND's own noun,
+     * rather than echoing the release's label. Those two can differ, and the
+     * row is the one telling the truth: `+1` marks the lowest unmarked episode,
+     * which is not necessarily the one that just aired. Printing the label here
+     * would be a promise this command deliberately does not make.
+     */
+    nextUp: (kind: string, n: number) => `Next ${unit(kind).one} ${n}`,
+    /** The card over one release. */
+    airedField: "Out",
+    comingField: "Due",
+    /**
+     * Said when everything that aired IN THIS WINDOW is already marked off.
+     *
+     * **The caller may only draw this where it is literally true**, which is a
+     * narrower condition than "no doors on this page" — a film or a game that
+     * landed yesterday and was never opened also produces no door, and this
+     * sentence would then grade somebody on a thing they had not done. That is
+     * the one claim releases.command.ts spends a paragraph refusing to make,
+     * and it would be making it in words. See `everyAiredRowIsFinished` there.
+     *
+     * **And it names the stretch it looked at**, because the window is not
+     * everything either. Unqualified, `/releases back:3` told somebody with a
+     * month of unwatched episodes that they were caught up on everything that
+     * had landed — false comfort, which is a truth defect rather than a tone
+     * one. {@link none} and {@link header} both branch for exactly this reason;
+     * this was the only claim in the block still speaking absolutely.
+     */
+    allCaughtUp: (back: number) => {
+      // Three branches rather than a pluralised template: a one-day lookback is
+      // "since yesterday" to anybody who says it out loud, and "the last 1 day"
+      // is the arithmetic showing through the sentence.
+      if (back === 0) return "You're caught up on everything out today.";
+      if (back === 1) return "You're caught up on everything since yesterday.";
+      return `You're caught up on everything from the last ${back} days.`;
+    },
+  },
+
+  // ── Projects ────────────────────────────────────────────────────────────
+  project: {
+    listEmpty: () =>
+      "No projects yet. They're set up in the Pendi app, and they'll show up here once you have one.",
+    /** The lead over the shelf. Singular is its own sentence rather than a
+     *  ternary inside one — "1 one" is what a shared template produces here,
+     *  and a count of one is the commonest shelf a new project makes. */
+    listHeader: (n: number) =>
+      n === 1
+        ? "Your projects — just the one:"
+        : `Your projects — ${n} of them:`,
+    /**
+     * How far along, in the plainest terms there are.
+     *
+     * Steps done over steps total — no percentage, no bar, no colour. Pendi
+     * computes a `health` for every project ("at-risk", "behind") and this
+     * deliberately does not print it: a word like that on a glance at somebody's
+     * week is a judgement dressed as a status, and PRODUCT.md rules out exactly
+     * that kind of scorekeeping. The count is a fact; "behind" is a verdict.
+     */
+    progress: (done: number, total: number) => stepsDone(done, total),
+    /** One project on the shelf. */
+    listLine: (title: string, done: number, total: number) =>
+      `• ${short(title, 60)} — ${stepsDone(done, total)}`,
+    /** The placeholder over the SHELF picker, whose rows open a project. It
+     *  promises navigation because navigation is what a tap does there. */
+    pickPlaceholder: "Open a project",
+    /**
+     * The placeholder over the STEP picker, whose rows write.
+     *
+     * **A select's placeholder is the most prominent string on the control the
+     * person actually touches**, so it has to name what the tap does. Reusing
+     * the shelf's "Open a project" over a menu of step titles promised
+     * navigation and performed a completion — the loudest copy on the control
+     * saying the one thing it does not do. Two strings rather than one neutral
+     * word, because the picker only ever offers a single verb at a time and
+     * naming it is free; `releases.pickPlaceholder` sets the same precedent.
+     */
+    stepPickPlaceholder: (op: "done" | "reopen") =>
+      op === "done" ? "Mark one done" : "Pick one back up",
+    notFound: (query: string) =>
+      `I don't see a project called "${short(query, 40)}". /project list shows yours.`,
+    ambiguous: (query: string) =>
+      `A few projects match "${short(query, 40)}" — which one?`,
+    /** A project with no steps yet. The app is the place to break one down —
+     *  the same "the canonical door is the app" line trackers get. */
+    noSteps: (title: string) =>
+      `${short(title, 60)} hasn't been broken into steps yet. That's done in the Pendi app, and then you can log against them from here.`,
+    /** Every step finished. A quiet, unfussy congratulation. */
+    allDone: (title: string) =>
+      `Every step of ${short(title, 60)} is done. Nice one.`,
+    /** The carousel's lead — which project, and how far down its steps. */
+    stepHeader: (title: string, open: number) =>
+      `${short(title, 60)} — ${open} ${open === 1 ? "step" : "steps"} still open`,
+    stepLabel: "Step",
+    effortLabel: "Logged",
+    dueLabel: "Aiming for",
+    /** Minutes logged against a step, said plainly. */
+    logged: (minutes: number) => `${minutes} min so far`,
+    loggedNone: () => "Nothing logged yet",
+    /** Waiting on something else — an observation, not a warning. No red, no
+     *  "blocked!"; the dependency is simply a fact about the order of things. */
+    waiting: () => "Waiting on an earlier step",
+    /** The quick-log button. Names its own amount, so a tap is never a surprise
+     *  — and the number is the same focus interval /focus start defaults to. */
+    logButton: (minutes: number) => `Log ${minutes}m`,
+    doneButton: "Mark done",
+    /** A quick log landed. */
+    loggedStep: (step: string, minutes: number) =>
+      `${minutes} min on "${short(step, 60)}" ✓`,
+    markedDone: (step: string) => `"${short(step, 60)}" — done ✓`,
+    /** Marking one that is already done. Confirms rather than corrects. */
+    alreadyDone: (step: string) => `"${short(step, 60)}" is already done ✓`,
+    stepNotFound: (query: string, project: string) =>
+      `I don't see a step called "${short(query, 40)}" in ${short(project, 40)}.`,
+    /**
+     * Several steps match, and the request carried an AMOUNT — so every
+     * candidate is a line somebody can retype, carrying their own arguments
+     * back.
+     *
+     * No picker is possible in this branch: a select row carries one action and
+     * an action carries a verb but no amount, so a menu would silently
+     * substitute the button's own constant for the number that was typed.
+     * Prose rows would be a picker nobody can use; runnable ones are the same
+     * door spelled out. `pursueAmbiguous` is the same shape for the same
+     * reason. Where the request IS a bare verb, {@link stepAmbiguousPick} gives
+     * back the tap.
+     */
+    stepAmbiguous: (query: string, commands: string[]) =>
+      `A few steps match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
+    /** Several steps match, and the request is a verb a button can carry
+     *  exactly. One tap settles it, so this is a picker rather than a page of
+     *  commands to retype. */
+    stepAmbiguousPick: (query: string) =>
+      `A few steps match "${short(query, 40)}" — which one?`,
+    /** `/project log` with nothing to say. The server says the same thing; saying
+     *  it here saves a round trip and a rejection. Names `done:false` too,
+     *  because reopening a step is a first-class act the endpoint supports and
+     *  an option nobody would guess at from a line that only offers `true`. */
+    needsSomething: () =>
+      "Tell me how long, or whether it's finished — minutes:25, done:true, or done:false to pick one back up. Any mix is fine.",
+    /**
+     * A step picked back up.
+     *
+     * **One name for one act, and it is the app's name.** This arrived as four
+     * different names for the same thing — "re-open it", "done:false to
+     * re-open one", a button reading "Not done after all", and a confirmation
+     * saying "is back on the go" — none of which paired with each other. The
+     * app calls this act **"Pick it back up"** (`project-timeline.svelte`, on
+     * both the dropdown item and the button), and a person who reopens a step
+     * in the app and then here should read the same words, so that is the name
+     * the bot uses too.
+     *
+     * The pattern the rest of this file keeps is that the confirmation is the
+     * button's verb in the past tense: "Mark done" → "— done ✓", "Clear" →
+     * `Cleared "X"`. So: "Pick it back up" → `Picked "X" back up`. The warmth
+     * lives in the clause after it, not in a second name for the act — and that
+     * clause no longer repeats "back", which it did while the verb was one word.
+     */
+    reopened: (step: string) =>
+      `Picked "${short(step, 60)}" back up — it's on the go again.`,
+    /** The way back, offered on the reply that marked something done. A one-tap
+     *  primary button whose effect is invisible on this surface — the carousel
+     *  filters finished steps out — needs its undo said out loud. */
+    undoButton: "Pick it back up",
+    /** The step is gone, or the project is. Same event to the person. */
+    stepGone: () =>
+      "That step isn't there any more — /project list shows what is.",
+  },
+
+  // ── Hangouts ────────────────────────────────────────────────────────────
+  hangout: {
+    /**
+     * No circles yet — the warm door rather than an error.
+     *
+     * Says the thing that is genuinely confusing out loud: a Discord server is
+     * not a Pendi circle. Somebody typing /hangout in a guild reasonably
+     * expects the channel's members to be the group, and finding out otherwise
+     * through an empty list would be worse than being told.
+     */
+    noCircles: () =>
+      "Hangouts run on your Pendi circles — the people you've actually added, not this channel's members. You can start a circle in the Pendi app, invite whoever you like, and then plan things here.",
+    /** Several circles and none named. Lists them rather than picking. */
+    pickCircle: (names: string[]) =>
+      `Which circle? ${names.join(", ")} — add it to the command, like /hangout when circle:${names[0]}.`,
+    circleNotFound: (query: string) =>
+      `I don't see a circle called "${short(query, 40)}". /hangout when lists the ones you're in.`,
+    /**
+     * A circle where nobody else has shared their free time.
+     *
+     * Deliberately does NOT name who hasn't — sharing is a choice, and a bot
+     * that reads out the list of people who declined has turned a preference
+     * into a scoreboard. The count says enough to explain the empty answer.
+     */
+    nobodySharing: (name: string) =>
+      `Nobody in ${short(name, 40)} is sharing their free time yet, so there's no overlap to show. Sharing is a switch each person flips in the app, whenever they want to.`,
+    /** A circle of one. Different from "nobody's sharing" — there is nobody to
+     *  share WITH yet, and the fix is an invitation rather than a switch. */
+    aloneInCircle: (name: string) =>
+      `You're the only one in ${short(name, 40)} so far. Invite whoever you'd like from the Pendi app, and their free time will show up here once they share it.`,
+    /** A one-off plan's when. */
+    onceWhen: (day: string, clock: string) => `${day} at ${clock}`,
+    /** A repeating plan's when. Says "every" out loud, so a weekly and a one-off
+     *  are never mistaken for each other at a glance. */
+    weeklyWhen: (days: string, clock: string) => `Every ${days} at ${clock}`,
+    noWindows: (name: string, days: number) =>
+      `No stretch where ${short(name, 40)} is free together in ${window(days)}. Worth trying a wider window?`,
+    windowsHeader: (name: string, days: number) =>
+      `When ${short(name, 40)} is free — ${window(days)}:`,
+    /** One shared window. Says how many of the circle it covers, because a
+     *  window that suits three of eight is a different proposition from one
+     *  that suits all eight. */
+    windowLine: (
+      day: string,
+      start: string,
+      end: string,
+      free: number,
+      of: number,
+    ) => `• ${day} ${start}–${end} — ${free} of ${of} free`,
+    windowCard: (name: string, days: number) =>
+      `${short(name, 40)} — ${window(days)}`,
+    /** Planned. Echoes the moment for the same reason a reminder does. */
+    planned: (title: string, moment: string) =>
+      `"${short(title, 80)}" is on the board — ${moment}. Everyone in the circle can say whether they're in.`,
+    listEmpty: (name: string) =>
+      `Nothing planned in ${short(name, 40)} yet. /hangout plan puts something on the board.`,
+    /**
+     * Several plans match the name given, and one tap settles it.
+     *
+     * An earlier revision printed lines to retype here, justified by "the
+     * answer has two values, so a menu could only ever offer half of it". The
+     * answer's second value is a REQUIRED argument, so it was already in hand
+     * — only the plan was ever ambiguous.
+     */
+    rsvpAmbiguous: (query: string) =>
+      `A few plans match "${short(query, 40)}" — which one?`,
+    /** The placeholder over that picker. Names the answer being given, because
+     *  the rows write it: a select's placeholder is the most prominent string
+     *  on the control, and "which one?" alone would not say what the tap does. */
+    rsvpPlaceholder: (going: boolean) =>
+      going ? "Pick the one you're in for" : "Pick the one you can't make",
+    listHeader: (name: string, n: number) =>
+      `Planned in ${short(name, 40)} — ${n} ${n === 1 ? "thing" : "things"}:`,
+    whenLabel: "When",
+    lengthLabel: "For",
+    rsvpLabel: "So far",
+    /** Who has said yes. Never names who hasn't — a pending RSVP is somebody
+     *  who hasn't looked yet, not somebody who declined, and drawing attention
+     *  to the gap is exactly the nudging this product refuses to do. */
+    rsvpCounts: (going: number, of: number) => `${going} of ${of} in`,
+    goingButton: "I'm in",
+    declineButton: "Can't make it",
+    /** Your own RSVP, reflected back. */
+    going: (title: string) => `You're in for "${short(title, 80)}".`,
+    declined: (title: string) =>
+      `Noted — you're out for "${short(title, 80)}". No bother.`,
+    /** Minutes a hangout runs for, said the way a person would. */
+    length: (minutes: number) =>
+      minutes % 60 === 0
+        ? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}`
+        : `${minutes} min`,
+    /** The hangout is gone, or the circle is. */
+    gone: () => "That plan isn't there any more — /hangout list shows what is.",
+    /** A circle you are no longer in. Warm, and not an accusation. */
+    notAMember: () =>
+      "You're not in that circle any more. /hangout when shows the ones you are.",
   },
 
   // ── Things that go wrong everywhere ──────────────────────────────────────
