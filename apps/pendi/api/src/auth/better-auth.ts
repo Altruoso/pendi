@@ -8,6 +8,30 @@ import type { MailSender } from '../mail/mail.interface';
 import { duplicateSignupNotice } from './duplicate-signup-notice.plugin';
 import { verificationClaim } from './verification-claim.plugin';
 
+/**
+ * The session column that says "a chat-platform bot minted this, acting for its
+ * owner" — and which platform did (a `ChatPlatformKind`, never a brand branch).
+ *
+ * It carries two jobs, which is why it is a stored column rather than a local
+ * variable at the mint site:
+ *
+ *  1. **It exempts the session from the stretch below.** These are minted for
+ *     FIFTEEN MINUTES on purpose (docs/BOT.md), and the create hook's job is to
+ *     lengthen anything short — so without a marker to skip on, the one session
+ *     kind whose brevity is the security property would be handed seven days.
+ *  2. **It is how revoking a link revokes what the link minted.** Disconnecting
+ *     in Settings deletes every session carrying this platform, so "immediate"
+ *     means immediate rather than "within fifteen minutes".
+ *
+ * Declared in `session.additionalFields` because Better Auth's adapter builds
+ * its write from the model SCHEMA and drops any key the schema doesn't name:
+ * undeclared, the marker would vanish between the mint and the row, the hook
+ * would still see it (hooks run on the raw data) and revocation would silently
+ * match nothing at all. `input: false` keeps it off the public API surface —
+ * nobody can hand themselves one.
+ */
+export const INTEGRATION_SESSION_FIELD = 'integration';
+
 /** Better Auth's secondary-storage contract (session cache; TTL in seconds). */
 export interface AuthSecondaryStorage {
   get: (key: string) => Promise<string | null>;
@@ -263,6 +287,16 @@ export function createAuth(deps: AuthDeps) {
       // With secondaryStorage set, session reads hit the cache instead of the
       // database on every authenticated request; the DB stays the durable copy.
       ...(deps.secondaryStorage ? { storeSessionInDatabase: true } : {}),
+      additionalFields: {
+        // See INTEGRATION_SESSION_FIELD: without this declaration the marker is
+        // dropped on the way to the row, and revoking a link would find nothing
+        // to revoke.
+        [INTEGRATION_SESSION_FIELD]: {
+          type: 'string',
+          required: false,
+          input: false,
+        },
+      },
     },
     ...(deps.secondaryStorage
       ? { secondaryStorage: deps.secondaryStorage }
@@ -337,6 +371,20 @@ export function createAuth(deps: AuthDeps) {
                 code: 'ACCOUNT_SUSPENDED',
                 message: 'Your account has been suspended.',
               });
+            }
+            // A bot-minted session is short ON PURPOSE — fifteen minutes, so a
+            // stolen token is a fifteen-minute problem (docs/BOT.md). It is
+            // therefore the one session the rewrite below must not touch: that
+            // branch exists to lengthen sessions Better Auth made short by
+            // accident, and it cannot tell the two apart by duration alone. Left
+            // ungated it would hand every mint seven days and quietly delete the
+            // property the whole design rests on.
+            if (
+              typeof (session as Record<string, unknown>)[
+                INTEGRATION_SESSION_FIELD
+              ] === 'string'
+            ) {
+              return;
             }
             // "Remember me" (default) keeps the 30-day `expiresIn`. When the user
             // unchecked it, Better Auth stamps its hardcoded 24h short session —

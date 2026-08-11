@@ -44,6 +44,7 @@ import { AppConfigModule } from './config/config.module';
 import { BillingModule } from './billing/billing.module';
 import { CalendarFeedModule } from './calendar/calendar-feed.module';
 import { CalendarSourcesModule } from './calendar-sources/calendar-sources.module';
+import { IntegrationsModule } from './integrations/integrations.module';
 
 @Module({
   imports: [
@@ -102,6 +103,7 @@ import { CalendarSourcesModule } from './calendar-sources/calendar-sources.modul
     BillingModule,
     CalendarFeedModule,
     CalendarSourcesModule,
+    IntegrationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
