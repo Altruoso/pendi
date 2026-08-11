@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUTTON_CAPS, RICH_CAPS, TEXT_CAPS } from "./testing/fakes";
-import { degrade, type Reply } from "./replies";
+import { degrade, type Reply, type ReplyCapabilities } from "./replies";
 import { CONSERVATIVE_LIMITS, DISCORD_LIMITS } from "./limits";
 
 /** A reply using every enrichment at once, so each tier's folding is exercised
@@ -174,6 +174,55 @@ describe("degrade", () => {
     expect(
       degrade(wide, { ...RICH_CAPS, limits: { cardFields: 4 } }).card?.fields,
     ).toHaveLength(4);
+  });
+
+  it("clamps buttons to maxButtons — where an adapter's composition sums live", () => {
+    // Every PlatformLimits value is the RAW platform maximum for that one thing
+    // alone; the core composes nothing. "A select occupies one of Discord's
+    // five rows, so twenty buttons fit beside it" is the adapter's subtraction,
+    // and `maxButtons` is where the answer goes.
+    const many: Reply = {
+      text: "x",
+      actions: Array.from({ length: 22 }, (_, i) => ({
+        label: `b${i}`,
+        style: "secondary" as const,
+        action: { kind: "todo.done" as const, todoId: `t:${i}` },
+        textFallback: `/todo done ${i}`,
+      })),
+    };
+    const out = degrade(many, {
+      ...RICH_CAPS,
+      maxButtons: 20,
+      limits: DISCORD_LIMITS,
+    });
+    expect(out.actions).toHaveLength(20);
+    // The other two ride along rather than being dropped.
+    expect((out.followUps ?? []).flatMap((r) => r.actions ?? [])).toHaveLength(
+      2,
+    );
+  });
+
+  it("falls back to the platform's own button ceiling before the conservative one", () => {
+    // Omitting maxButtons while supplying limits used to reach straight past
+    // them to CONSERVATIVE, which made PlatformLimits.buttons dead.
+    const many: Reply = {
+      text: "x",
+      actions: Array.from({ length: 30 }, (_, i) => ({
+        label: `b${i}`,
+        style: "secondary" as const,
+        action: { kind: "todo.done" as const, todoId: `t:${i}` },
+        textFallback: `/todo done ${i}`,
+      })),
+    };
+    // Built without `maxButtons` rather than by deleting it, so the absence is
+    // the shape an adapter would really hand in.
+    const caps = {
+      tier: "rich",
+      ephemeral: true,
+      edits: true,
+      limits: DISCORD_LIMITS,
+    } as unknown as ReplyCapabilities;
+    expect(degrade(many, caps).actions).toHaveLength(DISCORD_LIMITS.buttons);
   });
 
   it("falls back to the conservative limits when an adapter supplies none", () => {

@@ -264,10 +264,18 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   const maxChoices = capLimit(caps, "choiceOptions");
   const maxLabel = capLimit(caps, "labelChars");
   const maxDescription = capLimit(caps, "descriptionChars");
+  // `maxButtons` is the total this message may carry, and an adapter's own
+  // composition reasoning lives in it (on Discord, "a select eats one of the
+  // five rows, so twenty rather than twenty-five"). Absent, it falls back to
+  // the platform's raw ceiling on `limits.buttons` before the conservative
+  // default — reaching straight past a supplied limit to the conservative one
+  // made `PlatformLimits.buttons` dead in every caller that omitted
+  // `maxButtons`.
+  //
   // Floor 0 here, because "this platform draws no buttons" is a real answer we
   // handle below — unlike the caps above, where 0 would mean a list sliced into
   // empty pieces forever.
-  const maxButtons = limit(caps.maxButtons, CONSERVATIVE_LIMITS.buttons, 0);
+  const maxButtons = limit(caps.maxButtons, capLimit(caps, "buttons"), 0);
 
   // ── Card ────────────────────────────────────────────────────────────────
   if (out.card) {

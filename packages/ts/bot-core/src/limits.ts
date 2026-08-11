@@ -21,7 +21,19 @@
 export interface PlatformLimits {
   /** Characters in a button's opaque id. */
   actionIdChars: number;
-  /** Buttons on one message. */
+  /**
+   * Buttons on one message — the RAW platform maximum, considered alone.
+   *
+   * Discord's is 25: five action rows of five. It is NOT five; five is a
+   * per-ROW figure, and the core has no concept of rows — how buttons are
+   * arranged is a rendering detail only the adapter sees.
+   *
+   * This is the FALLBACK for `ReplyCapabilities.maxButtons`, which is what
+   * `degrade` actually clamps to. An adapter that has done composition
+   * reasoning — a select occupies one of the five rows, so only twenty buttons
+   * fit beside one — puts that number in `maxButtons` and leaves this as the
+   * platform's honest ceiling.
+   */
   buttons: number;
   /** Options in one select menu. */
   choiceOptions: number;
@@ -44,7 +56,10 @@ export interface PlatformLimits {
  */
 export const DISCORD_LIMITS: PlatformLimits = {
   actionIdChars: 96,
-  buttons: 5,
+  // Five action rows of five. A message carrying a select menu has one fewer
+  // row for buttons, but that subtraction is the adapter's to make in
+  // `maxButtons` — see the field's doc. This stays the raw ceiling.
+  buttons: 25,
   choiceOptions: 25,
   cardFields: 25,
   formFields: 5,

@@ -279,6 +279,22 @@ describe("dispatchCommand", () => {
     expect(found?.leaf.name).toBe("status");
   });
 
+  it("keeps every default branch reachable as a NAMED subcommand too", () => {
+    // `defaultSubcommand` is a bare-invocation convenience, never the only door.
+    // Discord will not let anybody type a group without picking a branch, so a
+    // default that existed ONLY as the default would be unreachable there — a
+    // command that works on IRC and silently does not exist on Discord.
+    // Requiring it to also be a named branch is what makes registration from
+    // BOT_COMMAND_DESCRIPTORS surface it everywhere, with no adapter guesswork.
+    for (const spec of BOT_COMMANDS) {
+      if (!spec.subcommands || !spec.defaultSubcommand) continue;
+      expect(
+        spec.subcommands.map((s) => s.name),
+        `/${spec.name} defaults to "${spec.defaultSubcommand}"`,
+      ).toContain(spec.defaultSubcommand);
+    }
+  });
+
   it("passes the parsed value, defaults and all, to the handler", async () => {
     // The soundness claim behind `defineSubcommand`'s erasure: a handler always
     // receives the output of its OWN schema.
