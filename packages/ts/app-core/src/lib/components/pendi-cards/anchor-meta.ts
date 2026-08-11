@@ -4,6 +4,7 @@ import type { ChatCardAnchor } from '@pendi/types';
 import {
 	Bell,
 	CalendarClock,
+	ChartColumn,
 	Clapperboard,
 	Clock,
 	FolderKanban,
@@ -14,6 +15,7 @@ import {
 	ListChecks,
 	Repeat,
 	Settings2,
+	Timer,
 	User,
 	Waves,
 	type Icon as IconType
@@ -33,7 +35,9 @@ export const ANCHOR_META: Record<ChatCardAnchor, { icon: typeof IconType; noun: 
 	block: { icon: Clock, noun: 'time block' },
 	project: { icon: FolderKanban, noun: 'project' },
 	settings: { icon: Settings2, noun: 'settings' },
-	profile: { icon: User, noun: 'about you' }
+	profile: { icon: User, noun: 'about you' },
+	tracker: { icon: ChartColumn, noun: 'tracker' },
+	focus: { icon: Timer, noun: 'focus timer' }
 };
 
 /** Anchors whose manual surface receives a life-intent hand-off today: the
@@ -41,8 +45,10 @@ export const ANCHOR_META: Record<ChatCardAnchor, { icon: typeof IconType; noun: 
  *  and quotas land on their owning sub-tab; `project` lands on the Projects
  *  page with that project expanded, and its Life doorway opens the editor when
  *  no id is named). The preview card's "Edit in form" offers itself only for
- *  these — `block` and `settings` still have no consuming editor, so an intent
- *  for either would go nowhere. */
+ *  these — `block`, `settings`, `tracker` and `focus` have no consuming editor,
+ *  so an intent for any of them would go nowhere. A button that opens the wrong
+ *  editor is worse than no button, not a step toward one: `tracker` and `focus`
+ *  join the list the day a surface actually receives the hand-off. */
 export const FORM_EDIT_ANCHORS: ReadonlySet<ChatCardAnchor> = new Set<ChatCardAnchor>([
 	'commitment',
 	'amenity',

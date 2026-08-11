@@ -26,6 +26,14 @@ export const ChatCardAnchor = z.enum([
   "project",
   "settings",
   "profile",
+  // A named metric and its series, and the live pomodoro. Both are anchors in
+  // their own right rather than borrowings: a tracker log filed under `rhythm`
+  // would offer an "Edit in form" button that opens the rhythm editor and
+  // matches on LABEL, so it lands on somebody's unrelated rhythm or nowhere at
+  // all, and a timer filed under `settings` refreshes the settings pane while
+  // the timer it changed sits somewhere else. See docs/BOT.md.
+  "tracker",
+  "focus",
 ]);
 export type ChatCardAnchor = z.infer<typeof ChatCardAnchor>;
 
