@@ -10,6 +10,7 @@ import {
   type ChatNudgeEnvelope,
   chatNudgeKey,
   COMMANDS_CLIENT,
+  toChatNudgeData,
 } from "./contracts";
 
 /**
@@ -65,9 +66,23 @@ export class CommandsPublisher
    * accepted this" is the strongest fact available here, and it is not the same
    * fact as "the person saw it", so reporting it as a boolean would invite a
    * caller to treat one as the other.
+   *
+   * The payload is re-sealed through `toChatNudgeData` on the way out. That is
+   * belt AND braces on purpose: `ChatNudgeData` is structurally satisfied by the
+   * wider `PushNotificationData`, so a caller can hand this method a bag full of
+   * `actorId` with the compiler's blessing. Sealing at the last point before the
+   * wire means the guarantee holds however the envelope was built, rather than
+   * resting on every future caller having read the doc comment.
    */
   sendChatNudge(nudge: ChatNudgeEnvelope): void {
-    this.publish(chatNudgeKey(nudge.platform), nudge);
+    const sealed: ChatNudgeEnvelope = {
+      platform: nudge.platform,
+      platformUserId: nudge.platformUserId,
+      title: nudge.title,
+      body: nudge.body,
+      data: toChatNudgeData(nudge.data),
+    };
+    this.publish(chatNudgeKey(sealed.platform), sealed);
   }
 
   private publish(routingKey: string, payload: unknown): void {

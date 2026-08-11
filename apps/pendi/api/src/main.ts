@@ -109,6 +109,15 @@ async function bootstrap() {
   // Now parse JSON for every other route (Nest controllers).
   app.use(express.json());
 
+  // Translate SIGTERM/SIGINT into Nest lifecycle hooks, as the admin API and
+  // the bot already do. Without this the shutdown hooks are dead code: the two
+  // bus publishers each hold an AMQP connection they close in
+  // `onApplicationShutdown`, and the cache and database close theirs in
+  // `onModuleDestroy`, none of which runs when the container is simply stopped.
+  // This process is the one that publishes nudges, so it is also the one
+  // holding the most connections to abandon.
+  app.enableShutdownHooks();
+
   // Consume realtime cues off the RabbitMQ bus (a transient, per-instance queue
   // bound to the topic exchange → `realtime.user.#` reaches this app's SSE hub).
   // Only when a broker is configured; otherwise the app serves HTTP + local SSE

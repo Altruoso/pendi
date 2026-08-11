@@ -12,10 +12,20 @@ send and who gets to stop it.
 
 Everything below governs **every** channel a notice can arrive on, not only the
 device transports. A notice can also be delivered to a chat account somebody has
-linked — see [BOT.md § Nudges](BOT.md#nudges) — and that channel makes no
-decisions of its own: the category, the person's switch for it, the quiet-hours
-hold and the inbox row are all settled here first, once, and a chat message is
-sent only for what survives them. A muted category is muted there too.
+linked — see [BOT.md § Nudges](BOT.md#nudges) — and a muted category is muted
+there too: the category, the person's switch for it and the inbox row are all
+settled here first, once, and a chat message is sent only for what survives them.
+
+That channel adds two gates of its own, and only ever subtracts. `chatNudges` is
+a **channel** switch rather than a category — the one key in
+`NotificationPrefs` that is not one — and it is opt-IN, because linking an
+account so you can ask a bot things is not consent to be spoken to first.
+`CHAT_NUDGE_EXCLUDED` then withholds `billing` whatever that switch says, since
+it is the only category with no key here at all and a channel whose sole opt-out
+is unlinking is no place for a notice nobody can silence. Quiet hours are
+re-judged there as well, against the timezone stored on the link, because the
+window below is evaluated against a **device's** zone and somebody who linked a
+chat account and never installed the app has none.
 
 ---
 

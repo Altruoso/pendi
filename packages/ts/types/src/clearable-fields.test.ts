@@ -190,12 +190,16 @@ describe("UpdateExamPlanRequest.examDate — a date entered by mistake", () => {
  * The same `.partial()` + `.default()` trap, at the one live site the first
  * sweep did not reach.
  *
- * `NotificationPrefs.partial().parse({ messages: false })` returns all TWELVE
+ * `NotificationPrefs.partial().parse({ messages: false })` returns all THIRTEEN
  * keys at their defaults, and `NotificationsService.setPrefs` layers what it is
  * handed over what is stored — so naming one category reset every other one:
- * the three opt-INs forced off, and anything the user had silenced resurrected
- * to `true`, which `resolveNotificationPrefs` cannot repair because a written
+ * the opt-INs forced off, and anything the user had silenced resurrected to
+ * `true`, which `resolveNotificationPrefs` cannot repair because a written
  * `true` is an explicit answer rather than an absence.
+ *
+ * The count grows with the schema, and the growth is the hazard: `chatNudges`
+ * arrived opt-IN, so the same bug now also silently un-links somebody's chat
+ * channel from a request that never mentioned it.
  */
 describe("UpdateNotificationPrefsRequest — absent means absent", () => {
   it("carries only the categories the caller named", () => {
@@ -206,11 +210,12 @@ describe("UpdateNotificationPrefsRequest — absent means absent", () => {
   });
 
   it("is what NotificationPrefs.partial() is not", () => {
-    // The comparison IS the test: the shape that looks right returns twelve
-    // decisions nobody made.
+    // The comparison IS the test: the shape that looks right returns a full
+    // blob of decisions nobody made. Counted off the schema rather than
+    // hardcoded, so adding a key cannot quietly weaken this to a subset check.
     expect(
       Object.keys(NotificationPrefs.partial().parse({ messages: false })),
-    ).toHaveLength(12);
+    ).toHaveLength(Object.keys(NotificationPrefs.shape).length);
     expect(
       Object.keys(UpdateNotificationPrefsRequest.parse({ messages: false })),
     ).toHaveLength(1);

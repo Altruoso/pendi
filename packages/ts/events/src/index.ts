@@ -4,6 +4,7 @@
 // hybrid-app consumer-option factories.
 
 export {
+  CHAT_NUDGE_TTL_MS,
   chatNudgeKey,
   chatNudgeQueue,
   COMMANDS_CLIENT,
@@ -15,8 +16,13 @@ export {
   REALTIME_USER_BROADCAST,
   realtimeAdminKey,
   realtimeUserKey,
+  toChatNudgeData,
 } from "./contracts";
-export type { ChatNudgeEnvelope, RealtimeUserEnvelope } from "./contracts";
+export type {
+  ChatNudgeData,
+  ChatNudgeEnvelope,
+  RealtimeUserEnvelope,
+} from "./contracts";
 
 export { CommandsPublisher } from "./commands-publisher";
 export { EventsPublisher } from "./events-publisher";

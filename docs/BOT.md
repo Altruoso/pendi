@@ -299,18 +299,39 @@ that reaches for a person instead of waiting to be reached, which makes it the
 one worth being most careful about.
 
 **A nudge is a delivery channel, not a second notification system.** Pendi
-already owns the whole apparatus: thirteen categories, a per-category switch per
-person, quiet hours, collapse keys, and an inbox that keeps the record whether or
-not anything ever buzzed. A nudge borrows all of it. The decision _should this
-person hear this at all_ is made once, in `NotificationsService.notifyUsers`, and
-by the time a chat identity is involved that decision is already behind us — a
-muted category is muted in Discord too, a notice held by quiet hours is held
-everywhere, and the inbox row is written either way. The alternative, a nudge
-path with its own opinions about when to speak, hands every person two sets of
-switches, one of which they never find.
+already owns the whole apparatus: thirteen categories — twelve of which a person
+can silence on their own — quiet hours, collapse keys, and an inbox that keeps
+the record whether or not anything ever buzzed. A nudge borrows all of it. The
+decision _should this person hear this at all_ is made once, in
+`NotificationsService.notifyUsers`, and by the time a chat identity is involved
+that decision is already behind us: a muted category is muted in Discord too, and
+the inbox row is written either way. The alternative, a nudge path with its own
+opinions about when to speak, hands every person two sets of switches, one of
+which they never find.
 
-So the shape on the wire is the shape a device push already had: a `title`, a
-`body`, and the same `data` bag with its `kind` and its `entityId`
+**Speaking first needs its own yes, so `chatNudges` is opt-in.** Every account
+linked before nudges existed was linked so the _person_ could ask the bot things.
+Reading that as permission to start DMing them would be inventing a consent
+nobody gave, and the only opt-out such a person has — short of finding a settings
+screen they have no reason to visit — is disconnecting the account they wanted
+for something else. So the switch defaults to off, it is a channel switch rather
+than a category (it qualifies all of them, the way quiet hours does), and the
+place it really belongs is the approval page: the one moment a person is looking
+at the connection they are making is the moment to ask whether it may talk back.
+
+**And one category is withheld whatever the switch says.** `billing` is the
+single category with no preference key at all — a pre-charge notice is legally
+required, so it is deliberately unsuppressible — and it is quiet-hours exempt
+besides. On a device that is a defensible bargain. On a channel whose only
+opt-out is unlinking, it composes into a subscription-charge DM in somebody's
+chat client at three in the morning that they cannot turn off. `CHAT_NUDGE_EXCLUDED`
+holds it back, and nothing is lost: the notice still reaches email, the inbox and
+every registered device, which is the whole of what "required" ever demanded. A
+category with no switch does not belong on a channel with no opt-out.
+
+So the shape on the wire is the shape a device push already had, minus what a
+third party has no business holding: a `title`, a `body`, and a narrowed `data`
+bag — `kind`, `entityId`, `date`, and an opaque `collapseTag`
 (`ChatNudgeEnvelope` in `@pendi/events`). One notice, four audiences — Android,
 iOS, a browser, and wherever the person is talking.
 
@@ -335,20 +356,60 @@ auto-deleting queue cannot promise and does not try to.
 
 Durable means **at-least-once**, never exactly-once. A redelivery after an ack
 that did not land is a second DM, not a lost one; where a notice carries a
-`collapseKey` — the sender's own way of saying "this is the same notification",
-which the inbox already dedupes on — that is the key to hold a short suppression
-window against. And a consumer on this tier **must ack**, on every path including
-the ones where it looked at the message and decided to do nothing. An unacked
-message raises nothing anywhere: the queue simply stops delivering once the
-prefetch window fills, and the symptom is a bot that handled four nudges and then
-went quiet.
+collapse key — the sender's own way of saying "this is the same notification",
+which the inbox already dedupes on — its `collapseTag` is what to hold a short
+suppression window against. And a consumer on this tier **must ack**, on every
+path including the ones where it looked at the message and decided to do nothing.
+An unacked message raises nothing anywhere: the queue simply stops delivering once
+the prefetch window fills, and the symptom is a bot that handled four nudges and
+then went quiet.
 
-**No Pendi user id crosses the wire.** A nudge is addressed by platform identity,
-like everything else a bot is told, because a durable queue full of
-`{ userId, title, body }` would hand the adapter — and anyone who can read the
-broker — exactly the identity-to-person mapping the lookup route above refuses to
-serve. Resolving a person to their linked identities is Pendi's half of the job,
+**A nudge lives ten minutes.** The queue carries a `messageTtl`, because the
+tightest thing a nudge ever says is "your block starts in ten minutes" — and
+delivered late that is not a stale message but a wrong one, arriving after the
+moment it was warning about. Ten minutes is the largest window that cannot
+outlive the shortest notice it carries, and it comfortably covers what actually
+goes wrong: a rolling restart, a deploy, a crash-loop backoff. It is the
+retention answer too. This queue holds somebody's notification copy — a friend's
+name, a show they watch — and an adapter switched off for a week would otherwise
+leave that accumulating on disk as a readable log of their week. **The broker is
+trusted infrastructure and should be firewalled like the service routes above**:
+it is inside the deployment, it is not a public endpoint, and anything that can
+read it can read what Pendi is about to say to people.
+
+**No Pendi user id crosses the wire, and the payload is narrowed to keep that
+true.** A nudge is addressed by platform identity, like everything else a bot is
+told, because a durable queue full of `{ userId, title, body }` would hand the
+adapter — and anyone who can read the broker — exactly the identity-to-person
+mapping the lookup route above refuses to serve.
+
+Saying so was not enough, which is worth recording. The device push payload
+carries `actorId`, which _is_ a Pendi user id, along with the conversation,
+circle, story and project ids that join two nudges into that same mapping: two
+linked people in one two-party conversation each get a notice naming it, and a
+reader holding both learns which chat identity belongs to which Pendi account
+without a single id being spelled out. So the chat payload is a strictly narrower
+bag, built only through `toChatNudgeData`, and the collapse key travels as an
+opaque digest — because `messages.service.ts` sets that key to the raw
+conversation id and one comparison key interpolates an `actorId`, so forwarding
+it verbatim beside a narrowed `data` would have been theatre. Equal tags still
+mean "the same notification", which is the only thing a consumer ever asks of
+one. Resolving a person to their linked identities stays Pendi's half of the job,
 and it happens before the publish.
+
+**Quiet hours are judged twice, against two different clocks.** The notifier
+holds a notice by the zone the person's most recent DEVICE reported, which is the
+only clock it has — and for a chat-only person there is no such clock at all.
+Somebody who linked Discord and never installed the app has no device row, so no
+zone, so no quiet window could ever hold them: exactly the population this
+channel exists to reach, receiving everything at four in the morning forever. The
+answer was already in the data. The approval page is the one moment a real
+browser is present, and it captures a zone onto the link itself for precisely
+this reason, so the chat channel re-runs the same quiet-hours check against the
+link's own zone before it publishes. It fails open the way the device path does —
+no zone anywhere means send, because silently swallowing somebody's notifications
+is the worse failure — and a held nudge is simply not sent, with the inbox row
+already waiting for the morning.
 
 **A nudge is never counted as a delivery.** `DeliveryOutcome.delivered` means a
 push transport accepted a notice for a device, and the queues that schedule plan

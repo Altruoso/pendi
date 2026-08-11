@@ -95,7 +95,8 @@ export * from "./trackers.js";
 // Ephemeral 24h stories and who may see one.
 export * from "./stories.js";
 
-// Push notifications across a person's devices, and quiet hours.
+// Notifications across a person's devices and linked chat accounts: categories,
+// the channel switch, and quiet hours.
 export * from "./notifications.js";
 
 // Server-published branding: support links, welcome kit, assets.

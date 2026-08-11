@@ -84,11 +84,18 @@ export const NotificationCategory = z.enum([
 export type NotificationCategory = z.infer<typeof NotificationCategory>;
 
 /**
- * Per-category opt-outs. A key missing from the stored blob falls back to the
- * default below — ON where another PERSON acts toward the user (or the user set
- * the cue themselves), OFF for anything Pendi initiates. See
- * docs/NOTIFICATIONS.md §"Defaults are a decision about people who never opened
- * the screen".
+ * Per-category opt-outs, plus one CHANNEL switch. A key missing from the stored
+ * blob falls back to the default below — ON where another PERSON acts toward the
+ * user (or the user set the cue themselves), OFF for anything Pendi initiates.
+ * See docs/NOTIFICATIONS.md §"Defaults are a decision about people who never
+ * opened the screen".
+ *
+ * Twelve of these keys are categories; `chatNudges` is not. It answers "may this
+ * arrive in my chat account", which cuts ACROSS categories the way quiet hours
+ * does. Quiet hours earned its own record for that reason, and this one did not,
+ * because it is a single boolean that belongs on the same screen as the switches
+ * it qualifies — but the distinction is real, and `NotificationCategory` is
+ * deliberately NOT derived from these keys.
  *
  * Read stored prefs through {@link resolveNotificationPrefs}, never
  * `NotificationPrefs.parse`: `circleMessages` was split out of `messages` after
@@ -114,6 +121,24 @@ export const NotificationPrefs = z.object({
   mediaReleases: z.boolean().default(false),
   /** ON, like `friendRequests`: another PERSON is inviting you into something. */
   comparisons: z.boolean().default(true),
+  /**
+   * May a notice also be said in a chat account this person has linked? Opt-IN,
+   * and the only key here that is a CHANNEL rather than a category.
+   *
+   * ABSENT from a stored blob means `false`, and that is the whole point: every
+   * account linked before this key existed connected a bot so the PERSON could
+   * ask it things, and nobody consented to being spoken to first by connecting
+   * one. A `.default(true)` would have enrolled all of them retroactively, which
+   * is the failure `mediaReleases` is defaulted OFF to avoid — with the added
+   * sting that the only opt-out a person who never finds this screen has is
+   * unlinking the account they wanted for something else.
+   *
+   * It gates the channel, never the notice: a category that is on still reaches
+   * every device, still writes its inbox row, and is simply not repeated into a
+   * DM. And it is not a licence — {@link CHAT_NUDGE_EXCLUDED} still withholds
+   * what must not go there whatever this says.
+   */
+  chatNudges: z.boolean().default(false),
 });
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 
@@ -221,6 +246,36 @@ export const QUIET_HOURS_EXEMPT: readonly NotificationCategory[] = [
 
 export function isQuietHoursExempt(category: NotificationCategory): boolean {
   return QUIET_HOURS_EXEMPT.includes(category);
+}
+
+/**
+ * Categories that may NEVER be repeated into a linked chat account, whatever
+ * `NotificationPrefs.chatNudges` says.
+ *
+ * **Note the polarity is the opposite of {@link QUIET_HOURS_EXEMPT}'s**, which
+ * is why this is not called `CHAT_NUDGE_EXEMPT`: membership there means "send it
+ * anyway", membership here means "withhold it". Two lists whose names rhymed and
+ * whose meanings inverted would be read wrong exactly once, in the direction
+ * that sends a notice somewhere it was never allowed to go.
+ *
+ * `billing` is here because it is the one category with NO key in
+ * {@link NotificationPrefs} — a pre-charge notice is legally required, so it is
+ * deliberately unsuppressible. That is a defensible bargain on channels a person
+ * chose: they installed the app, they gave an email. It is not one on a channel
+ * whose only opt-out is disconnecting an account they linked to run a command,
+ * and it would put a subscription-charge DM in somebody's chat client at any
+ * hour, since `billing` is quiet-hours exempt too. Nothing is lost by
+ * withholding it: the notice still reaches email, the inbox and every registered
+ * device, which is the whole of what "required" ever demanded.
+ *
+ * A category with no switch must not reach a channel with no opt-out. Adding a
+ * category to {@link QUIET_HOURS_EXEMPT}, or landing one with no
+ * `NotificationPrefs` key, means revisiting this list in the same change.
+ */
+export const CHAT_NUDGE_EXCLUDED: readonly NotificationCategory[] = ["billing"];
+
+export function isChatNudgeExcluded(category: NotificationCategory): boolean {
+  return CHAT_NUDGE_EXCLUDED.includes(category);
 }
 
 /** Minutes since local midnight for an "HH:mm", or null when unparseable. */

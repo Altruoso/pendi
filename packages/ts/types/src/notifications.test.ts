@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_NUDGE_EXCLUDED,
+  isChatNudgeExcluded,
   NotificationCategory,
   NotificationPrefs,
   NotificationQuietHours,
@@ -31,6 +33,56 @@ describe("mediaReleases notification wiring", () => {
     });
     expect(parsed.kind).toBe("mediaRelease");
     expect(parsed.collapseKey).toBe("media-releases");
+  });
+});
+
+describe("the chat-nudge channel switch", () => {
+  it("is opt-IN: nobody is enrolled by having linked an account", () => {
+    // Every link that existed before this key was connected so the PERSON could
+    // ask the bot things. A `.default(true)` would have read those as consent to
+    // be spoken to FIRST, and the only opt-out such a person has short of
+    // finding this screen is disconnecting the account they wanted for
+    // something else.
+    expect(NotificationPrefs.parse({}).chatNudges).toBe(false);
+    expect(NotificationPrefs.parse({ chatNudges: true }).chatNudges).toBe(true);
+  });
+
+  it("is a channel, not a category — and must never become one", () => {
+    // `notifyUsers` suppresses on `prefs[category] === false`, so a pref key
+    // that WAS a category name would silently start gating every transport.
+    expect(NotificationCategory.options).not.toContain("chatNudges");
+    expect(Object.keys(NotificationPrefs.shape)).toContain("chatNudges");
+  });
+
+  it("withholds billing, the one category with no switch of its own", () => {
+    // The argument in full: `billing` has no `NotificationPrefs` key (a
+    // pre-charge notice is legally required) AND is quiet-hours exempt. On a
+    // channel whose only opt-out is unlinking, that composes into a charge DM
+    // at 3am that nobody can turn off. It still reaches email, the inbox and
+    // every device, which is all "required" ever asked for.
+    expect(isChatNudgeExcluded("billing")).toBe(true);
+    expect(NotificationPrefs.shape).not.toHaveProperty("billing");
+  });
+
+  it("withholds nothing else — the list is an argument, not a habit", () => {
+    // Pinned as an exact set: a category quietly added here would stop reaching
+    // a channel its owner opted into, and silence is the one bug class that
+    // never reports itself.
+    expect([...CHAT_NUDGE_EXCLUDED]).toEqual(["billing"]);
+    for (const category of NotificationCategory.options) {
+      if (category === "billing") continue;
+      expect(isChatNudgeExcluded(category)).toBe(false);
+    }
+  });
+
+  it("inverts QUIET_HOURS_EXEMPT's polarity, which is why it is named apart", () => {
+    // Membership in that list means "send it anyway"; membership in this one
+    // means "withhold it". `billing` is in BOTH, and reading either as the other
+    // sends a notice somewhere it was never allowed to go.
+    expect(isQuietHoursExempt("billing")).toBe(true);
+    expect(isChatNudgeExcluded("billing")).toBe(true);
+    expect(isQuietHoursExempt("reminders")).toBe(true);
+    expect(isChatNudgeExcluded("reminders")).toBe(false);
   });
 });
 

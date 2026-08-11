@@ -45,8 +45,22 @@ export function realtimeConsumerOptions(
  * error anywhere. Every `@EventPattern` bound through these options must ack (or
  * nack) its message off the `RmqContext`, including on the paths where it
  * decided to do nothing.
+ *
+ * `messageTtlMs` has no default, deliberately. A durable queue with no TTL is an
+ * unbounded on-disk record of whatever its messages contain, and "nobody chose"
+ * is how it gets one — so every caller states how long its work stays worth
+ * doing. For nudges that is {@link CHAT_NUDGE_TTL_MS}, which argues the number.
+ *
+ * **Queue arguments are immutable once declared.** RabbitMQ answers a redeclare
+ * with different arguments with `PRECONDITION_FAILED` and closes the channel, so
+ * changing the TTL of a queue that already exists means deleting it first. It
+ * costs whatever was waiting in it, which for a nudge is nothing worth keeping.
  */
-export function commandConsumerOptions(url: string, queue: string): RmqOptions {
+export function commandConsumerOptions(
+  url: string,
+  queue: string,
+  messageTtlMs: number,
+): RmqOptions {
   return {
     transport: Transport.RMQ,
     options: {
@@ -55,7 +69,7 @@ export function commandConsumerOptions(url: string, queue: string): RmqOptions {
       exchangeType: "topic",
       wildcards: true,
       queue,
-      queueOptions: { durable: true },
+      queueOptions: { durable: true, messageTtl: messageTtlMs },
       noAck: false,
     },
   };

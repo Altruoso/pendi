@@ -1,3 +1,4 @@
+import type { NotificationCategory } from '@pendi/types';
 import type { PushPayload } from './senders/sender';
 
 /**
@@ -6,18 +7,19 @@ import type { PushPayload } from './senders/sender';
  *
  * **This is a delivery channel, not a second notification system.** Everything
  * that decides WHETHER somebody hears a thing — the category, their per-category
- * preference, quiet hours, the dedupe, the inbox row — happens once, in
+ * preference, the dedupe, the inbox row — happens once, in
  * `NotificationsService.notifyUsers`, and is transport-agnostic by construction.
  * A chat identity only enters the picture at the point where that method fans
  * out to devices and a Discord DM has no `device_token` row to be found in. So
  * the seam sits exactly there, downstream of every decision and upstream of
  * nothing.
  *
- * **Why a port rather than a method.** The fan-out needs two things
+ * **Why a port rather than a method.** The fan-out needs three things
  * `NotificationsService` has no business holding: the integration-link
- * repository (user → platform identities) and the durable bus publisher. Behind
- * a token, a deployment with no chat adapter binds {@link NOOP_CHAT_NUDGE_SINK}
- * and the notifier is unchanged and untestable-differently; this is the same
+ * repository (user → platform identities), the durable bus publisher, and a
+ * second quiet-hours judgement against a zone that does not come from a device.
+ * Behind a token, a deployment with no chat adapter binds
+ * {@link NOOP_CHAT_NUDGE_SINK} and the notifier is unchanged; this is the same
  * shape `USER_CUE_SINK` uses in `../realtime/user-cue.port.ts`, for the same
  * reason.
  *
@@ -30,26 +32,34 @@ export const CHAT_NUDGE_SINK = Symbol('CHAT_NUDGE_SINK');
  * The one method the notifier needs, and the whole contract.
  *
  * `userIds` is the ALLOWED set — the recipients that survived the per-category
- * preference and are not being held by quiet hours. Never the raw audience: a
- * person who muted a category has muted it everywhere, and a channel that
- * re-derived that decision for itself would be exactly the parallel system this
- * seam exists to avoid.
+ * preference and the caller's quiet-hours pass. Never the raw audience: a person
+ * who muted a category has muted it everywhere, and a channel that re-derived
+ * that decision for itself would be exactly the parallel system this seam exists
+ * to avoid.
  *
- * `payload` is the same {@link PushPayload} every device sender receives, so
- * the chat copy and the push copy cannot drift; `data.kind` and `data.entityId`
- * travel with it and the ADAPTER decides what to draw from them.
+ * `payload` is the same {@link PushPayload} every device sender receives, so the
+ * chat copy and the push copy cannot drift. It is NARROWED before it reaches the
+ * wire — `toChatNudgeData` in `@pendi/events` — because the push bag carries
+ * `actorId` and the ids that join two nudges back to one person.
+ *
+ * `category` is passed because the sink has two decisions of its own that the
+ * caller cannot make for it, both below.
  *
  * Returns the number of chat IDENTITIES the notice was handed to the bus for —
- * counting identities and not people, because one person may have linked more
- * than one platform and each is a message that will be said. Zero is the
- * ordinary answer: most users have linked nothing.
+ * identities and not people, because one person may have linked more than one
+ * platform and each is a message that will be said. Zero is the ordinary answer:
+ * most users have linked nothing, and the switch is opt-in besides.
  *
  * Never rejects. Implementations swallow their own failures (a bus outage must
  * not break the request that decided to notify), and the caller still guards
  * with `.catch()` — a port is a contract, not an enforcement.
  */
 export interface ChatNudgeSink {
-  nudgeUsers(userIds: string[], payload: PushPayload): Promise<number>;
+  nudgeUsers(
+    userIds: string[],
+    payload: PushPayload,
+    category: NotificationCategory,
+  ): Promise<number>;
 }
 
 /**
@@ -64,12 +74,12 @@ export const NOOP_CHAT_NUDGE_SINK: ChatNudgeSink = {
 
 /*
  * ─────────────────────────────────────────────────────────────────────────────
- * The hole this leaves, and the two rules for filling it
+ * The hole this leaves, and the rules for filling it
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * A real implementation resolves each allowed user's `IntegrationLink`s
- * (`IntegrationLinkRepository.listForUser`, injectable anywhere — `DbModule` is
- * `@Global()` and exports it) and publishes one `ChatNudgeEnvelope` per link
+ * (`IntegrationLinkRepository`, injectable anywhere — `DbModule` is `@Global()`
+ * and exports it) and publishes one `ChatNudgeEnvelope` per surviving link
  * through `CommandsPublisher.sendChatNudge`. `NotificationsModule` then binds
  * this token to it — under a `useFactory` that falls back to the no-op when no
  * broker is configured, mirroring `pickUserCueSink` — instead of to the constant
@@ -81,11 +91,37 @@ export const NOOP_CHAT_NUDGE_SINK: ChatNudgeSink = {
  * the moment nobody in the batch has a registered device, which is the exact
  * population most likely to be reachable only through a chat account. A chat
  * fan-out placed after it would work in testing and silently skip every
- * device-less user in production.
+ * device-less user in production. **That return must also carry `nudged`** —
+ * being optional, a dropped count is invisible rather than a type error, and it
+ * would go missing for precisely the population this exists to serve.
  *
- * WHAT IT MAY NOT TOUCH: the order above it. Preference suppression, the quiet
- * hours hold, and the inbox write happen first and stay first. A held user is
- * held on every channel — a quiet-hours window that silences a phone and then
- * sends a Discord DM at 3am is not a delivery channel, it is a bug with a
- * feature's name.
+ * WHAT IT MAY NOT TOUCH: the order above it. Preference suppression and the
+ * inbox write happen first and stay first.
+ *
+ * ── Three gates the sink owns, and nobody else can ──────────────────────────
+ *
+ * 1. THE CHANNEL SWITCH. `NotificationPrefs.chatNudges` is opt-IN and defaults
+ *    to false. The caller does not consult it — it is not a category, and
+ *    `notifyUsers` only ever reads `prefs[category]` — so a sink that forgets it
+ *    speaks first to everyone who ever linked an account to run a command.
+ *
+ * 2. THE EXCLUSION LIST. `isChatNudgeExcluded(category)` withholds `billing`
+ *    whatever the switch says, because it is the one category with no
+ *    `NotificationPrefs` key at all. Check it once for the batch and return 0.
+ *
+ * 3. QUIET HOURS, AGAIN, AGAINST A DIFFERENT CLOCK. The caller's hold is real
+ *    but DEVICE-DERIVED: zones come from `device_token` rows
+ *    (`timezonesForUsers`), so a person who linked Discord and never installed
+ *    the app has no zone, is never held, and would receive every nudge at 4am
+ *    forever. That is not a hypothetical population — it is the one this channel
+ *    exists to reach.
+ *
+ *    The answer is already in the data: `IntegrationLink.timezone` is captured
+ *    from the browser at approval time, per link, for exactly these people. So
+ *    the sink judges quiet hours itself, per link, against that zone, skipping
+ *    the check for `isQuietHoursExempt(category)` as the caller does. Fail OPEN
+ *    at every step, matching `isQuietNow`: no zone on the link and none on the
+ *    profile means send, because silently swallowing somebody's notifications is
+ *    the worse failure. A link held this way is simply not nudged — the inbox
+ *    row is already written, and `nudged` does not count it.
  */

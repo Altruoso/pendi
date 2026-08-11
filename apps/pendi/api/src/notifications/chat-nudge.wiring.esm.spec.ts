@@ -70,8 +70,15 @@ describe('the no-op chat sink', () => {
       data: { kind: 'planBlock' as const },
     };
     await expect(
-      NOOP_CHAT_NUDGE_SINK.nudgeUsers(['a', 'b'], payload),
+      NOOP_CHAT_NUDGE_SINK.nudgeUsers(['a', 'b'], payload, 'planBlocks'),
     ).resolves.toBe(0);
-    await expect(NOOP_CHAT_NUDGE_SINK.nudgeUsers([], payload)).resolves.toBe(0);
+    await expect(
+      NOOP_CHAT_NUDGE_SINK.nudgeUsers([], payload, 'planBlocks'),
+    ).resolves.toBe(0);
+    // Including the category it must never carry — the no-op reaches nobody by
+    // construction, so the exclusion is the real sink's job, not a hole here.
+    await expect(
+      NOOP_CHAT_NUDGE_SINK.nudgeUsers(['a'], payload, 'billing'),
+    ).resolves.toBe(0);
   });
 });
