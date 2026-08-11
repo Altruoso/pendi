@@ -674,6 +674,29 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		bindTrackerComparisonTracker: () => serverOnly('Tracker comparisons'),
 		inviteToTrackerComparison: () => serverOnly('Tracker comparisons'),
 		getTrackerComparisonSeries: () => serverOnly('Tracker comparisons'),
+		// Watching a title together is the same story over the playlist: the
+		// agreement is between two ACCOUNTS, and there is nobody on a
+		// single-device profile to agree with. The playlist itself is entirely
+		// local and loses nothing — tracking, marking episodes and the whole
+		// Continue rail all run on device; only watching a title WITH someone is
+		// server-bound, and it says so plainly instead of crashing.
+		//
+		// `findMediaCompanions` belongs here for a second reason as well: its
+		// answer is drawn from the viewer's FRIENDS, and a standalone profile has
+		// no friend list to draw from, so there is nothing it could return but an
+		// empty list dressed up as an answer.
+		listMediaComparisons: () => serverOnly('Watching together'),
+		getMediaComparison: () => serverOnly('Watching together'),
+		createMediaComparison: () => serverOnly('Watching together'),
+		updateMediaComparison: () => serverOnly('Watching together'),
+		deleteMediaComparison: () => serverOnly('Watching together'),
+		acceptMediaComparison: () => serverOnly('Watching together'),
+		declineMediaComparison: () => serverOnly('Watching together'),
+		leaveMediaComparison: () => serverOnly('Watching together'),
+		bindMediaComparisonMedia: () => serverOnly('Watching together'),
+		inviteToMediaComparison: () => serverOnly('Watching together'),
+		getMediaComparisonProgress: () => serverOnly('Watching together'),
+		findMediaCompanions: () => serverOnly('Watching together'),
 		// Messaging is a hosted, multi-user feature — standalone shows only the
 		// on-device AI conversation, so the list is empty here and sends/reads of
 		// human threads are server-bound (the unified tab gates them by mode).

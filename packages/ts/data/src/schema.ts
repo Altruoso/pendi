@@ -84,6 +84,8 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS integration_link SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS integration_link_request SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS focus_state SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS media_comparison SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS media_comparison_member SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -237,5 +239,30 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- person, structurally), so this index serves the purge and any sweep
     -- rather than the ordinary read, which addresses the row directly.
     DEFINE INDEX IF NOT EXISTS focus_state_user ON focus_state FIELDS user;
+    -- Watching a title together. The parent row is read by owner ("comparisons
+    -- I started"), by audience (the circle cascade, exactly as the tracker
+    -- comparison's is), and by TITLE — the read that has no tracker analogue,
+    -- because two members' rows here are two rows for the same catalog entry
+    -- and the service has to ask "do these two already have one for this".
+    --
+    -- The title index is composite over provider + externalId because neither
+    -- half identifies anything alone: ids collide freely across catalogs. Both
+    -- are TOP-LEVEL scalars on the row, copied flat out of the tracked row
+    -- rather than nested under an object, because SurrealDB will not use a
+    -- composite index whose second column is a nested path — the same
+    -- denormalisation project_step.projectId and integration_link make.
+    DEFINE INDEX IF NOT EXISTS media_comparison_owner ON media_comparison FIELDS owner;
+    DEFINE INDEX IF NOT EXISTS media_comparison_audience ON media_comparison FIELDS audienceId;
+    DEFINE INDEX IF NOT EXISTS media_comparison_title ON media_comparison FIELDS provider, externalId;
+    DEFINE INDEX IF NOT EXISTS media_comparison_member_comparison ON media_comparison_member FIELDS comparison;
+    -- The (media, user) lookup: "this row of mine just moved — who is watching
+    -- it with me and needs the update". Both indexes below cover a predicate
+    -- column, and SurrealDB breaks that tie by NAME ORDER, so the narrow one has
+    -- to win alphabetically — "media" < "user", exactly as "tracker" < "user"
+    -- does for the tracker comparison. Rename either and the planner silently
+    -- starts scanning every membership row in the deployment on every marked
+    -- episode.
+    DEFINE INDEX IF NOT EXISTS media_comparison_member_media ON media_comparison_member FIELDS media;
+    DEFINE INDEX IF NOT EXISTS media_comparison_member_user ON media_comparison_member FIELDS user;
   `);
 }
