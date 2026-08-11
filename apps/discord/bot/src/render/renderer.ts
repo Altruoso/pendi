@@ -42,6 +42,7 @@ import {
 } from 'discord.js';
 import {
   degrade,
+  pagePosition,
   replyCards,
   type BotButton,
   type BotCard,
@@ -225,9 +226,12 @@ async function renderFolded(
   const cards = replyCards(reply);
   const absorbing = bodyCard(cards, continuation);
   const paging = turnable(reply.paging);
-  const position = paging
-    ? `Page ${paging.page} of ${paging.pageCount}`
-    : undefined;
+  // Core's sentence, not ours. The text tier prints this same half beside the
+  // command that turns the page, and a copy written here would be a second
+  // author of it — free to drift, so that the same list describes itself two
+  // ways on two surfaces. The syntax half stays core's too (`textFallback`);
+  // buttons make it unnecessary here.
+  const position = paging ? pagePosition(paging) : undefined;
 
   // Where the answer's words go. Either inside the card that can hold them, or
   // in the message's own content — and in that second case, when there is no
