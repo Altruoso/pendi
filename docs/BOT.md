@@ -290,6 +290,82 @@ nothing, because a bus-less deployment has no second process to tell. The cue
 carries no state — every reader re-reads `GET /focus/live`, so a missed one costs
 a card that is one press behind and never a wrong one.
 
+## Nudges
+
+Everything above is the bot answering. A nudge is the bot **speaking first**:
+your Deep Work block starts in ten minutes, the episode you were waiting on
+aired, you left that book at chapter four. It is the only thing in this document
+that reaches for a person instead of waiting to be reached, which makes it the
+one worth being most careful about.
+
+**A nudge is a delivery channel, not a second notification system.** Pendi
+already owns the whole apparatus: thirteen categories, a per-category switch per
+person, quiet hours, collapse keys, and an inbox that keeps the record whether or
+not anything ever buzzed. A nudge borrows all of it. The decision _should this
+person hear this at all_ is made once, in `NotificationsService.notifyUsers`, and
+by the time a chat identity is involved that decision is already behind us — a
+muted category is muted in Discord too, a notice held by quiet hours is held
+everywhere, and the inbox row is written either way. The alternative, a nudge
+path with its own opinions about when to speak, hands every person two sets of
+switches, one of which they never find.
+
+So the shape on the wire is the shape a device push already had: a `title`, a
+`body`, and the same `data` bag with its `kind` and its `entityId`
+(`ChatNudgeEnvelope` in `@pendi/events`). One notice, four audiences — Android,
+iOS, a browser, and wherever the person is talking.
+
+**Pendi says what a nudge is about; the adapter decides what it looks like.**
+`kind: "planBlock"` with an `entityId` is a fact. Whether that becomes two
+buttons, an embed with a countdown, or a single sentence is a question about what
+a platform can draw and how its people expect to be spoken to, and the answer
+changes per platform and per release. Nothing on this wire may name a component,
+a label or a button id: the moment one is minted on the publishing side, every
+platform that ever binds inherits one platform's idea of a message, decided the
+week it was written. Pendi says what happened. The adapter says it.
+
+**It rides the durable exchange, and the reason is arithmetic.** The realtime
+exchange gives every replica its own transient queue, so every replica receives
+every cue — exactly right for a focus card, where three replicas each redraw
+their own copy, and exactly wrong for a DM, where three replicas send three.
+`pendi.commands` feeds one durable queue per platform
+(`chatNudgeQueue(platform)`), shared, so exactly one consumer takes each message.
+Durability buys the second thing too: a nudge published while the adapter is
+restarting waits in the queue rather than evaporating, which a transient,
+auto-deleting queue cannot promise and does not try to.
+
+Durable means **at-least-once**, never exactly-once. A redelivery after an ack
+that did not land is a second DM, not a lost one; where a notice carries a
+`collapseKey` — the sender's own way of saying "this is the same notification",
+which the inbox already dedupes on — that is the key to hold a short suppression
+window against. And a consumer on this tier **must ack**, on every path including
+the ones where it looked at the message and decided to do nothing. An unacked
+message raises nothing anywhere: the queue simply stops delivering once the
+prefetch window fills, and the symptom is a bot that handled four nudges and then
+went quiet.
+
+**No Pendi user id crosses the wire.** A nudge is addressed by platform identity,
+like everything else a bot is told, because a durable queue full of
+`{ userId, title, body }` would hand the adapter — and anyone who can read the
+broker — exactly the identity-to-person mapping the lookup route above refuses to
+serve. Resolving a person to their linked identities is Pendi's half of the job,
+and it happens before the publish.
+
+**A nudge is never counted as a delivery.** `DeliveryOutcome.delivered` means a
+push transport accepted a notice for a device, and the queues that schedule plan
+blocks and media releases read `delivered > 0` as "recorded, stop retrying". A
+nudge is a publish onto an exchange: the API cannot see whether an adapter was
+running, whether a queue was bound, or whether the platform accepted the DM —
+RabbitMQ discards a message with no bound queue without mentioning it. Nudges are
+counted separately, in `nudged`, and a caller deciding whether somebody was told
+still reads `delivered`.
+
+**With no broker there are no nudges, and nothing else changes.** No
+`RABBITMQ_URL` on the API means the publish no-ops; no adapter consuming means
+the message is dropped by the exchange. In both cases the inbox row is already
+written and the device pushes already went, which is what makes the whole channel
+safe to lose: a nudge is a notice arriving somewhere convenient, never the only
+place it exists.
+
 ## Logging a tracker
 
 `POST /api/tracker/:id/log { delta, date?, tz? }` moves ONE day by a signed
@@ -503,17 +579,17 @@ gateway, so it does not briefly put a second bot online beside the real one.
 
 ### 6. The environment
 
-| variable                     | required | what it is                                                                     |
-| ---------------------------- | -------- | ------------------------------------------------------------------------------ |
-| `DISCORD_BOT_TOKEN`          | yes      | the Bot tab's token. Unset ⇒ the bot idles with a health route                 |
-| `DISCORD_APPLICATION_ID`     | yes      | General Information's Application ID; what commands register against           |
-| `INTEGRATION_SERVICE_SECRET` | yes      | the shared secret above. Must match the API's, or every command apologises     |
-| `PENDI_API_URL`              | no       | the API root (`…/api`). Defaults to `http://localhost:3000/api`                |
-| `PUBLIC_URL`                 | no       | the origin the core's copy links to (plans, the app). Defaults to dev's        |
-| `RABBITMQ_URL`               | no       | the realtime bus. Absent ⇒ focus cards refresh on the next press, not on a cue |
-| `DISCORD_DEV_GUILD_ID`       | no       | register to one server, and clear the global set. Leave unset in production    |
-| `DISCORD_SKIP_COMMAND_SYNC`  | no       | `true` leaves the registered commands alone entirely                           |
-| `DISCORD_BOT_PORT`           | no       | the health route's port. Defaults to `3002`                                    |
+| variable                     | required | what it is                                                                    |
+| ---------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `DISCORD_BOT_TOKEN`          | yes      | the Bot tab's token. Unset ⇒ the bot idles with a health route                |
+| `DISCORD_APPLICATION_ID`     | yes      | General Information's Application ID; what commands register against          |
+| `INTEGRATION_SERVICE_SECRET` | yes      | the shared secret above. Must match the API's, or every command apologises    |
+| `PENDI_API_URL`              | no       | the API root (`…/api`). Defaults to `http://localhost:3000/api`               |
+| `PUBLIC_URL`                 | no       | the origin the core's copy links to (plans, the app). Defaults to dev's       |
+| `RABBITMQ_URL`               | no       | the shared bus. Absent ⇒ no nudges, and focus cards refresh on the next press |
+| `DISCORD_DEV_GUILD_ID`       | no       | register to one server, and clear the global set. Leave unset in production   |
+| `DISCORD_SKIP_COMMAND_SYNC`  | no       | `true` leaves the registered commands alone entirely                          |
+| `DISCORD_BOT_PORT`           | no       | the health route's port. Defaults to `3002`                                   |
 
 The three optional-looking ones are not interchangeable with silence:
 `INTEGRATION_SERVICE_SECRET` missing on **either** side means the service routes

@@ -10,6 +10,13 @@ For transports, credentials and the dev/prod setup of FCM, APNs and Web Push, se
 [NOTIFICATIONS_SETUP.md](NOTIFICATIONS_SETUP.md). This document is about what we
 send and who gets to stop it.
 
+Everything below governs **every** channel a notice can arrive on, not only the
+device transports. A notice can also be delivered to a chat account somebody has
+linked — see [BOT.md § Nudges](BOT.md#nudges) — and that channel makes no
+decisions of its own: the category, the person's switch for it, the quiet-hours
+hold and the inbox row are all settled here first, once, and a chat message is
+sent only for what survives them. A muted category is muted there too.
+
 ---
 
 ## A category is a thing a person can silence on its own

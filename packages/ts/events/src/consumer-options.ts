@@ -32,10 +32,19 @@ export function realtimeConsumerOptions(
 }
 
 /**
- * Microservice options for a RELIABLE-COMMAND consumer (future reward/promo
- * flows). A DURABLE, named queue (shared across instances = competing consumers,
- * process-once) with manual ack (`noAck: false`) so an unacked message is
- * redelivered after a crash. Scaffolding — no handlers use this yet.
+ * Microservice options for a RELIABLE-COMMAND consumer — today, a chat-platform
+ * adapter taking its own nudges (`chatNudgeQueue(platform)`). A DURABLE, named
+ * queue (shared across instances = competing consumers, process-once) with
+ * manual ack (`noAck: false`) so an unacked message is redelivered after a
+ * crash.
+ *
+ * **Manual ack is the caller's obligation, and forgetting it does not fail
+ * loudly.** A handler that never acks leaves messages unacknowledged until the
+ * channel's prefetch window fills, after which the queue simply stops delivering
+ * to that consumer — a bot that handled a few nudges and then went quiet with no
+ * error anywhere. Every `@EventPattern` bound through these options must ack (or
+ * nack) its message off the `RmqContext`, including on the paths where it
+ * decided to do nothing.
  */
 export function commandConsumerOptions(url: string, queue: string): RmqOptions {
   return {

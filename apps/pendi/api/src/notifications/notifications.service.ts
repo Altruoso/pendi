@@ -356,4 +356,30 @@ export interface DeliveryOutcome {
   delivered: number;
   suppressed: number;
   failed: number;
+  /**
+   * Chat identities this notice was handed to the durable bus for (see
+   * `chat-nudge.port.ts`). Absent or `0` both mean no chat identity was
+   * reached, and no caller may distinguish them — "nobody has linked an
+   * account" and "this deployment does not deliver to chat" are the same fact
+   * from here.
+   *
+   * **It is never added to `delivered`, and that is a hard contract.**
+   * `delivered` means a push transport ACCEPTED this for a device, and the
+   * plan-block and release queues read `delivered > 0` as "recorded, stop
+   * retrying". A nudge is a publish onto an exchange: this process cannot see
+   * whether an adapter was running, whether a queue was bound, or whether the
+   * platform accepted the DM — RabbitMQ discards a message with no bound queue
+   * without saying so. Folding an unobservable enqueue into `delivered` would
+   * let a queue mark somebody told on the strength of a message that may never
+   * have existed, and would silently change the meaning of a field every
+   * existing call site already reads.
+   *
+   * `failed` stays untouched for the mirror-image reason: a user with no linked
+   * chat account has not failed at anything, and `failed` carries the "prune
+   * this token" flavour that has no chat equivalent. `suppressed` is unchanged
+   * because preferences and quiet hours are counted before either fan-out and
+   * gate both channels identically — which is the whole point of this being a
+   * channel rather than a second notification system.
+   */
+  nudged?: number;
 }
