@@ -340,10 +340,18 @@ export async function runChatTurn(
                   ...outcome.card,
                   commit: {
                     tool: tu.name,
-                    input: {
-                      ...commitInputFor(tu.name, tu.input),
+                    // The write flag is applied LAST, over the merged
+                    // arguments — so what the tool learned still overrides what
+                    // the model sent, but neither can unset the flag. Merging
+                    // `commitInput` after `commitInputFor` instead would let a
+                    // `confirm: false` freeze a card that commits nothing,
+                    // leaving the gate standing only on the commit sites'
+                    // re-application — which reads as redundant and would take
+                    // the gate with it the day somebody tidies it away.
+                    input: commitInputFor(tu.name, {
+                      ...(tu.input as Record<string, unknown>),
                       ...(outcome.commitInput ?? {}),
-                    },
+                    }),
                   },
                 }
               : outcome.card;
