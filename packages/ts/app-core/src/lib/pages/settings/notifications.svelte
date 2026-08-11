@@ -24,7 +24,15 @@
 	import { notifications } from '$lib/notifications.svelte.js';
 	import { prefs as appPrefs } from '$lib/prefs.svelte.js';
 	import { isHour12 } from '$lib/time-format.js';
-	import { CHAT_NUDGE_COPY, chatNudgeSection } from './chat-nudges.js';
+	import {
+		CHAT_NUDGE_COPY,
+		UNAVAILABLE_COPY,
+		canOperate,
+		chatNudgeSection,
+		prefsPatch,
+		settingTrust,
+		showsChatSwitch
+	} from './notifications-view.js';
 
 	type Row = { key: keyof NotificationPrefs; title: string; desc: string };
 	type Group = { title: string; icon: typeof LucideIcon; rows: Row[] };
@@ -172,6 +180,15 @@
 	// withdrawn — thirteen switches sitting at their factory positions is not a
 	// neutral fallback, it is a confident wrong answer.
 	let prefsFailed = $state(false);
+	// Whether a prefs read is in flight, so the retry cannot be double-fired.
+	let prefsBusy = $state(false);
+	// The same question for the quiet-hours window, tracked separately because it
+	// is a separate read that can fail on its own — and because the stakes differ.
+	// `setQuietHours` takes the window WHOLE (no patch equivalent), so saving from
+	// an unread page overwrites a stored window with the factory one, and
+	// `quietSaved` holds that same seed so the rollback cannot recover it either.
+	let quietFailed = $state(false);
+	let quietBusy = $state(false);
 	// How many chat accounts can actually receive a nudge, and whether we managed
 	// to ask at all. `undefined` = the read has not landed; the failure is
 	// tracked separately for the reason `integrations.svelte` tracks its own —
@@ -200,10 +217,20 @@
 	// letting straight through.
 	const windowEmpty = $derived(quiet.enabled && quiet.from === quiet.to);
 
-	/** Which face the chat-app section wears — see `chat-nudges.ts`. */
-	const chatSection = $derived(chatNudgeSection(chatLinks, chatLinksFailed));
+	// The two reads, judged apart — see `notifications-view.ts`.
+	const prefsTrust = $derived(settingTrust(loaded, prefsFailed));
+	const quietTrust = $derived(settingTrust(loaded, quietFailed));
+
+	/** Which face the chat-app section wears. The stored opt-in only counts as
+	 *  stored when the prefs read actually worked: a factory `false` is not an
+	 *  answer, and treating it as one would hide the switch from the very person
+	 *  whose permission we failed to read. */
+	const chatSection = $derived(
+		chatNudgeSection(chatLinks, chatLinksFailed, !prefsFailed && prefs.chatNudges)
+	);
 
 	async function loadPrefs() {
+		prefsBusy = true;
 		try {
 			prefs = await api.getNotificationPrefs();
 			prefsFailed = false;
@@ -212,6 +239,21 @@
 			// and a guess shown as fact is how somebody concludes they are opted
 			// out of something they opted into.
 			prefsFailed = true;
+		} finally {
+			prefsBusy = false;
+		}
+	}
+
+	async function loadQuiet() {
+		quietBusy = true;
+		try {
+			quiet = await api.getQuietHours();
+			quietSaved = quiet;
+			quietFailed = false;
+		} catch {
+			quietFailed = true;
+		} finally {
+			quietBusy = false;
 		}
 	}
 
@@ -231,12 +273,7 @@
 		}
 		await loadPrefs();
 		void loadChatLinks();
-		try {
-			quiet = await api.getQuietHours();
-			quietSaved = quiet;
-		} catch {
-			/* keep defaults */
-		}
+		await loadQuiet();
 		try {
 			vapidAvailable = !!(await api.getVapidKey());
 		} catch {
@@ -258,20 +295,9 @@
 		prefs = { ...prefs, [key]: value };
 		enqueue(async () => {
 			try {
-				// ONE key, not the whole blob. `setNotificationPrefs` is a patch in a
-				// PUT's clothing — it merges what it receives and leaves the rest
-				// stored — so sending only what moved is both correct and the fix for
-				// a real way to lose data: when the initial GET fails, `prefs` is the
-				// factory seed, and a whole-blob save would write those thirteen
-				// guesses over thirteen real answers on the strength of one click.
-				// `chatNudges` is the sharpest case, since silently rewriting it to
-				// false revokes a permission the person granted and never told them.
-				//
-				// Sending the click's OWN key and value (rather than the state as it
-				// stands when the turn comes) is what the delta makes safe: two flips
-				// of different keys are now independent patches that cannot overwrite
-				// each other, and two flips of the same key still land in click order.
-				await api.setNotificationPrefs({ [key]: value });
+				// One key, never the blob it came from — `prefsPatch` and the tests
+				// beside it carry the reasoning.
+				await api.setNotificationPrefs(prefsPatch(key, value));
 			} catch {
 				// Put the switch back where it really is — a failed save must not
 				// leave the flipped state on screen.
@@ -284,6 +310,13 @@
 	/** Same optimistic-with-rollback contract as the category switches, rolling
 	 *  back to the last CONFIRMED window rather than the pre-click value. */
 	function commitQuiet() {
+		// Never write a window we never read. Unlike the prefs patch, this PUTs the
+		// window whole, so a save from an unread page replaces a real stored window
+		// with the factory seed — and `quietSaved` is that same seed, so the
+		// rollback above cannot bring the real one back. The controls are disabled
+		// in this state; the guard is here because the time fields commit on a
+		// 500ms timer that can outlive the state that armed it.
+		if (!canOperate(quietTrust)) return;
 		enqueue(async () => {
 			const sent = $state.snapshot(quiet);
 			try {
@@ -363,6 +396,23 @@
 	</h2>
 {/snippet}
 
+<!-- Not an error banner so much as a refusal to bluff: the controls it stands
+     over are showing factory defaults, which is fine as a placeholder and
+     ruinous as an answer. They stay disabled while it is up, so nobody acts on
+     a picture we already know might be wrong. One per read, because a single
+     notice covering both would vouch for whichever set nobody checked. -->
+{#snippet unavailable(title: string, body: string, busy: boolean, retry: () => void)}
+	<div class="mb-8 space-y-3 rounded-xl border border-dashed p-4">
+		<div>
+			<p class="font-medium">{title}</p>
+			<p class="mt-1 text-sm text-muted-foreground">{body}</p>
+		</div>
+		<Button variant="outline" class="h-9" disabled={busy} onclick={retry}>
+			{busy ? 'Checking…' : UNAVAILABLE_COPY.retry}
+		</Button>
+	</div>
+{/snippet}
+
 <header class="mb-8 space-y-1">
 	<h1 class="font-display text-2xl font-semibold tracking-tight">Notifications</h1>
 	<p class="text-sm text-muted-foreground">
@@ -427,6 +477,19 @@
 		{/if}
 	</section>
 
+	<!-- Above every switch it governs, not below them. The prefs read is what
+	     fills the chat row and the categories alike, so a person looking at a
+	     greyed-out control meets the reason for it before the control — and the
+	     retry is reachable without scrolling past the thing it explains. -->
+	{#if prefsTrust === 'unavailable'}
+		{@render unavailable(
+			UNAVAILABLE_COPY.prefsTitle,
+			UNAVAILABLE_COPY.prefsBody,
+			prefsBusy,
+			() => void loadPrefs()
+		)}
+	{/if}
+
 	<!-- The second place a notice can land, so it sits beside the first rather
 	     than among the categories it qualifies: this is a channel, like the device
 	     above, and quiet hours below cuts across both. It is also the ONLY place
@@ -438,9 +501,9 @@
 		{#if chatSection === 'loading'}
 			<div class="h-16 animate-pulse rounded-xl bg-muted"></div>
 		{:else if chatSection === 'unlinked'}
-			<!-- No switch: with nothing linked it would change nothing a person can
-			     observe, and a control that does nothing teaches them the setting is
-			     broken rather than empty. -->
+			<!-- No switch, and only here: nothing is connected AND nothing is stored,
+			     so it would be inert in both directions. A control that does nothing
+			     teaches a person the setting is broken rather than empty. -->
 			<div class="rounded-xl border border-dashed p-4">
 				<p class="font-medium">{CHAT_NUDGE_COPY.unlinkedTitle}</p>
 				<p class="mt-1 text-sm text-muted-foreground">{CHAT_NUDGE_COPY.unlinkedBody}</p>
@@ -455,10 +518,19 @@
 				<div class="min-w-0">
 					<Label class="font-medium">{CHAT_NUDGE_COPY.title}</Label>
 					<p class="text-sm text-muted-foreground">{CHAT_NUDGE_COPY.description}</p>
+					<!-- Only the WINDOW is shared with the device path; the clock is not.
+					     For someone with a chat account and no app, this is the whole
+					     reason their nights are protected at all. -->
+					<p class="mt-1 text-sm text-muted-foreground">{CHAT_NUDGE_COPY.clockNote}</p>
+					{#if chatSection === 'switch-unlinked'}
+						<!-- A stored yes with nothing connected. The switch stays, because
+						     turning it OFF is a real act even when turning it on is not. -->
+						<p class="mt-1 text-sm text-muted-foreground">{CHAT_NUDGE_COPY.strandedNote}</p>
+					{/if}
 				</div>
 				<Switch
 					checked={prefs.chatNudges}
-					disabled={!loaded || prefsFailed}
+					disabled={!canOperate(prefsTrust)}
 					onCheckedChange={(v) => toggle('chatNudges', v === true)}
 				/>
 			</label>
@@ -467,6 +539,14 @@
 
 	<!-- Quiet hours: a window that cuts across every category below, so it sits
 	     above them rather than inside one. -->
+	{#if quietTrust === 'unavailable'}
+		{@render unavailable(
+			UNAVAILABLE_COPY.quietTitle,
+			UNAVAILABLE_COPY.quietBody,
+			quietBusy,
+			() => void loadQuiet()
+		)}
+	{/if}
 	<section class="mb-8 space-y-3">
 		{@render groupHeading('Quiet hours', Moon)}
 		<div class="rounded-xl border p-4">
@@ -480,7 +560,7 @@
 				</div>
 				<Switch
 					checked={quiet.enabled}
-					disabled={!loaded}
+					disabled={!canOperate(quietTrust)}
 					onCheckedChange={(v) => setQuietEnabled(v === true)}
 				/>
 			</label>
@@ -493,7 +573,7 @@
 							class="h-11 w-full"
 							{hour12}
 							value={quiet.from}
-							disabled={!loaded}
+							disabled={!canOperate(quietTrust)}
 							aria-label="Quiet hours start"
 							onValueChange={(v) => setQuietTime('from', v)}
 						/>
@@ -505,7 +585,7 @@
 							class="h-11 w-full"
 							{hour12}
 							value={quiet.to}
-							disabled={!loaded}
+							disabled={!canOperate(quietTrust)}
 							aria-label="Quiet hours end"
 							onValueChange={(v) => setQuietTime('to', v)}
 						/>
@@ -522,10 +602,20 @@
 						for a nudge, and billing notices.
 					</p>
 				{/if}
+				<!-- Both lines describe the DEVICE clock, which is the only one they
+				     used to have to describe. A chat app carries its own zone, captured
+				     when it was connected, so the no-zone line — "nothing is being
+				     held" — is flatly wrong for somebody whose only link is a chat
+				     account: their nights are protected by that zone. -->
 				{#if quiet.zone}
 					<p class="mt-2 text-sm text-muted-foreground">
 						Times are read in {quiet.zone}, from the device you used most recently. Open Pendi
 						somewhere else and that follows you.
+					</p>
+				{:else if showsChatSwitch(chatSection)}
+					<p class="mt-2 text-sm text-muted-foreground">
+						No device has told Pendi its time zone yet, so nothing is held on one. Your chat apps
+						still follow the zone you connected in.
 					</p>
 				{:else}
 					<p class="mt-2 text-sm text-muted-foreground">
@@ -544,23 +634,6 @@
 			Notifications are off for this device, so nothing below reaches you here. These choices are
 			saved to your account, so they apply everywhere you do turn them on.
 		</p>
-	{/if}
-
-	<!-- Not an error banner so much as a refusal to bluff: the switches below are
-	     showing factory defaults, which is only a fallback until somebody reads
-	     one as their own answer. They stay disabled while this is up, so nobody
-	     acts on a picture we know might be wrong. -->
-	{#if prefsFailed}
-		<div class="mb-8 space-y-3 rounded-xl border border-dashed p-4">
-			<div>
-				<p class="font-medium">Couldn't load your choices.</p>
-				<p class="mt-1 text-sm text-muted-foreground">
-					These switches show what Pendi does, so they're on hold rather than guessing at your
-					settings. Have another go in a moment.
-				</p>
-			</div>
-			<Button variant="outline" class="h-9" onclick={() => void loadPrefs()}>Try again</Button>
-		</div>
 	{/if}
 
 	{#each GROUPS as group (group.title)}
