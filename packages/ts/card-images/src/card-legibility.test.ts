@@ -7,10 +7,17 @@
 // not a check, it is a utility.
 //
 // So every colour the reference card puts on its own surface is measured here,
-// across every appearance a person can actually select, against the floors
-// PRODUCT.md sets as a minimum rather than an aspiration. A future card that
-// reaches for a token without asking what it measures against the paper will
-// trip these the moment it is added to the sweep below.
+// across every appearance a person can actually select, against WCAG 2.2 AA —
+// which PRODUCT.md adopts as a floor rather than a target.
+//
+// Note the scope, because PRODUCT.md's accent sentence is an aspiration and not
+// a current fact (DESIGN.md § "Accent presets" carries the measurements): what
+// is enforced here is that THIS PACKAGE's drawing clears the floor, which is
+// why the card reaches for `t.mark` and not for `--primary`. The app-wide token
+// does not clear it yet, on either axis, and no test in this package can make it.
+//
+// A future card that reaches for a token without asking what it measures against
+// the paper will trip these the moment it is added to the sweep below.
 
 import {
   type AppearanceAccent,

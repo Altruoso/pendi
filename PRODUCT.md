@@ -47,7 +47,7 @@ Warm, calm, and quietly capable. The feeling of a sunlit kitchen table, a good n
 
 Target WCAG 2.2 AA as a floor.
 
-- Full keyboard operability, visible focus, semantic landmarks, AA contrast on every theme/accent pairing we ship.
+- Full keyboard operability, visible focus, semantic landmarks, AA contrast on every theme/accent pairing we ship. **Aspiration, not current fact, for the accent token specifically:** `--primary` is measurably short of AA on both of its axes (11 of 49 pairings as a mark, 7 of 14 as a fill, the default accent included in both) — see DESIGN.md § "Accent presets" for the figures and the state of the remedy.
 - Respect `prefers-reduced-motion` and `prefers-color-scheme` (first visit only, until a preference is saved).
 - Calendar and time controls are operable by keyboard and screen reader (built on `@internationalized/date` + bits-ui, which carry the a11y semantics).
 - Warm themes never trade contrast for coziness; we verify legibility, not just vibe.
