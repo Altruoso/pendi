@@ -28,9 +28,29 @@ import type { BotCtx } from "../ctx";
 import type { BotButton, Reply } from "../replies";
 import { UpdateThrottle } from "./throttle";
 
-/** How many preview cards get buttons on the main message before the rest move
- *  into follow-ups. Two rows is a message; six is a form. */
-const PREVIEWS_INLINE = 2;
+/**
+ * Read the HTTP status out of whatever `chatStream` threw.
+ *
+ * It does NOT throw a `PendiApiError` for anything but 402/429: every other
+ * status becomes a plain `Error` whose message is
+ * `Pendi API <status> <statusText> for /chat` (see the client's `chatStream`,
+ * which builds that string by hand instead of going through `apiError`). So a
+ * branch written as `err instanceof PendiApiError && err.status === 409` never
+ * fires, and the "one sec, still mid-thought" reply was dead code.
+ *
+ * Matching the message is unlovely, and it is what the client actually throws.
+ * The `PendiApiError` arm is kept first so this keeps working — and gets
+ * better — the day `chatStream` starts using `apiError()` like every other
+ * route. That fix is recorded for post-merge; it is not ours to make here.
+ */
+function chatErrorStatus(err: unknown): number | undefined {
+  if (err instanceof PendiApiError) return err.status;
+  if (err instanceof Error) {
+    const m = /^Pendi API (\d{3})\b/.exec(err.message);
+    if (m) return Number(m[1]);
+  }
+  return undefined;
+}
 
 /**
  * Run one turn and stream it into `ctx.reply`.
@@ -47,7 +67,7 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
    *  after the search is a bot that is lying. */
   let activity: string | undefined;
   const previews: { card: Extract<ChatCard, { kind: "preview" }> }[] = [];
-  let pickers: Extract<ChatCard, { kind: "media_picker" }>[] = [];
+  const pickers: Extract<ChatCard, { kind: "media_picker" }>[] = [];
   const planDates: string[] = [];
 
   const frame = (): Reply => {
@@ -70,7 +90,7 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
           break;
 
         case "tool_start":
-          activity = humanise(ev.name);
+          activity = humanise(ev.name) ?? copy.ai.workingGeneric();
           throttle.push(frame());
           break;
 
@@ -124,11 +144,19 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
   const final = frame();
   const followUps: Reply[] = [];
 
-  for (const [i, p] of previews.entries()) {
+  // A Reply has exactly ONE card slot, so exactly one preview can ride on the
+  // main message and the rest become follow-ups. Two things have to be true to
+  // take it, and the second one is the bug this replaced: a commit-less legacy
+  // card has no actions, so it used to occupy the slot while leaving
+  // `final.actions` undefined — and the next preview, seeing no actions, took
+  // the slot again and overwrote it. Two changes offered, one shown.
+  let inlineTaken = false;
+  for (const p of previews) {
     const row = await previewRow(ctx, p.card);
-    if (i < PREVIEWS_INLINE && !final.actions) {
-      final.card = previewCard(p.card);
+    if (!inlineTaken && row.actions && row.actions.length > 0) {
+      final.card = row.card;
       final.actions = row.actions;
+      inlineTaken = true;
     } else {
       followUps.push(row);
     }
@@ -137,7 +165,6 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
   for (const picker of pickers) {
     followUps.push(await pickerReply(ctx, picker));
   }
-  pickers = [];
 
   if (followUps.length > 0) final.followUps = followUps;
 
@@ -163,13 +190,16 @@ async function previewRow(
       label: copy.ai.confirmButton,
       style: "primary",
       action: { kind: "ai.commit", nonce },
-      textFallback: `Confirm: ${card.title}`,
+      // A nonce cannot be typed, so the fallback is the conversational door
+      // rather than a wire id: on a surface with no buttons, you confirm by
+      // saying so, and /pendi is a real command that carries it.
+      textFallback: `/pendi yes — ${card.title}`,
     },
     {
       label: copy.ai.dismissButton,
       style: "secondary",
       action: { kind: "ai.dismiss", nonce },
-      textFallback: `Skip: ${card.title}`,
+      textFallback: `/pendi not that one`,
     },
   ];
   return { text: card.title, card: previewCard(card), actions };
@@ -193,10 +223,10 @@ async function pickerReply(
   for (const item of card.items) {
     const nonce = await ctx.store.put(item.commit);
     options.push({
-      label: item.title.slice(0, 100),
-      ...(item.subtitle ? { description: item.subtitle.slice(0, 100) } : {}),
+      label: item.title,
+      ...(item.subtitle ? { description: item.subtitle } : {}),
       action: { kind: "ai.commit" as const, nonce },
-      textFallback: `Add ${item.title}`,
+      textFallback: `/playlist add ${item.title}`,
     });
   }
   return {
@@ -232,16 +262,21 @@ async function errorReply(ctx: BotCtx, err: unknown): Promise<Reply> {
     }
     if (err.isQuota) return { text: copy.ai.quota() };
   }
-  if (err instanceof PendiApiError && err.status === 409) {
-    return { text: copy.ai.busy() };
-  }
+  if (chatErrorStatus(err) === 409) return { text: copy.ai.busy() };
   return { text: copy.ai.streamError() };
 }
 
-/** Tool names are snake_case identifiers; the person sees a verb. Unknown
- *  tools degrade to their own name un-mangled rather than to a generic
- *  "working…", which at least says something true. */
-function humanise(tool: string): string {
+/**
+ * Tool names are snake_case identifiers; the person sees a verb.
+ *
+ * An unmapped tool falls back to a warm generic rather than to its own name
+ * with the underscores swapped. `set_understanding_narrative` de-underscored is
+ * still `set understanding narrative` — an internal identifier wearing a thin
+ * disguise, which is exactly the backend leaking into the UI that DESIGN.md's
+ * "show, don't tell" rules out. This line is on screen for under a second; it
+ * does not need to be specific, it needs to be human.
+ */
+function humanise(tool: string): string | undefined {
   const known: Record<string, string> = {
     get_day_plan: "Reading your day",
     add_event: "Adding it to your day",
@@ -250,7 +285,7 @@ function humanise(tool: string): string {
     create_todo: "Writing that down",
     get_weather: "Checking the weather",
   };
-  return known[tool] ?? tool.replace(/_/g, " ");
+  return known[tool];
 }
 
 /** Commit one stored payload. Shared by the button and the picker, so both
@@ -264,7 +299,10 @@ export async function commitStored(ctx: BotCtx, nonce: string): Promise<Reply> {
     payload as { tool: string; input: Record<string, unknown> },
   );
   const lines = [copy.ai.committed(result.summary)];
-  if (result.planUpdated) lines.push(copy.ai.planUpdated(ctx.zone.today()));
+  // `planUpdated` is a bare boolean — it says A plan moved, never WHICH day's.
+  // Naming today here was a guess, and wrong for every commit that shifted
+  // tomorrow. The date-less line says exactly what we know.
+  if (result.planUpdated) lines.push(copy.ai.planUpdatedSomewhere());
   return { text: lines.join("\n") };
 }
 

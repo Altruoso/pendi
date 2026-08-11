@@ -93,6 +93,7 @@ describe("createBotRuntime — the link gate", () => {
     await runtime(UNLINKED).handleCommand({
       platform: { kind: "discord", userId: "u1" },
       command: "link",
+      subcommand: "status",
       caps: RICH_CAPS,
       reply: port,
     });
@@ -106,6 +107,7 @@ describe("createBotRuntime — the link gate", () => {
     await runtime(LINKED).handleCommand({
       platform: { kind: "discord", userId: "u1" },
       command: "link",
+      subcommand: "status",
       caps: RICH_CAPS,
       reply: port,
     });
@@ -227,6 +229,80 @@ describe("createBotRuntime — a lapsed session", () => {
     // The crucial assertion: exactly one attempt. Re-running a handler that may
     // have already written would log the same thing twice.
     expect(calls).toBe(1);
+  });
+});
+
+describe("createBotRuntime — a broker that throws", () => {
+  it("still answers the person, warmly", async () => {
+    // Resolving happens before the handler's own try. A broker that throws
+    // there — API down, secret unset, DNS gone — used to escape past an adapter
+    // that had already deferred a reply, leaving the command silently
+    // unanswered forever.
+    const port = new RecordingReplyPort();
+    const rt = createBotRuntime({
+      broker: {
+        resolve: async () => {
+          throw new Error("service route answered 404");
+        },
+        unlink: vi.fn(),
+      },
+      apiBaseUrl: "https://pendi.test/api",
+      links: LINKS,
+    });
+
+    await rt.handleCommand({
+      platform: { kind: "discord", userId: "u1" },
+      command: "day",
+      caps: RICH_CAPS,
+      reply: port,
+    });
+
+    expect(port.finishes).toHaveLength(1);
+    expect(port.final?.text).toContain("didn't work");
+    // The operator's diagnostic is not the person's problem.
+    expect(port.final?.text).not.toContain("404");
+  });
+
+  it("answers a pressed button too", async () => {
+    const port = new RecordingReplyPort();
+    const rt = createBotRuntime({
+      broker: {
+        resolve: async () => {
+          throw new Error("boom");
+        },
+        unlink: vi.fn(),
+      },
+      apiBaseUrl: "https://pendi.test/api",
+      links: LINKS,
+    });
+
+    await rt.handleAction({
+      platform: { kind: "discord", userId: "u1" },
+      actionId: encodeAction({ kind: "todo.done", todoId: "todo:1" }),
+      caps: RICH_CAPS,
+      reply: port,
+    });
+
+    expect(port.finishes).toHaveLength(1);
+    expect(port.final?.text).toContain("didn't work");
+  });
+
+  it("does not swallow a handler's own failure silently either", async () => {
+    const port = new RecordingReplyPort();
+    const fetchImpl = (async () => {
+      throw new Error("network down");
+    }) as unknown as typeof fetch;
+
+    await runtime(LINKED, fetchImpl).handleCommand({
+      platform: { kind: "discord", userId: "u1" },
+      command: "track",
+      subcommand: "list",
+      caps: RICH_CAPS,
+      reply: port,
+    });
+
+    expect(port.finishes).toHaveLength(1);
+    expect(port.final?.text).toContain("didn't work");
   });
 });
 

@@ -21,9 +21,20 @@ import type { Reply } from "./replies";
 export type LinkResolution =
   | {
       linked: true;
-      /** The Pendi user id this identity resolves to. Useful for logging and
-       *  for keying anything per-person; never shown to anybody. */
-      pendiUserId: string;
+      /**
+       * The Pendi user id this identity resolves to.
+       *
+       * **Absent when the broker cannot know it.** The service-secret broker
+       * gets it from the mint response and always supplies it. The
+       * device-authorization broker does not: it holds a plain user session
+       * with no link row behind it, so there is no id to report without
+       * spending a request to go and ask. Rather than inventing a synthetic
+       * one — which would silently become a wrong key the moment anything
+       * stored per-user — the field is simply missing, and callers that need a
+       * real Pendi id (the focus watcher's per-user stream) must fetch it or
+       * key by the platform identity they already hold.
+       */
+      pendiUserId?: string;
       /** A short-lived bearer token — minutes, not days (docs/BOT.md
        *  § "Minting a session"). */
       token: string;
@@ -67,6 +78,23 @@ export interface TokenBroker {
   /** Disconnect this identity. Idempotent: disconnecting something already
    *  disconnected is a success, because that is the state the caller wanted. */
   unlink(platform: ChatPlatformKind, platformUserId: string): Promise<void>;
+  /**
+   * The credential you last handed out was rejected — forget it, but do NOT
+   * disconnect the person.
+   *
+   * Optional, because a broker that mints a fresh token on every `resolve` has
+   * nothing to forget; the service-secret broker implements it as a no-op. It
+   * matters for a broker that CACHES a credential of its own: the
+   * device-authorization one holds a granted session for as long as the server
+   * said it would live, and if that session dies early — revoked from Settings,
+   * or the deployment's secret rotated — nothing else would ever evict it. The
+   * session cache clearing its copy is not enough, because the next `resolve`
+   * would hand back the same dead grant, forever.
+   */
+  invalidate?(
+    platform: ChatPlatformKind,
+    platformUserId: string,
+  ): Promise<void>;
 }
 
 /**
