@@ -4,13 +4,12 @@
 import { z } from "zod";
 
 // ── Message media (provider-neutral attachment) ──────────────────────────────
-// A message can carry one attachment alongside (or instead of) its text. The
-// shape is deliberately provider-neutral: `source` says where it came from and
-// `kind` what it is, so the gif/sticker/clip/meme picker (source "klipy"), and
-// LATER user uploads (source "upload", kind image/video) and custom emoji, all
-// ride the same field, the same wire, and the same bubble renderer. `sourceId`
-// is the provider slug used for share/report tracking. Media renders directly
-// from the provider/CDN url (see ClipItem for the Klipy picker contract).
+// A message can carry one attachment alongside (or instead of) its text.
+// `source` says where it came from and `kind` what it is, so the
+// gif/sticker/clip/meme picker (source "klipy") and user uploads (source
+// "upload") ride the same field, the same wire, and the same bubble renderer.
+// `sourceId` is the provider slug used for share/report tracking.
+// See docs/MESSAGING.md §"Attachments".
 
 export const MessageMediaKind = z.enum([
   "gif",
@@ -109,6 +108,7 @@ export type MediaConfig = z.infer<typeof MediaConfig>;
 // CDN urls back; an upload references the server-side S3 KEY (never a client url)
 // which the server validates against the user's prefix + HEADs, then mints a
 // presigned GET on read. This is why uploads can't smuggle an arbitrary url.
+// See docs/MESSAGING.md §"The send-time boundary".
 
 export const KlipyAttachmentInput = z.object({
   source: z.literal("klipy"),
@@ -125,10 +125,10 @@ export const KlipyAttachmentInput = z.object({
 
 export const UploadAttachmentInput = z.object({
   source: z.literal("upload"),
-  // `gif`/`sticker` cover a self-uploaded animated WebP from the media library;
-  // the key then lives under `library/…` rather than `messages/…` (see the
-  // server's normalizeAttachments prefix allowlist). `audio` is a recorded voice
-  // note; the server re-derives the render kind from the mime regardless.
+  // `gif`/`sticker` cover a self-uploaded animated WebP from the media library,
+  // whose key lives under `library/…` rather than `messages/…` (the server's
+  // normalizeAttachments prefix allowlist). The render kind is re-derived from
+  // the mime regardless.
   kind: z.enum(["image", "video", "file", "gif", "sticker", "audio"]),
   /** S3 object key under the sender's `messages/{userId}/…` (or `library/…`) prefix. */
   key: z.string().min(1).max(512),
@@ -153,11 +153,9 @@ export const SendAttachment = z.discriminatedUnion("source", [
 ]);
 export type SendAttachment = z.infer<typeof SendAttachment>;
 
-/**
- * A resolved link preview attached to a message. `embedUrl` is set only for
- * video platforms (YouTube/Vimeo/…) — it's an iframe src; otherwise the embed is
- * an OG card (title/description/thumbnail).
- */
+/** A resolved link preview. `embedUrl` is set only for video platforms — it's
+ *  an iframe src; otherwise the embed is an OG card. Its presence is how a
+ *  renderer decides between a player and a card. */
 export const MessageEmbed = z.object({
   url: z.url(),
   title: z.string().max(300).optional(),
@@ -169,12 +167,12 @@ export const MessageEmbed = z.object({
 export type MessageEmbed = z.infer<typeof MessageEmbed>;
 
 /**
- * A known video/audio provider → an embeddable iframe `src`. Pure + dependency-
- * free, so ONE table drives both the server embed service (which unfurls DM /
- * circle links) AND the client chat renderers (which unfurl links the AI chat
- * would otherwise show as plain text). The captured id is validated by the regex,
- * so the resulting `src` is always an allowlist-computed URL — never raw text.
- * `host` is the page the iframe rides on (Twitch/Kick require it as `parent`).
+ * A known video/audio provider → an embeddable iframe `src`. Pure and
+ * dependency-free, so ONE table drives both the server embed service and the
+ * client chat renderers. The id is captured by the regex, so the resulting
+ * `src` is always an allowlist-computed URL — never raw text. `host` is the
+ * page the iframe rides on (Twitch/Kick require it as `parent`).
+ * See docs/MESSAGING.md §"Link and video embeds".
  */
 export const VIDEO_EMBED_RULES: {
   match: RegExp;
@@ -183,9 +181,8 @@ export const VIDEO_EMBED_RULES: {
   {
     match:
       /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/,
-    // Privacy-enhanced host: it sets fewer referrer/consent gates than
-    // www.youtube.com, which is friendlier to embedded WebViews (Tauri) and to
-    // per-video embed policies — the common cause of "the player just won't load".
+    // Privacy-enhanced host: fewer referrer/consent gates than www.youtube.com,
+    // which is what usually makes an embedded WebView refuse to play.
     embed: (m) => `https://www.youtube-nocookie.com/embed/${m[1]}`,
   },
   {
@@ -237,11 +234,10 @@ export function resolveVideoEmbed(
 export const URL_RE = /https?:\/\/[^\s<>"')]+/g;
 
 /**
- * Detect embeddable video/audio URLs in free text → embed cards (`{ url, embedUrl }`),
- * deduped by iframe src and capped. This is what lets the AI chat show a real player
- * for a link Pendi mentions (the DM/circle path unfurls the same links server-side).
- * Every `embedUrl` is an allowlist-computed src from a captured id, so it is safe to
- * put straight into an `<iframe src>` — the model's raw text never becomes the src.
+ * Detect embeddable video/audio URLs in free text → embed cards
+ * (`{ url, embedUrl }`), deduped by iframe src and capped. Every `embedUrl` is
+ * allowlist-computed from a captured id, so it is safe to put straight into an
+ * `<iframe src>` — the model's raw text never becomes the src.
  */
 export function detectVideoEmbeds(
   text: string,
@@ -262,11 +258,9 @@ export function detectVideoEmbeds(
   return out;
 }
 
-/**
- * A denormalized snapshot of the message being replied to — frozen at send time
- * (like WhatsApp), so the quote renders with no extra fetch and survives the
- * parent later being edited or deleted.
- */
+/** A denormalized snapshot of the message being replied to, frozen at send
+ *  time, so the quote renders with no extra fetch and survives the parent later
+ *  being edited or deleted. */
 export const MessageReply = z.object({
   id: z.string(),
   senderName: z.string(),

@@ -82,36 +82,22 @@ export const ReaderState = z.object({
 });
 export type ReaderState = z.infer<typeof ReaderState>;
 
-/**
- * Subscribe to a feed by URL — the reader's one create path.
- *
- * `url` is a URL and not a bare string because the SERVER dereferences it: an
- * unparseable address survives the form, crosses the network, and comes back as
- * an opaque failure the person has to guess at, when the field itself could
- * have said so. `folderId` absent means the top level.
- *
- * Written to be usable from a plain function, not only from a `<form>`: the
- * reader's native iOS rows submit with no DOM form anywhere in the path, so the
- * validation has to sit in the shared submit rather than in the markup.
- */
+/** Subscribe to a feed by URL — the reader's one create path. `url` is a URL,
+ *  not a bare string, because the SERVER dereferences it: an unparseable
+ *  address would come back as an opaque failure the field could have caught.
+ *  `folderId` absent = top level. Validation sits in the shared submit rather
+ *  than in markup — the reader's native iOS rows submit with no DOM `<form>`. */
 export const SubscribeFeedRequest = z.object({
   url: z.url(),
   folderId: z.string().optional(),
 });
 export type SubscribeFeedRequest = z.infer<typeof SubscribeFeedRequest>;
 
-/**
- * Name a reader folder — and the same shape a RENAME sends. The reader's folder
- * dialog is one form serving both, so they share one schema and cannot drift
- * into disagreeing about what a folder may be called.
- *
- * `max(80)` is not invented here. It is the bound the API has enforced on this
- * exact field all along, and it is what every other user-typed name in this
- * file settles on ({@link Tracker.name}, {@link TrackerGroup.name}). Trimmed
- * before the length check, so a name of nothing but spaces is empty rather than
- * valid — and so the trimming the callers already do by hand happens once, in
- * the shape.
- */
+/** Name a reader folder — and the same shape a RENAME sends, so the one dialog
+ *  serving both cannot drift. `max(80)` is the bound the API has enforced here
+ *  all along, matching every other user-typed name (`Tracker.name`,
+ *  `TrackerGroup.name` — see trackers.ts). Trimmed before the length check, so
+ *  a name of nothing but spaces is empty rather than valid. */
 export const CreateReaderFolderRequest = z.object({
   name: z.string().trim().min(1).max(80),
 });

@@ -9,14 +9,11 @@ import { KlipyAttachmentInput } from "./message-media.js";
 // are the SAME asset — `kind` is only the picker's default size hint; render
 // size is driven by `:code:` (inline) vs `::code::` (block) in message text.
 // emoji/sticker/gif uploads are transcoded to WebP server-side; a saved Klipy
-// gif keeps its CDN url. `keywords` power the `:`-autocomplete (so `:amazed:`
-// and `:surprised:` can resolve the same art).
+// gif keeps its CDN url. `keywords` power the `:`-autocomplete.
 //
-// `media` is the odd one out: a full-fidelity image OR video the user picks for
-// the home "Showcase" widget. It is stored AS-IS (no WebP transcode, so APNG /
-// animated WebP / alpha GIF / video survive intact), allows a larger 25 MB cap,
-// carries no shortcode, and is served with a long-lived, cacheable presigned GET
-// (a heavy video must not re-download on every render — see the library service).
+// `media` is the odd one out — stored AS-IS, so video and animated/alpha
+// formats survive, at a larger cap and with no shortcode.
+// See docs/MESSAGING.md §"The media library".
 
 export const LibraryItemKind = z.enum([
   "emoji",
@@ -57,10 +54,10 @@ export interface SaveTreeInput {
   keywords?: string[];
 }
 
-/** Mode-agnostic input for persisting a Showcase `media` item to the library. The
- *  raw bytes are uploaded to S3 (hosted) or stored inline (on-device); both paths
- *  end with a `media` LibraryItem. Stored as-is (no transcode), so animated/alpha
- *  formats and video survive. Carries binary, so it's a plain interface. */
+/** Mode-agnostic input for persisting a Showcase `media` item to the library.
+ *  The raw bytes are uploaded to S3 (hosted) or stored inline (on-device); both
+ *  paths end with a `media` LibraryItem. Carries binary, so it's a plain
+ *  interface, not a schema. */
 export interface SaveMediaInput {
   /** The original media bytes (image or video). */
   bytes: ArrayBuffer;
@@ -87,8 +84,7 @@ export const LIBRARY_UPLOAD_MIME = new Set([
 ]);
 export const LIBRARY_MAX_BYTES = 8 * 1024 * 1024; // 8 MB pre-transcode
 
-/** Upload allowlist for `media` (Showcase widget) assets — stored as-is, NOT
- *  transcoded, so animated/alpha formats and video survive. APNG arrives from
+/** Upload allowlist for `media` (Showcase widget) assets. APNG arrives from
  *  browsers as `image/png`; `image/apng` is listed for callers that label it. */
 export const LIBRARY_MEDIA_UPLOAD_MIME = new Set([
   "image/png",
@@ -102,10 +98,10 @@ export const LIBRARY_MEDIA_UPLOAD_MIME = new Set([
 /** `media` is full-fidelity (incl. video), so it gets the larger message cap. */
 export const LIBRARY_MEDIA_MAX_BYTES = 25 * 1024 * 1024; // 25 MB, stored as-is
 
-/** Cover art (pursuits + tracked media) uploads ride the library `media`
- *  flow — same storage, same size cap — restricted to its image types (a
- *  cover is a poster, never a video). The upload lands in the user's library
- *  and is LINKED to the item (`coverItemId`); unlinking keeps the asset. */
+/** Cover art (pursuits + tracked media) rides the library `media` flow — same
+ *  storage, same cap — narrowed to image types (a cover is a poster, never a
+ *  video). The upload lands in the user's library and is LINKED to the item
+ *  (`coverItemId`); unlinking keeps the asset. */
 export const COVER_IMAGE_MIME = [
   "image/png",
   "image/apng",
@@ -216,10 +212,9 @@ export const LibraryPresignResponse = z.object({
 });
 export type LibraryPresignResponse = z.infer<typeof LibraryPresignResponse>;
 
-/** Finalize an uploaded asset into a library item. emoji/sticker/gif are
- *  transcoded to WebP server-side; `media` is stored as-is (the client supplies
- *  the real mimeType + probed dimensions/duration since the server never decodes
- *  it). gif + media carry no shortcode. */
+/** Finalize an uploaded asset into a library item. Because the server never
+ *  decodes a `media` upload, the client supplies its real mimeType and probed
+ *  dimensions/duration. gif + media carry no shortcode. */
 export const CreateLibraryItemRequest = z
   .object({
     rawKey: z.string().min(1).max(512),
@@ -280,14 +275,11 @@ export const EmojiCatalog = z.array(EmojiCatalogEntry);
 export type EmojiCatalog = z.infer<typeof EmojiCatalog>;
 
 // ── Clip picker (GIFs / stickers / clips / memes via Klipy) ──────────────────
-// A server-proxied, key-gated media picker for the chat composer. The Klipy key
-// is server-only (it's a path segment in Klipy's URL), so the browser only ever
-// talks to our /clips proxy; a picked item then rides on a message as
-// MessageMedia { source: "klipy" }. Availability is reported IN the response
-// (`available` / `aliveKinds`) so the UI shows a precise "needs a key" state
-// without a separate capability call — same convention as media `providers[]`
-// and places `provider`. Klipy is one source; the shapes below are neutral so a
-// second provider (Giphy/Tenor) or an upload/emoji tab reuses them.
+// A server-proxied, key-gated media picker: the Klipy key is a path segment in
+// Klipy's URLs, so the browser only ever talks to our /clips proxy. A pick then
+// rides on a message as MessageMedia { source: "klipy" }. Availability is
+// reported IN the response (`available` / `aliveKinds`), and the shapes below
+// are provider-neutral. See docs/MESSAGING.md §"The clip picker".
 
 /** What the picker browses. Maps to Klipy resource prefixes server-side
  *  (gif→gifs, sticker→stickers, clip→clips, meme→static-memes). */
@@ -314,8 +306,8 @@ export const ClipItem = z.object({
 export type ClipItem = z.infer<typeof ClipItem>;
 
 /** A sponsored cell Klipy injects inline (≈3rd/4th grid position). `url` is an
- *  iframe source — the creative fires its own impression/click pixels — and it
- *  carries no slug, so it is never selectable or trackable on our side. */
+ *  iframe source; it carries no slug, so it is never selectable or trackable on
+ *  our side. */
 export const ClipAd = z.object({
   url: z.url(),
   width: z.number().int().positive(),
@@ -375,6 +367,7 @@ export type ClipTrackRequest = z.infer<typeof ClipTrackRequest>;
 // downloads are short-lived presigned GET URLs the API mints only after an
 // access check. The limits below are the single source of truth shared by the
 // API (validation) and the client (pre-flight + pickers).
+// See docs/MESSAGING.md §"Private storage, presigned both ways".
 
 /** Avatars: small, common web image types only. */
 export const AVATAR_MIME = [
