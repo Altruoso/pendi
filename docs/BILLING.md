@@ -36,9 +36,10 @@ replaced them.
 
 **Which adapter family writes which field on a `SubSource`.** Everything in
 `SubSourceBase` (`status`, `expiresAt`, `graceUntil`, `updatedAt`) is written by
-every adapter — that shared floor is what lets `isSourceActive` be uniform. The
-rest are optional because they belong to one family, and a new adapter author
-should be able to see the boundary before deciding where their fields go:
+every adapter — that shared floor is what lets `isSourceActive` be uniform. Most
+of the rest are optional because they belong to one family — the exceptions are
+listed under the table — and a new adapter author should be able to see the
+boundary before deciding where their fields go:
 
 | Family                                                   | Writes                                                |
 | -------------------------------------------------------- | ----------------------------------------------------- |
@@ -49,12 +50,19 @@ should be able to see the boundary before deciding where their fields go:
 Crossing a line is a bug worth catching in review: a store adapter writing
 `currentPeriodEnd` is claiming a period the store never told us about.
 
-Two fields sit outside the table on purpose. `subId` is written by any provider
-that has a subscription identifier at all, web or store — but the identifiers are
-not alike, and RevenueCat's is the **product** id rather than a per-purchase one
-(see § "Revocation is sticky"). The trial fields (`noFreeTrial`,
-`trialAccessUntil`) are server-owned rather than adapter-owned; see § "One free
-trial per identity, ever".
+The fields that sit outside the table do so on purpose:
+
+- **`subId`** — written by any provider that has a subscription identifier at
+  all, web or store. The identifiers are not alike: RevenueCat's is the
+  **product** id rather than a per-purchase one (see § "Revocation is sticky").
+- **`trialEndsAt`** — adapter-fed by any provider whose event reports a trial
+  window, and it carries that **provider's own** trial end. Distinct from the
+  server-owned `trialAccessUntil` below: a trialing source surfaces the
+  **earlier** of the two on `EntitlementDTO.trialEndsAt`, so a provider offering
+  a longer trial than the identity has window left cannot extend it.
+- **`noFreeTrial` / `trialAccessUntil`** — server-owned rather than
+  adapter-owned; no adapter writes them. See § "One free trial per identity,
+  ever".
 
 AI.md cites two shapes as the reference-correct patterns to copy:
 

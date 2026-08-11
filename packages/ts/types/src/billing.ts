@@ -78,11 +78,12 @@ const trialAccessField = { trialAccessUntil: z.iso.datetime().optional() };
 
 /**
  * A single billing source on the subscription record — provider-agnostic. Every
- * source shares `SubSourceBase`; the rest are optional because each belongs to
- * one adapter family (web/desktop billing writes `customerId`/
- * `currentPeriodEnd`/`cancelAtPeriodEnd`, a store writes `store`/`multiStore`, a
- * comp writes `code`/`kind`) — see docs/BILLING.md §"One record, many
- * providers" for the whole table. Keyed by `BillingProviderKind` in
+ * source shares `SubSourceBase`. Of the rest, MOST belong to one adapter family
+ * (web/desktop billing writes `customerId`/`currentPeriodEnd`/
+ * `cancelAtPeriodEnd`, a store writes `store`/`multiStore`, a comp writes
+ * `code`/`kind`); `subId` and `trialEndsAt` are fed by any family, and
+ * `noFreeTrial`/`trialAccessUntil` are server-owned. See docs/BILLING.md §"One
+ * record, many providers". Keyed by `BillingProviderKind` in
  * `SubscriptionRecord.sources`, so a NEW provider is a new key, never a new
  * field on the record.
  */
