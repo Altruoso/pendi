@@ -168,7 +168,11 @@ export class FocusService {
    */
   async pause(userId: string, version: number): Promise<LiveFocusSession> {
     const row = await this.live(userId);
-    const now = deriveFocusNow(row, Date.now());
+    // One clock read per mutation: the instant the state is DERIVED at and the
+    // instant it is STAMPED with have to be the same one, or the row records a
+    // remainder measured a beat before the moment it claims to describe.
+    const at = Date.now();
+    const now = deriveFocusNow(row, at);
     // Already held: there is no change to make, so make none — but still refuse
     // a caller holding a stale version, who would otherwise read this as proof
     // their view was current.
@@ -178,7 +182,7 @@ export class FocusService {
     }
     return this.write(userId, version, {
       phase: 'paused',
-      phaseStartedAt: iso(Date.now()),
+      phaseStartedAt: iso(at),
       phaseEndsAt: null,
       pausedFrom: now.phase,
       pausedRemainingSec: now.remainingSec,
@@ -193,12 +197,12 @@ export class FocusService {
    */
   async resume(userId: string, version: number): Promise<LiveFocusSession> {
     const row = await this.live(userId);
-    const now = deriveFocusNow(row, Date.now());
+    const at = Date.now();
+    const now = deriveFocusNow(row, at);
     if (now.phase !== 'paused') {
       if (row.version !== version) await this.conflict(userId);
       return row;
     }
-    const at = Date.now();
     return this.write(userId, version, {
       phase: row.pausedFrom ?? 'work',
       phaseStartedAt: iso(at),
@@ -248,12 +252,15 @@ export class FocusService {
     req: StopFocusRequest,
   ): Promise<StopFocusResponse> {
     const row = await this.live(userId);
-    const now: DerivedFocus = deriveFocusNow(row, Date.now());
+    const at = Date.now();
+    const now: DerivedFocus = deriveFocusNow(row, at);
     const worthKeeping =
       req.outcome === 'finish' && now.completedIntervals > 0
         ? {
             startedAt: row.startedAt,
-            endedAt: iso(Date.now()),
+            // The same instant the intervals were counted at, so a session can
+            // never be filed as ending before the last one it claims.
+            endedAt: iso(at),
             workMin: row.workMin,
             breakMin: row.breakMin,
             completedIntervals: now.completedIntervals,
