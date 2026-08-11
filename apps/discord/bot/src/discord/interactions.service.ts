@@ -103,7 +103,7 @@ const INTERACTION_TOKEN_TTL_MS = 15 * 60 * 1000;
  * `RenderOptions.formNote`); this is the "how", which is a fact about slash
  * commands and belongs to the adapter.
  */
-const COMMAND_FORM_NOTES: Record<string, string> = {
+export const COMMAND_FORM_NOTES: Record<string, string> = {
   progress:
     'You can put it straight in the command — `/progress <target> amount:<number>` — ' +
     'or run `/progress` on its own and pick from the list.',
@@ -365,8 +365,13 @@ export class InteractionsService implements OnApplicationBootstrap {
     if (drawsForm) {
       const modal = renderModal(reply, actionId);
       if (modal) await interaction.showModal(modal);
-      // Listed as form-drawing but answered with a message: we never
-      // acknowledged, so acknowledge now rather than leaving it hanging.
+      // A form-drawing action that answered with a MESSAGE instead — the
+      // stale-target branch of `progress.pick`, say — has already been
+      // delivered by the relay, which opens the response itself when nothing
+      // has acknowledged yet (see InteractionRelayTarget.edit). So this is not
+      // the delivery path; it is the residual case where nothing was sent at
+      // all, and an interaction nobody answered shows the person an error.
+      // Acknowledging costs one call and removes that.
       else if (!interaction.deferred && !interaction.replied) {
         await interaction.deferUpdate();
       }

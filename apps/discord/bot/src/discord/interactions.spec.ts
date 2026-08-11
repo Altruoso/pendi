@@ -11,13 +11,21 @@ import {
   InteractionContextType,
   MessageFlags,
 } from 'discord.js';
-import { encodeAction, MemoryPendingActionStore } from '@pendi/bot-core';
+import {
+  BOT_COMMAND_DESCRIPTORS,
+  encodeAction,
+  MemoryPendingActionStore,
+} from '@pendi/bot-core';
 import type { BotRuntime, Reply } from '@pendi/bot-core';
 import type { TokenBrokerService } from '../link/token-broker.service';
 import type { LiveViewRegistry } from '../live/live-view.registry';
 import type { BotRuntimeService } from '../runtime/bot-runtime.service';
 import type { DiscordClientProvider } from './discord-client.provider';
-import { InteractionsService, isEphemeral } from './interactions.service';
+import {
+  COMMAND_FORM_NOTES,
+  InteractionsService,
+  isEphemeral,
+} from './interactions.service';
 
 // ── Fakes ──────────────────────────────────────────────────────────────────
 
@@ -54,8 +62,21 @@ class FakeInteraction {
     this.editedWith = body;
   }
   async editReply(body: unknown): Promise<{ id: string; channelId: string }> {
+    // Discord refuses to edit a response that does not exist yet, and so does
+    // discord.js — `InteractionResponses#editReply` throws InteractionNotReplied
+    // when neither deferred nor replied. The fake enforces it because a fake
+    // that tolerates what the platform rejects proves only its own tolerance,
+    // and this exact hazard shipped once already.
+    if (!this.deferred && !this.replied) {
+      throw new Error('InteractionNotReplied: the reply has not been sent yet');
+    }
     this.calls.push('editReply');
     this.editedWith = body;
+    return { id: 'msg-1', channelId: this.channelId };
+  }
+
+  async fetchReply(): Promise<{ id: string; channelId: string }> {
+    this.calls.push('fetchReply');
     return { id: 'msg-1', channelId: this.channelId };
   }
   async followUp(): Promise<{ id: string; channelId: string }> {
@@ -289,6 +310,25 @@ describe('commands — where the answer goes', () => {
     expect(body.content).toContain('run `/progress` on its own');
   });
 
+  it('names only commands and arguments the core actually declares', async () => {
+    // The note hardcodes core vocabulary — a command name and an argument name
+    // — so a rename in bot-core would either silently kill it or leave it
+    // advertising an option that no longer exists. Neither fails a typecheck.
+    for (const command of Object.keys(COMMAND_FORM_NOTES)) {
+      const descriptor = BOT_COMMAND_DESCRIPTORS.find(
+        (c) => c.name === command,
+      );
+      expect(descriptor).toBeDefined();
+
+      // Every argument the note tells somebody to pass must exist on it.
+      const note = COMMAND_FORM_NOTES[command] ?? '';
+      const named = [...note.matchAll(/(\w+):</g)].map((m) => m[1]);
+      expect(named.length).toBeGreaterThan(0);
+      const args = (descriptor?.args ?? []).map((a) => a.name);
+      for (const argName of named) expect(args).toContain(argName);
+    }
+  });
+
   it('adds no such note to a command that never draws a form', async () => {
     const { run } = build(TEXT);
     const interaction = new FakeCommand(InteractionContextType.Guild, 'day');
@@ -409,17 +449,26 @@ describe('buttons', () => {
     });
   });
 
-  it('acknowledges anyway if a form-drawing action answers with a message', async () => {
+  it('DELIVERS the message when a form-drawing action answers with one', async () => {
     const pickId = encodeAction({
       kind: 'progress.pick',
       subject: 'pursuit',
       id: 'p1',
     });
-    // "Nothing to log" — a real branch of the same action.
+    // The stale-target branch of `progress.pick`: the pursuit was renamed,
+    // completed or deleted since the menu was drawn, so it re-resolves, finds
+    // nothing, and answers with words instead of a form. The interaction was
+    // deliberately NOT deferred so a modal could still open — so the reply has
+    // to OPEN the response rather than edit one that was never sent.
     const { run } = build({ text: 'Nothing to log yet.' });
     const interaction = new FakeButton(InteractionContextType.Guild, pickId);
     await run(interaction);
-    expect(interaction.calls).toContain('deferUpdate');
+
+    expect(interaction.calls).toContain('reply');
+    expect(interaction.editedWith).toMatchObject({
+      content: 'Nothing to log yet.',
+      flags: MessageFlags.Ephemeral,
+    });
   });
 });
 
@@ -449,6 +498,24 @@ describe('select menus', () => {
     expect(interaction.calls).not.toContain('deferUpdate');
     expect(interaction.calls).toContain('showModal');
     expect(interaction.shownModal).toMatchObject({ custom_id: pickId });
+  });
+
+  it('shows the person something when the picked target went stale', async () => {
+    // End to end, the whole hazard: pick a row from `/progress`, and between
+    // the menu being drawn and the pick landing, the pursuit was renamed,
+    // completed or deleted. `progress.pick` re-resolves (it never trusts the
+    // label), finds nothing, and answers with words. Because the interaction
+    // was left un-acknowledged so a modal COULD open, editing a reply that was
+    // never sent throws — and the pick produced nothing at all.
+    const { run } = build({ text: 'Nothing to log yet.' });
+    const interaction = new FakeSelect(InteractionContextType.Guild, [pickId]);
+    await run(interaction);
+
+    expect(interaction.calls).toContain('reply');
+    expect(interaction.editedWith).toMatchObject({
+      content: 'Nothing to log yet.',
+      flags: MessageFlags.Ephemeral,
+    });
   });
 
   it('still defers for a row that does not draw a form', async () => {

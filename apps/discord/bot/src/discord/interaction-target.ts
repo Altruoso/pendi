@@ -42,11 +42,43 @@ export class InteractionRelayTarget implements RelayTarget {
     return this.first;
   }
 
+  /**
+   * Put this message where the answer lives.
+   *
+   * Three cases, and the third is the one that bit. Once an answer has rolled
+   * over, the editable message is a follow-up and is reached through the
+   * webhook. Otherwise it is the interaction's own response — which `editReply`
+   * reaches ONLY if that response exists. A form-drawing action is deliberately
+   * left un-acknowledged so `showModal` can still be its first response (see
+   * FORM_DRAWING_ACTIONS), and every one of those actions has a branch that
+   * answers with words instead: `progress.pick` re-resolves its target and may
+   * find it renamed, completed or deleted. On that branch there is no response
+   * to edit, `editReply` throws InteractionNotReplied, and the person's pick
+   * produces nothing whatsoever.
+   *
+   * So the first delivery OPENS the response when nothing has acknowledged yet,
+   * exactly as `apologise` does. The privacy flag has to be repeated here for
+   * the same reason it is repeated on a follow-up: it belongs to the message
+   * being sent, and this is the one place that sends the first one.
+   */
   async edit(message: DiscordMessage): Promise<void> {
     if (this.current) {
       await this.interaction.webhook.editMessage(this.current.id, message);
       return;
     }
+
+    if (!this.interaction.deferred && !this.interaction.replied) {
+      await this.interaction.reply({
+        ...message,
+        ...(this.ephemeral ? { flags: MessageFlags.Ephemeral } : {}),
+      });
+      // `reply` resolves to an InteractionResponse, not the message, and a live
+      // card needs the message id to edit later.
+      const sent = await this.interaction.fetchReply();
+      this.first ??= { id: sent.id, channelId: sent.channelId };
+      return;
+    }
+
     const sent = await this.interaction.editReply(message);
     this.first ??= { id: sent.id, channelId: sent.channelId };
   }
