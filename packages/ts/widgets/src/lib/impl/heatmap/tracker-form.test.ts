@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { zod4 } from 'sveltekit-superforms/adapters';
 import {
 	TrackerForm,
+	foldKeepsUnit,
 	trackerCreatePayload,
 	trackerFormDefaults,
 	trackerFormError,
@@ -9,7 +11,12 @@ import {
 	trackerUpdatePayload,
 	type TrackerFormData
 } from './tracker-form.js';
-import { CreateTrackerRequest, UpdateTrackerRequest, type TrackerSignalSpec } from '@pendi/types';
+import {
+	CreateTrackerRequest,
+	TrackerAggregate,
+	TrackerSignalSpec,
+	UpdateTrackerRequest
+} from '@pendi/types';
 
 const SIGNAL: TrackerSignalSpec = { system: 'plan', metric: 'personalMin', aggregate: 'sum' };
 
@@ -158,8 +165,9 @@ describe('the unit', () => {
 	it("is the catalog signal's own for an ambient tracker", () => {
 		const data = form({ source: 'derived', signal: SIGNAL, unit: 'cups' });
 		expect(trackerCreatePayload(data, 'min').unit).toBe('min');
-		// A fold that changes what the number means passes no unit, and the form
-		// must not fall back to the one typed for some other surface.
+		// A signal with no unit of its own leaves the tracker with none, and the
+		// form must not fall back to the one typed for some other surface. (The
+		// other way a signal's unit stops applying is the fold — see below.)
 		expect(trackerCreatePayload(data, '').unit).toBeUndefined();
 	});
 
@@ -216,5 +224,98 @@ describe('the unit', () => {
 		expect(patch.unit).toBeNull();
 		expect(patch.target).toBeNull();
 		expect(UpdateTrackerRequest.safeParse(patch).success).toBe(true);
+	});
+});
+
+// ── The fold ────────────────────────────────────────────────────────────────
+//
+// An ambient tracker stores what the FOLD produced, not what one source counts,
+// so the signal's own unit only survives the folds that leave the quantity
+// alone. Every case here turns on the SPEC's `aggregate` — the one the editor
+// saves and a reader reads back — and never on the picker's chips, which is the
+// half that used to be missing: the editor knew not to LABEL a "How many" in
+// minutes and saved it in minutes anyway.
+describe('a fold that changes what the number means', () => {
+	/** An ambient tracker under one fold, with a stale 'cups' left in the box. */
+	const folded = (aggregate: TrackerAggregate) =>
+		form({ source: 'derived', signal: { ...SIGNAL, aggregate }, unit: 'cups' });
+
+	it('keeps the signal’s unit for the folds that only combine the numbers', () => {
+		// A total of minutes is minutes, and so is the biggest of them.
+		expect(trackerCreatePayload(folded('sum'), 'min').unit).toBe('min');
+		expect(trackerCreatePayload(folded('max'), 'min').unit).toBe('min');
+	});
+
+	it('drops it for the folds that produce a different quantity', () => {
+		// "Did any" is a 0/1 flag counted in nothing at all; "How many" counts
+		// SOURCES, and three shows are not three minutes.
+		expect(trackerCreatePayload(folded('any'), 'min').unit).toBeUndefined();
+		expect(trackerCreatePayload(folded('distinct'), 'min').unit).toBeUndefined();
+	});
+
+	it('never falls back to a unit typed for another surface', () => {
+		// 'cups' is sitting in the form because somebody typed it while the tracker
+		// was self-logged. Dropping the signal's word must not resurrect that one.
+		expect(trackerCreatePayload(folded('distinct'), 'min').unit).not.toBe('cups');
+		expect(trackerUpdatePayload(folded('distinct'), 'min').unit).not.toBe('cups');
+	});
+
+	it('REMOVES the old word on an update rather than leaving it standing', () => {
+		// The gesture is "I switched this tracker to How many". Under the update's
+		// merge semantics an `undefined` reads as "I didn't touch this", so the old
+		// word would go on standing beside a count of shows — and `sameUnit` would
+		// go on excluding this tracker from the shared goal of every comparison
+		// that counts minutes.
+		expect(trackerUpdatePayload(folded('any'), 'min').unit).toBeNull();
+		expect(trackerUpdatePayload(folded('distinct'), 'min').unit).toBeNull();
+		expect(trackerUpdatePayload(folded('max'), 'min').unit).toBe('min');
+	});
+
+	it('is the fold’s doing alone, never the number of sources’', () => {
+		// `foldSeries` takes its single-source fast path only for `sum`, so a group
+		// that happens to hold one member still yields 0/1 under "Did any". The
+		// editor's own chips already refuse to fold a lone ref; the payload does
+		// not get to assume that, because it is handed a spec and not a picker.
+		const lone: TrackerSignalSpec = { ...SIGNAL, aggregate: 'any', groupId: 'g1' };
+		expect(trackerCreatePayload(form({ source: 'derived', signal: lone }), 'min').unit).toBe(
+			undefined
+		);
+	});
+
+	it('has an answer for every fold the type admits', () => {
+		// Driven off the enum, so a fifth fold fails HERE rather than quietly
+		// inheriting whichever answer it happens to land on. (It also stops
+		// compiling — `foldKeepsUnit` is a switch with no `default` — which is the
+		// other half of the same guard, and the half `tsc` can enforce.)
+		const expected: Record<TrackerAggregate, boolean> = {
+			sum: true,
+			max: true,
+			any: false,
+			distinct: false
+		};
+		expect(Object.keys(expected).sort()).toEqual([...TrackerAggregate.options].sort());
+		for (const fold of TrackerAggregate.options) expect(foldKeepsUnit(fold)).toBe(expected[fold]);
+	});
+
+	it('is spelled once — the editor’s label asks the predicate, not the fold names', () => {
+		// A scan rather than a behaviour, for the same reason the todo editor scans
+		// its own source: this package has no component-rendering harness (every
+		// test here is pure logic, no DOM), and the way this regresses is somebody
+		// re-inlining the list of unit-changing folds beside the label. That
+		// duplicate spelling is exactly how the label and the SAVED unit came to
+		// disagree — the editor already refused to print "min" over a "How many"
+		// while sending "min" to the server.
+		const src = readFileSync('src/lib/impl/heatmap/config.svelte', 'utf8');
+		expect(src).toMatch(/foldKeepsUnit\(effectiveFold\)/);
+		expect(src).not.toMatch(/===\s*'(any|distinct)'/);
+	});
+
+	it('reads an absent fold as the schema’s own default, which is a plain total', () => {
+		// Not a guess about a missing field — the schema fills it in with `sum`,
+		// and this is the assertion that keeps the two readings the same one.
+		expect(TrackerSignalSpec.parse({ system: 'plan', metric: 'personalMin' }).aggregate).toBe(
+			'sum'
+		);
+		expect(foldKeepsUnit(undefined)).toBe(true);
 	});
 });
