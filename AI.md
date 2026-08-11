@@ -199,6 +199,27 @@ DEFAULT for a compound prompt, not an optimization to reach for when a task look
   container workflow above) so the developer can review the result running live, and
   report what changed per system.
 
+### Which model runs which role
+
+**Fable plans and reviews; Opus writes the code.** A spawned agent inherits the
+master agent's model unless it is told otherwise, so state the model explicitly on
+every call — `model: 'fable'` / `model: 'opus'` on `Agent`, `opts.model` on a
+workflow `agent()`. Leaving it off is how every role silently ends up on one model.
+
+- **Fable — the roles that judge code without writing it.** Scoping the work (the
+  track split, territories, hard contracts, each track's intended-effect paragraph,
+  the merge bracket), and **both adversaries in every review round**, technical and
+  vision alike. Also the round-cap call: whether a track is clean, contested, or
+  going again.
+- **Opus — the roles that write code.** The foundation wave, every track
+  implementer, and every merge agent. A merge agent is an implementer, not a
+  reviewer: it resolves conflicts, runs the checks for every package either branch
+  touched, and fixes what breaks on the winning branch.
+- **A reviewer that wants a change still does not make it.** The finding goes back
+  to the Opus agent that owns the branch, exactly as the loop above requires —
+  splitting the models does not split the territories, and a Fable adversary editing
+  the tree it just reviewed removes the second pair of eyes the loop exists for.
+
 ### The merge tournament
 
 Do not fan every branch into the working branch at the end. Merge them **against each

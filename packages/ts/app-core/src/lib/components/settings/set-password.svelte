@@ -10,6 +10,8 @@
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR } from '$lib/account-copy.js';
 
 	let loading = $state(true);
 	// Assume true until checked so the form never flashes for password users.
@@ -36,7 +38,7 @@
 				hasPassword = true;
 				toast.success('Password set. You can now sign in with your email too.');
 			} catch (e) {
-				toast.error(e instanceof Error ? e.message : 'Could not set a password');
+				toast.error(errorMessage(e, ACCOUNT_ERROR.setPassword));
 			}
 		}
 	});

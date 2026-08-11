@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { toast } from 'svelte-sonner';
 	import type { StoryGroup, StorySlide } from '@pendi/types';
 	import { stories } from '$lib/stories.svelte.js';
@@ -82,17 +82,19 @@
 	</section>
 {/if}
 
-<Dialog.Root open={creating} onOpenChange={(v) => (creating = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Add to your story</Dialog.Title>
-			<Dialog.Description>Shared for 24 hours with the people you choose.</Dialog.Description>
-		</Dialog.Header>
-		{#if creating}
-			<StoryCreator onposted={() => (creating = false)} />
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<!-- The story composer — an input surface, so it takes the platform-aware shell
+     (AI.md) and posts from a bottom sheet on the phones it's mostly used on. -->
+<ResponsiveModal
+	open={creating}
+	onOpenChange={(v) => (creating = v)}
+	title="Add to your story"
+	description="Shared for 24 hours with the people you choose."
+	class="sm:max-w-md"
+>
+	{#if creating}
+		<StoryCreator onposted={() => (creating = false)} />
+	{/if}
+</ResponsiveModal>
 
 {#if viewer}
 	<StoryViewer

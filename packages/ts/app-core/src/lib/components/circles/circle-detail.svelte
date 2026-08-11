@@ -7,12 +7,14 @@
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import { Separator } from '@pendi/ui/separator';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { UserPlus, CalendarHeart, Clock, LogOut, Trash2, X, Upload } from '@lucide/svelte';
 	import { getLocalTimeZone, parseDate } from '@internationalized/date';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from './avatar-chip.svelte';
@@ -22,6 +24,7 @@
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
 	import HangoutRow from './hangout-row.svelte';
+	import ComparisonsSection from '$lib/components/comparisons/comparisons-section.svelte';
 
 	let {
 		circle,
@@ -242,7 +245,10 @@
 			onChanged();
 			toast.success('Circle photo updated');
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Upload failed');
+			// The API's own "Image must be 2 MB or smaller" is exactly the reason
+			// worth reading here, and it survives; a 5xx or a presign route error
+			// does not, and the sentence below takes its place.
+			toast.error(errorMessage(err, SOCIAL_FALLBACK.circlePhoto));
 		} finally {
 			iconBusy = false;
 			if (iconInput) iconInput.value = '';
@@ -500,6 +506,24 @@
 
 	<Separator />
 
+	<!-- Tracking together: metrics this circle agreed to follow side by side.
+	     Every participant puts in ONE tracker of their own; a member can also be
+	     invited to simply watch, which is a whole way to be in it and not a half
+	     one. A member who hasn't answered yet is simply not in it yet. -->
+	<section class="space-y-2">
+		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+			Tracking together
+		</h3>
+		<ComparisonsSection
+			scope="circle"
+			audienceId={circle.id}
+			audienceLabel={circle.name}
+			{currentUserId}
+		/>
+	</section>
+
+	<Separator />
+
 	<!-- Danger zone -->
 	<section>
 		{#if isOwner}
@@ -522,21 +546,19 @@
 	</section>
 </div>
 
-<!-- Plan a hangout -->
-<Dialog.Root open={showPlan} onOpenChange={(v) => (showPlan = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Plan a hangout</Dialog.Title>
-			<Dialog.Description>
-				When members are in, it lands on their calendars as connection time.
-			</Dialog.Description>
-		</Dialog.Header>
-		<!-- Mounted only while open so the form is always fresh on reopen. -->
-		{#if showPlan}
-			<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<!-- Plan a hangout — a form, so it gets the platform-aware shell (AI.md). -->
+<ResponsiveModal
+	open={showPlan}
+	onOpenChange={(v) => (showPlan = v)}
+	title="Plan a hangout"
+	description="When members are in, it lands on their calendars as connection time."
+	class="sm:max-w-md"
+>
+	<!-- Mounted only while open so the form is always fresh on reopen. -->
+	{#if showPlan}
+		<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
+	{/if}
+</ResponsiveModal>
 
 <!-- Destructive confirms -->
 <ConfirmDialog

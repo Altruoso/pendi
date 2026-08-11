@@ -6,7 +6,13 @@
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import { overlay } from '$lib/overlay.svelte.js';
-	import { nativeSheetBridge, nativeSheetTint, type NativeSheetRow } from '$lib/native-sheet.js';
+	import {
+		nativeSheetBridge,
+		nativeSheetRowsToPresent,
+		nativeSheetTint,
+		shouldUseNativeSheet,
+		type NativeSheetRow
+	} from '$lib/native-sheet.js';
 
 	// One adaptive add / create / edit / detail surface, fit to the platform:
 	//  • iOS native build → a real native liquid-glass sheet, rows rendered
@@ -40,9 +46,11 @@
 		/** Show the visible header (title + description). Default true; pass false
 		 *  when the body renders its own header (an sr-only title is kept for a11y). */
 		headed?: boolean;
-		/** Stable id — REQUIRED to use the iOS native sheet. */
+		/** Stable id — REQUIRED to use the iOS native sheet, and only useful with
+		 *  `rows`: an `id` on its own does not opt into the native path. */
 		id?: string;
-		/** Native row spec — when present (with `id`) iOS renders a native sheet. */
+		/** Native row spec — when present (with `id`) iOS renders a native sheet.
+		 *  May start empty and fill in later; only its PRESENCE picks the branch. */
 		rows?: NativeSheetRow[];
 		/** A native `action` row was tapped. */
 		onRow?: (rowId: string) => void;
@@ -64,11 +72,28 @@
 	};
 
 	// iOS native sheets — present only when the app registered a bridge that
-	// supports them AND this caller provided an id + rows. Everything else uses
-	// the web sheet / dialog. `id` is a stable per-instance constant; the initial
-	// capture is intentional.
+	// supports them AND this caller wired the native path with an id + rows.
+	// Everything else uses the web sheet / dialog. Latched for the component's
+	// life (see `shouldUseNativeSheet`): the branch must not move under a mounted
+	// sheet, so reading the props once here is the point, not an oversight. The
+	// `untrack` says so — it is a no-op at init, where nothing is tracking, and
+	// keeps the latch if this is ever moved somewhere that is.
 	const nav = nativeSheetBridge();
-	const useNative = !!nav?.presentSheet && !!id;
+	const useNative = untrack(() => {
+		const native = shouldUseNativeSheet({ canPresent: !!nav?.presentSheet, id, rows });
+		// An `id` with no `rows` on a native-capable host used to take the native
+		// branch and then render nothing, with no error anywhere: the modal simply
+		// never appeared. It now falls back to the web sheet — which works — but
+		// the caller almost certainly meant to ship native rows, so say so. Not
+		// dev-gated, matching nav-pill's native diagnostics: this is unreachable
+		// off iOS, and a TestFlight build is exactly where it gets found.
+		if (!native && nav?.presentSheet && id)
+			console.warn(
+				`[pendi-modal] "${id}" passed an id but no rows — using the web sheet. ` +
+					'Pass `rows` to render the iOS native sheet.'
+			);
+		return native;
+	});
 
 	let subs: Array<() => void> = [];
 	onMount(async () => {
@@ -94,13 +119,21 @@
 			subs.push(await nav.onSheetDismissed((sheetId) => sheetId === id && handle(false)));
 	});
 
-	// Present / re-present (rows are reactive) while open; dismiss when closed.
+	// Present / re-present (rows are reactive) while open; dismiss when closed or
+	// when the rows empty out — an open sheet with no rows would be invisible,
+	// and the branch is latched so there is no web sheet waiting behind it.
+	let warnedEmpty = false;
 	$effect(() => {
 		if (!useNative || !nav?.presentSheet || !id) return;
-		const isOpen = open;
-		const r = rows;
-		if (isOpen && r) void nav.presentSheet({ id, tint: nativeSheetTint(), rows: r });
-		else void nav.dismissSheet?.(id);
+		const present = nativeSheetRowsToPresent(open, rows);
+		if (present) void nav.presentSheet({ id, tint: nativeSheetTint(), rows: present });
+		else {
+			if (open && !warnedEmpty) {
+				warnedEmpty = true; // once per instance — loud, not a spammer
+				console.warn(`[pendi-modal] "${id}" opened with no rows — nothing to present.`);
+			}
+			void nav.dismissSheet?.(id);
+		}
 	});
 
 	// While this sheet is open, declare a global overlay so the container (the app

@@ -105,6 +105,11 @@
 			"svelte": "./dist/components/duo-line-chart.svelte",
 			"default": "./dist/components/duo-line-chart.svelte"
 		},
+		"./comparison-chart": {
+			"types": "./dist/components/comparison-chart.svelte.d.ts",
+			"svelte": "./dist/components/comparison-chart.svelte",
+			"default": "./dist/components/comparison-chart.svelte"
+		},
 		"./cycle-donut": {
 			"types": "./dist/components/cycle-donut.svelte.d.ts",
 			"svelte": "./dist/components/cycle-donut.svelte",
@@ -159,6 +164,11 @@
 			"types": "./dist/internal/activity-style.d.ts",
 			"svelte": "./dist/internal/activity-style.js",
 			"default": "./dist/internal/activity-style.js"
+		},
+		"./comparison-palette": {
+			"types": "./dist/internal/comparison-palette.d.ts",
+			"svelte": "./dist/internal/comparison-palette.js",
+			"default": "./dist/internal/comparison-palette.js"
 		},
 		"./containment": {
 			"types": "./dist/internal/containment.d.ts",

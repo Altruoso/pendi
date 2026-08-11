@@ -8,6 +8,16 @@ import type { LlmTool } from "./types";
  * Mirrors the step row's log popover + done checkbox 1:1 (docs/PROJECTS.md).
  * Logged minutes and completions recompute the schedule and health on the
  * spot; corrections are negative deltas.
+ *
+ * The 1:1 is field-for-field and was re-checked: the popover holds a SIGNED
+ * minutes box (`LOG_MINUTES` in app-core's `minutes-input`, whose helper text
+ * says "A negative takes minutes back off") and a note, and the row's checkbox
+ * both completes and reopens. Two bounds live on the manual field and not on
+ * the wire — ±1440 per entry, and zero refused — and both are that FIELD's
+ * policy rather than a capability the assistant holds alone: a longer stretch
+ * goes in a couple of entries, and a zero-delta note-only annotation lands in
+ * a `project.log` nothing renders yet. `minutes-input.ts` states both, and
+ * says where they would move to if either turns out to be a rule.
  */
 const Input = z
   .object({

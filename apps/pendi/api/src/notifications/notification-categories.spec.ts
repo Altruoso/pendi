@@ -1,4 +1,18 @@
+// The controller decorates with AuthGuard, whose import chain reaches
+// better-auth's ESM-only build. These tests call controller methods directly,
+// so auth never runs — stub the boundary rather than teach jest to transform
+// the dependency.
+jest.mock('../auth/auth.guard', () => ({
+  AuthGuard: class {
+    canActivate() {
+      return true;
+    }
+  },
+  CurrentUserId: () => () => undefined,
+}));
+
 import { NotificationPrefs, resolveNotificationPrefs } from '@pendi/types';
+import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { notifyFriendChange } from './friend-notice';
 
@@ -216,6 +230,73 @@ describe('notification categories', () => {
       expect(Object.keys(saved[0]).sort()).toEqual(
         Object.keys(NotificationPrefs.parse({})).sort(),
       );
+    });
+
+    /**
+     * The merge above is only half the rule, and the tests above hand it an
+     * already-partial object — which is exactly why the other half went unseen.
+     *
+     * The ROUTE parses first, and it parsed with `NotificationPrefs.partial()`.
+     * `.partial()` marks a key optional but leaves its `.default()` firing, so
+     * a body naming one category arrived at `setPrefs` as all twelve at their
+     * defaults, every one of them a boolean, and the merge dutifully layered
+     * the lot over what was stored. These go through the real controller, so
+     * the parse is part of what is under test.
+     */
+    function route(stored: Record<string, unknown>) {
+      const saved: Record<string, unknown>[] = [];
+      const notifications = {
+        getPrefs: jest.fn(async () => stored),
+        setPrefs: jest.fn(async (_u: string, p: Record<string, unknown>) => {
+          saved.push(p);
+        }),
+        append: jest.fn(),
+      };
+      const svc = new NotificationsService(
+        { listForUsers: jest.fn(), deleteByToken: jest.fn() } as never,
+        notifications as never,
+        { transport: 'fcm', enabled: false, send: jest.fn() } as never,
+        { transport: 'apns', enabled: false, send: jest.fn() } as never,
+        { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+      );
+      return { ctrl: new NotificationsController(svc), saved };
+    }
+
+    it('does not resurrect a silenced category through the PUT route', async () => {
+      const { ctrl } = route({ messages: false, circleMessages: false });
+      const out = await ctrl.setPrefs({ stories: false }, 'u1');
+      expect(out.stories).toBe(false);
+      // The permanent un-mute: an explicit `true` written here is an answer,
+      // not an absence, so `resolveNotificationPrefs` can never take it back.
+      expect(out.messages).toBe(false);
+      expect(out.circleMessages).toBe(false);
+    });
+
+    it('does not force the opt-INs off through the PUT route', async () => {
+      // The other direction, and the quieter one: three categories default to
+      // FALSE, so a partial body used to switch off a daily note the person had
+      // deliberately invited.
+      const { ctrl } = route({
+        dayBrief: true,
+        planBlocks: true,
+        mediaReleases: true,
+      });
+      const out = await ctrl.setPrefs({ stories: false }, 'u1');
+      expect(out.dayBrief).toBe(true);
+      expect(out.planBlocks).toBe(true);
+      expect(out.mediaReleases).toBe(true);
+    });
+
+    it('still writes the categories the body did name', async () => {
+      const { ctrl } = route({});
+      const out = await ctrl.setPrefs({ dayBrief: true, stories: false }, 'u1');
+      expect(out.dayBrief).toBe(true);
+      expect(out.stories).toBe(false);
+    });
+
+    it('still refuses a body that is not booleans', async () => {
+      const { ctrl } = route({});
+      await expect(ctrl.setPrefs({ messages: 'yes' }, 'u1')).rejects.toThrow();
     });
   });
 

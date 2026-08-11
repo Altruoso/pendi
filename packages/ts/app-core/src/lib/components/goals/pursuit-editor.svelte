@@ -10,7 +10,6 @@
 		type PursuitUnit,
 		type TaskAppeal
 	} from '@pendi/types';
-	import { natureDefaultsForKind } from '@pendi/engine';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
@@ -27,6 +26,11 @@
 	import { Label } from '@pendi/ui/label';
 	import { Image as ImageIcon, ImagePlus, Trash2 } from '@lucide/svelte';
 	import CoverPicker, { type CoverSelection } from './cover-picker.svelte';
+	import {
+		pursuitCreatePayload,
+		pursuitFormSeed,
+		pursuitUpdatePayload
+	} from './pursuit-payload.js';
 	import { api } from '$lib/api.js';
 
 	// Create/edit a pursuit. Endowed progress is a first-class field — "Where
@@ -76,23 +80,11 @@
 		{ v: 'sessions', l: 'Sessions' }
 	];
 
-	const kindSeed = (): PursuitKind => pursuit?.kind ?? prefill?.kind ?? 'finish-game';
-	// NOTE: `imageUrl` is deliberately NOT seeded or sent. On edit the wire
-	// value is derived (a presigned custom cover while one is set, a dead url
-	// right after removing one), and round-tripping it would poison the stored
-	// provider art. The cover preview reads it separately (coverUrl below);
-	// covers change only through the dedicated cover endpoints.
-	const seed = (): CreatePursuitRequest => ({
-		title: pursuit?.title ?? prefill?.title ?? '',
-		kind: kindSeed(),
-		nature: pursuit?.nature ?? prefill?.nature ?? natureDefaultsForKind(kindSeed()),
-		progress: pursuit?.progress ??
-			prefill?.progress ?? { unit: 'hours', current: 0, minPerUnit: 60 },
-		mediaId: pursuit?.mediaId ?? prefill?.mediaId,
-		targetDate: pursuit?.targetDate ?? prefill?.targetDate,
-		linkedGoalLabel: pursuit?.linkedGoalLabel ?? prefill?.linkedGoalLabel,
-		appeal: pursuit?.appeal
-	});
+	// The seed and both payloads live in `pursuit-payload.ts`, where they can be
+	// tested without mounting a modal — including the part that only an EDIT can
+	// say: an emptied target date, an unlinked practice and a deselected appeal
+	// chip travel as `null`, because absent means "unchanged" on a merge.
+	const seed = () => pursuitFormSeed(pursuit, prefill);
 
 	// ── Cover (a LINK to an image library item, over any provider art) ─────
 	// "Change" opens the shared picker (source alternatives + library +
@@ -157,24 +149,10 @@
 		resetForm: false,
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
-			// An eternal practice carries no finish line or target date — strip
-			// anything left over from a kind switch mid-edit. imageUrl is
-			// stripped belt-and-braces with the seed above: this editor never
-			// writes provider art (covers go through the cover endpoints).
-			const data = {
-				...(f.data.kind === 'eternal'
-					? {
-							...f.data,
-							progress: { ...f.data.progress, total: undefined },
-							targetDate: undefined
-						}
-					: f.data),
-				imageUrl: undefined
-			};
 			try {
 				let saved = pursuit
-					? await api.updatePursuit(pursuit.id, data)
-					: await api.createPursuit(data);
+					? await api.updatePursuit(pursuit.id, pursuitUpdatePayload(f.data))
+					: await api.createPursuit(pursuitCreatePayload(f.data));
 				if (pendingItem) {
 					try {
 						saved = await api.setPursuitCover(saved.id, {

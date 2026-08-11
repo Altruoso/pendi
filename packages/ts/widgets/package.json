@@ -51,7 +51,9 @@
 		"@threlte/core": "^8.5.16",
 		"@threlte/extras": "^9.21.0",
 		"gridstack": "catalog:",
-		"three": "catalog:"
+		"sveltekit-superforms": "catalog:",
+		"three": "catalog:",
+		"zod": "catalog:"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

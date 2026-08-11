@@ -656,6 +656,22 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		respondHangout: () => serverOnly('Circles'),
 		deleteHangout: () => serverOnly('Circles'),
 		setAvailabilityWindows: () => serverOnly('Circles'),
+		// A comparison is a metric two ACCOUNTS agreed to watch side by side —
+		// there is nobody on a single-device profile to agree with, so the whole
+		// surface is server-bound rather than degraded. The trackers themselves
+		// are entirely local and lose nothing: watching one WITH someone is the
+		// social act, and it says so plainly instead of crashing.
+		listTrackerComparisons: () => serverOnly('Tracker comparisons'),
+		getTrackerComparison: () => serverOnly('Tracker comparisons'),
+		createTrackerComparison: () => serverOnly('Tracker comparisons'),
+		updateTrackerComparison: () => serverOnly('Tracker comparisons'),
+		deleteTrackerComparison: () => serverOnly('Tracker comparisons'),
+		acceptTrackerComparison: () => serverOnly('Tracker comparisons'),
+		declineTrackerComparison: () => serverOnly('Tracker comparisons'),
+		leaveTrackerComparison: () => serverOnly('Tracker comparisons'),
+		bindTrackerComparisonTracker: () => serverOnly('Tracker comparisons'),
+		inviteToTrackerComparison: () => serverOnly('Tracker comparisons'),
+		getTrackerComparisonSeries: () => serverOnly('Tracker comparisons'),
 		// Messaging is a hosted, multi-user feature — standalone shows only the
 		// on-device AI conversation, so the list is empty here and sends/reads of
 		// human threads are server-bound (the unified tab gates them by mode).

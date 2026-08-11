@@ -10,6 +10,8 @@
 	import { cn } from '@pendi/ui/utils';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { emojiAddFallback } from '$lib/social-copy.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 
 	let {
@@ -58,7 +60,7 @@
 			open = false;
 			toast.success(`Added :${shortcode}: to your library`);
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not add');
+			toast.error(errorMessage(e, emojiAddFallback(shortcode)));
 		} finally {
 			saving = false;
 		}

@@ -15,12 +15,14 @@ import {
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { recommendFeeds, inferRegion } from '@pendi/presets';
-import type {
-  FeedItem,
-  FeedRecommendation,
-  FeedSubscription,
-  ReaderFolder,
-  ReaderState,
+import {
+  CreateReaderFolderRequest,
+  SubscribeFeedRequest,
+  type FeedItem,
+  type FeedRecommendation,
+  type FeedSubscription,
+  type ReaderFolder,
+  type ReaderState,
 } from '@pendi/types';
 import {
   FeedSubscriptionRepository,
@@ -31,10 +33,9 @@ import { AdultGuard } from '../auth/adult.guard';
 import { ProfileRepository } from '../profile/profile.repository';
 import { FeedsService } from './feeds.service';
 
-const SubscribeRequest = z.object({
-  url: z.url(),
-  folderId: z.string().optional(),
-});
+// Subscribe and folder-naming are shared shapes now (`@pendi/types`), so the
+// form that fills them and the route that accepts them validate against one
+// schema instead of two that happened to agree.
 const PatchSubRequest = z.object({
   folderId: z.string().nullable().optional(),
   order: z.number().int().optional(),
@@ -43,7 +44,6 @@ const ReorderSubsRequest = z.object({
   folderId: z.string().nullable(),
   feedIds: z.array(z.string()),
 });
-const FolderRequest = z.object({ name: z.string().trim().min(1).max(80) });
 const ReorderFoldersRequest = z.object({ ids: z.array(z.string()) });
 const MarkReadRequest = z.object({
   guids: z.union([z.array(z.string()).min(1), z.literal('all')]),
@@ -77,7 +77,7 @@ export class FeedsController {
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<FeedSubscription> {
-    const parsed = SubscribeRequest.safeParse(body);
+    const parsed = SubscribeFeedRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid feed URL');
     return this.feeds.subscribeByUrl(
       userId,
@@ -130,7 +130,7 @@ export class FeedsController {
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<ReaderFolder> {
-    const parsed = FolderRequest.safeParse(body);
+    const parsed = CreateReaderFolderRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const existing = await this.folders.listFor(userId);
     const folder: ReaderFolder = {
@@ -142,6 +142,8 @@ export class FeedsController {
     return folder;
   }
 
+  /** Renaming sends the same single field a create does, so it validates
+   *  against the same shape — see {@link CreateReaderFolderRequest}. */
   @Patch('folders/:id')
   @HttpCode(204)
   async renameFolder(
@@ -149,7 +151,7 @@ export class FeedsController {
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<void> {
-    const parsed = FolderRequest.safeParse(body);
+    const parsed = CreateReaderFolderRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     await this.folders.patch(userId, id, { name: parsed.data.name });
   }

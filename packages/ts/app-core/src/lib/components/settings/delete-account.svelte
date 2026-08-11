@@ -7,13 +7,15 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { DELETE_ACCOUNT_PHRASE } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
 	import Notice from '@pendi/ui/notice';
 	import { TriangleAlert } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR } from '$lib/account-copy.js';
 	import { runtime } from '$lib/runtime.js';
 	import { subscription } from '$lib/subscription.svelte.js';
 	import { manageStoreSubscriptions } from '$lib/store-purchase.js';
@@ -89,11 +91,17 @@
 			// funnels '/' to a fresh /welcome (no "Continue as …" resume).
 			await goto(resolve('/'));
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not erase this device');
+			toast.error(errorMessage(e, ACCOUNT_ERROR.eraseDevice));
 		}
 	}
 
 	// ── Password path: accounts with a `credential` (email/password) ───────────
+	//
+	// Both delete paths read the reason through `errorMessage`. Re-entering a
+	// password here is a CONFIRMATION, not a login: the session already proves who
+	// this is, so "Invalid password" tells the owner they mistyped and tells an
+	// attacker nothing they did not already have. The freshness refusals get warm
+	// copy in `auth.svelte.ts` before they ever reach this catch.
 	const PasswordForm = z.object({
 		password: z.string().min(1, 'Enter your password to confirm')
 	});
@@ -109,7 +117,7 @@
 				await auth.deleteAccount(f.data.password);
 				await finishDeleted();
 			} catch (e) {
-				toast.error(e instanceof Error ? e.message : 'Could not delete account');
+				toast.error(errorMessage(e, ACCOUNT_ERROR.deleteAccount));
 			}
 		}
 	});
@@ -135,7 +143,7 @@
 				await auth.deleteAccountWithConfirmation(f.data.confirmation);
 				await finishDeleted();
 			} catch (e) {
-				toast.error(e instanceof Error ? e.message : 'Could not delete account');
+				toast.error(errorMessage(e, ACCOUNT_ERROR.deleteAccount));
 			}
 		}
 	});
@@ -163,28 +171,20 @@
 	</Button>
 </div>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{onDevice ? 'Erase this device?' : 'Delete your account?'}</Dialog.Title>
-			<Dialog.Description>
-				{#if onDevice}
-					This permanently erases this profile and everything stored on this device. There's no
-					undo.
-				{:else}
-					This permanently erases your profile, schedule, day adjustments and photo. There's no
-					undo.
-				{/if}
-				{#await passwordCheck then hasPassword}
-					{#if hasPassword}
-						Enter your password to confirm.
-					{:else}
-						Type <span class="font-medium text-foreground">{DELETE_ACCOUNT_PHRASE}</span> to confirm.
-					{/if}
-				{/await}
-			</Dialog.Description>
-		</Dialog.Header>
-
+<!-- A form, not a bare confirm: it asks the owner to author a password or the
+     confirmation phrase, validates what they typed, and — when a store sub is
+     in play — carries a warning and its own action button too. Typed fields and
+     a body that can outgrow a short screen are exactly what the platform-aware
+     shell is for (AI.md), so this is a ResponsiveModal and not a Dialog. -->
+<ResponsiveModal
+	bind:open
+	title={onDevice ? 'Erase this device?' : 'Delete your account?'}
+	description={onDevice
+		? "This permanently erases this profile and everything stored on this device. There's no undo."
+		: "This permanently erases your profile, schedule, day adjustments and photo. There's no undo."}
+	class="sm:max-w-md"
+>
+	<div class="space-y-4">
 		{#if storeBilled}
 			<!-- Warns, never blocks (Apple 5.1.1(v)): we cannot cancel a store sub
 			     for the user, so say it plainly before the account disappears. -->
@@ -211,6 +211,16 @@
 		{#await passwordCheck}
 			<p class="text-sm text-muted-foreground">One moment…</p>
 		{:then hasPassword}
+			<!-- Which confirmation we ask for is only known once the account's
+			     providers are in, so this line lives with the field it describes
+			     rather than in the header, which takes a resolved string. -->
+			<p class="text-sm text-muted-foreground">
+				{#if hasPassword}
+					Enter your password to confirm.
+				{:else}
+					Type <span class="font-medium text-foreground">{DELETE_ACCOUNT_PHRASE}</span> to confirm.
+				{/if}
+			</p>
 			{#if hasPassword}
 				<form method="POST" use:pwEnhance class="space-y-4">
 					<Form.Field form={pwForm} name="password">
@@ -266,5 +276,5 @@
 				</form>
 			{/if}
 		{/await}
-	</Dialog.Content>
-</Dialog.Root>
+	</div>
+</ResponsiveModal>

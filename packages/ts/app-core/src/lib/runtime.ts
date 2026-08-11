@@ -1,4 +1,4 @@
-import type { ConnectivityMode, TreeSpec } from '@pendi/types';
+import { installFormVoice, type ConnectivityMode, type TreeSpec } from '@pendi/types';
 import type { PendiApi } from './api.js';
 import type { HealthBridge } from './health-bridge.js';
 import type { IapBridge } from './iap-bridge.js';
@@ -168,6 +168,14 @@ let current: AppRuntime = {
  *  scope or before any page mounts. Partial: unset fields keep defaults. */
 export function initRuntime(rt: Partial<AppRuntime> & Pick<AppRuntime, 'apiUrl'>): void {
 	current = { ...current, ...rt };
+	// Client boot is also where the wire schemas learn to answer in Pendi's voice
+	// rather than zod's ("Too small: expected number to be >=1" is what somebody
+	// who typed -3 into "Every (days)" used to read). Here rather than in
+	// `@pendi/types`' module scope because the API parses the SAME schemas and
+	// wants the operator and the bound in its logs — so the client asks, and the
+	// server never does. Idempotent, and safe to re-call: the native shell
+	// re-inits when its connection changes.
+	installFormVoice();
 }
 
 /** Late-binding facade — modules hold this, never the config object itself. */

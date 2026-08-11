@@ -7,6 +7,8 @@
 	import { Upload, Trash2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { uploadAvatar, fetchAvatarUrl, deleteAvatar } from '$lib/avatar.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR } from '$lib/account-copy.js';
 	import { avatarSignal } from '$lib/avatar-signal.svelte.js';
 
 	let { name = '' }: { name?: string } = $props();
@@ -50,7 +52,7 @@
 			avatarSignal.bump(); // refresh the bottom-nav avatar (web + native)
 			toast.success('Photo updated');
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Upload failed');
+			toast.error(errorMessage(err, ACCOUNT_ERROR.savePhoto));
 		} finally {
 			busy = false;
 			if (fileInput) fileInput.value = '';

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import type { Circle, FreeGap } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Select from '@pendi/ui/select';
 	import { Button } from '@pendi/ui/button';
 	import { Clock, Check } from '@lucide/svelte';
@@ -70,15 +70,17 @@
 	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Offer free time {dateLabel}</Dialog.Title>
-			<Dialog.Description>
-				Turn open gaps in your day into availability others can plan around.
-			</Dialog.Description>
-		</Dialog.Header>
-
+<!-- A create surface, not a confirm: the gaps are the server's, but choosing
+     which of them to open — and to whom — composes a new availability window
+     per slot. So it gets the platform-aware shell (AI.md), which also caps and
+     scrolls a wide-open day's gap list instead of letting it run off screen. -->
+<ResponsiveModal
+	bind:open
+	title="Offer free time {dateLabel}"
+	description="Turn open gaps in your day into availability others can plan around."
+	class="sm:max-w-md"
+>
+	<div class="space-y-4">
 		{#if loading}
 			<p class="py-6 text-center text-sm text-muted-foreground">Reading your day…</p>
 		{:else if rows.length === 0}
@@ -138,5 +140,5 @@
 				</Button>
 			</div>
 		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+	</div>
+</ResponsiveModal>

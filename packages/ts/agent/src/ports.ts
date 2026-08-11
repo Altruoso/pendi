@@ -124,13 +124,46 @@ export interface TodosPort {
    * to match. That is why it lives in the repository rather than the HTTP
    * layer — these tools are a second door onto the same data, and a rule
    * enforced only in the controller would be bypassed here.
+   *
+   * The nullable half mirrors `UpdateTodoRequest`'s clearable fields exactly,
+   * so `update_todo` can hand a parsed request straight through with no cast —
+   * see `TodoPatch` in `@pendi/data`, which this port is the structural twin
+   * of. Absent leaves the stored value; `null` REMOVES it. `priority` is
+   * pointedly not in the list: an absent priority IS the default, so it has no
+   * removed state to reach.
+   *
+   * `completedAt` is omitted for a different reason: it is not a field anyone
+   * hands in at all. The implementation DERIVES it from the status transition
+   * (stamping on done, unsetting on re-open) and discards any that arrives, so
+   * a key here would be accepted by the type and dropped by the runtime —
+   * exactly the drift the twin above exists to prevent.
    */
   patch(
     userId: string,
     id: string,
-    patch: Omit<Partial<Omit<Todo, "id">>, "remindAt"> & {
+    patch: Omit<
+      Partial<Omit<Todo, "id">>,
+      | "remindAt"
+      | "deadline"
+      | "notBefore"
+      | "notes"
+      | "estimatedMin"
+      | "goalLabel"
+      | "firstStep"
+      | "ifThen"
+      | "appeal"
+      | "completedAt"
+    > & {
       /** `null` clears the reminder time AND drops the linked reminder. */
       remindAt?: string | null;
+      deadline?: string | null;
+      notBefore?: string | null;
+      notes?: string | null;
+      estimatedMin?: number | null;
+      goalLabel?: string | null;
+      firstStep?: string | null;
+      ifThen?: string | null;
+      appeal?: Todo["appeal"] | null;
     },
   ): Promise<Todo | null>;
   /** Also drops the todo's linked reminder. */

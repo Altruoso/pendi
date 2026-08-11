@@ -186,7 +186,12 @@ export interface WidgetContext {
 		focusCount: number;
 		/** Add a to-do; `opts` carries the same deadline / reminder time / priority
 		 *  the to-dos page sets (a reminder is created server-side when `remindAt`),
-		 *  plus the activation scaffold (first step / if-then / subtasks). */
+		 *  plus the estimate, the notes and the activation scaffold (first step /
+		 *  if-then / subtasks).
+		 *
+		 *  Nothing here is nullable, and that is not an oversight: `null` means
+		 *  "take this off", and a to-do that does not exist yet has nothing to take
+		 *  anything off of. The clears live on {@link update}. */
 		add: (
 			title: string,
 			opts?: {
@@ -194,6 +199,8 @@ export interface WidgetContext {
 				remindAt?: string;
 				priority?: number;
 				notBefore?: string;
+				notes?: string;
+				estimatedMin?: number;
 				emailReminder?: boolean;
 				firstStep?: string;
 				ifThen?: string;
@@ -201,22 +208,40 @@ export interface WidgetContext {
 				appeal?: TaskAppeal;
 			}
 		) => void;
-		/** Patch an existing to-do (deadline / reminder time / priority / notBefore /
-		 *  title / first step / if-then / subtasks). */
+		/**
+		 * Patch an existing to-do (title / deadline / reminder time / priority /
+		 * notBefore / notes / estimate / first step / if-then / subtasks).
+		 *
+		 * **Absent leaves it, `null` REMOVES it, a value replaces it** — the write
+		 * is a MERGE the whole way down, so an optional-only field is a field
+		 * somebody can set and never take back off. That is the shape
+		 * {@link UpdateTodoRequest} settled on, and this port is the narrow part of
+		 * the pipe between the editor and it: a field spelled `string` here can be
+		 * cleared through chat and not through the form, which is the same gate in
+		 * the other direction.
+		 *
+		 * `priority` is pointedly NOT nullable — an absent priority already IS the
+		 * default (P2), so there is no removed state to reach.
+		 */
 		update: (
 			todo: Todo,
 			patch: {
-				deadline?: string;
+				deadline?: string | null;
 				/** `null` = the user cleared the time, which drops the linked
 				 *  reminder; absent means unchanged. */
 				remindAt?: string | null;
 				priority?: number;
-				notBefore?: string;
+				notBefore?: string | null;
+				notes?: string | null;
+				estimatedMin?: number | null;
 				title?: string;
-				firstStep?: string;
-				ifThen?: string;
+				firstStep?: string | null;
+				ifThen?: string | null;
 				subtasks?: { id?: string; title: string; done: boolean }[];
-				appeal?: TaskAppeal;
+				/** `null` = the person deselected the chip. It toggles OFF on screen,
+				 *  so an absent key here is the control saying one thing and the row
+				 *  storing another. */
+				appeal?: TaskAppeal | null;
 			}
 		) => void;
 		toggle: (todo: Todo, done: boolean) => void;
@@ -292,6 +317,32 @@ export interface WidgetContext {
 	createTracker?: (input: CreateTrackerRequest) => Promise<Tracker | null>;
 	/** Patch tracker meta (name/unit/color/target/source…). Immediate, not debounced. */
 	updateTracker?: (id: string, patch: UpdateTrackerRequest) => Promise<void>;
+	/**
+	 * How many of the viewer's comparisons this tracker's numbers already reach —
+	 * the answer to "is editing this tracker's goal also editing what a group
+	 * sees". 0 when it reaches none.
+	 *
+	 * Binding a tracker to a comparison shares its daily numbers, its unit and its
+	 * GOAL with everyone in that comparison — never its name. Consent for that is
+	 * gathered once, where the binding happens, so the editor does not ask again;
+	 * it states the same fact beside the goal field, at the moment somebody
+	 * changes the number. The editor is otherwise a surface with no comparison
+	 * anywhere in it, which is exactly why the reminder has to be brought TO it.
+	 *
+	 * A COUNT, deliberately — never the comparisons themselves. This package draws
+	 * trackers and must not learn what a comparison is; a number is the whole of
+	 * what the line needs, and it keeps the shape of one from leaking in here.
+	 *
+	 * **Absent means "say nothing", never "not shared".** Optional precisely so a
+	 * host that cannot answer — the gallery harness, or any surface with no
+	 * comparison store to read — may leave it off, and a false reassurance is worse
+	 * here than silence: the line renders only on a POSITIVE count, so no surface
+	 * can ever claim a tracker is private on a port nobody wired. A host answering 0
+	 * and a host answering nothing therefore look identical on screen, which is the
+	 * intended reading and the reason the return type is a plain number rather than
+	 * a loader's `number | undefined` — the distinction would decide nothing.
+	 */
+	countTrackerComparisons?: (id: string) => number;
 	/** Delete a tracker (and its series). */
 	deleteTracker?: (id: string) => Promise<void>;
 	/** Add `delta` (default +1) to a day's value (default today). Optimistic +
@@ -417,6 +468,7 @@ export type TrackerCtx = Pick<
 	| 'listTrackers'
 	| 'createTracker'
 	| 'updateTracker'
+	| 'countTrackerComparisons'
 	| 'deleteTracker'
 	| 'getTrackerSeries'
 	| 'listTrackerSignals'

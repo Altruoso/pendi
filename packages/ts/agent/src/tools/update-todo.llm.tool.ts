@@ -1,27 +1,51 @@
+import { UpdateTodoRequest } from "@pendi/types";
 import { z } from "zod";
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
-import { DATE, type LlmTool } from "./types";
+import type { LlmTool } from "./types";
 
 /**
- * Mirrors the todos widget's editor 1:1: complete/reopen, retitle, deadline,
- * reminder, priority, the do-not-surface-before gate, notes, estimate. Ids
- * come from the context's openTodos or a same-conversation create_todo.
+ * The chat door onto the to-do the widget's editor writes through.
+ *
+ * **The patch is `UpdateTodoRequest`'s own fields, picked — never restated.**
+ * `AI.md` requires an LLM tool's structured input to map 1:1 onto the manual
+ * form's, and the only way two schemas cannot drift is for there to be one
+ * schema. This file used to declare its own `Input` and then hand
+ * `req.patch as never` to the repository, which is exactly how the two came
+ * apart: the tool could clear a deadline and a not-before gate with an explicit
+ * `null` while the request type had no way to say it, so the chat could remove
+ * what the form could only ever set. `tsc` was happy the whole time, because
+ * the cast was there to make it happy. There is no cast now, and adding a field
+ * here that the DTO does not have will not compile.
+ *
+ * **What it covers, honestly:** a to-do's timing and weight — complete/reopen,
+ * retitle, deadline, reminder, priority, the do-not-surface-before gate, notes
+ * and the estimate. The widget's editor has a control for every one of those but
+ * `status`, and both doors can now take the clearable ones back off with an
+ * explicit `null`. `status` is not a gate: ticking a to-do off is what the
+ * plate's row checkbox is for, which is the manual path that field means.
+ *
+ * It does NOT offer what the editor's activation scaffold writes — first step,
+ * if-then plan, subtasks — nor the appeal chips, nor the create-time email flag.
+ * That is not a gate either: the rule cares that a capability have a manual door,
+ * and those five have one. So this is a mirror of a to-do's timing and weight,
+ * not of the whole editor. (`goalLabel` is neither side's: the plate's hobby menu
+ * owns the link to a goal.)
  */
+const Patch = UpdateTodoRequest.pick({
+  title: true,
+  status: true,
+  deadline: true,
+  remindAt: true,
+  priority: true,
+  notBefore: true,
+  notes: true,
+  estimatedMin: true,
+});
+
 const Input = z.object({
   todoId: z.string().min(1),
-  patch: z
-    .object({
-      title: z.string().min(1).max(200),
-      status: z.enum(["open", "done"]),
-      deadline: z.string().regex(DATE).nullable(),
-      remindAt: z.iso.datetime().nullable(),
-      priority: z.number().int().min(0).max(3).nullable(),
-      notBefore: z.iso.datetime().nullable(),
-      notes: z.string().max(2000).nullable(),
-      estimatedMin: z.number().int().min(5).max(480).nullable(),
-    })
-    .partial(),
+  patch: Patch,
   confirm: z.boolean().optional(),
 });
 
@@ -29,7 +53,7 @@ export const updateTodoTool: LlmTool = {
   declaration: {
     name: "update_todo",
     description:
-      "Update an existing to-do (ids from the context's openTodos): status 'done' completes it ('open' reopens a mistaken check), retitle, deadline (null clears), remindAt (null clears the reminder too), priority P0-P3 (0 = most important, null clears), notBefore (hidden until then), notes, estimatedMin. Use when the user says they finished something ('paid the bill') or re-weights it ('actually the visa form is the urgent one').",
+      "Update an existing to-do (ids from the context's openTodos): status 'done' completes it ('open' reopens a mistaken check), retitle, deadline (null clears), remindAt (null clears the reminder too), priority P0-P3 (0 = most important), notBefore (hidden until then, null clears), notes (null clears), estimatedMin (null clears). Use when the user says they finished something ('paid the bill') or re-weights it ('actually the visa form is the urgent one').",
     input_schema: {
       type: "object",
       properties: {
@@ -44,7 +68,11 @@ export const updateTodoTool: LlmTool = {
               type: ["string", "null"],
               description: "ISO datetime; null clears it and its reminder.",
             },
-            priority: { type: ["integer", "null"], minimum: 0, maximum: 3 },
+            // Not nullable, and that is not an oversight: an absent priority IS
+            // P2 (`DEFAULT_PRIORITY`), so "clear it" and "set it to 2" are the
+            // same row. The tool used to advertise a clear that removed
+            // nothing anybody could see.
+            priority: { type: "integer", minimum: 0, maximum: 3 },
             notBefore: {
               type: ["string", "null"],
               description: "ISO datetime: not surfaced before this.",
@@ -79,10 +107,14 @@ export const updateTodoTool: LlmTool = {
     }
     // The projected to-do after the patch — the preview and the committed card
     // read the same rows, so "what I'll do" and "what I did" never drift.
+    //
+    // A cleared field is `null` here rather than absent, so every read below
+    // has to treat null as "gone" and not as a value. `row()` already drops an
+    // empty field, and `!= null` covers both halves for the two numbers.
     const next = { ...existing, ...req.patch };
     const title = req.patch.title ?? existing.title;
     const fields = [
-      ...row("Due", next.deadline),
+      ...row("Due", next.deadline ?? undefined),
       ...row(
         "Priority",
         next.priority != null ? `P${next.priority}` : undefined,
@@ -93,7 +125,7 @@ export const updateTodoTool: LlmTool = {
         "Estimated",
         next.estimatedMin != null ? `${next.estimatedMin} min` : undefined,
       ),
-      ...row("Notes", next.notes),
+      ...row("Notes", next.notes ?? undefined),
     ];
     if (!req.confirm) {
       return needsConfirmation(
@@ -103,12 +135,10 @@ export const updateTodoTool: LlmTool = {
           : `Update to-do "${title}"?`,
       );
     }
-    const updated = await ctx.todos.patch(
-      ctx.userId,
-      req.todoId,
-      // SurrealDB MERGE stores null and the read strips it — null clears.
-      req.patch as never,
-    );
+    // No cast: `TodosPort.patch` takes the same nullable-clear shape this
+    // request parses into, and SurrealDB MERGE stores the null while the read
+    // strips it — so null clears, end to end.
+    const updated = await ctx.todos.patch(ctx.userId, req.todoId, req.patch);
     if (!updated) {
       return {
         result: { ok: false, reason: "not-found" },

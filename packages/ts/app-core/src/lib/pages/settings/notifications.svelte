@@ -56,6 +56,16 @@
 					desc: "When you're invited into a circle. Rare."
 				},
 				{
+					key: 'comparisons',
+					title: 'Shared trackers',
+					// Covers BOTH kinds of offer — to put a tracker in, and to follow
+					// along without one — and this row has no invitation in hand to tell
+					// them apart. So it names neither: "watch" would be wrong for the
+					// participant offers that are most of them, "track" wrong for the
+					// watcher offers. The row's own title is the honest word.
+					desc: 'When someone invites you into a shared tracker, and when someone answers. Rare.'
+				},
+				{
 					key: 'stories',
 					title: 'Stories',
 					desc: 'When a friend posts a story. A few a day at most.'
@@ -123,7 +133,8 @@
 		reminders: true,
 		planBlocks: false,
 		dayBrief: false,
-		mediaReleases: false
+		mediaReleases: false,
+		comparisons: true
 	});
 	let quiet = $state<NotificationQuietHoursState>({
 		enabled: false,

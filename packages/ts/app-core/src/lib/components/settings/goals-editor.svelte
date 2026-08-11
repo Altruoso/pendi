@@ -12,6 +12,7 @@
 	} from '@pendi/types';
 	import { natureDefaultsForCategory, unplacedGoals } from '@pendi/engine';
 	import { filterGoalPresets, inferRegion, type GoalPreset } from '@pendi/presets';
+	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Input } from '@pendi/ui/input';
@@ -376,7 +377,7 @@
 {#snippet goalList()}
 	{#if $formData.goals.length}
 		<ul class="space-y-2">
-			{#each $formData.goals as g (g.label)}
+			{#each $formData.goals as g, i (g.label)}
 				{@const Icon = catIcon(g.category)}
 				<li class="space-y-3 rounded-xl border p-3">
 					<div class="flex items-center gap-3">
@@ -440,6 +441,12 @@
 							</Select.Root>
 						</div>
 						{#if deep}
+							<!-- These two write straight into the shared profile form, and the
+							     stepper's centre is typeable, so "12.5" reaches a `.int()` field
+							     and the whole Life tab stops saving. The tab's notice names this
+							     section either way; the field says which one it was. DurationField
+							     carries no formsnap control props, so its field wraps only the
+							     errors — the same split breaks-fields and commitments use. -->
 							<div class="space-y-1">
 								<Label class="text-xs" for="dur-{g.label}">Minutes per session</Label>
 								<DurationField
@@ -451,6 +458,9 @@
 									onValueChange={(v) => setDuration(g.label, v ?? 5)}
 									aria-label="Minutes per session"
 								/>
+								<Form.Field {form} name="goals[{i}].durationMin" class="space-y-1">
+									<Form.FieldErrors />
+								</Form.Field>
 							</div>
 							<div class="space-y-1">
 								<Label class="text-xs" for="commute-{g.label}">Commute</Label>
@@ -461,6 +471,9 @@
 									onValueChange={(v) => setCommute(g.label, v ?? 0)}
 									aria-label="Commute"
 								/>
+								<Form.Field {form} name="goals[{i}].commuteMin" class="space-y-1">
+									<Form.FieldErrors />
+								</Form.Field>
 							</div>
 						{/if}
 					</div>

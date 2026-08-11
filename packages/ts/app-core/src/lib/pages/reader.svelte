@@ -22,7 +22,11 @@
 		type FeedItem,
 		type FeedRecommendation
 	} from '@pendi/types';
+	import { FolderForm, folderRequestOf, SubscribeForm, subscribeRequestOf } from './reader-form.js';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { dashboards } from '@pendi/widgets';
+	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import * as Sheet from '@pendi/ui/sheet';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
@@ -48,6 +52,7 @@
 		RefreshCw
 	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile } from '$lib/profile.js';
 	import { page } from '$app/state';
@@ -105,14 +110,45 @@
 	let reading = $state<FeedItem | null>(null);
 
 	let addOpen = $state(false);
-	let addUrl = $state('');
-	let addFolderId = $state<string>('');
 	let adding = $state(false);
-	let folderDialog = $state<{ open: boolean; name: string; editingId: string | null }>({
+	let folderDialog = $state<{ open: boolean; editingId: string | null }>({
 		open: false,
-		name: '',
 		editingId: null
 	});
+
+	// ── The two web forms ──────────────────────────────────────────────────────
+	// superform is the WEB-side harness and nothing more: it puts the refusal
+	// under the field the person is typing in, instead of the browser's own
+	// bubble that `required` / `type="url"` used to raise (which no other
+	// authoring surface in Pendi shows). The RULES live in `subscribe` and
+	// `saveFolder` below, because the iOS sheet submits its rows straight into
+	// those with no DOM form in the path at all.
+	//
+	// Both surfaces validate through `reader-form.ts`, which is what makes the
+	// SENTENCE shared as well as the rule: a web user typing "example" gets the
+	// same written answer under the field that an iOS user gets in a toast,
+	// rather than zod's "Invalid URL" on one side and Pendi's words on the other.
+	const addForm = superForm(defaults({ url: '' }, zod4(SubscribeForm)), {
+		SPA: true,
+		resetForm: false,
+		validators: zod4Client(SubscribeForm),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			await subscribe(f.data.url, f.data.folderId);
+		}
+	});
+	const { form: addData, enhance: addEnhance } = addForm;
+
+	const folderForm = superForm(defaults({ name: '' }, zod4(FolderForm)), {
+		SPA: true,
+		resetForm: false,
+		validators: zod4Client(FolderForm),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			await saveFolder(f.data.name);
+		}
+	});
+	const { form: folderData, enhance: folderEnhance, reset: folderReset } = folderForm;
 
 	// ── Derived reader views ───────────────────────────────────────────────────
 
@@ -298,22 +334,42 @@
 
 	// ── Subscriptions / folders ────────────────────────────────────────────────
 
+	/**
+	 * The one place a subscription is checked.
+	 *
+	 * It has to be HERE rather than on the web `<form>` below, because the iOS
+	 * native sheet submits its rows through `onAddSubmit` with no DOM form
+	 * anywhere in the path — validation living in the markup would be validation
+	 * iOS never runs. The superform below is the web-side harness on top of this,
+	 * so a person typing gets the message under the field; this is what every
+	 * caller shares, the recommendation rows included.
+	 *
+	 * The wording comes from the same place the form's does, so the two surfaces
+	 * cannot answer one mistake two different ways.
+	 */
 	async function subscribe(url: string, folderId?: string) {
-		if (reader.isSubscribed(url)) {
+		const checked = subscribeRequestOf({ url, folderId });
+		if (!checked.ok) {
+			toast.error(checked.issues[0]?.message ?? "Couldn't subscribe to that feed.");
+			return;
+		}
+		if (reader.isSubscribed(checked.request.url)) {
 			toast.info('Already subscribed to that feed.');
 			return;
 		}
 		adding = true;
 		try {
-			const sub = await reader.subscribe(url, folderId || undefined);
+			const sub = await reader.subscribe(checked.request.url, checked.request.folderId);
 			await loadItems(true);
 			toast.success(`Subscribed to ${sub.title}.`);
-			addUrl = '';
+			$addData.url = '';
 			addOpen = false;
 		} catch (err) {
-			toast.error(
-				(err as Error).message.replace(/^Pendi API \d+ [^:]*:?\s*/, '') || 'Subscription failed.'
-			);
+			// `errorMessage` is what digs the server's own sentence out of a
+			// `PendiApiError` — "…doesn't look like a working RSS/Atom feed" — and
+			// refuses the machine text that used to arrive here through a
+			// hand-rolled prefix-stripping regex.
+			toast.error(errorMessage(err, "Couldn't subscribe to that feed."));
 		} finally {
 			adding = false;
 		}
@@ -327,21 +383,35 @@
 		toast.success(`Unsubscribed from ${title}.`);
 	}
 
-	async function saveFolder() {
-		const name = folderDialog.name.trim();
-		if (!name) return;
+	/** Open the folder sheet for a new folder, or for renaming an existing one.
+	 *  The name is seeded into the form, which is what both the web input and the
+	 *  native rows read. */
+	function openFolderDialog(folder?: { id: string; name: string }) {
+		folderReset({ data: { name: folder?.name ?? '' } });
+		folderDialog = { open: true, editingId: folder?.id ?? null };
+	}
+
+	/** The one place a folder name is checked — shared with the native rows for
+	 *  the same reason {@link subscribe} is. A create and a rename send the same
+	 *  single field, so they share the shape too. */
+	async function saveFolder(name: string) {
+		const checked = folderRequestOf({ name });
+		if (!checked.ok) {
+			toast.error(checked.issues[0]?.message ?? "Couldn't save that folder name.");
+			return;
+		}
 		if (folderDialog.editingId) {
-			reader.renameFolder(folderDialog.editingId, name);
+			reader.renameFolder(folderDialog.editingId, checked.request.name);
 		} else {
 			try {
-				const folder = await reader.addFolder(name);
+				const folder = await reader.addFolder(checked.request.name);
 				openFolders[folder.id] = true;
-			} catch {
-				toast.error("Couldn't create that folder.");
+			} catch (e) {
+				toast.error(errorMessage(e, "Couldn't create that folder."));
 				return;
 			}
 		}
-		folderDialog = { open: false, name: '', editingId: null };
+		folderDialog = { open: false, editingId: null };
 	}
 
 	function removeFolder(id: string) {
@@ -350,6 +420,10 @@
 	}
 
 	// ── Native form rows (iOS) — fields live natively until submit ───────────
+	// These submit STRAIGHT into the shared functions above, with no `<form>` and
+	// no superform in the path. That is exactly why the schemas are applied there
+	// and not here: an empty or malformed value used to `return` at this boundary
+	// and leave the sheet sitting open with nothing said.
 	const addRows = $derived.by<NativeSheetRow[]>(() => {
 		const rows: NativeSheetRow[] = [
 			{ id: 'header', header: true, label: 'Add a feed', detail: 'Paste any RSS/Atom URL.' },
@@ -358,7 +432,7 @@
 				kind: 'textfield',
 				label: 'Feed URL',
 				placeholder: 'https://example.com/feed.xml',
-				value: addUrl
+				value: $addData.url
 			}
 		];
 		if (reader.folders.length)
@@ -366,7 +440,7 @@
 				id: 'folder',
 				kind: 'select',
 				label: 'Folder',
-				value: addFolderId,
+				value: $addData.folderId ?? '',
 				options: [
 					{ value: '', label: 'No folder' },
 					...reader.folders.map((f) => ({ value: f.id, label: f.name }))
@@ -376,9 +450,7 @@
 		return rows;
 	});
 	function onAddSubmit(_id: string, values: Record<string, string>) {
-		const url = (values.url ?? '').trim();
-		if (!url) return;
-		void subscribe(url, values.folder || undefined);
+		void subscribe(values.url ?? '', values.folder || undefined);
 	}
 
 	const folderRows = $derived.by<NativeSheetRow[]>(() => [
@@ -393,15 +465,12 @@
 			kind: 'textfield',
 			label: 'Folder name',
 			placeholder: 'Tech, Fiction, News…',
-			value: folderDialog.name
+			value: $folderData.name
 		},
 		{ id: 'submit', kind: 'submit', label: folderDialog.editingId ? 'Rename' : 'Create' }
 	]);
 	function onFolderSubmit(_id: string, values: Record<string, string>) {
-		const name = (values.name ?? '').trim();
-		if (!name) return;
-		folderDialog = { ...folderDialog, name };
-		void saveFolder();
+		void saveFolder(values.name ?? '');
 	}
 
 	// ── Drag-and-drop (same shape as syren's channel/category organizer) ──────
@@ -683,12 +752,7 @@
 			<Button variant="ghost" size="sm" class="flex-1 gap-1.5" onclick={() => (addOpen = true)}>
 				<Plus class="size-3.5" /> Feed
 			</Button>
-			<Button
-				variant="ghost"
-				size="sm"
-				class="flex-1 gap-1.5"
-				onclick={() => (folderDialog = { open: true, name: '', editingId: null })}
-			>
+			<Button variant="ghost" size="sm" class="flex-1 gap-1.5" onclick={() => openFolderDialog()}>
 				<FolderPlus class="size-3.5" /> Folder
 			</Button>
 		</div>
@@ -761,10 +825,7 @@
 									<MoreHorizontal class="size-3.5" />
 								</DropdownMenu.Trigger>
 								<DropdownMenu.Content align="start" class="w-44">
-									<DropdownMenu.Item
-										onclick={() =>
-											(folderDialog = { open: true, name: folder.name, editingId: folder.id })}
-									>
+									<DropdownMenu.Item onclick={() => openFolderDialog(folder)}>
 										Rename
 									</DropdownMenu.Item>
 									<DropdownMenu.Item variant="destructive" onclick={() => removeFolder(folder.id)}>
@@ -1153,19 +1214,24 @@
 	description="Paste any RSS/Atom URL — news sites, blogs, a RoyalRoad fiction, a Webtoon title, a Steam game's news feed."
 	class="sm:max-w-md"
 >
-	<form
-		class="space-y-3 px-2 pt-3"
-		onsubmit={(e) => {
-			e.preventDefault();
-			if (addUrl.trim()) void subscribe(addUrl.trim(), addFolderId || undefined);
-		}}
-	>
-		<Input bind:value={addUrl} placeholder="https://example.com/feed.xml" type="url" required />
+	<form method="POST" use:addEnhance class="space-y-3 px-2 pt-3">
+		<Form.Field form={addForm} name="url">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="sr-only">Feed URL</Form.Label>
+					<Input {...props} bind:value={$addData.url} placeholder="https://example.com/feed.xml" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 		{#if reader.folders.length}
-			<Select.Root type="single" bind:value={addFolderId}>
+			<Select.Root
+				type="single"
+				bind:value={() => $addData.folderId ?? '', (v) => ($addData.folderId = v || undefined)}
+			>
 				<Select.Trigger class="w-full min-w-0">
 					<span class="truncate"
-						>{reader.folders.find((f) => f.id === addFolderId)?.name ?? 'No folder'}</span
+						>{reader.folders.find((f) => f.id === $addData.folderId)?.name ?? 'No folder'}</span
 					>
 				</Select.Trigger>
 				<Select.Content>
@@ -1182,7 +1248,7 @@
 					<button
 						type="button"
 						class="flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
-						onclick={() => subscribe(r.url, addFolderId || undefined)}
+						onclick={() => subscribe(r.url, $addData.folderId)}
 					>
 						<Rss class="size-3.5 shrink-0 text-muted-foreground" />
 						<span class="truncate">{r.title}</span>
@@ -1192,7 +1258,7 @@
 		{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="ghost" onclick={() => (addOpen = false)}>Cancel</Button>
-			<Button type="submit" disabled={adding}>{adding ? 'Checking…' : 'Subscribe'}</Button>
+			<Form.Button disabled={adding}>{adding ? 'Checking…' : 'Subscribe'}</Form.Button>
 		</div>
 	</form>
 </ResponsiveModal>
@@ -1209,23 +1275,25 @@
 	description="Group feeds the way you think about them."
 	class="sm:max-w-sm"
 >
-	<form
-		class="space-y-3 px-2 pt-3"
-		onsubmit={(e) => {
-			e.preventDefault();
-			saveFolder();
-		}}
-	>
-		<Input bind:value={folderDialog.name} placeholder="Tech, Fiction, News…" required />
+	<form method="POST" use:folderEnhance class="space-y-3 px-2 pt-3">
+		<Form.Field form={folderForm} name="name">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="sr-only">Folder name</Form.Label>
+					<Input {...props} bind:value={$folderData.name} placeholder="Tech, Fiction, News…" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 		<div class="flex justify-end gap-2">
 			<Button
 				type="button"
 				variant="ghost"
-				onclick={() => (folderDialog = { open: false, name: '', editingId: null })}
+				onclick={() => (folderDialog = { open: false, editingId: null })}
 			>
 				Cancel
 			</Button>
-			<Button type="submit">{folderDialog.editingId ? 'Rename' : 'Create'}</Button>
+			<Form.Button>{folderDialog.editingId ? 'Rename' : 'Create'}</Form.Button>
 		</div>
 	</form>
 </ResponsiveModal>

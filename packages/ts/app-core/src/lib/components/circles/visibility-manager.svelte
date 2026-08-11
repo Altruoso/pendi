@@ -9,6 +9,8 @@
 	import { Separator } from '@pendi/ui/separator';
 	import { X, Globe } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import AvatarChip from './avatar-chip.svelte';
 
 	let { friends = [], onChanged }: { friends?: PublicUser[]; onChanged?: () => void } = $props();
@@ -44,7 +46,7 @@
 			grants = await fn();
 			onChanged?.();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : "Couldn't update visibility.");
+			toast.error(errorMessage(e, SOCIAL_FALLBACK.freeTimeVisibility));
 		} finally {
 			busy = false;
 		}

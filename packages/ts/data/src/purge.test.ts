@@ -43,6 +43,12 @@ const NOT_USER_OWNED = new Set([
   "availability_window",
   "availability_grant",
   "project_member",
+  // A comparison is owned by one person and joined by others, so it goes the
+  // way `circle`/`circle_member` do: bespoke statements that take the rows the
+  // departing user owns plus their own membership everywhere else, rather than
+  // one predicate on a `user` column.
+  "tracker_comparison",
+  "tracker_comparison_member",
 ]);
 
 function declaredTables(): string[] {

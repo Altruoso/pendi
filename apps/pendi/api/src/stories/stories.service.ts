@@ -232,13 +232,18 @@ export class StoriesService {
     return groups;
   }
 
-  /** One author's active slides the viewer is allowed to see. */
+  /** One author's active slides the viewer is allowed to see.
+   *
+   *  Every refusal in this file says the same sentence on purpose. A block and
+   *  an audience the viewer is not in are both 403s, and wording them apart
+   *  would let someone tell which one they hit — so the copy stays uniform and
+   *  says only what is true either way: it can't be shown. */
   async authorStory(viewerId: string, authorId: string): Promise<StorySlide[]> {
     if (
       viewerId !== authorId &&
       (await this.blocks.isBlockedEitherWay(viewerId, authorId))
     ) {
-      throw new ForbiddenException('Not allowed');
+      throw new ForbiddenException('That story isn’t available.');
     }
     const ctx = await this.viewerContext(viewerId);
     const now = new Date().toISOString();
@@ -280,11 +285,11 @@ export class StoriesService {
     }
     if (row.user === viewerId) return; // own view — nothing to record
     if (await this.blocks.isBlockedEitherWay(viewerId, row.user)) {
-      throw new ForbiddenException('Not allowed');
+      throw new ForbiddenException('That story isn’t available.');
     }
     const ctx = await this.viewerContext(viewerId);
     if (!this.matchesAudience(viewerId, row, ctx)) {
-      throw new ForbiddenException('Not allowed');
+      throw new ForbiddenException('That story isn’t available.');
     }
     await this.storyViews.markSeen(storyId, viewerId, new Date().toISOString());
   }
