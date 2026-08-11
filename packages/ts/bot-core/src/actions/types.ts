@@ -27,6 +27,16 @@ export type ProgressPickSubject = "pursuit" | "project-step" | "media";
  *  quiet can be restarted from the card itself. */
 export type PomodoroOp = "start" | "pause" | "resume" | "stop";
 
+/**
+ * What a project step's button does.
+ *
+ * Two verbs on one kind rather than two kinds, because they act on the same
+ * pair of ids and differ only in what they say to the same endpoint — a step is
+ * addressed by `(projectId, stepId)` either way, and splitting them would mean
+ * two payloads carrying identical fields and two specs re-reading the same row.
+ */
+export type ProjectStepOp = "log" | "done";
+
 export type BotAction =
   /** Complete a to-do. The handler re-reads it first — an already-done to-do
    *  gets a warm acknowledgement, not an error. */
@@ -59,6 +69,39 @@ export type BotAction =
       extra?: string;
     }
   | { kind: "pomodoro.ctl"; op: PomodoroOp }
+  /**
+   * Clear one reminder off the bell.
+   *
+   * The id, and a re-read on the far side: a reminder dismissed on a phone
+   * between the card being drawn and the button being pressed answers "already
+   * cleared" rather than posting a second dismissal at a row that has gone.
+   */
+  | { kind: "reminder.dismiss"; reminderId: string }
+  /**
+   * Move one step of a project — log a stretch of time on it, or finish it.
+   *
+   * Both ids ride along because that is how the endpoint addresses a step
+   * (`logProjectStep(projectId, stepId, …)`), and neither can be derived from
+   * the other without a second read. How MUCH a `log` is worth is deliberately
+   * not here: it is the button's own constant, stated on the button's face, so
+   * a payload drawn last week cannot carry a different amount from the one the
+   * label promised.
+   */
+  | {
+      kind: "project.step";
+      projectId: string;
+      stepId: string;
+      op: ProjectStepOp;
+    }
+  /**
+   * Answer a hangout — in, or not.
+   *
+   * A boolean rather than the wire's `"going" | "declined"`, for the same
+   * reason `link.unlink` carries `confirmed`: the payload is ours and a
+   * two-valued answer costs one character, while a string would put the API's
+   * vocabulary inside a button id where a rename becomes a stale-button event.
+   */
+  | { kind: "hangout.rsvp"; hangoutId: string; going: boolean }
   /**
    * Show another page of a list that didn't fit in one message.
    *
