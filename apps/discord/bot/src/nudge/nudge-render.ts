@@ -22,7 +22,10 @@
 // What was checked, and what survived:
 //
 //   planBlock    → "Start focus" (`pomodoro.ctl` / start) + a door. REAL.
-//   comparison   → a door that opens the comparison itself. REAL.
+//   comparison   → a door that opens the comparison itself, when an id came.
+//                  A tracker comparison sends one; a media comparison
+//                  deliberately does not, and lands on `/social`. See
+//                  `nudge-links.ts`, which owns that split.
 //   everything else → a door.
 //
 // Three affordances that would be obvious to reach for do not exist, and each

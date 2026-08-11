@@ -235,9 +235,11 @@ export function toChatNudgeData(
  * **What this is actually for.** It stops the narrowing next door from being
  * undone by the field beside it. Removing `actorId` and `conversationId` from
  * `data` accomplishes nothing while `collapseKey` travels verbatim, because
- * `messages.service.ts` sets that key to the raw conversation id and one
- * comparison key interpolates an `actorId` — the ids would simply have moved one
- * field over. A digest is what makes the removal real.
+ * `messages.service.ts` sets that key to the raw conversation id and the
+ * comparison features interpolate an `actorId` into their "joined" keys — both
+ * the tracker one and the media one, which is the shape to expect from the next
+ * such feature too — so the ids would simply have moved one field over. A digest
+ * is what makes the removal real.
  *
  * **It is NOT confidentiality against someone reading the broker, and it must
  * not be sold as such.** A digest of a known input can be confirmed by anyone

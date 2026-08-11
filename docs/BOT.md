@@ -391,16 +391,17 @@ reader holding both learns which chat identity belongs to which Pendi account
 without a single id being spelled out. So the chat payload is a strictly narrower
 bag, built only through `toChatNudgeData`, and the collapse key travels as a
 digest — because `messages.service.ts` sets that key to the raw conversation id
-and one comparison key interpolates an `actorId`, so forwarding it verbatim
-beside a narrowed `data` would have been theatre. Equal tags still mean "the same
+and both comparison features interpolate an `actorId` into their "joined" keys,
+so forwarding it verbatim beside a narrowed `data` would have been theatre. Equal tags still mean "the same
 notification", which is the only thing a consumer ever asks of one. Resolving a
 person to their linked identities stays Pendi's half of the job, and it happens
 before the publish.
 
 **That has a price an adapter has to design around: not every nudge can be
 linked.** A notice can be deep-linked when its routing datum is `entityId`, which
-survives the narrowing — `planBlock`, `reminder`, `comparison`, and
-`planTogether` for both the circle hangout and the one-to-one meetup. For the
+survives the narrowing — `planBlock`, `reminder`, `comparison` _from the tracker
+side only_, and `planTogether` for both the circle hangout and the one-to-one
+meetup. For the
 rest, the only thing that pointed anywhere was one of the dropped ids:
 `message` (a DM or a circle's, which routed on `conversationId`),
 `friendRequest` and `friendAccepted` (on `actorId`), `story` (on `storyId`),
@@ -504,8 +505,8 @@ inside it on two of these and outside it on one, deliberately:
 narrowing — which is not the same as the kind having a target.** Today exactly
 one action qualifies, and it qualifies because it needs no id at all:
 `pomodoro.ctl` carries only an op. Every other action wants an id the wire either
-drops or never carried, so `reminder` and `comparison` get no verb despite
-arriving WITH an `entityId`, and `mediaRelease` gets none because there is
+drops or never carried, so `reminder` and the tracker `comparison` get no verb
+despite arriving WITH an `entityId`, and `mediaRelease` gets none because there is
 nothing for one to act on. The door is separate and universal: every nudge gets a
 link back into Pendi, deep where a route consumes what survived, and otherwise to
 the surface that kind belongs on.
@@ -513,7 +514,7 @@ the surface that kind belongs on.
 | kind           | door                                                         | verb                             |
 | -------------- | ------------------------------------------------------------ | -------------------------------- |
 | `planBlock`    | the day, opened on the block (`?d=…&w=your-day&focus=<uid>`) | **Start focus** (`pomodoro.ctl`) |
-| `comparison`   | `/social/compare/<id>`                                       | —                                |
+| `comparison`   | `/social/compare/<id>`, or `/social` with no id              | —                                |
 | `reminder`     | `/todos`                                                     | —                                |
 | `planTogether` | `/social`                                                    | —                                |
 | `project`      | `/projects`                                                  | —                                |
@@ -521,6 +522,25 @@ the surface that kind belongs on.
 | social kinds   | `/social`                                                    | —                                |
 | `dayBrief`     | `/` (the day itself, not a list)                             | —                                |
 | unknown kind   | `/` — an open set must still render                          | —                                |
+
+**One row in that table is two features, and the "with no id" half is the live
+one.** `comparison` is published by tracker comparisons, which send the
+comparison's id, AND by media comparisons — watching a title together — which
+send none. That omission is deliberate on the publisher's side: `kind` has no
+`mediaComparison` value, and `comparison`'s written tap contract points at
+`/social/compare/<entityId>`, the TRACKER route, so a media id sent there would
+be looked up against the wrong table. Withholding it costs a deep link; sending
+it would cost a wrong answer.
+
+Neither side arranged this with the other — the publisher withheld the id
+expecting a fallback, and this adapter had already written one — so it is worth
+stating plainly rather than leaving as a coincidence two files apart: **a kind
+whose route interpolates an id must treat that id as optional, because the set
+of things publishing that kind grows without this file being told.** `nudgePath`
+is written that way throughout; `planBlock` and `comparison` are the only kinds
+that interpolate at all, and both guard. The real fix, when `@pendi/types` is
+open, is a `mediaComparison` kind with its own route, at which point this row
+splits in two and the fallback goes back to being insurance.
 
 Three affordances that look obvious do not exist:
 

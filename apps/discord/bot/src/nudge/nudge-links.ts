@@ -24,8 +24,16 @@
 //
 //   planBlock  — `entityId` is the block's `uid` and the day surface takes it as
 //                `?focus=`. A real deep link.
-//   comparison — `entityId` is the comparison's id and `/social/compare/:id`
-//                takes it. A real deep link.
+//   comparison — TWO features publish this one kind, and only one of them can
+//                be opened. A TRACKER comparison sends `entityId` and
+//                `/social/compare/:id` takes it: a real deep link. A MEDIA
+//                comparison ("watching this title together") sends NO
+//                `entityId` on purpose — `kind` has no `mediaComparison` value
+//                yet, so its id would be read against the tracker table — and
+//                lands on `/social` by the guard below. That guard is not
+//                defensive tidiness; it is the entire reason every
+//                watching-together invitation reaches Discord as a working
+//                button instead of `/social/compare/undefined`.
 //   reminder   — `entityId` IS carried, but no route consumes it: both existing
 //                routers send `reminder` to `/todos` and never look at the id.
 //                So the honest destination is the list, and the id is not smuggled

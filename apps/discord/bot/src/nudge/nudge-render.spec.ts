@@ -1,5 +1,5 @@
 import { MemoryPendingActionStore, decodeAction } from '@pendi/bot-core';
-import type { ChatNudgeEnvelope } from '@pendi/events';
+import { type ChatNudgeEnvelope, toChatNudgeData } from '@pendi/events';
 import { capabilitiesFor, renderReply } from '../render/renderer';
 import { nudgePath, nudgeUrl } from './nudge-links';
 import { START_FOCUS_LABEL, nudgeReply } from './nudge-render';
@@ -189,5 +189,60 @@ describe('nudgePath — only a target the wire can actually address', () => {
     expect(nudgeUrl(ORIGIN, 'comparison', 'cmp-1')).toBe(
       'https://app.pendi.io/social/compare/cmp-1',
     );
+  });
+});
+
+describe('the `comparison` kind has two publishers, and only one sends an id', () => {
+  /** Push `data` exactly as the API builds it, narrowed the way the sink
+   *  narrows it — so these assertions are about the bytes that really arrive,
+   *  not about a shape written here to agree with the assertion. */
+  function arriving(data: Record<string, string>) {
+    return nudge('comparison', toChatNudgeData(data as never));
+  }
+
+  it('opens a TRACKER comparison on the comparison itself', () => {
+    // `tracker-comparisons.service.ts` sends the row id as `entityId`.
+    const reply = nudgeReply(
+      arriving({
+        kind: 'comparison',
+        entityId: 'cmp-1',
+        actorId: 'u-2',
+        collapseKey: 'comparison-invite-cmp-1',
+      }),
+      ORIGIN,
+    );
+    expect(reply.actions?.at(-1)?.url).toBe(`${ORIGIN}/social/compare/cmp-1`);
+  });
+
+  it('lands a MEDIA comparison on /social rather than on an undefined id', () => {
+    // `media-comparisons.service.ts` sends NO `entityId` on purpose: this kind's
+    // route addresses the tracker table, so a media id would resolve against the
+    // wrong rows. Interpolating what is absent would put the literal string
+    // "undefined" in the URL of every watching-together invitation — a button
+    // that leads nowhere, which is worse than no button at all.
+    const reply = nudgeReply(
+      arriving({
+        kind: 'comparison',
+        actorId: 'u-2',
+        collapseKey: 'media-comparison-invite-mc-1',
+      }),
+      ORIGIN,
+    );
+    const url = reply.actions?.at(-1)?.url ?? '';
+    expect(url).toBe(`${ORIGIN}/social`);
+    expect(url).not.toContain('undefined');
+  });
+
+  it('carries no Pendi user id into the message, from either publisher', () => {
+    // Both publishers put `actorId` in the push bag and interpolate it into the
+    // "joined" collapse key. The narrowing is an allowlist and the key travels
+    // as a digest, so neither reaches the wire — asserted here because this
+    // adapter is the surface where such a leak would become visible.
+    const data = toChatNudgeData({
+      kind: 'comparison',
+      actorId: 'u-secret',
+      collapseKey: 'media-comparison-joined-mc-1-u-secret',
+    } as never);
+    expect(JSON.stringify(data)).not.toContain('u-secret');
   });
 });
