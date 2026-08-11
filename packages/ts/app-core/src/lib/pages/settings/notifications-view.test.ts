@@ -31,7 +31,9 @@ import {
 	prefsPatch,
 	settingTrust,
 	showsChatSwitch,
-	webPushCapability
+	type WebStateFault,
+	webPushCapability,
+	webStateNotice
 } from './notifications-view.js';
 
 const KEYS = Object.keys(NotificationPrefs.shape) as (keyof NotificationPrefs)[];
@@ -251,6 +253,62 @@ describe('whether a transport is known to be switched on', () => {
 					expect(out === 'none', label).toBe(read && !enabled);
 				}
 			}
+		}
+	});
+});
+
+describe('what the web-push switch says when it stops describing reality', () => {
+	it('says nothing at all while the read is simply in flight', () => {
+		// `unknown` covers the ordinary first-load window too. Keying the card off
+		// confidence rather than cause painted skeleton → bordered failure card →
+		// gone on every healthy load in a push-capable browser.
+		expect(webStateNotice('none')).toBeNull();
+	});
+
+	it('offers the READ again when the read is what failed', () => {
+		const notice = webStateNotice('read');
+		expect(notice?.retry).toBe('read');
+		expect(notice?.body).toMatch(/default rather than an answer/i);
+	});
+
+	it('offers the WRITE again when a write is what failed', () => {
+		// The blocking one. `enableWebPush` subscribes the browser and only then
+		// registers the device, so a throw there leaves a live subscription with no
+		// server row. Re-running the READ asks the browser "is there a
+		// subscription?", is told yes, and turns the switch confidently ON for a
+		// device nothing can ever be delivered to — a manufactured presence, handed
+		// to somebody in the act of asking for help. Only the write heals it.
+		const notice = webStateNotice('write');
+		expect(notice?.retry).toBe('write');
+	});
+
+	it('never answers a write fault with a read', () => {
+		// Stated as its own invariant because it is the one that turns a
+		// half-finished write into a confident lie.
+		for (const fault of ['none', 'read', 'write'] as WebStateFault[]) {
+			const notice = webStateNotice(fault);
+			expect(notice?.retry === 'read', fault).toBe(fault === 'read');
+			expect(notice === null, fault).toBe(fault === 'none');
+		}
+	});
+
+	it('does not tell a failed write that something is still loading', () => {
+		// The value on screen was read correctly at mount; what is wrong is the
+		// world, not our knowledge of it. "until this loads" would be false.
+		const notice = webStateNotice('write');
+		expect(notice?.body).not.toMatch(/until this loads|showing a default/i);
+		expect(notice?.title).not.toMatch(/couldn'?t tell/i);
+	});
+
+	it('speaks plainly in both, and asks for something the person can do', () => {
+		const NOT_OUR_VOICE = /\b(error|failed|failure|invalid|exception|api|http|null)\b|!/i;
+		for (const fault of ['read', 'write'] as WebStateFault[]) {
+			const notice = webStateNotice(fault)!;
+			for (const line of [notice.title, notice.body]) {
+				expect(line, line).not.toMatch(NOT_OUR_VOICE);
+				expect(line, line).toMatch(/^[A-Z].*\.$/s);
+			}
+			expect(notice.body, fault).toMatch(/try again|another go/i);
 		}
 	});
 });

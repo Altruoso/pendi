@@ -36,7 +36,9 @@
 		enablementKnowledge,
 		prefsPatch,
 		settingTrust,
-		webPushCapability
+		type WebStateFault,
+		webPushCapability,
+		webStateNotice
 	} from './notifications-view.js';
 
 	type Row = { key: keyof NotificationPrefs; title: string; desc: string };
@@ -210,8 +212,14 @@
 	// Whether `refreshWebState()` managed to look. It ends in `webEnabled = !!sub`
 	// after two awaits that can reject, and on rejection the flag keeps its seed —
 	// so without this, a dropped request reads as a confident "off".
-	let webStateFailed = $state(false);
+	// WHY the switch stopped describing reality, not just that it did. All three
+	// causes are `unknown` to `enablementKnowledge`, and they need two different
+	// retry ACTIONS — see `webStateNotice`.
+	let webStateFault = $state<WebStateFault>('none');
 	let webStateBusy = $state(false);
+	// What a failed write was trying to do, so the retry can attempt THAT again
+	// rather than re-reading a browser that cannot see what broke.
+	let webStateIntent = $state(false);
 
 	const serverBacked = () => {
 		const m = runtime.mode();
@@ -228,8 +236,12 @@
 	// Whether web push is switched ON here — an answer only once the read that
 	// asks has actually landed. Capability and enablement fail separately, and
 	// closing only the first left this one reading its seed as fact.
-	const webTrust = $derived(settingTrust(loaded, webStateFailed));
+	const webTrust = $derived(settingTrust(loaded, webStateFault !== 'none'));
 	const webEnablement = $derived(enablementKnowledge(webTrust, notifications.webEnabled));
+	// Keyed on the FAULT, never on `webEnablement`: the in-flight window is also
+	// `unknown`, and a bordered failure card that appears and vanishes on every
+	// healthy load is a lie told briefly.
+	const webNotice = $derived(webStateNotice(webStateFault));
 
 	// Whether anything can actually reach the user ON THIS DEVICE. Category
 	// choices below are account-wide, so this being off doesn't make them
@@ -315,11 +327,11 @@
 		webStateBusy = true;
 		try {
 			await notifications.refreshWebState();
-			webStateFailed = false;
+			webStateFault = 'none';
 		} catch {
 			// The store's flag keeps whatever it had — a seed on first load — so the
 			// page must remember that it is not an answer.
-			webStateFailed = true;
+			webStateFault = 'read';
 		} finally {
 			webStateBusy = false;
 		}
@@ -426,17 +438,24 @@
 				await notifications.disableWebPush();
 			}
 			// A completed toggle IS a reading: the store set the flag from the
-			// subscription it just created or removed, so an earlier failed refresh
-			// no longer leaves the value unknown.
-			webStateFailed = false;
+			// subscription it just created or removed, so an earlier fault no longer
+			// leaves the value unknown.
+			webStateFault = 'none';
 		} catch {
 			// A failed WRITE leaves the state unknown too, and this one really can
 			// land halfway: `enableWebPush` subscribes the browser and only then
 			// registers the device with the API, so a throw there leaves a live
 			// subscription behind a flag still reading false. Same on the way out —
 			// `disableWebPush` can reject at `unsubscribe()` after the server row is
-			// already gone. Mark it unread rather than trusting either end.
-			webStateFailed = true;
+			// already gone.
+			//
+			// Recorded as a WRITE fault, with the intent that failed, because the
+			// remedy differs: re-reading here asks the browser whether a subscription
+			// exists, is told yes, and turns the switch confidently on for a device
+			// the server has never heard of. Only running the write again can heal
+			// that.
+			webStateFault = 'write';
+			webStateIntent = value;
 			toast.error('Could not update notifications.');
 		} finally {
 			webBusy = false;
@@ -544,16 +563,21 @@
 				/>
 			</label>
 		{:else if canWebPush}
-			<!-- The switch is capable of being wrong on its own: a rejected
-			     `refreshWebState()` leaves the store's flag on its seed, which paints
-			     this OFF. Same treatment the category switches get — say so, hold the
-			     control, offer the read again. -->
-			{#if webEnablement === 'unknown'}
+			<!-- Gated on the FAULT, not on `webEnablement`. The in-flight window is
+			     `unknown` too, and keying the card off that painted skeleton → failure
+			     card → gone on every healthy first load.
+
+			     Each cause gets its own sentence and its own ACTION: a write that
+			     landed halfway is not healed by re-reading a browser that cannot see
+			     what broke — it is healed by finishing the write. -->
+			{#if webNotice}
 				{@render unavailable(
-					UNAVAILABLE_COPY.webStateTitle,
-					UNAVAILABLE_COPY.webStateBody,
-					webStateBusy,
-					() => void loadWebState(),
+					webNotice.title,
+					webNotice.body,
+					webNotice.retry === 'write' ? webBusy : webStateBusy,
+					webNotice.retry === 'write'
+						? () => void toggleWeb(webStateIntent)
+						: () => void loadWebState(),
 					''
 				)}
 			{/if}

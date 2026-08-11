@@ -140,6 +140,59 @@ export function enablementKnowledge(trust: SettingTrust, enabled: boolean): Know
 }
 
 /**
+ * WHY the web-push switch stopped describing reality — the other axis.
+ *
+ * `Knowledge` says how well a value is known and deliberately says nothing about
+ * how it got that way. That is the right split, and it is also why it cannot be
+ * the thing a notice or a retry keys off: all three of these are `unknown`, and
+ * they want three different sentences and, critically, two different ACTIONS.
+ *
+ * - `none` — no fault. Includes the ordinary in-flight window before the first
+ *   read lands, which must show nothing at all: a bordered failure card that
+ *   appears and vanishes on every healthy load is a lie told briefly.
+ * - `read` — `refreshWebState()` threw. The switch is showing a default.
+ * - `write` — a toggle threw partway. The value on screen WAS read correctly at
+ *   mount; what is wrong now is the world, not our knowledge of it.
+ */
+export type WebStateFault = 'none' | 'read' | 'write';
+
+/** Which operation a retry should run. */
+export type WebStateRetry = 'read' | 'write';
+
+/**
+ * What to show for a fault, and what its button must do.
+ *
+ * The action is the load-bearing half, and getting it wrong is the worst
+ * outcome this page can produce. `enableWebPush` subscribes the browser and only
+ * then registers the device with the API, so a throw at that second step leaves
+ * a live subscription with no server row — a device nothing can ever be
+ * delivered to. Re-running the READ there asks the browser "is there a
+ * subscription?", gets `true`, flips the switch on, clears the notice and hides
+ * the delivery banner: a confident, false "notifications are on", manufactured
+ * in response to somebody asking for help.
+ *
+ * Re-running the WRITE heals it instead — `enableWebPush` reuses a subscription
+ * created with the same key and calls `registerDevice` again. So a failure
+ * caused by a write offers the write, never the read that cannot see what broke.
+ */
+export function webStateNotice(
+	fault: WebStateFault
+): { title: string; body: string; retry: WebStateRetry } | null {
+	if (fault === 'none') return null;
+	return fault === 'read'
+		? {
+				title: "Couldn't tell whether notifications are on here.",
+				body: 'The switch below is showing a default rather than an answer, so it stays put until this loads. Have another go in a moment.',
+				retry: 'read'
+			}
+		: {
+				title: "That didn't finish.",
+				body: "This browser and Pendi haven't finished agreeing about notifications here, so the switch is holding still. Try again to settle it.",
+				retry: 'write'
+			};
+}
+
+/**
  * Whether anything can actually reach this device — capability and enablement
  * resolved into the one question the delivery banner asks.
  *
@@ -382,15 +435,11 @@ export const UNAVAILABLE_COPY = {
 	deviceBody:
 		"Pendi couldn't find out whether notifications work here, so it isn't guessing either way. Have another go in a moment.",
 
-	/**
-	 * The enablement read, kept apart from the capability one above: "can this
-	 * browser be sent a push" and "is it subscribed right now" are different
-	 * questions with different remedies, and one notice for both would name the
-	 * wrong thing whichever way it was worded.
-	 */
-	webStateTitle: "Couldn't tell whether notifications are on here.",
-	webStateBody:
-		'The switch below is showing a default rather than an answer, so it stays put until this loads. Have another go in a moment.',
+	// The enablement side lives in `webStateNotice` instead: it has two causes with
+	// two different remedies, and a constant pair here could only ever describe
+	// one of them. A single sentence covering both named the wrong thing whichever
+	// way it was worded — "so it stays put until this loads" is simply untrue after
+	// a failed write, where the value WAS read correctly and nothing is loading.
 
 	quietTitle: "Couldn't load your quiet hours.",
 	quietBody:
