@@ -266,6 +266,33 @@ describe("the join onto tracked rows", () => {
     expect(finished.text).toContain("caught up");
   });
 
+  it("names the stretch it looked at, because the window is not everything", async () => {
+    // Unqualified, `/releases back:3` told somebody with a month of unwatched
+    // episodes they were caught up on everything that had landed. False
+    // comfort is a truth defect, not a tone one — and `none()` and `header()`
+    // in the same block already branch precisely to avoid it.
+    const narrow = await run(
+      [release()],
+      [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
+      { back: 3 },
+    );
+    expect(narrow.text).toContain("the last 3 days");
+    expect(narrow.text).not.toContain("everything that's landed");
+
+    // A window with no past at all cannot claim days it never looked at. Read
+    // off the claim's own line — the HEADER legitimately says "days" about the
+    // window ahead, which is a different sentence about a different stretch.
+    const todayOnly = await run(
+      [release({ releaseAt: "2026-08-11T00:30:00.000Z" })],
+      [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
+      { back: 0 },
+    );
+    const claim = todayOnly.text
+      .split("\n")
+      .find((l) => l.includes("caught up"));
+    expect(claim).toBe("You're caught up on everything out today.");
+  });
+
   it("will not claim it from a page while an unopened title sits on another", async () => {
     // Eight aired rows over two pages. The last two are finished; the first is
     // not. Asked of the PAGE, page two asserts "you're caught up on everything

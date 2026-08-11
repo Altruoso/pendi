@@ -287,9 +287,16 @@ export async function renderReleasesPage(
   // title sat on page one. The sentence says "everything", so it has to have
   // looked at everything. A row whose tracked title we could not resolve cannot
   // answer at all, and an unanswerable question is not a yes.
+  //
+  // The sentence also names the stretch it looked at, because the window is not
+  // everything either: unqualified, `/releases back:3` would tell somebody with
+  // a month of unwatched episodes that they were caught up on everything that
+  // had landed.
   const everyAiredRowIsFinished =
     aired.length > 0 && aired.every((r) => r.tracked?.completedAt);
-  if (everyAiredRowIsFinished) lines.push(copy.releases.allCaughtUp());
+  if (everyAiredRowIsFinished) {
+    lines.push(copy.releases.allCaughtUp(win.back));
+  }
 
   // Every row on the page gets a card, with no clamp of our own. The cards ARE
   // the rows now, so slicing them to `limits.cards` would drop releases rather

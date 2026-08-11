@@ -1,5 +1,5 @@
-// `/project` — one step a page, two verbs, and the amount that lives on the
-// label rather than in the button.
+// `/project` — one step a page, the verbs that surface offers, and the amount
+// that lives on the label rather than in the button.
 //
 // The property most worth guarding is the last one: a button carries only the
 // two ids and the verb, so an old button logs whatever today's constant is —
@@ -503,6 +503,10 @@ describe("logging", () => {
         op: "done",
       },
     ]);
+    // The placeholder names what the tap DOES. It reused the shelf picker's
+    // "Open a project" — the most prominent string on the control, promising
+    // navigation over a menu that writes a completion.
+    expect(done.choices?.placeholder).toBe("Mark one done");
     // Every row still names its own verb, and its typed door says the same.
     expect(done.choices?.options[0].description).toBe("Mark done");
     expect(done.choices?.options[0].textFallback).toContain("done:true");
@@ -521,7 +525,25 @@ describe("logging", () => {
       stepId: "step:1",
       op: "reopen",
     });
+    expect(reopen.choices?.placeholder).toBe("Reopen one");
     expect(reopen.choices?.options[0].textFallback).toContain("done:false");
+  });
+
+  it("never puts the shelf picker's promise over a menu that writes", async () => {
+    // The two pickers do genuinely different things — one navigates, one
+    // mutates — so they must not share a placeholder.
+    const shelf = await run(
+      "list",
+      {},
+      { getProjects: async () => [listItem()] },
+    );
+    const steps = await run(
+      "log",
+      { project: "kitchen", step: "the", done: true },
+      TWO_STEPS(),
+    );
+    expect(shelf.choices?.placeholder).toBe("Open a project");
+    expect(steps.choices?.placeholder).not.toBe(shelf.choices?.placeholder);
   });
 
   it("falls back to retype lines the moment an amount is involved", async () => {

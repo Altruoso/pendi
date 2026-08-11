@@ -782,14 +782,20 @@ export const copy = {
       return "Your playlist — today.";
     },
     /**
-     * How the page splits — "3 out now · 2 coming up".
+     * How the WINDOW splits — "8 out now · 3 coming up".
      *
-     * The whole heading, in one line, because the ROWS are the cards below it.
-     * An earlier draft printed every release here AND drew a card for each one,
-     * which said everything twice on any surface that draws both and three
-     * times at the text tier, where `degrade` folds the cards back into these
-     * same words. `role: "entry"` means `text` is the heading OVER the list, so
-     * a heading is all this may be.
+     * **Counts the whole set, never the page.** Both arguments are bare
+     * numbers, so this docstring is the only thing a caller has to go on — and
+     * an earlier revision of it said "how the page splits… because the ROWS are
+     * the cards below it", which stopped being true the moment the call site
+     * was rescoped: on page two the counted rows are precisely NOT the cards
+     * below it. `pagePosition` is what says which slice you are looking at.
+     *
+     * It is still a heading and only a heading. An earlier draft printed every
+     * release here AND drew a card for each one, which said everything twice on
+     * any surface that draws both and three times at the text tier, where
+     * `degrade` folds the cards back into these same words. `role: "entry"`
+     * means `text` is the heading OVER the list.
      *
      * Either side is dropped when it is empty rather than reading "0 coming
      * up", which is a count of nothing presented as news.
@@ -837,7 +843,7 @@ export const copy = {
     airedField: "Out",
     comingField: "Due",
     /**
-     * Said when everything that aired is already marked off.
+     * Said when everything that aired IN THIS WINDOW is already marked off.
      *
      * **The caller may only draw this where it is literally true**, which is a
      * narrower condition than "no doors on this page" — a film or a game that
@@ -845,8 +851,22 @@ export const copy = {
      * sentence would then grade somebody on a thing they had not done. That is
      * the one claim releases.command.ts spends a paragraph refusing to make,
      * and it would be making it in words. See `everyAiredRowIsFinished` there.
+     *
+     * **And it names the stretch it looked at**, because the window is not
+     * everything either. Unqualified, `/releases back:3` told somebody with a
+     * month of unwatched episodes that they were caught up on everything that
+     * had landed — false comfort, which is a truth defect rather than a tone
+     * one. {@link none} and {@link header} both branch for exactly this reason;
+     * this was the only claim in the block still speaking absolutely.
      */
-    allCaughtUp: () => "You're caught up on everything that's landed.",
+    allCaughtUp: (back: number) => {
+      // Three branches rather than a pluralised template: a one-day lookback is
+      // "since yesterday" to anybody who says it out loud, and "the last 1 day"
+      // is the arithmetic showing through the sentence.
+      if (back === 0) return "You're caught up on everything out today.";
+      if (back === 1) return "You're caught up on everything since yesterday.";
+      return `You're caught up on everything from the last ${back} days.`;
+    },
   },
 
   // ── Projects ────────────────────────────────────────────────────────────
@@ -873,7 +893,22 @@ export const copy = {
     /** One project on the shelf. */
     listLine: (title: string, done: number, total: number) =>
       `• ${short(title, 60)} — ${stepsDone(done, total)}`,
+    /** The placeholder over the SHELF picker, whose rows open a project. It
+     *  promises navigation because navigation is what a tap does there. */
     pickPlaceholder: "Open a project",
+    /**
+     * The placeholder over the STEP picker, whose rows write.
+     *
+     * **A select's placeholder is the most prominent string on the control the
+     * person actually touches**, so it has to name what the tap does. Reusing
+     * the shelf's "Open a project" over a menu of step titles promised
+     * navigation and performed a completion — the loudest copy on the control
+     * saying the one thing it does not do. Two strings rather than one neutral
+     * word, because the picker only ever offers a single verb at a time and
+     * naming it is free; `releases.pickPlaceholder` sets the same precedent.
+     */
+    stepPickPlaceholder: (op: "done" | "reopen") =>
+      op === "done" ? "Mark one done" : "Reopen one",
     notFound: (query: string) =>
       `I don't see a project called "${short(query, 40)}". /project list shows yours.`,
     ambiguous: (query: string) =>

@@ -259,7 +259,8 @@ const log = defineSubcommand({
         return {
           text: copy.project.stepAmbiguousPick(a.step),
           choices: {
-            placeholder: copy.project.pickPlaceholder,
+            // Names the verb, not the shelf's. These rows write.
+            placeholder: copy.project.stepPickPlaceholder(verb),
             options: hit.items.map((s) =>
               stepOption(s, detail.project.title, verb, input, ctx.caps),
             ),
@@ -330,7 +331,12 @@ async function resolveProject(ctx: BotCtx, query: string): Promise<Resolved> {
 }
 
 /**
- * One page of a project: one step, with the two verbs it has.
+ * One page of a project: one step, with the two verbs THIS SURFACE offers it.
+ *
+ * Two, not three, and the twoness belongs to the carousel rather than to the
+ * step: it shows only unfinished steps, so "Reopen" has nothing to act on here
+ * and is drawn instead on the reply that just finished one. A step itself moves
+ * in three ways — see the file header.
  *
  * The single renderer behind three doors — the typed `/project open … page:2`,
  * the Next button, and the row of `/project list`'s select — so a step reached
@@ -464,7 +470,10 @@ export async function applyStep(
 }
 
 /**
- * The two verbs a step has, in the order they are reached for.
+ * The two verbs an UNFINISHED step is offered, in the order they are reached for.
+ *
+ * Two because a step that is not done cannot be reopened, not because a step has
+ * two verbs — {@link undoButton} draws the third where it applies.
  *
  * Logging first: time going into a step is the everyday event, and finishing it
  * is the one that happens once. Where a platform can only draw one button, that
@@ -557,8 +566,14 @@ export interface StepLog {
  * button could honour one. `done` alone maps to a verb precisely, in both
  * directions — which is what makes a picker honest for those two requests and
  * only those two.
+ *
+ * The return type EXCLUDES `"log"` rather than widening to `ProjectStepOp`, and
+ * that is the point: `log` is the one verb that means nothing without an
+ * amount, so a function whose whole job is "is this request expressible as a
+ * bare verb" can never answer with it. Saying so in the type is what lets the
+ * placeholder below take the two values it actually has words for.
  */
-function soleVerb(input: StepLog): ProjectStepOp | null {
+function soleVerb(input: StepLog): Exclude<ProjectStepOp, "log"> | null {
   if (input.deltaMin != null || input.done == null) return null;
   return input.done ? "done" : "reopen";
 }

@@ -967,7 +967,7 @@ const DOOR_CASES: DoorCase[] = [
     api: { getProjects: async () => [PROJECT_ROW()] },
   },
   {
-    name: "/project open — the two verbs a step has",
+    name: "/project open — the two verbs the carousel offers an open step",
     command: "project",
     subcommand: "open",
     args: { project: "kitchen" },
