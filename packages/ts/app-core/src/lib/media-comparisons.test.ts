@@ -240,6 +240,56 @@ describe('retryProgress keeps the marker the notice is drawn from', () => {
 	});
 });
 
+describe('a superseded read never writes back', () => {
+	/**
+	 * **What the generation bump is now the only thing holding up.**
+	 *
+	 * `retryProgress` used to drop the cached answer, and while it did, a
+	 * superseded read landing late was mostly invisible: there was nothing under
+	 * it to be wrong about. Now that the answer stays — for the playlist-branch
+	 * reason spelled out above — the bump in `retryProgress` and the `gen !==`
+	 * check on the success path of `#fetchProgress` are between them the whole
+	 * defence, and either one alone is enough to let a stale answer overwrite a
+	 * newer one.
+	 *
+	 * Two retries are what it takes to see it, because one retry cannot: its own
+	 * bump happens BEFORE it captures the generation, so it always agrees with
+	 * itself. Only a second retry moves the generation out from under a read
+	 * already in flight.
+	 *
+	 * The person: taps retry, the network hangs, taps retry again — and the first
+	 * attempt finally answers with a position the second attempt was meant to
+	 * replace. It must not land. With the bump or the success guard removed it
+	 * does, and the column shows a number from a read the user already gave up on.
+	 */
+	it('drops an answer whose generation moved on while it was in flight', async () => {
+		const store = await freshStore();
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(3));
+
+		// Retry #1 goes out and hangs, carrying a position that will be stale by
+		// the time it arrives.
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValue(d.promise);
+		const first = store.retryProgress(ID);
+
+		// Retry #2 bumps the generation out from under it. It issues no request of
+		// its own — `#fetchProgress` returns early on `#progressInflight`, which is
+		// its own separately-ticketed matter and NOT what this test pins. All that
+		// matters here is that the generation has moved.
+		await store.retryProgress(ID);
+
+		const moved = answer();
+		moved.progress = [{ userId: 'u1', watched: 9, furthest: 9 }];
+		d.resolve(moved);
+		await first;
+
+		// The answer the user had before the retries, not the one from the attempt
+		// they superseded. `9` here means a stale read wrote back.
+		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+	});
+});
+
 describe('a write clears the marker, because a write does not fetch', () => {
 	/**
 	 * The mirror of the rule above, and why the clear belongs in

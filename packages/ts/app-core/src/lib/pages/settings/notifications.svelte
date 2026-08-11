@@ -134,7 +134,12 @@
 		planBlocks: false,
 		dayBrief: false,
 		mediaReleases: false,
-		comparisons: true
+		comparisons: true,
+		// Opt-IN, and seeded to match the schema rather than to a guess: this is
+		// the value on screen for the moment before the server's prefs land, and
+		// showing a channel as ON before anyone has consented to it is the same
+		// retroactive enrolment the `false` default exists to prevent.
+		chatNudges: false
 	});
 	let quiet = $state<NotificationQuietHoursState>({
 		enabled: false,
