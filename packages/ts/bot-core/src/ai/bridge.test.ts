@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PendiAiError, PendiApiError } from "@pendi/client";
 import type { ChatStreamEvent } from "@pendi/types";
+import type { Reply } from "../replies";
 import {
   RecordingReplyPort,
   fakeClient,
@@ -233,6 +234,66 @@ describe("runAiTurn", () => {
     ]);
     await runAiTurn(ctx, "x");
     expect(port.final?.actions ?? []).toHaveLength(0);
+  });
+
+  it("gives every AI affordance a runnable fallback, not a description", async () => {
+    // The commands' own guard (commands.test.ts) defers these three to here,
+    // because a nonce cannot be typed: the honest door for a preview on a
+    // button-less surface is the conversational one, and /pendi is a real
+    // command that carries it.
+    const { ctx, port } = ctxWithStream([
+      {
+        type: "tool_result",
+        name: "add_event",
+        summary: "proposed",
+        card: {
+          kind: "preview",
+          anchor: "block",
+          action: "create",
+          title: "Gym at 18:00",
+          fields: [],
+          commit: { tool: "add_event", input: { title: "Gym" } },
+        },
+      },
+      {
+        type: "tool_result",
+        name: "search_media",
+        summary: "2 hits",
+        card: {
+          kind: "media_picker",
+          items: [
+            {
+              title: "Frieren",
+              mediaKind: "anime",
+              commit: { tool: "track_media", input: { id: "1" } },
+            },
+          ],
+        },
+      },
+      { type: "done" },
+    ]);
+    await runAiTurn(ctx, "x");
+
+    const collect = (r: Reply | undefined): string[] => {
+      if (!r) return [];
+      return [
+        ...(r.actions ?? []).map((a) => a.textFallback),
+        ...(r.choices?.options ?? []).map((o) => o.textFallback ?? ""),
+        ...(r.followUps ?? []).flatMap(collect),
+      ];
+    };
+
+    const lines = collect(port.final);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      // A typed command, never "Confirm: …" or a raw nonce.
+      expect(line, line).toMatch(/^\/(pendi|playlist) \S/);
+      expect(line).not.toMatch(/^(Confirm|Skip|Add):/);
+    }
+    // And specifically the doors we intend.
+    expect(lines).toContain("/pendi yes — Gym at 18:00");
+    expect(lines).toContain("/pendi not that one");
+    expect(lines).toContain("/playlist add Frieren");
   });
 
   it("turns a media picker into a select, one commit per tile", async () => {
