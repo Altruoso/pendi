@@ -386,12 +386,20 @@ const ELLIPSIS = '…';
  * folding it into the first row would caption one title with the list's own
  * summary. It stays as content, above the embeds, which is where a heading goes.
  *
- * **Is that one card a ROW?** `inset` means "small picture beside the words, so
- * ten of these still read as ten rows", and a list that matched exactly once is
- * still a list: "One thing you're watching" is the heading over that row, not
- * the row's own blurb. This is about a PRIMARY reply — a row arriving in a tail
- * is already covered above — and `hero` or no image at all means the card IS
- * the answer, so the answer's words belong inside it.
+ * **Is that one card a ROW?** The card says so itself. `role: "entry"` means it
+ * is one item in a list, so `reply.text` is the heading OVER it — "In your
+ * playlist:" — and folding that in would tell the reader that Frieren is called
+ * "In your playlist". Absent means `answer`: the card IS the reply, its words
+ * are its own, and they belong inside it. This is about a PRIMARY reply; a row
+ * arriving in a tail is already covered above.
+ *
+ * That question used to be answered by a proxy — `image.prominence === "inset"`
+ * — which is true of a list whose rows carry posters and silently false of one
+ * whose rows do not. A carousel turns that rare failure into the ordinary case:
+ * every page IS a single row, so a page holding one posterless title absorbed
+ * the whole list's heading as its own blurb. No proxy survives the day the list
+ * gets short, so the role is now a fact the card STATES, and `prominence` goes
+ * back to meaning only how much room the picture claims.
  */
 function bodyCard(
   cards: BotCard[],
@@ -399,7 +407,7 @@ function bodyCard(
 ): BotCard | undefined {
   if (continuation || cards.length !== 1) return undefined;
   const only = cards[0];
-  return only.image?.prominence === 'inset' ? undefined : only;
+  return only.role === 'entry' ? undefined : only;
 }
 
 /**
@@ -702,15 +710,48 @@ async function toComponents(
   const capacity =
     (DISCORD_LAYOUT.actionRows - rows.length) * DISCORD_LAYOUT.buttonsPerRow;
   const room = Math.max(0, capacity - controls.length);
-  const buttons = [...actions.slice(0, room), ...controls];
 
-  for (let i = 0; i < buttons.length; i += DISCORD_LAYOUT.buttonsPerRow) {
-    rows.push({
-      type: ComponentType.ActionRow,
-      components: buttons.slice(i, i + DISCORD_LAYOUT.buttonsPerRow),
-    });
+  for (const row of packRows(actions.slice(0, room), controls)) {
+    rows.push({ type: ComponentType.ActionRow, components: row });
   }
 
+  return rows;
+}
+
+/**
+ * Deal the buttons into rows, keeping the page controls together on one of them.
+ *
+ * Previous and Next are a PAIR, and Discord breaks a row every five buttons
+ * wherever that happens to fall. Four per-item actions beside two controls is
+ * six buttons, which a straight five-at-a-time deal draws as Previous marooned
+ * at the end of row one and Next alone underneath it — two unrelated-looking
+ * buttons where there is one control. A list of embeds could shrug that off; a
+ * carousel cannot, because navigation is the whole interface. So when the
+ * controls would straddle the break, they take a fresh row instead.
+ *
+ * **This costs no capacity**, which is what makes it safe rather than a trade.
+ * The caller has already held `controls.length` back out of `room`, so the
+ * fullest case is `rowsAvailable * buttonsPerRow - controls.length` actions —
+ * and that leaves exactly `controls.length` free in the final row, so the
+ * controls join it and no extra row is ever wanted. The jump fires only in the
+ * middle of the range, where a row is going spare anyway. Nothing is dropped
+ * here that the caller's slice kept.
+ */
+function packRows(
+  actions: APIButtonComponent[],
+  controls: APIButtonComponent[],
+): APIButtonComponent[][] {
+  const rows: APIButtonComponent[][] = [];
+  for (let i = 0; i < actions.length; i += DISCORD_LAYOUT.buttonsPerRow) {
+    rows.push(actions.slice(i, i + DISCORD_LAYOUT.buttonsPerRow));
+  }
+  if (controls.length === 0) return rows;
+  const last = rows[rows.length - 1];
+  if (last && last.length + controls.length <= DISCORD_LAYOUT.buttonsPerRow) {
+    last.push(...controls);
+  } else {
+    rows.push([...controls]);
+  }
   return rows;
 }
 
