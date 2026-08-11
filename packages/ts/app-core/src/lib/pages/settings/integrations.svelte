@@ -65,7 +65,7 @@
 			now = Date.now();
 		} catch {
 			// Leave `links` as it was: a stale list is still a truer answer than an
-			// empty one, and the card below says the reading is out of date.
+			// empty one, and the note below says the reading is out of date.
 			listFailed = true;
 		}
 	}
@@ -284,7 +284,7 @@
 
 		{#if listFailed && hasLinks}
 			<p class="text-sm text-muted-foreground">
-				This list was last read a moment ago and couldn't be refreshed just now.
+				Couldn't refresh this list just now, so it may be out of date.
 			</p>
 		{/if}
 	</div>

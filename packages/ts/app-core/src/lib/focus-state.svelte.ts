@@ -423,7 +423,7 @@ class FocusStateStore {
 	 *
 	 * The 409 branch is the interesting one. Both codes mean somebody else moved
 	 * first, and both carry the fresh row in the response BODY — which
-	 * `PendiApiError` does not expose (it parses `status`, `code` and `message`
+	 * `PendiApiError` does not expose (it parses `status`, `code` and `detail`
 	 * only). So we re-read instead of unpacking it: one extra GET on a rare race,
 	 * and the outcome BOT.md asks for — re-render, never retry with a stale
 	 * version.
