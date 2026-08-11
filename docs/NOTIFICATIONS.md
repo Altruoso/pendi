@@ -32,7 +32,8 @@ chat account and never installed the app has none.
 ## A category is a thing a person can silence on its own
 
 `NotificationCategory` is not a taxonomy of features; it is the list of switches
-a person is offered. Two entries that look like one thing are split whenever
+a person is offered — twelve of its thirteen entries, since `billing` has no key
+of its own (below). Two entries that look like one thing are split whenever
 silencing one would cost the user the other.
 
 - **`messages` and `circleMessages` are separate keys.** A busy circle is the
@@ -76,10 +77,24 @@ themselves. OFF for anything the product initiates.**
 | `planBlocks`                                                                                           | OFF     | Opt-in as a category, and opt-in **again** per block, so nothing nags       |
 | `dayBrief`                                                                                             | OFF     | A daily self-invited summary is welcome; a daily uninvited one is a summons |
 | `mediaReleases`                                                                                        | OFF     | A content broadcast, not a person — invited in context from the Playlist    |
+| `chatNudges` (a channel, not a category)                                                               | OFF     | Linking an account to ask a bot things is not consent to be spoken to first |
 
 The opt-in defaults also protect people who are already here: a schema default of
 `false` means no existing user is ever retroactively enrolled into a broadcast by
 a deploy.
+
+**`chatNudges` is the sharpest instance of that rule, which is why it sits in the
+table despite not being a category at all.** It is the thirteenth key in
+`NotificationPrefs` and gates a whole delivery channel rather than one kind of
+notice — the way quiet hours cuts across every category, except that this one is
+a single boolean and belongs beside the switches it qualifies. Every chat account
+linked before it existed was linked so the _person_ could ask a bot things.
+Defaulting it ON would have read that as permission to start the conversation,
+retroactively, for everyone — and unlike a broadcast a person can silence from
+the screen below, their only remedy would have been disconnecting an account they
+wanted for something else. See [BOT.md § Nudges](BOT.md#nudges); the consent
+really belongs at the moment of linking, and the approval page is where it should
+be asked.
 
 `planBlocks` is the strictest of the three. The category switch is only the first
 of three deliberate acts; the per-block `notifyAtStart` flag on an event override

@@ -134,7 +134,11 @@
 		planBlocks: false,
 		dayBrief: false,
 		mediaReleases: false,
-		comparisons: true
+		comparisons: true,
+		// A channel switch rather than a category, so it has no row in the
+		// sections above yet — seeded at the schema default, which is OFF because
+		// linking a chat account is not consent to be spoken to first.
+		chatNudges: false
 	});
 	let quiet = $state<NotificationQuietHoursState>({
 		enabled: false,

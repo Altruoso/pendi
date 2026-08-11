@@ -389,13 +389,31 @@ circle, story and project ids that join two nudges into that same mapping: two
 linked people in one two-party conversation each get a notice naming it, and a
 reader holding both learns which chat identity belongs to which Pendi account
 without a single id being spelled out. So the chat payload is a strictly narrower
-bag, built only through `toChatNudgeData`, and the collapse key travels as an
-opaque digest — because `messages.service.ts` sets that key to the raw
-conversation id and one comparison key interpolates an `actorId`, so forwarding
-it verbatim beside a narrowed `data` would have been theatre. Equal tags still
-mean "the same notification", which is the only thing a consumer ever asks of
-one. Resolving a person to their linked identities stays Pendi's half of the job,
-and it happens before the publish.
+bag, built only through `toChatNudgeData`, and the collapse key travels as a
+digest — because `messages.service.ts` sets that key to the raw conversation id
+and one comparison key interpolates an `actorId`, so forwarding it verbatim
+beside a narrowed `data` would have been theatre. Equal tags still mean "the same
+notification", which is the only thing a consumer ever asks of one. Resolving a
+person to their linked identities stays Pendi's half of the job, and it happens
+before the publish.
+
+**That has a price an adapter has to design around: not every nudge can be
+linked.** A notice can be deep-linked when its routing datum is `entityId`, which
+survives the narrowing — `planBlock`, `reminder`, `comparison`, and
+`planTogether` for both the circle hangout and the one-to-one meetup. For the
+rest, the only thing that pointed anywhere was one of the dropped ids:
+`message` (a DM or a circle's, which routed on `conversationId`),
+`friendRequest` and `friendAccepted` (on `actorId`), `story` (on `storyId`),
+`project` (on `projectId`), and `circleInvite` (on `circleId`). `dayBrief` and
+`mediaRelease` never carried a target at all, and `billing` never reaches this
+channel. Those render as a message that says the thing and invites the person to
+open Pendi — which is honest, since a nudge is a tap on the shoulder rather than
+a second app.
+
+If a kind genuinely needs to land somewhere, the answer is a per-nudge token the
+adapter hands back, never the entity id: a token is meaningless to anyone who
+intercepts it, and re-adding the id would restore the join this narrowing exists
+to break.
 
 **Quiet hours are judged twice, against two different clocks.** The notifier
 holds a notice by the zone the person's most recent DEVICE reported, which is the

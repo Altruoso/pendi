@@ -229,16 +229,36 @@ export function toChatNudgeData(
 }
 
 /**
- * A collapse key reduced to something that compares equal and reveals nothing.
+ * A collapse key reduced to something that still compares equal but no longer
+ * spells an identifier out.
  *
- * Unsalted on purpose. A salt would defend a guessable input, and every collapse
- * key carrying an identifier carries a high-entropy one (a record id, a user id);
- * the guessable ones are dates, which confirm nothing worth confirming. A salt
- * here would be key management bought for no measurable gain — and since no
- * consumer ever verifies a tag, it would only ever have been a constant.
+ * **What this is actually for.** It stops the narrowing next door from being
+ * undone by the field beside it. Removing `actorId` and `conversationId` from
+ * `data` accomplishes nothing while `collapseKey` travels verbatim, because
+ * `messages.service.ts` sets that key to the raw conversation id and one
+ * comparison key interpolates an `actorId` — the ids would simply have moved one
+ * field over. A digest is what makes the removal real.
  *
- * Truncated to 16 hex characters: collision would merely suppress one duplicate
- * DM, and at 64 bits it will not happen.
+ * **It is NOT confidentiality against someone reading the broker, and it must
+ * not be sold as such.** A digest of a known input can be confirmed by anyone
+ * holding a candidate: hash it, compare. Entropy does not help — confirmation is
+ * the realistic attack, not guessing — so a HMAC under a server-side pepper is
+ * the construction that would defeat it, and it is deployable here, since only
+ * this side ever computes a tag and no consumer verifies one.
+ *
+ * It is not bought, because it would be a lock fitted beside an open window. The
+ * tag rides in the same message as `title` and `body`, in plaintext, which say
+ * far more than a confirmed hash does: whoever can read the queue can already
+ * read "Sam sent you a message". The queue is trusted infrastructure inside the
+ * deployment, firewalled like the service routes (docs/BOT.md), and holds ten
+ * minutes of messages. A pepper would raise the cost of learning something
+ * strictly less revealing than the sentence printed next to it, in exchange for
+ * a secret to configure, rotate, and get wrong.
+ *
+ * If a nudge ever stops carrying its own copy, revisit this in the same change.
+ *
+ * Truncated to 16 hex characters: a collision would merely suppress one
+ * duplicate DM, and at 64 bits it will not happen.
  */
 function collapseTag(collapseKey: string): string {
   return createHash("sha256").update(collapseKey).digest("hex").slice(0, 16);
