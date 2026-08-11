@@ -52,8 +52,10 @@ npm install discord.js
 ```
 
 `@pendi/client` and `@pendi/types` come along as dependencies. **Node 18+** (it
-uses the global `fetch`), and the Discord examples target **discord.js 14.16+**,
+uses the global `fetch`), and the Discord examples target **discord.js 14.19+**,
 including 14.25 and later — see the note on reading modal values below.
+(14.19.0 is the real floor: `deferReply({ flags })` needs 14.17, and passing an
+`ActionRowBuilder` to `editReply`/`followUp` needs 14.19.0.)
 
 ## Quickstart: a discord.js bot in one file
 
@@ -184,15 +186,29 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
  * EPHEMERAL always, which is the fail-safe direction, and post a public
  * follow-up in the rare case a handler asked for `channel`. Deferring public
  * and hoping would leak somebody's day into a room on every private reply.
+ *
+ * **`update` edits; only `finish` may post anything new.** `update` is called
+ * repeatedly while an AI turn streams, so a `followUp` in there would post a
+ * fresh message roughly once a second instead of revising one. Keep that split
+ * in any port you write: update revises, finish concludes.
  */
-function respond(i: ChatInputCommandInteraction | ButtonInteraction) {
-  const send = async (r: Reply) => {
-    await i.editReply(render(r));
-    if (r.audience === "channel") {
-      await i.followUp({ ...render(r), flags: undefined });
-    }
+function respond(
+  i: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction,
+) {
+  return {
+    update: async (r: Reply) => {
+      await i.editReply(render(r));
+    },
+    finish: async (r: Reply) => {
+      await i.editReply(render(r));
+      if (r.audience === "channel") {
+        // The ephemeral flag is set at defer time and cannot be unset, so a
+        // public answer is a SECOND message. Public-ness is the absence of the
+        // flag — there is nothing to pass to make it public.
+        await i.followUp(render(r));
+      }
+    },
   };
-  return { update: send, finish: send };
 }
 
 client.on("interactionCreate", async (i) => {
@@ -375,14 +391,21 @@ dispatched** as the modal's own id. The submission then comes straight back.
 passing it to your port, so a port that sees a `form` can decline to send a
 message and let the caller open a modal instead:
 
+**This `isButton()` branch REPLACES the one in the quickstart** — it is the same
+branch, taught to handle a form. Discord refuses `showModal` on an interaction
+that has already been deferred, so it can only defer once it knows the answer is
+not a form. Use this version; do not add it alongside.
+
 ```ts
 import {
   ActionRowBuilder,
+  MessageFlags,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
-  type BotForm,
 } from "discord.js";
+// The form shape is ours, not discord.js's.
+import type { BotForm } from "@pendi/bot-core";
 
 /** A Reply's `form`, as a Discord modal carrying the action id as its own. */
 function buildModal(actionId: string, form: BotForm) {
@@ -395,14 +418,20 @@ function buildModal(actionId: string, form: BotForm) {
           new TextInputBuilder()
             .setCustomId(f.key)
             .setLabel(f.label)
-            .setStyle(TextInputStyle.Short)
-            .setRequired(f.required ?? false),
+            // Discord has no numeric input, so a `number` field is a short line
+            // the owning action parses — but honour the distinction anyway:
+            // a `text` field may want room to write in.
+            .setStyle(
+              f.kind === "number" ? TextInputStyle.Short : TextInputStyle.Paragraph,
+            )
+            .setRequired(f.required ?? false)
+            .setPlaceholder(f.placeholder ?? ""),
         ),
       ),
     );
 }
 
-// A button whose answer is a form: show the modal instead of a message.
+// A button, which may answer with a form.
 if (i.isButton()) {
   const reply = await runtime.handleAction({
     platform: { kind: "discord", userId: i.user.id, channelId: i.channelId },
@@ -413,12 +442,14 @@ if (i.isButton()) {
     reply: {
       update: async () => {},
       finish: async (r) => {
-        if (!r.form) await i.reply({ ...render(r), flags: MessageFlags.Ephemeral });
+        if (!r.form) {
+          await i.reply({ ...render(r), flags: MessageFlags.Ephemeral });
+        }
       },
     },
   });
-  // Note: no deferReply on this path — Discord refuses showModal on a deferred
-  // interaction, so a form-bearing button must answer within the three seconds.
+  // No deferReply on this path: Discord refuses showModal on a deferred
+  // interaction, so a form-bearing button must answer within three seconds.
   if (reply.form) await i.showModal(buildModal(i.customId, reply.form));
 }
 
@@ -426,13 +457,23 @@ if (i.isButton()) {
 if (i.isModalSubmit()) {
   await i.deferReply({ flags: MessageFlags.Ephemeral });
   await runtime.handleAction({
-    platform: { kind: "discord", userId: i.user.id, channelId: i.channelId },
+    platform: {
+      kind: "discord",
+      userId: i.user.id,
+      // ModalSubmitInteraction's channelId is nullable.
+      channelId: i.channelId ?? undefined,
+    },
     actionId: i.customId,
     caps: CAPS,
+    // Read straight off the interaction: the submitted field ids ARE the keys
+    // we set on the modal. Keys plus `getTextInputValue`, never the collection's
+    // VALUES — the entry shape changed in discord.js 14.25.1 and `f.value`
+    // breaks on it, while the accessor is stable.
     values: Object.fromEntries(
-      // `getTextInputValue`, not `fields.fields` — the internal collection's
-      // shape changed in discord.js 14.25.1 and `f.value` breaks on it.
-      form.fields.map((f) => [f.key, i.fields.getTextInputValue(f.key)]),
+      [...i.fields.fields.keys()].map((key) => [
+        key,
+        i.fields.getTextInputValue(key),
+      ]),
     ),
     reply: respond(i),
   });
@@ -491,9 +532,11 @@ const port = (respond: (body: unknown) => Promise<void>) => ({
 });
 
 // 3. Route slash commands and block actions into the runtime.
-// NOTE: `kind` is a `ChatPlatformKind`, which today is just `"discord"`.
-// A new platform is a new value on that enum in @pendi/types — one line —
-// plus this adapter. Until it is added, this sketch will not typecheck.
+// @readme-expect-error — `kind` is a `ChatPlatformKind`, which today is just
+// `"discord"`. A new platform is a new value on that enum in @pendi/types —
+// one line — plus this adapter. Until it is added, this sketch does not
+// typecheck, and the README's own compile check asserts that it doesn't:
+// the day someone adds "slack", this comment has to go.
 app.command("/pendi", async ({ command, ack, respond }) => {
   await ack();
   await runtime.handleCommand({
@@ -527,8 +570,13 @@ payload-less; which stream it arrived on is what identifies the person), and
 only while at least one card is on screen.
 
 ```ts
+import { FocusWatcher, renderFocus } from "@pendi/bot-core";
+import type { PendiClient } from "@pendi/client";
+
 // `clientFor` is yours: an authenticated PendiClient for that Pendi user —
 // in practice the same construction the pipeline does, over the same session.
+declare function clientFor(pendiUserId: string): PendiClient;
+
 const watcher = new FocusWatcher(clientFor);
 
 const stop = watcher.register(pendiUserId, message.id, async () => {
@@ -580,8 +628,10 @@ Worth knowing, because they explain behaviour you might otherwise "fix":
 ## Public API and stability
 
 Everything exported from the package root is the public surface;
-`src/index.ts` is the authoritative list. Anything reached by a deep import
-(`@pendi/bot-core/dist/…`) is not public and will move.
+`src/index.ts` is the authoritative list. The `exports` map declares only `"."`,
+so deep imports (`@pendi/bot-core/dist/…`) are refused by Node and by any
+bundler that honours it — there is no unsupported-but-reachable back door to
+warn you off.
 
 **The API is unstable until 1.0.** At `0.x` a minor bump may break it. Pin an
 exact version if you depend on it, and read the changelog before moving.
@@ -624,8 +674,9 @@ the format; people press them anyway, which is why the answer is warm.
 
 ## The canonical adapter
 
-`apps/discord/bot` in the Pendi repository is the reference implementation and
-the largest example of everything above _(lands with the bot)_.
+`apps/discord/bot` in the Pendi repository will be the reference implementation
+and the largest example of everything above, once it lands. It is being built
+alongside this package and is not merged yet.
 
 ### What the design rests on
 
