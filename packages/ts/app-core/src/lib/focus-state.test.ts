@@ -293,7 +293,11 @@ describe('losing a race', () => {
 
 		expect(store.session?.version).toBe(9);
 		expect(store.remainingSec).toBe(300);
-		expect(h.toastPlain).toHaveBeenCalledWith('Picked up your timer from another device.');
+		// The press was REFUSED, and the line says so. "Picked up your timer" would
+		// describe a benign sync and quietly hide that the pause never happened.
+		expect(h.toastPlain).toHaveBeenCalledWith(
+			"Your timer moved on somewhere else — that didn't go through."
+		);
 		// The one thing that is always wrong: retrying with the stale version.
 		expect(h.pauseFocus).toHaveBeenCalledTimes(1);
 	});
@@ -313,6 +317,65 @@ describe('losing a race', () => {
 		await settle();
 		expect(store.session?.version).toBe(12);
 		expect(store.session?.workMin).toBe(25);
+		// A different fact from a version conflict: this press DID land somewhere,
+		// and the surface has simply caught up with it.
+		expect(h.toastPlain).toHaveBeenCalledWith('Picked up your timer from somewhere else.');
+	});
+
+	it('keeps the NEWEST press when replies come back out of order', async () => {
+		h.getLiveFocus.mockResolvedValue(running());
+		const store = await freshStore();
+		void store.session;
+		await settle();
+
+		const held = running({
+			phase: 'paused',
+			pausedFrom: 'work',
+			pausedRemainingSec: 900,
+			version: 4
+		});
+		delete held.phaseEndsAt;
+		const backAgain = running({ version: 5 });
+
+		let releasePause: (s: LiveFocusSession) => void = () => {};
+		let releaseResume: (s: LiveFocusSession) => void = () => {};
+		h.pauseFocus.mockReturnValue(new Promise((r) => (releasePause = r)));
+		h.resumeFocus.mockReturnValue(new Promise((r) => (releaseResume = r)));
+
+		const pausing = store.pause();
+		const resuming = store.resume();
+
+		// The resume is answered first, then the pause — the reply order the
+		// network is free to choose and the press order the person did not.
+		releaseResume(backAgain);
+		await settle();
+		releasePause(held);
+		await Promise.all([pausing, resuming]);
+		await settle();
+
+		// The pause's reply is stale, not wrong: adopting it would undo a press the
+		// person made after it and leave the timer held when they asked it to run.
+		expect(store.phase).toBe('work');
+		expect(store.session?.version).toBe(5);
+	});
+
+	it('does not let a reply resurrect a session that was stopped', async () => {
+		h.getLiveFocus.mockResolvedValue(running());
+		const store = await freshStore();
+		void store.session;
+		await settle();
+
+		let releasePause: (s: LiveFocusSession) => void = () => {};
+		h.pauseFocus.mockReturnValue(new Promise((r) => (releasePause = r)));
+
+		const pausing = store.pause();
+		await store.stop('abandon');
+		expect(store.active).toBe(false);
+
+		releasePause(running({ version: 4 }));
+		await pausing;
+		await settle();
+		expect(store.active).toBe(false);
 	});
 });
 
@@ -329,7 +392,7 @@ describe('ended somewhere else', () => {
 
 		expect(store.active).toBe(false);
 		expect(store.mmss).toBe('00:00');
-		expect(h.toastPlain).toHaveBeenCalledWith('That focus session wrapped up on another device.');
+		expect(h.toastPlain).toHaveBeenCalledWith('That focus session wrapped up somewhere else.');
 	});
 
 	it('does not mourn a session that was never there', async () => {

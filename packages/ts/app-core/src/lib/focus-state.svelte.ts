@@ -76,6 +76,18 @@ class FocusStateStore {
 	 *  that already earned four intervals stays silent instead of toasting four
 	 *  times. */
 	#announced: number | null = null;
+	/**
+	 * Which press we are on. Bumped by every mutation; a reply is adopted only if
+	 * its press is still the newest one.
+	 *
+	 * Replies can land out of order — pause then resume, the resume answered
+	 * first — and without this the LOSER's row is what stays on screen until some
+	 * later event happens to correct it. It also stops a reply from resurrecting
+	 * a session the user has since stopped. Comparing `version` instead would not
+	 * do: a run started after a stop begins again at 1, so the newer row can
+	 * carry the smaller number.
+	 */
+	#seq = 0;
 
 	// ── Reading ────────────────────────────────────────────────────────────────
 
@@ -91,9 +103,12 @@ class FocusStateStore {
 		return this.session !== null;
 	}
 
-	/** True until the first read of the server's answer — so a surface can hold
-	 *  its idle pickers back rather than flashing them at someone who has a timer
-	 *  running. */
+	/** True until the first read of the server's answer, which is what the Start
+	 *  button is disabled on: pressing it before we know whether a run is already
+	 *  going is the one way to end up asking for a second one. It is a guard on
+	 *  the ACTION, not a reason to withhold the idle view — hydration begins the
+	 *  moment any surface reads this store (the mini-pill does, at page load), so
+	 *  a loading state on the sheet would be chrome for a moment nobody sees. */
 	get loading(): boolean {
 		this.#ensure();
 		return !this.#hydrated;
@@ -153,16 +168,20 @@ class FocusStateStore {
 		// would flicker the press away and then put it back. Once known (which is
 		// every later press), this is synchronous.
 		const local = this.#settled ? this.#isLocal : await this.#localBacked();
+		const mine = ++this.#seq;
 		this.#adopt(startedSession({ workMin, breakMin, todoId }, Date.now()));
 		if (local) return;
 		try {
-			this.#adopt(await api.startFocus({ workMin, breakMin, todoId, replace: false }));
+			this.#adoptIfCurrent(
+				mine,
+				await api.startFocus({ workMin, breakMin, todoId, replace: false })
+			);
 		} catch (err) {
 			// FOCUS_ALREADY_ACTIVE means another surface got there first. The honest
 			// answer is that person's real timer, not a second one — so adopt it
 			// rather than sending `replace` nobody asked for. (Replacing IS offered:
 			// Reset abandons what's running, and Start then has a clear field.)
-			await this.#recover(err, 'start');
+			await this.#recover(err, 'start', mine);
 		}
 	}
 
@@ -171,14 +190,15 @@ class FocusStateStore {
 		const s = this.#session;
 		if (!s) return;
 		const version = s.version;
+		const mine = ++this.#seq;
 		// Synchronous, so the button answers within the frame it was pressed. A
 		// session on screen means hydration already ran, so `#isLocal` is settled.
 		this.#adopt(pausedSession(s, Date.now()));
 		if (this.#isLocal) return;
 		try {
-			this.#adopt(await api.pauseFocus(version));
+			this.#adoptIfCurrent(mine, await api.pauseFocus(version));
 		} catch (err) {
-			await this.#recover(err, 'pause');
+			await this.#recover(err, 'pause', mine);
 		}
 	}
 
@@ -187,12 +207,13 @@ class FocusStateStore {
 		const s = this.#session;
 		if (!s) return;
 		const version = s.version;
+		const mine = ++this.#seq;
 		this.#adopt(resumedSession(s, Date.now()));
 		if (this.#isLocal) return;
 		try {
-			this.#adopt(await api.resumeFocus(version));
+			this.#adoptIfCurrent(mine, await api.resumeFocus(version));
 		} catch (err) {
-			await this.#recover(err, 'resume');
+			await this.#recover(err, 'resume', mine);
 		}
 	}
 
@@ -201,12 +222,13 @@ class FocusStateStore {
 		const s = this.#session;
 		if (!s) return;
 		const version = s.version;
+		const mine = ++this.#seq;
 		this.#adopt(attachedSession(s, todoId, Date.now()));
 		if (this.#isLocal) return;
 		try {
-			this.#adopt(await api.updateLiveFocus({ version, todoId }));
+			this.#adoptIfCurrent(mine, await api.updateLiveFocus({ version, todoId }));
 		} catch (err) {
-			await this.#recover(err, 'attach');
+			await this.#recover(err, 'attach', mine);
 		}
 	}
 
@@ -224,6 +246,9 @@ class FocusStateStore {
 		const version = s.version;
 		const now = Date.now();
 		const local = this.#isLocal;
+		// Stopping takes a sequence number too, so a pause or resume still in
+		// flight cannot resurrect the run its reply describes.
+		const mine = ++this.#seq;
 		this.#adopt(null);
 
 		if (local) {
@@ -248,10 +273,10 @@ class FocusStateStore {
 			// timer is going away either way, and the refetch below tells the truth
 			// about whether anything is still running.
 			if (err instanceof PendiApiError && err.status === 409) {
-				await this.refresh({ quiet: true });
+				if (mine === this.#seq) await this.refresh({ quiet: true });
 				return {};
 			}
-			await this.#recover(err, 'stop');
+			await this.#recover(err, 'stop', mine);
 			return {};
 		}
 	}
@@ -275,7 +300,7 @@ class FocusStateStore {
 			// abandoned) this run on another device. Clean up quietly and say so
 			// once — no alarm, and nothing to do about it.
 			if (had && next === null && !opts.quiet) {
-				toast('That focus session wrapped up on another device.');
+				toast('That focus session wrapped up somewhere else.');
 			}
 		} catch (err) {
 			if (err instanceof ServerRequiredError) {
@@ -301,6 +326,14 @@ class FocusStateStore {
 		// events at all, so a reconnect re-reads unconditionally.
 		onLiveReconnect(() => void this.refresh());
 		void this.refresh({ quiet: true });
+	}
+
+	/** Adopt a reply only while its press is still the newest one. A superseded
+	 *  reply is not wrong, just stale — and drawing it would undo the press the
+	 *  person made after it. */
+	#adoptIfCurrent(mine: number, next: LiveFocusSession | null): void {
+		if (mine !== this.#seq) return;
+		this.#adopt(next);
 	}
 
 	/** Replace the session and keep the ticker in step with it. */
@@ -388,22 +421,38 @@ class FocusStateStore {
 	 * Something went wrong on a write. Work out what, and end up drawing the
 	 * truth either way.
 	 *
-	 * The 409 branch is the interesting one. `FOCUS_VERSION_CONFLICT` and
-	 * `FOCUS_ALREADY_ACTIVE` both mean somebody else moved first, and both carry
-	 * the fresh row in the response BODY — which `PendiApiError` does not expose
-	 * (it parses `status`, `code` and `message` only). So we re-read instead of
-	 * unpacking it: one extra GET on a rare race, and the outcome BOT.md asks
-	 * for — re-render, never retry with a stale version.
+	 * The 409 branch is the interesting one. Both codes mean somebody else moved
+	 * first, and both carry the fresh row in the response BODY — which
+	 * `PendiApiError` does not expose (it parses `status`, `code` and `message`
+	 * only). So we re-read instead of unpacking it: one extra GET on a rare race,
+	 * and the outcome BOT.md asks for — re-render, never retry with a stale
+	 * version.
+	 *
+	 * They are two different pieces of news, though, and get two different lines:
+	 *
+	 *   • `FOCUS_ALREADY_ACTIVE` — the press DID land somewhere, just earlier and
+	 *     elsewhere. There is a timer, it is yours, and this surface has simply
+	 *     caught up with it.
+	 *   • `FOCUS_VERSION_CONFLICT` — the press was REFUSED. Saying "picked up your
+	 *     timer" here would describe a benign sync and quietly hide that the pause
+	 *     the person just asked for did not happen.
 	 */
-	async #recover(err: unknown, action: string): Promise<void> {
+	async #recover(err: unknown, action: string, mine?: number): Promise<void> {
 		if (err instanceof ServerRequiredError) {
 			// The optimistic row applied above is the session now.
 			this.#backing = 'local';
 			return;
 		}
+		// A superseded press has already been overtaken by a newer one; re-reading
+		// for it would drag the screen back to where it used to be.
+		if (mine !== undefined && mine !== this.#seq) return;
 		if (err instanceof PendiApiError && err.status === 409) {
 			await this.refresh({ quiet: true });
-			toast('Picked up your timer from another device.');
+			toast(
+				err.code === 'FOCUS_VERSION_CONFLICT'
+					? "Your timer moved on somewhere else — that didn't go through."
+					: 'Picked up your timer from somewhere else.'
+			);
 			return;
 		}
 		console.error('[focus] could not', action, err);
