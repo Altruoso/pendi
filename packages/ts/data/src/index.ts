@@ -203,4 +203,15 @@ export {
   ExternalEventRepository,
   type CalendarSyncStamp,
 } from "./repositories/calendar.repository";
+export {
+  IntegrationLinkRepository,
+  type IntegrationLinkRow,
+  type IntegrationLinkInput,
+  type IntegrationLinkRequestRow,
+  type IntegrationLinkRequestInput,
+} from "./repositories/integration-link.repository";
+export {
+  FocusStateRepository,
+  type LiveFocusPatch,
+} from "./repositories/focus-state.repository";
 export { canonicalizeEmail } from "./canonical-email";

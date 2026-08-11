@@ -81,6 +81,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE TABLE IF NOT EXISTS plan_conflict_decision SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS tracker_comparison SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS tracker_comparison_member SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS integration_link SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS integration_link_request SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS focus_state SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS schedule_user ON schedule FIELDS user;
     DEFINE INDEX IF NOT EXISTS override_user_date ON override FIELDS user, date;
     DEFINE INDEX IF NOT EXISTS tracked_media_user ON tracked_media FIELDS user;
@@ -214,5 +217,25 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- so the narrow one has to win alphabetically, and "tracker" < "user".
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_tracker ON tracker_comparison_member FIELDS tracker;
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_user ON tracker_comparison_member FIELDS user;
+    -- Chat-platform links. Read two ways, both hot: by owner (the Settings
+    -- list, and the purge) and by platform identity (every single bot command,
+    -- which starts by asking "whose account is this?").
+    --
+    -- The identity index is UNIQUE, and that is the RULE rather than an
+    -- optimisation: one platform account speaks for exactly one Pendi account,
+    -- so approving the same account twice MOVES the link instead of leaving two
+    -- rows a lookup would have to choose between. Both columns are top-level
+    -- scalars beside nothing nested, because SurrealDB will not use a composite
+    -- index whose second column is a nested path.
+    DEFINE INDEX IF NOT EXISTS integration_link_user ON integration_link FIELDS user;
+    DEFINE INDEX IF NOT EXISTS integration_link_identity ON integration_link FIELDS platform, platformUserId UNIQUE;
+    -- Pending approvals, keyed by the HASH of the one-time code (the code
+    -- itself is never stored). UNIQUE so a hash collision or a double-issue
+    -- fails loudly at write rather than leaving two codes that both work.
+    DEFINE INDEX IF NOT EXISTS integration_link_request_code ON integration_link_request FIELDS codeHash UNIQUE;
+    -- The live focus timer. Its record id IS the user id (one running timer per
+    -- person, structurally), so this index serves the purge and any sweep
+    -- rather than the ordinary read, which addresses the row directly.
+    DEFINE INDEX IF NOT EXISTS focus_state_user ON focus_state FIELDS user;
   `);
 }

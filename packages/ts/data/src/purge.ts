@@ -125,6 +125,23 @@ export const STATEMENTS: readonly string[] = [
   // row: these outlive the day they were made on, so reaching them through a
   // plan or an override would strand every one of them permanently.
   `DELETE plan_conflict_decision WHERE ${USER_WHERE};`,
+  // Chat-platform links, and the live focus timer.
+  //
+  // Both are purged BY COLUMN even though `focus_state`'s record id is the user
+  // id: the column is what makes the delete independent of the id convention,
+  // so a row written by any future door still goes. Deleting the link rows is
+  // also what makes the departing account unreachable from the platform — a
+  // bot asking "who is this?" afterwards resolves nobody.
+  //
+  // DELIBERATE EXCEPTION — `integration_link_request` is NOT here, and has no
+  // `user` column to purge by, because no user exists yet when the row is
+  // written: a pending approval names a PLATFORM account and nothing else, and
+  // only the approval that consumes it decides whose it was. Those rows are
+  // single-use (consumed on approve) and short-lived (swept opportunistically
+  // by the next start), so nothing of this user's survives in them; the one
+  // thing that could — an approval they never completed — names them nowhere.
+  `DELETE integration_link WHERE ${USER_WHERE};`,
+  `DELETE focus_state WHERE ${USER_WHERE};`,
 ];
 
 /** All `$uid`-parameterized statements, ready to join into one query() call. */
@@ -199,4 +216,6 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "calendar_source",
   "calendar_feed",
   "plan_conflict_decision",
+  "integration_link",
+  "focus_state",
 ]);

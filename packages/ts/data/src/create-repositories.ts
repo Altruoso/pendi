@@ -99,6 +99,8 @@ import {
   CalendarSourceRepository,
   ExternalEventRepository,
 } from "./repositories/calendar.repository";
+import { IntegrationLinkRepository } from "./repositories/integration-link.repository";
+import { FocusStateRepository } from "./repositories/focus-state.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -174,6 +176,12 @@ export interface PendiRepositories {
   calendarFeeds: CalendarFeedRepository;
   calendarSources: CalendarSourceRepository;
   externalEvents: ExternalEventRepository;
+  /** Chat-platform accounts a person has connected, and the pending approvals
+   *  that become them. */
+  integrationLinks: IntegrationLinkRepository;
+  /** The ONE live pomodoro a person is inside right now — the finished runs it
+   *  leaves behind live in `focusSessions`. */
+  focusState: FocusStateRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -269,5 +277,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     calendarFeeds: new CalendarFeedRepository(handle),
     calendarSources: new CalendarSourceRepository(handle),
     externalEvents: new ExternalEventRepository(handle),
+    integrationLinks: new IntegrationLinkRepository(handle),
+    focusState: new FocusStateRepository(handle),
   };
 }

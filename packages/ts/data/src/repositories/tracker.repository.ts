@@ -8,6 +8,19 @@ import { BaseRepository } from "../base.repository";
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /**
+ * The two sentinels {@link TrackerRepository.logDelta} throws INSIDE its
+ * transaction to abort it, and matches on the way out.
+ *
+ * SurrealDB rolls a transaction back on `THROW`, which is what lets one query
+ * both DECIDE and WRITE: the refusal reaches the caller having changed nothing.
+ * The strings are ours rather than the engine's, so matching them is exact —
+ * a vendor's phrasing changes between versions, and a mis-matched refusal here
+ * would look like a successful log of zero.
+ */
+const NOT_FOUND = "tracker_not_found";
+const NOT_MANUAL = "tracker_not_manual";
+
+/**
  * A tracker meta patch, plus the two META fields that must be able to say
  * "cleared".
  *
@@ -164,6 +177,97 @@ export class TrackerRepository extends BaseRepository {
       { data, now: updatedAt, tid: id, uid: userId },
     );
     return this.get(userId, id);
+  }
+
+  /**
+   * Move ONE day by a signed amount, server-side, in one transaction.
+   *
+   * This is the tap, and it exists because {@link setData} cannot be one.
+   * Writing the series wholesale is the deletion-safe path for an EDIT, and it
+   * is a lost update for an INCREMENT: two taps read `3`, both write `4`, and
+   * one of them is simply gone. That race is not theoretical here — a person
+   * logs from a phone widget, a browser tab and a chat bot, and the whole point
+   * of the bot is that it acts while they are somewhere else.
+   *
+   * So the arithmetic happens where the data is. The row is read, the day is
+   * computed and the write applied inside ONE transaction, and the value that
+   * comes back is what the row now holds rather than what the caller guessed.
+   *
+   * Four decisions worth stating, because every door has to agree on them:
+   *
+   * - **The result floors at 0**, so undoing more than you logged is harmless.
+   * - **A result of 0 REMOVES the day key** (`object::remove`), so the day
+   *   reads as un-logged rather than as a deliberate zero — a distinction the
+   *   heatmap's empty cell already makes, and one a stored `0` would erase.
+   * - **`notes` and every other day survive.** The write touches
+   *   `data.counts` only, and inside it exactly one key, so a note about a
+   *   different day cannot be collateral.
+   * - **Only MANUAL trackers accept it**, and "manual" is judged the way
+   *   `TrackerSource` judges it — absent, `manual`, or the legacy `self` that
+   *   preprocess maps forward. A bare `source = 'manual'` predicate would have
+   *   refused every tracker created before that rename, which is a live tracker
+   *   that suddenly cannot be tapped.
+   *
+   * Returns the day and its new value, or which of the two refusals applies:
+   * `'not-found'` (no such tracker for this user) and `'not-manual'` (a derived
+   * tracker computes its days from a signal spec, and an external one belongs
+   * to the caller that ingests it) are distinguished from the SAME read, so the
+   * API can answer 404 and 409 without a second query to tell them apart.
+   */
+  async logDelta(
+    userId: string,
+    trackerId: string,
+    date: string,
+    delta: number,
+  ): Promise<{ date: string; value: number } | "not-found" | "not-manual"> {
+    const stmts = [
+      `LET $rows = (SELECT * FROM tracker
+         WHERE meta::id(id) = $tid AND ${USER_WHERE} LIMIT 1);`,
+      `IF array::len($rows) = 0 { THROW '${NOT_FOUND}'; };`,
+      `LET $t = $rows[0];`,
+      // The forward-mapped source set from `TrackerSource`'s preprocess: absent
+      // is the schema's default, and `self` is what `manual` used to be called.
+      `LET $src = ($t.source ?? 'manual');`,
+      `IF $src != 'manual' AND $src != 'self' { THROW '${NOT_MANUAL}'; };`,
+      `LET $counts = ($t.data.counts ?? {});`,
+      `LET $next = math::max([0, ($counts[$date] ?? 0) + $delta]);`,
+      // A dynamic KEY, without dynamic bracket assignment: `object::from_entries`
+      // builds the one-key patch and `object::extend` folds it in, leaving every
+      // sibling day exactly as it was.
+      `UPDATE type::record('tracker', $tid) SET
+         data.counts = IF $next > 0 {
+           object::extend($counts, object::from_entries([[$date, $next]]))
+         } ELSE {
+           object::remove($counts, [$date])
+         },
+         updatedAt = $now;`,
+      `RETURN { date: $date, value: $next };`,
+    ];
+    try {
+      const res = await this.db.query<unknown[]>(
+        ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n"),
+        {
+          tid: trackerId,
+          uid: userId,
+          date,
+          delta,
+          now: new Date().toISOString(),
+        },
+      );
+      // BEGIN answers first, so the closing RETURN is the last statement's
+      // result: `stmts.length` once the offset is applied.
+      const out = res[stmts.length] as
+        | { date?: unknown; value?: unknown }
+        | undefined;
+      return typeof out?.value === "number" && typeof out?.date === "string"
+        ? { date: out.date, value: out.value }
+        : { date, value: 0 };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes(NOT_FOUND)) return "not-found";
+      if (msg.includes(NOT_MANUAL)) return "not-manual";
+      throw e;
+    }
   }
 
   async remove(userId: string, id: string): Promise<void> {

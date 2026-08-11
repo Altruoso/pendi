@@ -49,6 +49,11 @@ const NOT_USER_OWNED = new Set([
   // one predicate on a `user` column.
   "tracker_comparison",
   "tracker_comparison_member",
+  // A pending link approval names a PLATFORM account and no Pendi user — none
+  // exists until somebody approves it — so there is no `user` column to purge
+  // by. The rows are single-use and swept by the start flow; see the comment
+  // beside the integration statements in purge.ts.
+  "integration_link_request",
 ]);
 
 function declaredTables(): string[] {
