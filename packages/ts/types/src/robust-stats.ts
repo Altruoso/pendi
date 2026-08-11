@@ -96,7 +96,7 @@
  * whole family meaningless, and no amount of guarding here would restore it.
  */
 
-import type { ComparisonBand } from "./index.js";
+import type { ComparisonBand } from "./comparisons.js";
 
 /**
  * 0.6745 — the standard normal's 0.75 quantile. Dividing by it rescales the MAD
