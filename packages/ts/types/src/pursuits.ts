@@ -37,44 +37,35 @@ export const PursuitUnit = z.enum([
 ]);
 export type PursuitUnit = z.infer<typeof PursuitUnit>;
 
-/**
- * Where a total came from — which is what decides whether estimate
- * uncertainty needs modelling at all, and therefore which pacing math applies.
- *
- * - `catalog`  a known fact (24 episodes, HLTB's main-story figure). Variance
- *              is ~0, so PERT/buffer machinery would be noise.
- * - `elicited` the person guessed it, so it carries planning-fallacy error and
- *              wants a three-point range (docs/PROJECTS.md § Effort).
- * - `none`     there is no scale — a single completable act, or a practice
- *              with no finish line.
- */
+/** Where a total came from, which is what decides whether estimate uncertainty
+ *  needs modelling at all:
+ *  - `catalog`  a known fact (24 episodes, HLTB main story) — variance ~0.
+ *  - `elicited` a guess, so it carries planning-fallacy error and wants a
+ *               three-point range (docs/PROJECTS.md § Effort).
+ *  - `none`     no scale at all — one completable act, or a practice with no
+ *               finish line. */
 export const TotalSource = z.enum(["catalog", "elicited", "none"]);
 export type TotalSource = z.infer<typeof TotalSource>;
 
-/** What the pursuit is made of. The axis that actually separates
- *  `finish-game` / `finish-show` / `finish-book`, which are identical on every
- *  other axis but drive different units, categories and placement.
+/** What the pursuit is made of — the axis that actually separates
+ *  `finish-game` / `finish-show` / `finish-book`, which differ on nothing else
+ *  yet drive different units, categories and placement.
  *
- *  May SEED a default the person sees and can flip — a game arriving tagged
- *  leisure is the safe direction. It must never decide the register at a
- *  placement or presentation decision, and never override `Pursuit.nature`:
- *  reading work-vs-leisure off the activity is the one move the evidence
- *  directly forbids (docs/WELLBEING_EVIDENCE.md §3). */
+ *  May SEED a default the person can flip; it must never decide the register at
+ *  a placement or presentation decision, nor override `Pursuit.nature`. Reading
+ *  work-vs-leisure off the activity is the one move the evidence directly
+ *  forbids (docs/WELLBEING_EVIDENCE.md §3). */
 export const PursuitMedium = z.enum(["game", "screen", "text", "none"]);
 export type PursuitMedium = z.infer<typeof PursuitMedium>;
 
 /**
  * The orthogonal axes {@link PursuitKind} conflates, so a lifelong practice can
- * hold a dated deliverable and a show can legitimately be someone's job.
+ * hold a dated deliverable and a show can legitimately be someone's job. `kind`
+ * stays the wire contract and the default source; read {@link pursuitShapeOf}
+ * before branching on these.
  *
- * `kind` stays the wire contract and the default source. These axes describe
- * what a pursuit IS; read {@link pursuitShapeOf}'s docstring before branching
- * on them, because the live engine and API sites still key off `kind` and
- * moving one without the others is how a book ends up scheduled as play.
- *
- * Deliberately NOT an axis here: whether the thing is work or leisure. That is
- * the person's call, it lives in `Pursuit.nature`, and inferring it from the
- * activity is the one move the evidence directly forbids
+ * Deliberately NOT an axis: work vs leisure. That is the person's call, it
+ * lives in `Pursuit.nature`, and inferring it from the activity is forbidden
  * (docs/WELLBEING_EVIDENCE.md §3).
  */
 export const PursuitShape = z.object({
@@ -86,13 +77,11 @@ export const PursuitShape = z.object({
 });
 export type PursuitShape = z.infer<typeof PursuitShape>;
 
-/** The lossless mapping from the legacy enum. Every existing row derives its
- *  axes mechanically, so nothing needs migrating before this is useful.
- *
- *  These three axes are chosen to reproduce every live `kind` branch: the
- *  category map and unit map key off `medium`, comfort-game detection is
- *  `medium === "game"`, and the leisure nature default is
- *  `medium !== "none" || !terminal`. If you add an axis, add it because a real
+/** The lossless mapping from the legacy enum — every existing row derives its
+ *  axes mechanically, so nothing needs migrating. The three axes are exactly
+ *  the ones that reproduce every live `kind` branch (category and unit maps key
+ *  off `medium`, comfort-game is `medium === "game"`, the leisure nature
+ *  default is `medium !== "none" || !terminal`); add a fourth only when a real
  *  branch needs it. */
 const SHAPE_BY_KIND: Record<PursuitKind, PursuitShape> = {
   "finish-game": { terminal: true, totalSource: "catalog", medium: "game" },
@@ -106,14 +95,11 @@ const SHAPE_BY_KIND: Record<PursuitKind, PursuitShape> = {
 /**
  * A pursuit's axes: its own `shape` when set, else derived from `kind`.
  *
- * **Scope, stated precisely so nobody over-reads it.** These axes describe
- * what the thing IS — whether it can finish, where its total came from, what
- * it's made of. They do NOT yet drive behaviour: every engine and API site
- * still branches on `kind`, and until the engine track honours `shape`, an
- * override here is inert (notably, the API strips `total` and `targetDate` on
- * write for `kind: "eternal"`). Read this in NEW code; do not go replacing
- * `kind` branches with it until those sites move together, or a book will
- * schedule as play.
+ * **These axes do NOT yet drive behaviour.** Every engine and API site still
+ * branches on `kind`, so an override here is inert until they move (the API
+ * still strips `total` and `targetDate` for `kind: "eternal"`). Read this in
+ * NEW code; replacing a `kind` branch with it before those sites move together
+ * is how a book ends up scheduled as play.
  *
  * Falls back rather than throwing on an unrecognised kind: this runs against
  * on-device rows written by older builds, and a day plan must degrade, never
@@ -133,12 +119,10 @@ export function pursuitShapeOf(p: {
   );
 }
 
-/**
- * Progress toward the finish line. `total` defaults from media metadata at
- * promote time (HLTB main-story hours, episode count) and stays editable.
- * Goal distance is proportional — `d_t = (total − current) / total` — the
- * term the gradient features key off (Kivetz 2006).
- */
+/** Progress toward the finish line. `total` defaults from media metadata at
+ *  promote time (HLTB main-story hours, episode count) and stays editable. Goal
+ *  distance is proportional — `d_t = (total − current) / total`, the term the
+ *  gradient features key off (docs/GOALS.md § Pursuits). */
 export const PursuitProgress = z.object({
   unit: PursuitUnit,
   current: z.number().min(0).default(0),
@@ -173,12 +157,11 @@ export type ProgressUnit = z.infer<typeof ProgressUnit>;
 /** What the progress landed on. Keyed by an enum so a new kind of trackable
  *  thing is a value, never a schema change.
  *
- *  Deliberately no `practice`: what this codebase calls a practice is a
- *  profile {@link Goal}, which is keyed by LABEL and has no stable id, so a
- *  ledger pointed at one would orphan itself the first time the person renamed
- *  it — and renaming a lifelong practice is the ordinary case, not the edge.
- *  A practice with a lifetime ledger is modelled as an `eternal` pursuit
- *  (docs/GOALS.md), which is already covered here. */
+ *  Deliberately no `practice`: a profile `Goal` (time-slices.ts) is keyed by
+ *  LABEL with no stable id, so a ledger pointed at one orphans itself the first
+ *  time somebody renames it — the ordinary case over a lifetime. A practice
+ *  with a lifetime ledger is an `eternal` pursuit (docs/GOALS.md), already
+ *  covered here. */
 export const ProgressSubjectKind = z.enum([
   "pursuit",
   "project",
@@ -195,26 +178,24 @@ export type ProgressSubject = z.infer<typeof ProgressSubject>;
 
 /**
  * One explicit recording that a piece of pending work moved — the single shape
- * behind {@link PursuitLogEntry} and `ProjectLogEntry`, which were already
- * identical apart from their unit and one enum member.
+ * behind {@link PursuitLogEntry} and `ProjectLogEntry` (projects.ts), which
+ * were already identical apart from their unit and one enum member.
  *
- * Recording is deliberate and one-tap: explicit recording beats passive
- * tracking (Harkin 2016, d 0.43 vs 0.29), and progress monitoring is the one
- * mechanism in this whole domain with clean experimental backing for causing
- * attainment (d⁺ = 0.40 across 138 randomised experiments) — larger when the
- * information is physically recorded. Corrections are just negative deltas.
+ * Recording is deliberate and one-tap, because explicit recording beats passive
+ * tracking; corrections are just negative deltas. The evidence is in
+ * docs/WELLBEING_EVIDENCE.md §4.8, and docs/GOALS.md § "One ledger" says which
+ * store is authoritative.
  */
 export const ProgressEvent = z.object({
   /** Addressable, unlike the embedded log rows this generalises — a standalone
    *  ledger has to be correctable and de-duplicable row by row. */
   id: z.string(),
   at: z.iso.datetime(),
-  /** Persisted rows mirror this to a top-level `subjectId` (plus `user`), and
-   *  the index is named `progress_event_user_subject` — see {@link TimeSlice}
-   *  for why the name matters as much as the columns. This is the table most
-   *  exposed to unbounded growth — it generalises `Pursuit.log`, which was
-   *  capped at 100 entries, and inherits no cap — so its per-subject read MUST
-   *  hit an index rather than scanning a user's whole history. */
+  /** Persisted rows mirror this to a top-level `subjectId` (plus `user`) under
+   *  the `progress_event_user_subject` index — the name matters as much as the
+   *  columns (see `TimeSlice` in time-slices.ts). This table generalises
+   *  `Pursuit.log`'s capped tail and inherits no cap of its own, so its
+   *  per-subject read MUST hit that index rather than scan a whole history. */
   subject: ProgressSubject,
   /** Signed delta in `unit`. */
   delta: z.number(),
@@ -234,14 +215,14 @@ export const ProgressEvent = z.object({
 export type ProgressEvent = z.infer<typeof ProgressEvent>;
 
 /** Recording contract. `at` is optional so a plain "I did this" records now;
- *  `id` is the server's. Corrections are negative deltas, never edits, so
- *  there is no update shape by design — the ledger is append-only.
+ *  `id` is the server's. Corrections are negative deltas, never edits — the
+ *  ledger is append-only, so there is no update shape by design.
  *
  *  `source` is omitted rather than accepted: provenance is stamped from the
- *  authenticated channel, never taken from the caller. This one matters more — `GOALS.md` promises that
- *  auto-detected progress is OFFERED and only logged once the user confirms,
- *  and `source` is the field that makes that promise auditable. A caller able
- *  to post `source: "user"` turns the audit into a fiction. */
+ *  authenticated channel, never taken from the caller. It is what makes
+ *  docs/GOALS.md's promise auditable — that auto-detected progress is OFFERED
+ *  and only logged once the user confirms — and a caller able to post
+ *  `source: "user"` turns that audit into a fiction. */
 export const RecordProgressRequest = ProgressEvent.omit({
   id: true,
   source: true,
@@ -250,12 +231,8 @@ export type RecordProgressRequest = z.infer<typeof RecordProgressRequest>;
 
 /**
  * Minutes a progress delta represents, or `null` when it genuinely cannot be
- * known.
- *
- * Most pursuits log in episodes, chapters or pages, so pass the subject's
- * `progress.minPerUnit` and those convert too — without it this would return
- * null for nearly every real pursuit event and callers would rebuild the
- * conversion by hand, which is what it exists to prevent.
+ * known. Most pursuits log in episodes, chapters or pages, so pass the
+ * subject's `progress.minPerUnit` and those convert too.
  *
  * Null rather than 0 is deliberate: a silent zero under-counts a ledger. Do
  * NOT write `sum += progressMinutes(ev) ?? 0` — use {@link sumProgressMinutes},
@@ -292,15 +269,13 @@ export function sumProgressMinutes(
  *
  * The register decides whether a surface may show a number at all — no counter
  * on a leisure-register item by default (docs/WELLBEING_EVIDENCE.md §4.1) — and
- * a bare `ProgressEvent` carries only a subject id. Without
- * this, the first surface to render a ledger has to re-fetch every subject just
- * to learn what it is allowed to display, which makes the cheap path (render
- * everything) the non-compliant one. That is the wrong way round: the correct
- * behaviour should be the one that costs nothing.
+ * a bare {@link ProgressEvent} carries only a subject id. Carrying the register
+ * with the row is what makes the cheap path the compliant one, instead of
+ * making every reader re-fetch the subject to learn what it may display.
  *
  * Projected at read from whatever owns the subject; never stored, because the
- * register lives on the subject and a copy would go stale the moment someone
- * re-tags it.
+ * register lives on the subject and a copy goes stale the moment it is
+ * re-tagged.
  */
 export const WithRegister = <T extends z.ZodTypeAny>(row: T) =>
   z.object({
@@ -323,35 +298,17 @@ export type ExamSlot = z.infer<typeof ExamSlot>;
 
 /**
  * A sitting window as a WRITE accepts it — the same slot, with a label that has
- * to say something.
+ * to say something: `ConfirmExamPlanRequest` (todos.ts) picks the real sitting
+ * BY `slotLabel`, so an unnamed window is one nobody can confirm. Every door
+ * that writes one goes through this rather than restating the slot, the exam
+ * chat tools included. The standalone runtime's path is compile-time-typed
+ * only, held shut by the dialog labelling each window from its start hour.
  *
- * The name is not decoration: {@link ConfirmExamPlanRequest.slotLabel} picks the
- * real sitting BY it, so an unnamed window is one nobody can confirm, and it
- * renders as a blank chip in the dialog.
- *
- * **Three doors write a window, and all three go through this schema now.** The
- * two request DTOs below, and — because the chat path reaches `ExamsService`
- * with no runtime parse between it and storage — the `plan_exam_prep` and
- * `update_exam_plan` tools, which each restated the slot and are now built from
- * this. `plan_exam_prep` was the worst of them: its copy carried
- * `label: z.string().default("")`, so it did not merely admit an empty name, it
- * MANUFACTURED one for any window the model left unnamed.
- *
- * A fourth door is compile-time-typed only — the standalone runtime's
- * `local-exams.ts` hands `CreateExamPlanRequest` straight to the planner — and
- * it is safe today because the exam dialog's `windowsPayload` derives a label
- * from each window's start hour. That is an app-core helper holding a schema's
- * line: if the auto-label ever goes, this bound is not what was keeping that
- * door shut.
- *
- * **The bound lives here and NOT on {@link ExamSlot} itself, deliberately.**
- * `ExamSlot` is what every stored `ExamPlan.config.slots` and `PursuitExam`
- * parses through, and a `""` was reachable for as long as those tools restated
- * the shape. Tightening the entity would stop those rows parsing — and
- * `ExamPlanRepository.listByUser` drops what will not parse
- * (`safeParse(...).flatMap(p => p.success ? [p.data] : [])`), so the fix for a
- * vanishing exam would itself vanish exams. Additive at the door, unchanged for
- * anything already written.
+ * **The bound lives here and NOT on {@link ExamSlot}, deliberately.** Stored
+ * `ExamPlan.config.slots` and {@link PursuitExam} parse through `ExamSlot`, so
+ * tightening the entity would stop existing rows parsing — and the repository
+ * DROPS what will not parse, meaning the fix for a vanishing exam would itself
+ * vanish exams. Additive at the door, unchanged for anything already written.
  */
 export const ExamSlotInput = ExamSlot.extend({
   label: ExamSlot.shape.label.min(1),
@@ -362,15 +319,14 @@ export type ExamSlotInput = z.infer<typeof ExamSlotInput>;
  * Exam scheduling carried ON the obligation pursuit, so the deterministic
  * engine can place practice from the pursuit list alone — exam plans are
  * server-only, but pursuits reach the engine on every path (server AND
- * on-device). The ExamPlan stays the editable source of truth; the exam flow
- * mirrors the placement-relevant bits here.
+ * on-device). The `ExamPlan` (todos.ts) stays the editable source of truth; the
+ * exam flow mirrors the placement-relevant bits here.
  *
- * The rotation principle (docs/research): while the slot is UNCONFIRMED you
- * cannot match practice to an unknown test time, so practice rotates across
- * every candidate window — encoding variability + variability-of-practice
- * (Battig 1966; Shea & Morgan 1979) train transfer to whichever turns out
- * real. Once CONFIRMED it collapses to that one window (synchrony effect /
- * time-of-day-specific consolidation — perform at the hour you trained).
+ * The rotation principle: while the slot is UNCONFIRMED, practice rotates
+ * across every candidate window; once CONFIRMED it collapses to that one.
+ * TODO(evidence): move to docs/GOALS.md — encoding/practice variability
+ * (Battig 1966; Shea & Morgan 1979) and the synchrony effect
+ * (docs/research/skill-consolidation-time-of-day-2022.pdf).
  */
 export const PursuitExam = z.object({
   /** Candidate sitting windows; practice rotates across these while tentative. */
@@ -392,49 +348,35 @@ export const Pursuit = z.object({
   title: z.string().min(1).max(120),
   kind: PursuitKind,
   /** The orthogonal axes, when they diverge from what `kind` implies — a
-   *  self-set total on a tracked show, a practice that has grown a finish
-   *  line. Absent means "exactly what the kind says"; read it through
-   *  {@link pursuitShapeOf} — and read that helper's docstring before you act
-   *  on it, because it does not yet drive behaviour and the live branches
-   *  still key off `kind`. */
+   *  self-set total on a tracked show, a practice that has grown a finish line.
+   *  Absent means "exactly what the kind says"; read it through
+   *  {@link pursuitShapeOf}, whose docstring says why it is still inert. */
   shape: PursuitShape.optional(),
   /**
    * The long-lived pursuit this one is a deliverable OF — "the third movement
-   * by Friday" pointing at "perfect the piano".
+   * by Friday" pointing at "perfect the piano". The child carries the finish
+   * line; the parent carries the accumulation and never gains goal distance, so
+   * a lifelong practice can never read "almost done" (docs/GOALS.md;
+   * docs/WELLBEING_EVIDENCE.md §2).
    *
-   * A sub-goal is a pursuit in its own right, with its own `progress`, and
-   * that separation is the whole point: a practice's `progress.current` IS its
-   * lifetime ledger, so computing goal distance over it would compute against
-   * the ledger and make a lifelong practice read "almost done" — exactly what
-   * docs/GOALS.md promises never to say. The child carries the finish line;
-   * the parent carries the accumulation, and never gains goal distance.
+   * Keyed by id, not label, so renaming a practice cannot orphan its
+   * deliverables. Surfaces must show the parent ALONGSIDE the child, which is
+   * what keeps a sub-goal from being the one delayed forever (§1).
    *
-   * Keyed by id, not by label, so renaming a practice — the ordinary case over
-   * a lifetime — cannot orphan its deliverables.
-   *
-   * Surfaces must show the parent ALONGSIDE the child: a sub-goal severed from
-   * the purpose it serves is the one that gets delayed forever
-   * (docs/WELLBEING_EVIDENCE.md §1, Höchli et al.).
-   *
-   * **Exactly one level.** A pursuit that has a parent must not itself be a
-   * parent, and must not name itself. The model has no meaning beyond one hop
-   * — the parent accumulates, the child finishes — and "show the parent
-   * alongside the child" stops being answerable the moment the chain is
-   * longer. Both rules are the repository's to enforce, not this schema's: a
-   * create request has no id yet so self-reference is impossible there, an
-   * update knows the id from its route, and a refinement on this entity would
-   * break the `.omit()`/`.partial()` derivation its own request DTOs rely on.
+   * **Exactly one level**: a pursuit with a parent must not itself be a parent
+   * or name itself. The repository's to enforce, not this schema's — a
+   * refinement here would break the `.omit()`/`.partial()` derivation the
+   * request DTOs rely on.
    */
   parentPursuitId: z.string().optional(),
   /** TrackedMedia.id, when promoted from the watch/read/game lists. */
   mediaId: z.string().optional(),
   imageUrl: z.string().optional(),
-  /** The user's custom cover: the id of an image `media` library item they
-   *  own, linked here (their asset — unlinking never deletes it). Overrides
-   *  `imageUrl` at display without destroying it; the wire layer resolves
-   *  the item's cacheable url into `imageUrl` at read, falling back to any
-   *  provider art if the item is gone. Set only via the dedicated cover
-   *  endpoints — create/update requests never carry it. */
+  /** The user's custom cover: an image `media` library item they own, linked
+   *  here (their asset — unlinking never deletes it). Overrides `imageUrl` at
+   *  display without destroying it; the wire layer resolves the item's
+   *  cacheable url into `imageUrl` at read, falling back to provider art if the
+   *  item is gone. Set only via the cover endpoints. */
   coverItemId: z.string().optional(),
   progress: PursuitProgress,
   targetDate: z.iso.date().optional(),
@@ -485,12 +427,11 @@ export type CreatePursuitRequest = z.infer<typeof CreatePursuitRequest>;
 /**
  * Patch a pursuit. A merge, so an absent key leaves the stored value — and the
  * three fields the editor lets somebody EMPTY are nullable for that reason
- * (see {@link UpdateTodoRequest} for the family rule).
+ * (`UpdateTodoRequest` in todos.ts states the family rule).
  *
  * `mediaId` and `imageUrl` are pointedly NOT here: a cover is changed and
- * removed through the cover endpoints, which own the link to the library item,
- * and the wire `imageUrl` on an edit is a derived presigned url that must never
- * be written back over the stored art.
+ * removed through the cover endpoints, and the wire `imageUrl` on an edit is a
+ * derived presigned url that must never be written back over the stored art.
  */
 export const UpdatePursuitRequest = CreatePursuitRequest.partial().extend({
   status: PursuitStatus.optional(),
@@ -498,8 +439,7 @@ export const UpdatePursuitRequest = CreatePursuitRequest.partial().extend({
    *  plan re-aims its pursuit when its own date is cleared. */
   targetDate: CreatePursuitRequest.shape.targetDate.nullable(),
   /** `null` unlinks — the pursuit stops preferring the goal's block, exactly as
-   *  {@link UpdateProjectRequest.linkedGoalLabel} does for a project. The
-   *  editor's picker already offers "None"; before this it did nothing. */
+   *  `UpdateProjectRequest.linkedGoalLabel` does for a project (projects.ts). */
   linkedGoalLabel: CreatePursuitRequest.shape.linkedGoalLabel.nullable(),
   appeal: CreatePursuitRequest.shape.appeal.nullable(),
 });

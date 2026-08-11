@@ -8,11 +8,11 @@ import { ExamSlot, ExamSlotInput } from "./pursuits.js";
 // ── Todos, reminders, focus sessions, exam plans ─────────────────────────────
 
 /**
- * Task priority P0–P3 — 0 is the MOST important. It's an urgency *multiplier*:
- * the lower the number, the higher the weight (P0 ×4, P1 ×3, P2 ×2, P3 ×1), so a
- * P0 always outranks the same-deadline P3. Combined with deadline proximity by
- * {@link urgencyScore} in @pendi/engine to rank what to do first. Optional on the
- * wire (legacy items have none); treated as the default {@link DEFAULT_PRIORITY}.
+ * Task priority P0–P3 — 0 is the MOST important. An urgency *multiplier*: the
+ * lower the number, the higher the weight (P0 ×4 … P3 ×1), so a P0 outranks the
+ * same-deadline P3. Combined with deadline proximity by `urgencyScore`
+ * (@pendi/engine). Optional on the wire (legacy items have none) and read as
+ * {@link DEFAULT_PRIORITY} when absent.
  */
 export const TaskPriority = z.number().int().min(0).max(3);
 export type TaskPriority = z.infer<typeof TaskPriority>;
@@ -91,41 +91,31 @@ export const CreateTodoRequest = z.object({
 export type CreateTodoRequest = z.infer<typeof CreateTodoRequest>;
 
 /**
- * Patch a to-do. The write is a MERGE, so **an absent key leaves the stored
- * value alone** — which is why every field a person can EMPTY is nullable here
- * rather than merely optional.
+ * Patch a to-do — and the canonical statement of the family rule the other
+ * `Update*Request` shapes in this package point at.
  *
- * `.optional()` alone cannot tell "I didn't touch this" from "I took this
- * off": both travel as an absent key, and the stored value outlives the
- * gesture that removed it. Each nullable field below had (or would have had)
- * that bug in the product: the reminder that kept firing after its time was
- * emptied, the "Unlink" item on a to-do's hobby menu that linked it right back,
- * the deadline and the not-before gate the chat could clear and the form could
- * not.
- *
+ * The write is a MERGE, so **an absent key leaves the stored value alone**,
+ * which is why every field a person can EMPTY is nullable rather than merely
+ * optional: `.optional()` alone cannot tell "I didn't touch this" from "I took
+ * this off", and the stored value outlives the gesture that removed it.
  * **Absent leaves it; `null` REMOVES it; a value replaces it.** Nullability is
  * layered onto the create side's OWN field schemas, so a limit can never drift
  * between the two doors.
  *
- * Two fields deliberately stay merely optional:
- * - `priority` — absent IS {@link DEFAULT_PRIORITY}, so "clear it" and "set P2"
- *   are the same row. There is no removed state to reach.
- * - `subtasks` — an empty list already says "none left", the schema accepts it,
- *   and a nullable would be a second spelling of the same thing.
+ * Two fields stay merely optional: `priority`, because absent IS
+ * {@link DEFAULT_PRIORITY} and there is no removed state to reach; and
+ * `subtasks`, because an empty list already says "none left".
  *
  * **A form built on this must SEED every nullable field from the to-do it is
  * editing** — `sveltekit-superforms` defaults a nullable to `null`, so a form
- * started on the bare schema submits a clear for everything nobody touched.
- * See {@link UpdateTrackerRequest} for the seeding rule in full.
+ * started on the bare schema submits a clear for everything nobody touched
+ * (docs/TRACKERS.md § "Editing a tracker" has the seeding call).
  */
 export const UpdateTodoRequest = CreateTodoRequest.partial().extend({
   status: z.enum(["open", "done"]).optional(),
-  /**
-   * NULLABLE on purpose. `.optional()` alone cannot say "the user cleared the
-   * reminder time": absent and cleared look identical on the wire, so emptying
-   * the field left the linked reminder standing and it fired anyway. An
-   * explicit `null` means clear it, and the data layer removes the reminder.
-   */
+  /** `null` clears the reminder time, and the data layer removes the linked
+   *  reminder with it — without that, emptying the field left the reminder
+   *  standing and it fired anyway. */
   remindAt: z.iso.datetime().nullable().optional(),
   /** A deadline someone set and then decided they were wrong about. */
   deadline: CreateTodoRequest.shape.deadline.nullable(),
@@ -133,14 +123,13 @@ export const UpdateTodoRequest = CreateTodoRequest.partial().extend({
   notBefore: CreateTodoRequest.shape.notBefore.nullable(),
   notes: CreateTodoRequest.shape.notes.nullable(),
   estimatedMin: CreateTodoRequest.shape.estimatedMin.nullable(),
-  /** `null` unlinks the to-do from the goal it was advancing — the "Unlink"
-   *  the plate's hobby menu already offers. Same rule, same reason as
-   *  {@link UpdateProjectRequest.linkedGoalLabel}. */
+  /** `null` unlinks the to-do from the goal it was advancing — the "Unlink" the
+   *  plate's hobby menu already offers. */
   goalLabel: CreateTodoRequest.shape.goalLabel.nullable(),
   firstStep: CreateTodoRequest.shape.firstStep.nullable(),
   ifThen: CreateTodoRequest.shape.ifThen.nullable(),
   /** How the task sits with them is a thing they can stop saying — the editor's
-   *  chips already toggle OFF. Mirrors {@link UpdateProjectStepRequest.appeal}. */
+   *  chips already toggle OFF. */
   appeal: CreateTodoRequest.shape.appeal.nullable(),
 });
 export type UpdateTodoRequest = z.infer<typeof UpdateTodoRequest>;
@@ -273,18 +262,14 @@ export type CreateExamPlanRequest = z.infer<typeof CreateExamPlanRequest>;
 export const UpdateExamPlanRequest = z.object({
   label: z.string().min(1).max(80).optional(),
   /**
-   * The sitting date, once it is known. NULLABLE, not merely optional: the
-   * update is a merge over the stored plan, so an absent key keeps whatever is
-   * there, and a date entered by mistake could never be taken back out — the
-   * dialog said "Updated" and reopened showing the date the person had just
-   * deleted.
+   * The sitting date, once it is known. **Absent leaves the stored date; `null`
+   * REMOVES it; a date replaces it** — the family rule above, and without it a
+   * date entered by mistake could never be taken back out.
    *
-   * **Absent leaves the stored date; `null` REMOVES it; a date replaces it.**
-   * Removing it returns the plan to the state every plan starts in — a
-   * `tentative` exam whose practice rotates across its candidate windows and
-   * whose confirm-your-slot reminder is still the honest thing to send. It also
-   * clears the pursuit's target date, because a finish line for a date nobody
-   * knows is a countdown to nothing.
+   * Removing it returns the plan to the state every plan starts in: a
+   * `tentative` exam whose practice rotates across its candidate windows. It
+   * also clears the pursuit's target date, because a finish line for a date
+   * nobody knows is a countdown to nothing.
    */
   examDate: z.iso.date().nullable().optional(),
   windows: z.array(ExamSlotInput).min(1).optional(),

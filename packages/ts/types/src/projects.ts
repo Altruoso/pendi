@@ -5,13 +5,11 @@ import { z } from "zod";
 import { NatureTags, TaskAppeal, Weekday } from "./core.js";
 
 /* ── Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md) ──────
- * The structured sibling of pursuits: a goal decomposed into ordered steps
- * (a work-breakdown structure) with dependencies, three-point effort, and a
- * deadline the deterministic engine schedules toward (CPM float, Kelley &
- * Walker 1959; PERT effort, Malcolm 1959; an aggregated CCPM-style buffer as
- * the health signal, Goldratt 1997). Fully useful with zero AI keys; AI only
- * prefills the same editable forms (decomposition, estimates). Group projects
- * (members, assignment) are a hosted-only layer on the same entities. */
+ * The structured sibling of pursuits: a goal decomposed into ordered steps with
+ * dependencies, three-point effort, and a deadline the deterministic engine
+ * schedules toward. Fully useful with zero AI keys; AI only prefills the same
+ * editable forms. Group projects (members, assignment) are a hosted-only layer
+ * on the same entities. */
 
 /** Lifecycle of a project (mirrors PursuitStatus). */
 export const ProjectStatus = z.enum(["active", "done", "shelved"]);
@@ -33,17 +31,11 @@ export const ProjectLogEntry = z.object({
 });
 export type ProjectLogEntry = z.infer<typeof ProjectLogEntry>;
 
-/**
- * One step of a project — its own row (individually reorderable, dependency-
- * linked, and assignable in group projects). Effort is a PERT three-point:
- * `estimateMin` (most likely) anchors; optimistic/pessimistic refine the
- * expected effort te = (O + 4M + P) / 6 and its spread σ = (P − O) / 6
- * (Malcolm 1959; MacCrimmon & Ryavec 1962 on its limits). The 80-hour cap is
- * the WBS "8/80" work-package ceiling: bigger than that, break it down.
- */
 /** PERT three-point effort in minutes (most-likely / optimistic / pessimistic).
  *  Absent → engine default (PROJECT_TUNING). Shared by the step entity and its
- *  create variants; the update variant nulls a field to clear it. */
+ *  create variants; the update variant nulls a field to clear it. The 80-hour
+ *  cap is the WBS "8/80" work-package ceiling — bigger than that, break it
+ *  down. docs/PROJECTS.md § Effort has the math and its limits. */
 const pertEffortOptional = {
   estimateMin: z.number().int().min(5).max(4800).optional(),
   optimisticMin: z.number().int().min(5).max(4800).optional(),
@@ -56,33 +48,16 @@ const pertEffortNullable = {
 };
 
 /**
- * Work that repeats for as long as the project runs — sending the beta invites
- * every Monday, the weekly changelog, the standing review.
+ * How a cadence comes round — recurring project work that never becomes a
+ * {@link ProjectStep}, because a step is a finite effort bucket and all four of
+ * the scheduling formulas assume it. A cadence is a standing charge on capacity
+ * instead (docs/PROJECTS.md § Cadences).
  *
- * Deliberately NOT a {@link ProjectStep}. A step is a finite effort bucket, and
- * the whole scheduling apparatus assumes that: `capacityFill` terminates on
- * remaining effort reaching zero, `chainCompletePct` divides by a total, the
- * CCPM buffer sums per-step safety, and CPM float is meaningless for a step
- * with no finish. An unbounded step poisons all four.
- *
- * So a cadence is a STANDING CHARGE ON CAPACITY instead: it consumes the day's
- * project minutes before the fill walks the chain. Recurring work therefore
- * pushes the projected finish out — which is not a side effect, it is the
- * truth. Every existing formula keeps working, untouched.
- */
-/**
- * How a cadence comes round. Three forms, ordered deliberately: a volume
- * across a period with the days left open outperformed a weekday-pinned
- * schedule in the largest field test in the canon — 8 hours every two weeks
- * beat 4 hours every week (Rai et al. 2022, N = 9,108;
- * docs/WELLBEING_EVIDENCE.md §8.3, which states it as a preference rather than
- * a measured margin; the study's own headline effect is d = 0.03–0.05).
- *
- * Ordering is guidance, NOT a schema default — a discriminated union has no
- * first-arm default, so `kind` is always required from the caller. The form
- * that builds a cadence must preselect `volume`. Left to a component's own
- * judgment, the one defaulting decision the evidence actually asked us to
- * spend gets made by omission.
+ * The three forms are ordered deliberately, and **the form that builds a
+ * cadence must preselect `volume`**: a discriminated union has no first-arm
+ * default, so left to a component's judgment the one defaulting decision the
+ * evidence asked us to spend gets made by omission
+ * (docs/WELLBEING_EVIDENCE.md §8.3).
  */
 export const ProjectCadenceRecurrence = z.discriminatedUnion("kind", [
   z
@@ -94,16 +69,13 @@ export const ProjectCadenceRecurrence = z.discriminatedUnion("kind", [
       periodDays: z.number().int().min(1).max(365),
     })
     /**
-     * The volume must fit the period. Without this a one-day period can carry
-     * a week of minutes, the cadence charge exceeds the day's whole project
-     * budget, and `capacityFill` spins to its 10,000-day guard because its
-     * remaining total never decreases — the exact failure a cadence exists to
-     * avoid, relocated from the step to the charge.
+     * The volume must fit the period, or a one-day period carries a week of
+     * minutes and `capacityFill` spins to its 10,000-day guard on a remaining
+     * total that never decreases. The bound is per-day realism, not the daily
+     * budget — someone may legitimately front-load a fortnight.
      *
-     * The bound is per-day realism, not the daily budget: someone may
-     * legitimately front-load a fortnight. `.refine()` sits on the ARM, which
-     * keeps the outer `ProjectCadence` a plain object that `.omit()` and
-     * `.partial()` can still slice.
+     * `.refine()` sits on the ARM, which keeps the outer `ProjectCadence` a
+     * plain object that `.omit()` and `.partial()` can still slice.
      */
     .refine((r) => r.minutesPerPeriod <= r.periodDays * 1440, {
       message: "That is more time than the period holds.",
@@ -125,18 +97,13 @@ export type ProjectCadenceRecurrence = z.infer<typeof ProjectCadenceRecurrence>;
 export const ProjectCadence = z.object({
   id: z.string(),
   /**
-   * Persisted rows MUST also carry `user`, and the purge deletes by it.
-   *
-   * `user` is not auto-stamped — `BaseRepository.create` writes exactly the
-   * object it is handed, and each repository passes `user` by hand. A cadence
-   * repository written from this schema alone would omit it, and then
+   * Persisted rows MUST also carry `user`, and the purge deletes by it. `user`
+   * is not auto-stamped — each repository passes it by hand — so a cadence
+   * table written from this schema alone would omit it, and then
    * `DELETE project_cadence WHERE user = $uid` matches NOTHING: every cadence
-   * survives account deletion, carrying whatever free text the person wrote in
-   * `title`.
-   *
-   * The narrower version of that bug — a cadence orphaned by its parent
-   * project's deletion — was proven against the dev database and was
-   * unrecoverable afterwards by any repair path, including the admin one.
+   * survives account deletion, carrying whatever the person typed in `title`.
+   * The narrower orphan-by-parent-deletion version of that bug was proven
+   * against the dev database and was unrecoverable by any repair path.
    * `project_step` carries both columns for exactly this reason.
    */
   projectId: z.string(),
@@ -183,14 +150,12 @@ export const UpdateProjectCadenceRequest = CreateProjectCadenceRequest.omit({
   .extend({
     archived: z.boolean().optional(),
     /**
-     * Nullable, not merely optional, because the repository MERGEs: an omitted
-     * key keeps the stored value, so `optional` alone gives a form no way to
-     * say "clear this" and a cleared window silently comes back. `null` is the
-     * one representable erase — the repository writes it and `plain()` strips
-     * SurrealDB NULLs on read, so it parses as absent again.
-     *
-     * A manual path that can set a field and never unset it is incomplete, and
-     * `AI.md` requires the manual path to be whole.
+     * Nullable, not merely optional, because the repository MERGEs: absent
+     * keeps the stored value, so a cleared window would silently come back.
+     * `null` is the one representable erase — written as NULL and stripped by
+     * `plain()` on read, so it parses as absent again. A manual path that can
+     * set a field and never unset it is incomplete, and `AI.md` requires the
+     * manual path to be whole.
      */
     from: z.iso.date().nullable().optional(),
     to: z.iso.date().nullable().optional(),
@@ -203,22 +168,23 @@ export type UpdateProjectCadenceRequest = z.infer<
  * True when a cadence's optional window is coherent.
  *
  * Deliberately a predicate rather than a `.refine()`/`.check()` on the schema
- * above: both make `.omit()` and `.partial()` THROW at module evaluation, and
- * this file derives request DTOs with exactly that pattern at top level. A
- * refinement here would take the API down at import time, invisibly to `tsc`.
- * Request schemas apply this; the entity stays plain so it can be sliced.
+ * above: both make `.omit()` and `.partial()` THROW at module evaluation, which
+ * would take the API down at import time, invisibly to `tsc`. Request schemas
+ * apply this; the entity stays plain so it can be sliced.
  */
 export function cadenceWindowOk(c: {
   from?: string | null;
   to?: string | null;
 }): boolean {
-  // Null is a cleared edge, and a window with an open end cannot be inverted,
-  // so the falsy test covers "never set" and "just erased" without telling them
-  // apart. Callers pass the MERGED result: a patch touching one edge can still
-  // invert the other, which is stored.
+  // A window with an open end cannot be inverted, so the falsy test covers
+  // "never set" and "just erased" alike. Callers pass the MERGED result: a
+  // patch touching one edge can still invert the other, which is stored.
   return !(c.from && c.to && c.to < c.from);
 }
 
+/** One step of a project — its own row: individually reorderable, dependency-
+ *  linked, and assignable in group projects. Effort is the PERT three-point
+ *  below. */
 export const ProjectStep = z
   .object({
     id: z.string(),
@@ -314,25 +280,14 @@ export const Project = z.object({
   commitment: ProjectCommitmentPairing.optional(),
   /**
    * The recurring profile Goal (by label) this project is a kind of — "Digital
-   * art" for a drawing project, "Piano" for a repertoire project.
+   * art" for a drawing project. It is what lets sessions prefer to sit INSIDE
+   * that goal's own block instead of landing in the first free gap of the day
+   * (docs/PROJECTS.md § "What a project is a kind of").
    *
-   * WHAT IT IS FOR. Placement is otherwise blind to what a block MEANS: every
-   * existing block is an opaque busy interval, so a drawing session and the
-   * user's own art hour are unrelated obstacles, and the session lands in the
-   * first free gap of the day — which is how project work ends up wedged
-   * against a coffee break while the block it belongs beside sits empty in the
-   * evening. Naming the goal is what lets sessions prefer to sit INSIDE that
-   * block rather than carve a second, unrelated slot for the same activity.
-   *
-   * Deliberately mirrors {@link Pursuit.linkedGoalLabel}, by label and not by
-   * id, because `profile.goals` are labelled rows rather than entities with
-   * stable ids. A label that no longer matches any goal degrades to "no link"
-   * and the project places exactly as it does today — the same
-   * hint-never-an-invariant stance as `parentUid` and the commitment pairing.
-   *
-   * ALWAYS the user's own statement, never inferred. Two different people can
-   * mean quite different things by a "drawing" project, and guessing this
-   * silently relocates their work.
+   * By label, not id, mirroring `Pursuit.linkedGoalLabel` (pursuits.ts): a
+   * label matching no goal degrades to "no link" — a hint, never an invariant.
+   * ALWAYS the user's own statement, never inferred, because two people mean
+   * different things by a "drawing" project and guessing relocates their work.
    */
   linkedGoalLabel: z.string().max(80).optional(),
   /** WHOSE time sessions draw from. Default obligation — deadline-driven work

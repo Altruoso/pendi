@@ -56,13 +56,12 @@ export type CreateRhythmRequest = z.infer<typeof CreateRhythmRequest>;
 /**
  * Patch a rhythm. A merge, so an absent key leaves the stored value — and the
  * three fields the editor lets somebody EMPTY are nullable for that reason
- * (see {@link UpdateTodoRequest} for the family rule).
+ * (`UpdateTodoRequest` in todos.ts states the family rule).
  *
  * `cadenceDays` matters most: absent is not "no cadence", it is "use the gentle
  * per-category default", so removing a number you regret is how you get the
  * default back. `tags` stays merely optional because an empty list already says
- * "none", and `amenityLabel` because nothing sets it by hand — it is the seed's
- * own dedup key.
+ * "none", and `amenityLabel` because nothing sets it by hand.
  */
 export const UpdateRhythmRequest = CreateRhythmRequest.partial().extend({
   /** `null` un-logs it back to "never done yet" — the correction for a tick
@@ -73,16 +72,10 @@ export const UpdateRhythmRequest = CreateRhythmRequest.partial().extend({
   notes: CreateRhythmRequest.shape.notes.nullable(),
   // ── Defaults stripped, deliberately ──────────────────────────────────────
   // `.partial()` makes a key optional; it does NOT stop the `.default()`
-  // underneath from firing, so `UpdateRhythmRequest.parse({ notes: 'x' })`
-  // used to come back carrying `category: 'other'`, `tags: []` AND
-  // `archived: false` — three decisions nobody made, spread straight into a
-  // MERGE by `RhythmsService.update`. Renaming a rhythm would drop its
-  // category and its tags and un-archive it.
-  //
-  // The chat tool has always been right about this ("never clobber an existing
-  // category/cadence with a default" — `track-rhythm.llm.tool.ts` builds its
-  // patch key-by-key), which left the HTTP door the weaker of the two. Absent
-  // means unchanged on both now.
+  // underneath from firing, so a patch of one field used to come back carrying
+  // `category: 'other'`, `tags: []` AND `archived: false` — three decisions
+  // nobody made, spread straight into the merge. Renaming a rhythm would drop
+  // its category and its tags and un-archive it. Absent means unchanged.
   category: RhythmCategory.optional(),
   tags: Rhythm.shape.tags.unwrap().optional(),
   archived: z.boolean().optional(),

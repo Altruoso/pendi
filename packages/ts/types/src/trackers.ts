@@ -10,6 +10,7 @@ import { z } from "zod";
 // read and shared in a single row — every dashboard placement that points at the
 // same tracker id sees the same live data. Edits are retroactive AND future: set
 // any date key. The heatmap/histogram/line widget is just a VIEW over this.
+// The subsystem as a whole is documented in docs/TRACKERS.md.
 
 /** How a tracker's counts are produced:
  *  - `manual`   : the user taps to log (the off-app metrics — water, pushups).
@@ -195,39 +196,21 @@ export const Tracker = z.object({
    *  on read (see {@link trackerWithSignal}). No new writes. */
   activityMetric: z.string().max(48).optional(),
   /**
-   * Optional daily goal — drives the heatmap color ceiling AND the
-   * "you haven't hit this in N days" nudge.
+   * Optional daily goal — the heatmap's color ceiling and the "you haven't hit
+   * this in N days" nudge.
    *
-   * **It is no longer private once this tracker is bound to a comparison.** It
-   * resolves that member's completion criterion ({@link memberCriterion}) and
-   * travels to the comparison's audience as
-   * {@link ComparisonMemberSeries.goal}, so a row reads "8 of 12 cups" to
-   * everybody who can see the chart. That makes editing this number from the
-   * ordinary tracker form — a surface with no comparison anywhere in it —
-   * change what a group sees, which is a consequence a form that says nothing
-   * about it will surprise somebody with. Same for `unit` above.
+   * **Absent, `0` and a negative say three different things.** Absent is "no
+   * goal of my own", which lets a comparison's shared target apply wherever the
+   * units allow; `0` is a goal OF zero — abstinence — which is stored, travels,
+   * blocks that default dead, and can never be a DENOMINATOR; a negative is
+   * neither, so reject it rather than clamp it into a goal nobody typed.
    *
-   * The comparison's own shared target is a DEFAULT, never a write: nothing in
-   * a comparison edits this field, and this field edits nothing in a comparison
-   * (see {@link TrackerComparison.target}).
-   *
-   * **Absent and `0` are different statements, and a form must not blur them.
-   * Absent lets the group's shared default apply; `0` deliberately blocks it.**
-   * Absent is "no goal of my own": no ceiling on the heatmap, and inside a
-   * comparison the shared target becomes this member's criterion wherever the
-   * units allow it ({@link memberCriterion} rule 3) — so an absent goal is how
-   * somebody takes the group's number rather than how they opt out of having
-   * one. `0` is a goal OF zero — an abstinence goal, "none today", a real thing
-   * to have set — and it is stored, it travels, and it stops the shared default
-   * dead ({@link memberCriterion} rule 2 consults nothing else once a member's
-   * own target is present). What it can never be is a DENOMINATOR: zero
-   * resolves to no goal for the criterion and draws no heatmap ceiling, so
-   * nothing is ever measured as a fraction of it.
-   *
-   * A negative is neither, and clamping one with `Math.max(0, …)` invents an
-   * abstinence goal the user never typed — and, with it, a refusal of the
-   * group's default nobody asked for. Reject the input instead, so the person
-   * who meant `5` and typed `-5` is told, not silently given a goal.
+   * **No longer private once this tracker is bound to a comparison**: this and
+   * `unit` resolve that member's criterion and travel to the comparison's
+   * audience as an "8 of 12 cups" row, so editing the number from the ordinary
+   * tracker form changes what a group sees. The traffic is one-way — a shared
+   * target never writes back here. See `memberCriterion` (comparisons.ts) and
+   * docs/TRACKERS.md § "The daily goal".
    */
   target: z.number().nonnegative().optional(),
   createdAt: z.iso.datetime(),
@@ -272,44 +255,22 @@ export type CreateTrackerRequest = z.infer<typeof CreateTrackerRequest>;
 
 /**
  * Patch a tracker's meta and/or its whole series blob. `data`, when present,
- * REPLACES the series wholesale (the deletion-safe path); meta fields merge —
- * so **an absent meta key leaves the stored value alone.**
+ * REPLACES the series wholesale (the deletion-safe path); meta fields MERGE, so
+ * **an absent meta key leaves the stored value alone** — which is why the three
+ * fields the editor lets somebody EMPTY are nullable rather than merely
+ * optional (`UpdateTodoRequest` in todos.ts states the family rule).
  *
- * That merge is why `target` is NULLABLE, for the same reason
- * {@link UpdateTodoRequest.remindAt} is: `.optional()` alone cannot say "the
- * user cleared the daily goal", because absent and cleared look identical on
- * the wire, and the old goal quietly survived every attempt to remove it.
- *
- * **Absent leaves the stored goal; `null` REMOVES it; a number replaces it.**
- * `0` is never the eraser — it is a goal of zero, which is a different
- * statement (see {@link Tracker.target}).
- *
- * This is not only about the tracker's own form. A bound tracker's `target`
- * travels to a comparison's audience as {@link ComparisonMemberSeries.goal} and
- * resolves that member's completion criterion, so a goal that could be set but
- * never removed would leave somebody permanently measured against a number they
- * had stopped choosing. {@link UpdateComparisonRequest.target} spells the same
- * rule for the comparison's own shared default.
+ * **Absent leaves it; `null` REMOVES it; a value replaces it.** `0` is never
+ * the eraser for `target`: it is a goal of zero (see {@link Tracker.target}),
+ * and a bound tracker's goal travels to a comparison's audience, so one that
+ * could be set but never removed leaves somebody measured against a number they
+ * had stopped choosing.
  *
  * **A form built on this must SEED every nullable field below from the tracker
- * it is editing.** `sveltekit-superforms` infers `null` as the default for a
- * nullable field — `zod4(UpdateTrackerRequest).defaults` is `{ target: null,
- * unit: null, signal: null }` — so a form initialised from the bare schema
- * submits a CLEAR for a goal, a unit and an ambient signal nobody touched.
- *
- * ```ts
- * defaults({ target: tracker.target ?? null }, zod4(UpdateTrackerRequest))
- * ```
- *
- * Correct in both directions: it restates an existing goal, and for a tracker
- * that has none, `null` clears nothing. **The seed goes FIRST** —
- * `defaults(data, adapter, options?)` is the real signature, and it is what
- * every existing call in this repo passes (`defaults(seed(), zod4(…))`).
- * Reversed, the second argument is read as `SuperSchemaOptions` (`{ id?,
- * defaults? }`), the seed is discarded, and the form starts on the schema's own
- * `{ target: null }` — which is precisely the silent clear this paragraph
- * exists to prevent. `tsc` does reject the reversed call, but as a wall of
- * overload mismatches whose nearest "fix" is the broken one.
+ * it is editing**, seed first — `sveltekit-superforms` defaults a nullable to
+ * `null`, so a form started on the bare schema submits a CLEAR for a goal, a
+ * unit and an ambient signal nobody touched. docs/TRACKERS.md § "Editing a
+ * tracker" has the call and why the argument order is load-bearing.
  */
 export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
   data: TrackerData.optional(),
@@ -317,48 +278,25 @@ export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
   // drift from the create form's.
   target: CreateTrackerRequest.shape.target.nullable(),
   /**
-   * The other clearable field, and for the same merge reason. A self-logged
-   * tracker's unit is free text the editor lets you empty; switching one to an
-   * ambient signal that has no unit of its own says the same thing. Both used
-   * to leave the old word standing next to numbers it no longer described —
-   * and a unit is not decoration here, it is what
-   * {@link TrackerComparison.unit} matches a member against
-   * ({@link sameUnit}), so a stale one changes who is measured how.
+   * Free text the editor lets you empty, and what a comparison matches a member
+   * against (`sameUnit`, comparisons.ts) — so a stale one, left standing beside
+   * numbers it no longer describes, changes who is measured how.
    *
    * `null` REMOVES it; absent leaves it; a string replaces it.
-   * {@link UpdateComparisonRequest.unit} spells the same rule on the
-   * comparison's side.
    */
   unit: CreateTrackerRequest.shape.unit.nullable(),
   /**
-   * The third clearable field, and the one a person reaches for by changing
-   * their mind about the whole tracker: **"stop deriving this — I'll log it
-   * myself."**
+   * The field somebody reaches for by changing their mind about the whole
+   * tracker: "stop deriving this — I'll log it myself." A `derived` tracker's
+   * days are computed from this spec on every read
+   * ({@link TrackerSignalSpec}), so the spec IS the series.
    *
-   * A `derived` tracker's days are not stored, they are computed from this spec
-   * on every read ({@link TrackerSignalSpec}), so the spec IS the series. While
-   * `.optional()` was the only thing this field could say, there was no way to
-   * withdraw one: absent meant "I didn't touch this", the stored spec stood, and
-   * a tracker switched to self-logged kept a live description of an ambient
-   * signal its owner had walked away from.
-   *
-   * `null` REMOVES it; absent leaves it; a spec replaces it — and "replaces" is
-   * whole-object, never a merge, so re-pointing a tracker from a group to inline
-   * sources leaves no stale `groupId` behind ({@link
-   * TrackerRepository.setSignal}).
-   *
-   * **This does not touch `source`, and `source` does not touch this.** They are
-   * two facts about a tracker, and a patch that mentions one says nothing about
-   * the other — a server that inferred the clear from `source: "manual"` would
-   * destroy a spec the caller never mentioned, which is the exact rule ("an
-   * absent key leaves the stored value alone") this whole family of nullable
-   * fields exists to keep. The tracker editor sends BOTH, because it is the one
-   * surface that shows both controls at once and knows what it is replacing.
-   *
-   * A `derived` tracker whose spec is cleared and left derived simply derives an
-   * empty series — the same nothing it shows when a spec resolves to no sources.
-   * The editor's own validation is what stops somebody parking there; the wire
-   * stays free to make the change in two steps.
+   * `null` REMOVES it; absent leaves it; a spec replaces it — whole-object,
+   * never a merge, so re-pointing from a group to inline sources leaves no
+   * stale `groupId` behind. **This does not touch `source`, and `source` does
+   * not touch this**: a server inferring the clear from `source: "manual"`
+   * would destroy a spec the caller never mentioned. The editor sends both,
+   * being the one surface that shows both controls.
    */
   signal: CreateTrackerRequest.shape.signal.nullable(),
 });
