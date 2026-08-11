@@ -224,8 +224,9 @@ async function renderFolded(
   // list and calls it a playlist.
   const cards = replyCards(reply);
   const absorbing = bodyCard(cards, continuation);
-  const position = reply.paging
-    ? `Page ${reply.paging.page} of ${reply.paging.pageCount}`
+  const paging = turnable(reply.paging);
+  const position = paging
+    ? `Page ${paging.page} of ${paging.pageCount}`
     : undefined;
 
   // Where the answer's words go. Either inside the card that can hold them, or
@@ -259,12 +260,26 @@ async function renderFolded(
     toEmbed(card, i === 0 ? body : undefined),
   );
 
+  // Discord counts every embed on a message against one budget and refuses the
+  // whole message over it, so the rows are dealt into as many messages as they
+  // need. Nearly always exactly one. The position's characters are held back
+  // from the first message here, because it is attached below — after the deal,
+  // and so too late to be counted by it.
+  const messages = packEmbeds(embeds, position ? position.length : 0);
+
   // Where you are, said once and quietly. Discord draws an embed footer small
-  // and grey, which is the exact weight this line wants, and it lands directly
-  // above the buttons that act on it. With no embed to hold it, the message's
-  // own subtext markdown is the same line in the same voice.
+  // and grey, which is the exact weight this line wants.
+  //
+  // It goes on the FIRST message, and specifically not on the last embed of the
+  // whole answer: only the first message carries components, so a footer that
+  // travelled with the final row would leave one message holding Previous and
+  // Next with no idea where they lead, and another ending "Page 2 of 4" with
+  // nothing to act on. Attaching before the deal did exactly that as soon as
+  // the rows were wordy enough to need two messages. With no embed to hold it,
+  // the message's own subtext markdown is the same line in the same voice.
   if (position) {
-    const last = embeds[embeds.length - 1];
+    const first = messages[0];
+    const last = first?.[first.length - 1];
     if (last) {
       last.footer = { text: clamp(position, DISCORD_TEXT_LIMITS.footerText) };
     } else {
@@ -272,11 +287,6 @@ async function renderFolded(
       content = content ? `${content}\n${line}` : line;
     }
   }
-
-  // Discord counts every embed on a message against one budget and refuses the
-  // whole message over it, so the rows are dealt into as many messages as they
-  // need. Nearly always exactly one.
-  const messages = packEmbeds(embeds);
 
   const primary: DiscordMessage = {
     content,
@@ -347,6 +357,9 @@ export function renderModal(
 
 /** What separates a card's own line from the answer's words below it. */
 const GAP = '\n\n';
+
+/** The one mark this file makes when something has been cut short. */
+const ELLIPSIS = '…';
 
 /**
  * The card that takes `reply.text` as its body, or nothing when the text stays
@@ -433,9 +446,15 @@ function foldInto(
  * it holds for whatever the card's title turns out to be.
  */
 function withoutRepeatedTitle(text: string, title: string): string {
+  const heading = title.trim();
+  // Lossless only while the title survives intact, and {@link toEmbed} clamps
+  // it. Past the embed ceiling the title is drawn short, so dropping the body
+  // line that said the whole thing would take the missing tail with it and
+  // those characters would appear nowhere at all. Better a repeat than a hole.
+  if (heading.length > DISCORD_TEXT_LIMITS.embedTitle) return text;
   const newline = text.indexOf('\n');
   const first = (newline === -1 ? text : text.slice(0, newline)).trim();
-  if (!first || first !== title.trim()) return text;
+  if (!first || first !== heading) return text;
   return newline === -1 ? '' : text.slice(newline + 1).trimStart();
 }
 
@@ -536,15 +555,26 @@ function embedSize(embed: APIEmbed): number {
  * fits, so this terminates. A clipped card is still a card; the alternative is a
  * message Discord refuses, and then there is no card at all.
  */
-function trimToTotal(embed: APIEmbed): APIEmbed {
-  if (embedSize(embed) <= DISCORD_TEXT_LIMITS.embedTotal) return embed;
+function trimToTotal(
+  embed: APIEmbed,
+  cap: number = DISCORD_TEXT_LIMITS.embedTotal,
+): APIEmbed {
+  if (embedSize(embed) <= cap) return embed;
   const fields = [...(embed.fields ?? [])];
   const trimmed: APIEmbed = { ...embed, fields };
-  while (
-    fields.length > 0 &&
-    embedSize(trimmed) > DISCORD_TEXT_LIMITS.embedTotal
-  ) {
-    fields.pop();
+  // One character held back for the mark below, so adding it cannot put the
+  // card back over the cap it was just brought under.
+  const room = cap - ELLIPSIS.length;
+  while (fields.length > 0 && embedSize(trimmed) > room) fields.pop();
+  // A clipped string looks clipped everywhere else in this file, and a row is
+  // more load-bearing than a character — a reader who cannot see that rows went
+  // is a reader who thinks they are looking at the whole card. The ellipsis is
+  // the same typographic convention `clamp` uses, and stays a convention rather
+  // than a sentence: what to SAY about a truncated answer is core's to write,
+  // not this adapter's.
+  const last = fields[fields.length - 1];
+  if (last) {
+    fields[fields.length - 1] = { ...last, value: `${last.value}${ELLIPSIS}` };
   }
   if (fields.length === 0) delete trimmed.fields;
   return trimmed;
@@ -561,20 +591,30 @@ function trimToTotal(embed: APIEmbed): APIEmbed {
  * more cards than a platform draws — the eleventh row is not less real than the
  * tenth, and neither is the seventh when the first six were wordy.
  */
-function packEmbeds(embeds: APIEmbed[]): APIEmbed[][] {
+function packEmbeds(embeds: APIEmbed[], firstReserve = 0): APIEmbed[][] {
   const messages: APIEmbed[][] = [];
   let current: APIEmbed[] = [];
   let used = 0;
+  // The first message pays for the position footer, which is attached to it
+  // after this runs; every message after it gets the whole budget.
+  let budget = Math.max(1, DISCORD_TEXT_LIMITS.embedTotal - firstReserve);
   for (const raw of embeds) {
-    const embed = trimToTotal(raw);
+    // Trimmed against the smallest cap this embed could face — alone on the
+    // first message. One that ends up starting a later message meets the full
+    // budget instead, which is never tighter than what it was cut for.
+    const first = messages.length === 0 && current.length === 0;
+    const embed = trimToTotal(
+      raw,
+      first ? budget : DISCORD_TEXT_LIMITS.embedTotal,
+    );
     const size = embedSize(embed);
     const full =
-      used + size > DISCORD_TEXT_LIMITS.embedTotal ||
-      current.length >= PLATFORM_LIMITS.cards;
+      used + size > budget || current.length >= PLATFORM_LIMITS.cards;
     if (current.length > 0 && full) {
       messages.push(current);
       current = [];
       used = 0;
+      budget = DISCORD_TEXT_LIMITS.embedTotal;
     }
     current.push(embed);
     used += size;
@@ -671,6 +711,22 @@ async function toComponents(
 }
 
 /**
+ * The paging this adapter can honestly offer, or nothing at all.
+ *
+ * ONE gate for both halves of the affordance — the buttons, and the line saying
+ * where you are — because neither is honest without the other. An empty cursor
+ * encodes to an id `decodeAction` refuses, so the buttons would be dead the
+ * moment they were drawn; withholding only those leaves the other half of the
+ * same failure standing, and core names it exactly: "a line reading 'page 2 of
+ * 5' for somebody with no way to reach page 3". `degrade` sanitises `page` and
+ * `pageCount` but cannot judge a cursor, because only the command that minted
+ * it knows what it says. Unreachable from any command written today.
+ */
+function turnable(paging: BotPaging | undefined): BotPaging | undefined {
+  return paging?.cursor.trim() ? paging : undefined;
+}
+
+/**
  * Previous and Next, drawn only where there is a page to reach.
  *
  * **Bounded, not disabled**, for two reasons that point the same way. DESIGN.md
@@ -688,18 +744,11 @@ async function toComponents(
  * should not exist.
  */
 async function pageControls(
-  paging: BotPaging | undefined,
+  raw: BotPaging | undefined,
   store: PendingActionStore,
 ): Promise<APIButtonComponent[]> {
+  const paging = turnable(raw);
   if (!paging) return [];
-  // A cursor is what a page turn carries back, and an empty one encodes to an
-  // id `decodeAction` refuses outright — the same freshly-drawn-and-already-dead
-  // button the bounds above exist to prevent, arriving by a different door.
-  // `degrade` sanitises `page` and `pageCount` but has no way to judge a cursor,
-  // since only the command that minted it knows what it says. Unreachable from
-  // any command written today; a reply that cannot describe its own list draws
-  // no navigation rather than navigation that does not work.
-  if (!paging.cursor.trim()) return [];
   const buttons: APIButtonComponent[] = [];
   if (paging.page > 1) {
     buttons.push(await pageButton('Previous', paging, paging.page - 1, store));
@@ -799,5 +848,7 @@ async function toSelect(
 /** Trim to a limit with an ellipsis, so a clipped string looks clipped. */
 function clamp(value: string, max: number): string {
   const text = value.trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return text.length > max
+    ? `${text.slice(0, max - ELLIPSIS.length)}${ELLIPSIS}`
+    : text;
 }

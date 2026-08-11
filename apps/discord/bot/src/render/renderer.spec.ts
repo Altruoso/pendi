@@ -247,6 +247,25 @@ describe('renderReply — the fold', () => {
     );
   });
 
+  it('keeps the repeated line when the title is too long to survive whole', async () => {
+    // The strip is lossless only while the title is drawn intact. Past 256 the
+    // title is clamped, so dropping the body line that said the whole thing
+    // would take the missing tail with it — those characters would be nowhere.
+    const heading = 'z'.repeat(300);
+    const rendered = await renderReply(
+      {
+        text: `${heading}\n09:00 Deep work`,
+        card: { title: heading },
+      },
+      caps,
+      store(),
+    );
+    const embed = rendered.primary.embeds[0];
+    expect(embed?.title).toHaveLength(256);
+    expect(embed?.description).toContain(heading);
+    expect(embed?.description).toContain('09:00 Deep work');
+  });
+
   it('keeps the card when the text was nothing but the heading', async () => {
     const rendered = await renderReply(
       { text: 'Nothing planned', card: { title: 'Nothing planned' } },
@@ -483,8 +502,15 @@ describe('renderReply — lists and pictures', () => {
       store(),
     );
     expect(size(rendered.primary.embeds)).toBeLessThanOrEqual(6000);
-    expect(rendered.primary.embeds[0]?.fields?.length).toBeGreaterThan(0);
+    const fields = rendered.primary.embeds[0]?.fields ?? [];
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.length).toBeLessThan(25);
     expect(rendered.primary.embeds[0]?.title).toBe('x');
+    // And the clip is VISIBLE. Every other cut in this file is marked, and a
+    // row is more load-bearing than a character: a reader who cannot see that
+    // rows went is a reader who thinks this is the whole card.
+    expect(fields.at(-1)?.value.endsWith('…')).toBe(true);
+    expect(fields.slice(0, -1).every((f) => !f.value.endsWith('…'))).toBe(true);
   });
 
   it('puts a short row beside its neighbours and a long one on its own line', async () => {
@@ -630,6 +656,103 @@ describe('renderReply — page controls', () => {
     );
     expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
     expect(rendered.primary.embeds[1]?.footer).toEqual({ text: 'Page 3 of 5' });
+  });
+
+  it('keeps the position on the message holding the buttons when rows pack', async () => {
+    // Attached before the deal, the footer travelled with the LAST row of the
+    // whole answer — so the first message carried Previous and Next with no
+    // idea where they led, and a trailing message ended "Page 2 of 4" with
+    // nothing to act on. The earlier footer spec used two small cards that
+    // never packed, so it could not see this.
+    const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    const wordy = (title: string) => ({ title, subtitle: 'x'.repeat(600) });
+    const rendered = await renderReply(
+      {
+        text: 'Ten wordy things',
+        card: wordy(titles[0]),
+        cards: titles.slice(1).map(wordy),
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/playlist list',
+        },
+      },
+      caps,
+      store(),
+    );
+
+    // It packed, or this proves nothing — and nothing was lost doing it.
+    const spilled = rendered.followUps.filter((m) => m.embeds.length > 0);
+    expect(spilled.length).toBeGreaterThan(0);
+    expect(
+      [rendered.primary, ...spilled]
+        .flatMap((m) => m.embeds)
+        .map((e) => e.title),
+    ).toEqual(titles);
+
+    // The position sits on the primary — the only message with components.
+    const primaryEmbeds = rendered.primary.embeds;
+    expect(primaryEmbeds.at(-1)?.footer).toEqual({ text: 'Page 2 of 4' });
+    expect(labels(rendered)).toEqual(['Previous', 'Next']);
+    for (const message of spilled) {
+      for (const embed of message.embeds) expect(embed.footer).toBeUndefined();
+      expect(message.components).toEqual([]);
+    }
+    // Said once, and the footer's characters were paid for by the packer.
+    const footers = [rendered.primary, ...rendered.followUps]
+      .flatMap((m) => m.embeds)
+      .filter((e) => e.footer);
+    expect(footers).toHaveLength(1);
+    for (const message of [rendered.primary, ...rendered.followUps]) {
+      expect(size(message.embeds)).toBeLessThanOrEqual(6000);
+    }
+  });
+
+  it('pays for the footer out of the budget it is attached after', async () => {
+    // The footer is attached AFTER packing, so its characters have to be held
+    // back during. Ten rows of exactly 600 is exactly 6000 — the packer would
+    // otherwise keep all ten, and the eleven characters of "Page 2 of 4" would
+    // push the finished message to 6011 and be refused whole.
+    const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    const exact = (title: string) => ({ title, subtitle: 'x'.repeat(598) });
+    const rendered = await renderReply(
+      {
+        text: 'Exactly six thousand',
+        card: exact(titles[0]),
+        cards: titles.slice(1).map(exact),
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/playlist list',
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(size(rendered.primary.embeds)).toBeLessThanOrEqual(6000);
+    expect(rendered.primary.embeds).toHaveLength(9);
+    expect(rendered.primary.embeds.at(-1)?.footer).toEqual({
+      text: 'Page 2 of 4',
+    });
+  });
+
+  it('withholds the position too when it cannot offer the turn', async () => {
+    // Half the affordance is not a kindness: core names "page 2 of 5 for
+    // somebody with no way to reach page 3" as its own failure mode.
+    const rendered = await renderReply(
+      {
+        text: 'Your playlist',
+        card: { title: 'Row' },
+        paging: { page: 2, pageCount: 5, cursor: '   ', textFallback: '/x' },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.components).toEqual([]);
+    expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
+    expect(rendered.primary.content).not.toContain('Page 2 of 5');
   });
 
   it('says where you are in subtext when there is no embed to hold it', async () => {
