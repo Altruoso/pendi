@@ -162,6 +162,9 @@ describe("the progress card", () => {
       "Stretching — nothing logged yet; all 7 days still open.",
     );
     expect(card.alt).not.toMatch(/\b0 of\b/);
+    // The vector matters most on THIS sample: its entire content is the dashed
+    // slots, which is the exact thing that shipped invisible once already.
+    writeFileSync(resolve(OUT, "progress-empty.svg"), card.svg);
     writeFileSync(resolve(OUT, "progress-empty.png"), card.png);
   });
 

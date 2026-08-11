@@ -50,50 +50,49 @@ const themeFor = (
     resolveAppearancePrefs({ ...DEFAULT_APPEARANCE, theme, accent, style }),
   );
 
-describe.each(APPEARANCES)(
-  "the reference card on $theme / $accent / $style",
-  ({ theme, accent, style }) => {
-    const t = themeFor(theme, accent, style);
-    // Both sides quantised to what a PNG stores — `token()` round-trips through
-    // hex, so this measures shipped pixels rather than float intermediates.
-    const paper = t.rgba(t.token("background"));
-    const against = (value: string) =>
-      contrastRatio(t.rgba(t.color(value)), paper);
+describe.each(APPEARANCES)("the reference card on $theme / $accent / $style", ({
+  theme,
+  accent,
+  style,
+}) => {
+  const t = themeFor(theme, accent, style);
+  // Both sides quantised to what a PNG stores — `token()` round-trips through
+  // hex, so this measures shipped pixels rather than float intermediates.
+  const paper = t.rgba(t.token("background"));
+  const against = (value: string) =>
+    contrastRatio(t.rgba(t.color(value)), paper);
 
-    it("draws its title legibly", () => {
-      expect(against("var(--foreground)")).toBeGreaterThanOrEqual(TEXT_MIN);
-    });
+  it("draws its title legibly", () => {
+    expect(against("var(--foreground)")).toBeGreaterThanOrEqual(TEXT_MIN);
+  });
 
-    // The footer counts, the closing line, and the readout's caption. 11px and
-    // 12px, so this is body text and takes the body-text floor.
-    it("draws its secondary type legibly", () => {
-      expect(against("var(--muted-foreground)")).toBeGreaterThanOrEqual(
-        TEXT_MIN,
-      );
-    });
+  // The footer counts, the closing line, and the readout's caption. 11px and
+  // 12px, so this is body text and takes the body-text floor.
+  it("draws its secondary type legibly", () => {
+    expect(against("var(--muted-foreground)")).toBeGreaterThanOrEqual(TEXT_MIN);
+  });
 
-    // The bars and the big readout. `--primary` raw fails this on real
-    // settings — Honey on Sand is 1.73:1 — which is what `mark` exists for.
-    it("draws its accent marks legibly", () => {
-      expect(against(t.mark)).toBeGreaterThanOrEqual(MARK_MIN_CONTRAST);
-    });
+  // The bars and the big readout. `--primary` raw fails this on real
+  // settings — Honey on Sand is 1.73:1 — which is what `mark` exists for.
+  it("draws its accent marks legibly", () => {
+    expect(against(t.mark)).toBeGreaterThanOrEqual(MARK_MIN_CONTRAST);
+  });
 
-    // The unlogged-day slot and the goal reference line are both drawn in
-    // muted-foreground; asserted separately from the type above because they are
-    // graphical objects and would keep passing if the type floor ever moved.
-    it("draws its empty slots and reference line legibly", () => {
-      expect(against("var(--muted-foreground)")).toBeGreaterThanOrEqual(
-        GRAPHIC_MIN,
-      );
-    });
+  // The unlogged-day slot and the goal reference line are both drawn in
+  // muted-foreground; asserted separately from the type above because they are
+  // graphical objects and would keep passing if the type floor ever moved.
+  it("draws its empty slots and reference line legibly", () => {
+    expect(against("var(--muted-foreground)")).toBeGreaterThanOrEqual(
+      GRAPHIC_MIN,
+    );
+  });
 
-    // The picture is dropped onto a surface this package cannot see, so its
-    // boundary has to read against its own paper at minimum.
-    it("bounds itself with a visible edge", () => {
-      expect(against(t.edgeColor)).toBeGreaterThanOrEqual(GRAPHIC_MIN);
-    });
-  },
-);
+  // The picture is dropped onto a surface this package cannot see, so its
+  // boundary has to read against its own paper at minimum.
+  it("bounds itself with a visible edge", () => {
+    expect(against(t.edgeColor)).toBeGreaterThanOrEqual(GRAPHIC_MIN);
+  });
+});
 
 describe("the accent mark", () => {
   // The adjustment must be the SMALLEST one that works, or it stops being the

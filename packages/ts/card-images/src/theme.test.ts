@@ -46,63 +46,66 @@ describe("the three-layer merge", () => {
     expect(COMBINATIONS).toHaveLength(7 * 7 * 2);
   });
 
-  it.each(COMBINATIONS)(
-    "agrees with the real cascade on $theme / $accent / $style",
-    ({ theme, accent, style }) => {
-      const expected = cascade({
-        theme,
-        accent,
-        style,
-        appFont: "default",
-        dark: isDarkAppearanceTheme(theme),
-      });
-      const t = cardTheme(
-        resolveAppearancePrefs({ ...DEFAULT_APPEARANCE, theme, accent, style }),
-      );
+  it.each(
+    COMBINATIONS,
+  )("agrees with the real cascade on $theme / $accent / $style", ({
+    theme,
+    accent,
+    style,
+  }) => {
+    const expected = cascade({
+      theme,
+      accent,
+      style,
+      appFont: "default",
+      dark: isDarkAppearanceTheme(theme),
+    });
+    const t = cardTheme(
+      resolveAppearancePrefs({ ...DEFAULT_APPEARANCE, theme, accent, style }),
+    );
 
-      // Every token the browser would compute, the merge must also give — and
-      // give the same value. This is the direction that catches a layer being
-      // dropped or shadowed by the wrong neighbour.
-      for (const [name, value] of Object.entries(expected)) {
-        expect(t.raw(name), `--${name} on ${theme}/${accent}/${style}`).toBe(
-          value,
-        );
-      }
-    },
-  );
+    // Every token the browser would compute, the merge must also give — and
+    // give the same value. This is the direction that catches a layer being
+    // dropped or shadowed by the wrong neighbour.
+    for (const [name, value] of Object.entries(expected)) {
+      expect(t.raw(name), `--${name} on ${theme}/${accent}/${style}`).toBe(
+        value,
+      );
+    }
+  });
 
   // …and the other direction: the merge must not invent a token the stylesheet
   // does not declare for this element, which is how a stale entry in one of the
   // three generated maps would survive unnoticed.
-  it.each(COMBINATIONS)(
-    "invents nothing on $theme / $accent / $style",
-    ({ theme, accent, style }) => {
-      const expected = cascade({
-        theme,
-        accent,
-        style,
-        appFont: "default",
-        dark: isDarkAppearanceTheme(theme),
-      });
-      const t = cardTheme(
-        resolveAppearancePrefs({ ...DEFAULT_APPEARANCE, theme, accent, style }),
+  it.each(COMBINATIONS)("invents nothing on $theme / $accent / $style", ({
+    theme,
+    accent,
+    style,
+  }) => {
+    const expected = cascade({
+      theme,
+      accent,
+      style,
+      appFont: "default",
+      dark: isDarkAppearanceTheme(theme),
+    });
+    const t = cardTheme(
+      resolveAppearancePrefs({ ...DEFAULT_APPEARANCE, theme, accent, style }),
+    );
+    // `raw` is the only window onto the merged map, so probe it with the union
+    // of every name any layer could contribute.
+    for (const name of ALL_TOKEN_NAMES) {
+      const mine = t.raw(name);
+      if (mine === undefined) continue;
+      // Aliases are a deliberate addition on top of the cascade — `@theme
+      // inline` is a real block, just not one that targets `:root`.
+      if (expected[name] === undefined && name.startsWith("color-")) continue;
+      if (expected[name] === undefined && name.startsWith("sidebar")) continue;
+      expect(mine, `--${name} on ${theme}/${accent}/${style}`).toBe(
+        expected[name],
       );
-      // `raw` is the only window onto the merged map, so probe it with the union
-      // of every name any layer could contribute.
-      for (const name of ALL_TOKEN_NAMES) {
-        const mine = t.raw(name);
-        if (mine === undefined) continue;
-        // Aliases are a deliberate addition on top of the cascade — `@theme
-        // inline` is a real block, just not one that targets `:root`.
-        if (expected[name] === undefined && name.startsWith("color-")) continue;
-        if (expected[name] === undefined && name.startsWith("sidebar"))
-          continue;
-        expect(mine, `--${name} on ${theme}/${accent}/${style}`).toBe(
-          expected[name],
-        );
-      }
-    },
-  );
+    }
+  });
 });
 
 /** Every custom-property name any theme, accent or style block can contribute. */

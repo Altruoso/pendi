@@ -100,8 +100,8 @@ export interface CardTheme {
    * for the same reason — while neobrutalist keeps its own ink, which is
    * already heavier.
    *
-   * `card-image.test.ts` holds it to 3:1 against the card's own background in
-   * every theme, so the picture always reads as a bounded object.
+   * `card-legibility.test.ts` holds it to 3:1 against the card's own background
+   * in every theme, so the picture always reads as a bounded object.
    */
   readonly edgeColor: string;
   /**
