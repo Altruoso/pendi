@@ -19,8 +19,10 @@ import {
 	memberRows,
 	needsTheirCopy,
 	partNoun,
+	playlistGate,
 	positionAria,
 	positionLine,
+	progressPlacesViewer,
 	viewerCopyOf,
 	withFriend,
 	withWhomLabel,
@@ -498,6 +500,71 @@ describe('a position past the viewer’s own is revealed on ask, not at rest', (
 		expect(reasons).toHaveLength(2);
 		expect(new Set(reasons).size).toBe(1);
 		expect(coverReason(rows)).toBe('unplaced');
+	});
+
+	/**
+	 * Which readings need the playlist at all. The gate only reaches for it when
+	 * the comparison cannot place the viewer itself — so an outage on an
+	 * unrelated request must not blank a surface that already had its answer.
+	 */
+	it('knows when the comparison can place the viewer without the playlist', () => {
+		const p = [progress('u1', { watched: 3, furthest: 3 })];
+		expect(progressPlacesViewer(p, 'u1')).toBe(true);
+		// A watcher is never in `progress`; nor is a participant this per-viewer
+		// payload did not carry. Both need the playlist.
+		expect(progressPlacesViewer(p, 'u9')).toBe(false);
+		expect(progressPlacesViewer(undefined, 'u1')).toBe(false);
+		expect(progressPlacesViewer([], 'u1')).toBe(false);
+	});
+
+	/**
+	 * The three states, and why they are three.
+	 *
+	 * `loaded` is set only on success and `unavailable` only for a
+	 * `ServerRequiredError` — the local/embedded adapters' own error — so every
+	 * other rejection (offline, a 5xx, a blip on any one of three requests
+	 * sharing a `Promise.all`) leaves both false. With two states that was
+	 * indistinguishable from "still loading" and the surface blanked silently,
+	 * for the rest of the session, with nothing to retry from.
+	 */
+	describe('playlistGate', () => {
+		const s = (
+			over: Partial<{ loaded: boolean; unavailable: boolean; settled: boolean }> = {}
+		) => ({
+			loaded: false,
+			unavailable: false,
+			settled: false,
+			...over
+		});
+
+		it('is ready without the playlist when the comparison placed the viewer', () => {
+			// An outage on an unrelated request must not blank a surface that
+			// already had its answer.
+			expect(playlistGate(false, s())).toBe('ready');
+			expect(playlistGate(false, s({ settled: true }))).toBe('ready');
+		});
+
+		it('waits while the playlist is still in flight', () => {
+			expect(playlistGate(true, s())).toBe('waiting');
+		});
+
+		it('is ready once the playlist answers, either way it can answer', () => {
+			expect(playlistGate(true, s({ loaded: true, settled: true }))).toBe('ready');
+			// A mode with no playlist backend HAS answered: there is no copy of the
+			// viewer's to protect, and never will be.
+			expect(playlistGate(true, s({ unavailable: true, settled: true }))).toBe('ready');
+		});
+
+		it('reports failure when it settled without an answer', () => {
+			// The state that used to be indistinguishable from `waiting`.
+			expect(playlistGate(true, s({ settled: true }))).toBe('failed');
+		});
+
+		it('never reports ready on a failure, which is the fail-closed direction', () => {
+			for (const settled of [false, true]) {
+				expect(playlistGate(true, s({ settled }))).not.toBe('ready');
+			}
+		});
 	});
 
 	it('says different words for a reader it could place and one it could not', () => {

@@ -502,6 +502,59 @@ export function memberRows(
 }
 
 /**
+ * Whether the comparison's OWN answer already places the viewer.
+ *
+ * When it does, the gate needs nothing else and a playlist that failed to load
+ * changes none of its verdicts — which is what stops an outage on an unrelated
+ * request from blanking a surface that had everything it needed. When it does
+ * not (a watcher, or a participant this per-viewer payload did not carry), the
+ * viewer's own playlist row is the only thing that can place them, and a
+ * surface must not draw positions until it knows whether there is one.
+ *
+ * Deliberately a reading over `progress` rather than over `members`: being IN
+ * the comparison is not the same as being locatable in it, and it is the second
+ * question the gate turns on.
+ */
+export function progressPlacesViewer(
+	progress: readonly MediaComparisonMemberProgress[] | undefined,
+	viewerUserId: string
+): boolean {
+	return (progress ?? []).some((p) => p.userId === viewerUserId);
+}
+
+/**
+ * Whether the gate has what it needs to draw, as one value.
+ *
+ *  - **`ready`** — draw. Either the comparison placed the viewer itself, or the
+ *    playlist answered.
+ *  - **`waiting`** — the playlist has not come back yet. Draw no positions:
+ *    showing them now would flash every frontier and then hide them, which is
+ *    the one failure a spoiler gate cannot recover from.
+ *  - **`failed`** — it came back unable to say. Also draw no positions, but SAY
+ *    so. This state is the whole reason the three are not two: a silent blank
+ *    is indistinguishable from "bound, accepted, and the payload carried
+ *    nothing", so an outage read as an empty comparison and there was nothing
+ *    to retry from.
+ *
+ * The store cannot answer this alone, which is why `settled` exists beside
+ * `loaded`: `loaded` is set only on success and `unavailable` only for a
+ * `ServerRequiredError`, so any other rejection — offline, a 5xx, a blip on one
+ * of three requests sharing a `Promise.all` — leaves both false and is
+ * indistinguishable from still loading.
+ */
+export type PlaylistGate = 'ready' | 'waiting' | 'failed';
+
+export function playlistGate(
+	needsPlaylist: boolean,
+	playlist: { loaded: boolean; unavailable: boolean; settled: boolean }
+): PlaylistGate {
+	// A mode with no playlist backend has answered: there is no copy of the
+	// viewer's to protect, and never will be.
+	if (!needsPlaylist || playlist.loaded || playlist.unavailable) return 'ready';
+	return playlist.settled ? 'failed' : 'waiting';
+}
+
+/**
  * Which rows the viewer could ask to see — the ids a "show everyone" control
  * passes back to {@link memberRows}, and the answer to whether to offer one.
  *

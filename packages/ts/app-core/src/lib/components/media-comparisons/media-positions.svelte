@@ -19,7 +19,9 @@
 	//    member added to `revealed`, which is the ask in code. The gate fails
 	//    CLOSED, so this file owes it two things it cannot get from the
 	//    comparison: the viewer's own playlist row (what places a watcher, who is
-	//    never in `progress`) and the fact that the playlist has answered at all.
+	//    never in `progress`) and whether that playlist has ANSWERED — and where
+	//    it could not, this file says so rather than leaving a silent blank that
+	//    reads exactly like "nobody has watched anything".
 	//  - **Absence is absence.** A watcher is following along, a pending invitee
 	//    is not in yet, a dangling binding is not on their playlist yet, and a
 	//    bound participant the per-viewer payload did not carry gets no words at
@@ -40,7 +42,9 @@
 		lastWatchedLabel,
 		memberRows,
 		positionAria,
+		playlistGate,
 		positionLine,
+		progressPlacesViewer,
 		viewerCopyOf
 	} from '$lib/media-comparison-view.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
@@ -98,17 +102,17 @@
 	);
 
 	/**
-	 * Whether the playlist has answered at all.
+	 * Whether the gate can decide, in one value — `ready`, `waiting` or `failed`.
 	 *
-	 * Load-bearing for the gate, not for the layout. Until it has, an empty
-	 * `media.tracked` is indistinguishable from "the viewer does not track this",
-	 * which for a WATCHER is the difference between covered and ungated — so
-	 * drawing positions in that window would flash every frontier on screen and
-	 * then hide them, which is the one failure a spoiler gate cannot recover
-	 * from. `unavailable` counts as answered: a mode with no playlist backend has
-	 * no copy of the viewer's to protect.
+	 * The playlist only matters when the COMPARISON cannot place the viewer
+	 * itself: a watcher, who is never in `progress`, or a participant this
+	 * per-viewer payload did not carry. For everybody else the server has already
+	 * said where they are, so an outage on an unrelated request must not blank a
+	 * surface that had everything it needed. `playlistGate` holds the whole rule,
+	 * and its three states are pinned by a test.
 	 */
-	const playlistKnown = $derived(media.loaded || media.unavailable);
+	const needsPlaylist = $derived(!progressPlacesViewer(res?.progress, currentUserId));
+	const gate = $derived(playlistGate(needsPlaylist, media));
 
 	const rows = $derived(
 		memberRows(comparison, res?.progress, currentUserId, { revealed, viewerCopy })
@@ -144,7 +148,7 @@
 					<span class="min-w-0 flex-1 text-right">
 						{#if absent}
 							<span class="truncate text-xs text-muted-foreground">{absent}</span>
-						{:else if p === undefined || res === undefined || !playlistKnown}
+						{:else if p === undefined || res === undefined || gate !== 'ready'}
 							<!-- Bound, accepted, and the response carried nothing for them.
 							     Anything said here would be a claim about numbers nobody sent. -->
 							&nbsp;
@@ -204,7 +208,7 @@
 			{hidden} more {hidden === 1 ? 'person' : 'people'} in this one.
 		</p>
 	{/if}
-	{#if playlistKnown && reason === 'unplaced' && covered.length > 1}
+	{#if gate === 'ready' && reason === 'unplaced' && covered.length > 1}
 		<!-- Remove-empty chrome: only when the gate is covering on an assumption,
 		     and only when there is more than one lid to lift. -->
 		<Button
@@ -217,5 +221,25 @@
 		>
 			<Eye class="size-3.5" /> Show how far everyone is
 		</Button>
+	{/if}
+	{#if gate === 'failed'}
+		<!-- The blank explained, and a way out of it. Without your own playlist
+		     there is nothing to measure a spoiler against, so nothing is shown —
+		     said plainly rather than left as an empty column somebody would read as
+		     "nobody has watched anything". Calm, not an alarm: nothing here is
+		     broken for anybody else in this comparison. -->
+		<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+			<p class="text-xs text-muted-foreground">
+				Your playlist didn't load, so nobody's place is shown yet.
+			</p>
+			<Button
+				variant="ghost"
+				size="sm"
+				class="h-8 px-2 text-xs font-normal"
+				onclick={() => void media.load(true)}
+			>
+				Try again
+			</Button>
+		</div>
 	{/if}
 </div>

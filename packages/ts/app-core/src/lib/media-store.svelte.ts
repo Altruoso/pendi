@@ -21,9 +21,48 @@ class MediaStore {
 	loaded = $state(false);
 	/** True in local mode (media tracking is server-bound). */
 	unavailable = $state(false);
+	/**
+	 * Whether a load has FINISHED, however it finished.
+	 *
+	 * Neither `loaded` nor `unavailable` can say so: the first is set only on
+	 * success and the second only for a `ServerRequiredError`, which by its own
+	 * docstring comes from the local/embedded adapters alone. Every other
+	 * rejection — offline, a 5xx, a blip on any ONE of the three requests below,
+	 * since they share a `Promise.all` — used to leave both false forever, which
+	 * is indistinguishable from "still loading" to anything watching. A caller
+	 * that must tell an outage from an empty answer reads this.
+	 */
+	settled = $state(false);
+	/** The read currently in flight, shared by every concurrent caller. */
+	#inflight: Promise<void> | null = null;
 
+	/**
+	 * Load the playlist and its release shelves.
+	 *
+	 * **Concurrent callers share one read.** Components that need the playlist
+	 * call this on mount, and a page can hold many of them at once — a friend's
+	 * page renders one position list per shared title — so without this every
+	 * mount in the same tick saw `loaded === false` and fired its own three
+	 * requests. `force` deliberately does NOT join the queue: it is only used
+	 * after a write, where the whole point is to see something the in-flight read
+	 * predates.
+	 */
 	async load(force = false): Promise<void> {
 		if (this.loaded && !force) return;
+		if (!force && this.#inflight) return this.#inflight;
+		const run = this.#read();
+		this.#inflight = run;
+		try {
+			await run;
+		} finally {
+			if (this.#inflight === run) this.#inflight = null;
+		}
+	}
+
+	/** The read itself. Never rejects — every outcome is recorded on the flags
+	 *  above, so a shared promise cannot hand one caller's failure to another as
+	 *  an unhandled rejection. */
+	async #read(): Promise<void> {
 		try {
 			const now = new Date();
 			const horizon = new Date(now.getTime() + 15 * 86400000);
@@ -38,6 +77,8 @@ class MediaStore {
 		} catch (err) {
 			if (err instanceof ServerRequiredError) this.unavailable = true;
 			/* otherwise non-critical — stale lists keep serving */
+		} finally {
+			this.settled = true;
 		}
 	}
 
@@ -51,11 +92,22 @@ class MediaStore {
 			url: r.url,
 			meta: r.meta
 		});
+		// Nothing to invalidate for a comparison: ADDING a row cannot move a point
+		// anybody is already showing, and every surface reads the new row through
+		// `media.tracked`, which the reload below refreshes reactively.
 		await this.load(true);
 	}
 
 	async untrack(t: TrackedMedia): Promise<void> {
 		await api.untrackMedia(t.id);
+		// **Removing the row moves the viewer's point to NOWHERE**, and that is a
+		// move the spoiler gate has to hear about — unlike `track`, and in the
+		// dangerous direction. A cached position keeps asserting the frontier the
+		// deleted row had, so the gate measures against a place the viewer no
+		// longer holds and leaves members UNCOVERED who should now be covered.
+		// `patch` is the one write path for an UPDATE; this is the other way a
+		// point moves, and it needs the same line.
+		mediaComparisons.invalidateForMedia(t.id);
 		await this.load(true);
 	}
 
