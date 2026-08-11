@@ -150,3 +150,100 @@ describe("TrackerRepository.patch — the unit's three branches", () => {
     expect(out?.unit).toBe("glasses");
   });
 });
+
+/**
+ * The third clearable field, and the only one that does NOT clear through the
+ * MERGE — which is the whole point of it having its own method.
+ *
+ * A signal spec is a nested object, so it is written whole (`SET`) rather than
+ * merged: a tracker re-pointed from a reusable group to inline sources must not
+ * keep the old `groupId` standing beside the new sources. That verb is also what
+ * lets a REMOVAL be spelled properly. `target` and `unit` clear by storing a
+ * NULL that `plain()` strips on read, a route taken only because MERGE cannot
+ * remove a key at all and a second `SET … = NONE` statement would have split one
+ * save into two writes. Neither constraint applies here: `SET signal = NONE,
+ * updatedAt = $now` is ONE statement that erases the key AND stamps the row, so
+ * a cleared tracker's stored shape is identical to one that was never derived.
+ *
+ * `NONE` cannot ride in a binding — the JS SDK has no value for "no value" — so
+ * the branch is in the STATEMENT. Both halves are asserted: that the clear says
+ * NONE and binds no `$signal`, and that the row it produces reads back and still
+ * parses.
+ */
+describe("TrackerRepository.setSignal — the ambient spec's three branches", () => {
+  const SPEC = {
+    system: "media",
+    metric: "episodes",
+    aggregate: "sum",
+  } as const;
+
+  /** Every statement that writes, in order. */
+  const writes = (calls: Call[]) =>
+    calls.filter((c) => /UPDATE|UNSET/.test(c.sql));
+
+  it("leaves the stored spec alone when a save only patches meta", async () => {
+    // The repository's version of "absent": a meta patch has no door to the
+    // spec at all. `TrackerMetaPatch` omits `signal` precisely so a rename can
+    // never MERGE into a nested object it was not asked about.
+    const { r, calls } = repo([[], [row({ signal: SPEC, name: "Shows" })]]);
+    const out = await r.patch("u1", "t1", { name: "Shows" });
+    expect(merged(calls)).not.toHaveProperty("signal");
+    expect(out?.signal).toEqual(SPEC);
+  });
+
+  it("erases the key with NONE when the spec is cleared, binding no value", async () => {
+    const { r, calls } = repo([[], [row()]]);
+    await r.setSignal("u1", "t1", null, "2026-08-11T00:00:00.000Z");
+    const w = writes(calls);
+    expect(w).toHaveLength(1);
+    expect(w[0]?.sql).toContain("signal = NONE");
+    // Not a stored NULL. A null bound into `$signal` would leave a value in the
+    // row that only reads as absent because something remembers to strip it,
+    // and that a later `WHERE signal != NONE` would count as a live spec.
+    expect(w[0]?.sql).not.toContain("$signal");
+    expect(w[0]?.params).not.toHaveProperty("signal");
+  });
+
+  it("stamps updatedAt in the SAME statement as the clear", async () => {
+    // The reason the MERGE route was not copied here: a clear and its timestamp
+    // must not be able to half-land.
+    const { r, calls } = repo([[], [row()]]);
+    await r.setSignal("u1", "t1", null, "2026-08-11T00:00:00.000Z");
+    const w = writes(calls)[0];
+    expect(w?.sql).toContain("updatedAt = $now");
+    expect(w?.params.now).toBe("2026-08-11T00:00:00.000Z");
+  });
+
+  it("reads a cleared tracker back as one with no spec, still a Tracker", async () => {
+    // The second half. `get()` returns null if the row fails to parse, so a
+    // clear that produced an unparseable row would surface as "the tracker
+    // vanished" rather than "the tracker is self-logged now".
+    const { r } = repo([[], [row({ source: "manual" })]]);
+    const out = await r.setSignal("u1", "t1", null, "2026-08-11T00:00:00.000Z");
+    expect(out).not.toBeNull();
+    expect(out?.signal).toBeUndefined();
+    expect(out?.name).toBe("Water");
+  });
+
+  it("survives a legacy row that already holds a NULL in the column", async () => {
+    // Belt to the braces: NONE is what this method writes now, but a row could
+    // hold a NULL from a hand edit, and `plain()` has to strip that for the same
+    // reason it strips a nulled goal — or the tracker reads as gone.
+    const { r } = repo([[], [row({ signal: null })]]);
+    const out = await r.setSignal("u1", "t1", null, "2026-08-11T00:00:00.000Z");
+    expect(out).not.toBeNull();
+    expect(out?.signal).toBeUndefined();
+  });
+
+  it("replaces the spec WHOLE, so a switched shape leaves nothing behind", async () => {
+    const { r, calls } = repo([[], [row({ source: "derived", signal: SPEC })]]);
+    const out = await r.setSignal("u1", "t1", SPEC, "2026-08-11T00:00:00.000Z");
+    const w = writes(calls)[0];
+    expect(w?.sql).toContain("signal = $signal");
+    expect(w?.params.signal).toEqual(SPEC);
+    // SET, never MERGE — the assertion that a group-shaped spec cannot leave a
+    // `groupId` sitting under an inline-sources one.
+    expect(w?.sql).not.toContain("MERGE");
+    expect(out?.signal).toEqual(SPEC);
+  });
+});

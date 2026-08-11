@@ -124,15 +124,33 @@ export class TrackerService {
    * with the right SurrealDB verb so a switched group/source or a dropped day
    * really disappears.
    *
-   * `target` and `unit` are the two meta fields that can be CLEARED: absent
-   * leaves the stored value, an explicit `null` removes it, a value replaces
-   * it. The null travels straight through to the MERGE, which stores it, and
-   * the read strips it again — see {@link TrackerRepository.patch}. `0` is not
+   * THREE fields can be CLEARED, and all three read the same: absent leaves the
+   * stored value, an explicit `null` removes it, a value replaces it. `0` is not
    * the eraser for `target`; it is a goal of zero and is stored as one.
    *
-   * Both clears are LOUD, and the announce below treats them as such — a unit
-   * is what {@link sameUnit} matches a comparison member against, so removing
-   * it changes who is measured how, not just what a label reads.
+   * They do not clear by the same MECHANISM, because they do not travel by the
+   * same verb. `target` and `unit` ride the meta MERGE, where the null travels
+   * straight through, is stored, and is stripped again on read ({@link
+   * TrackerRepository.patch}). `signal` never touches that patch — it is a
+   * nested object, so it goes out as a whole-object SET, and on a SET a clear
+   * can be spelled properly: `signal = NONE` erases the key outright, in the
+   * same single write that stamps `updatedAt` ({@link
+   * TrackerRepository.setSignal}). Hence the `!== undefined` gate below rather
+   * than a truthiness one — `null` is an instruction, and dropping it here would
+   * turn "stop deriving this, I'll log it myself" into a silent no-op that still
+   * returns 200.
+   *
+   * **Clearing `signal` does not touch `source`, and changing `source` does not
+   * touch `signal`.** A patch that mentions one says nothing about the other; a
+   * service that inferred the clear would destroy a spec its caller never
+   * mentioned, breaking the very rule ("an absent key leaves the stored value")
+   * that makes every other field on this request safe to omit. The tracker
+   * editor sends both together because it is the one surface holding both
+   * controls — see {@link UpdateTrackerRequest.signal}.
+   *
+   * All three clears are LOUD, and the announce below treats them as such — a
+   * unit is what {@link sameUnit} matches a comparison member against, so
+   * removing it changes who is measured how, not just what a label reads.
    */
   async update(
     userId: string,
@@ -157,7 +175,10 @@ export class TrackerService {
     }
     // A new series is the obvious case; a new SIGNAL is the quiet one — a
     // derived tracker's days are computed from its spec, so re-pointing the
-    // spec rewrites every day of it at once. `unit` and `target` are the
+    // spec rewrites every day of it at once, and REMOVING the spec rewrites
+    // them to nothing: a cleared derived tracker derives an empty series, so
+    // every comparison reading it has just lost the whole member's history at a
+    // stroke. `unit` and `target` are the
     // quietest of all: they touch no day, and they change what every watching
     // comparison measures this member against, up to and including which axis
     // the whole chart is drawn on. A rename or a colour still says nothing

@@ -4,6 +4,7 @@ import {
   CreatePursuitRequest,
   CreateRhythmRequest,
   CreateTodoRequest,
+  CreateTrackerRequest,
   ExamPlan,
   ExamSlot,
   ExamSlotInput,
@@ -328,6 +329,69 @@ describe("UpdateTrackerRequest.unit — the word beside the numbers", () => {
     // branch that only ever goes wrong.
     expect(UpdateTrackerRequest.safeParse({ name: null }).success).toBe(false);
     expect(UpdateTrackerRequest.safeParse({ color: null }).success).toBe(false);
+  });
+});
+
+/**
+ * The last of the family, and the only one that is a whole nested OBJECT rather
+ * than a scalar somebody typed.
+ *
+ * It was missed by the sweep that made the other sixteen nullable because
+ * nothing in that pass reached it, and the gap it left is the biggest of the
+ * set: a `derived` tracker's days are not stored, they are computed from this
+ * spec on every read, so the spec IS the series. Until now "stop deriving this —
+ * I'll log it myself" had no spelling on the wire at all. The removal gesture
+ * went out as an absent key, which means "I didn't touch this", and the tracker
+ * carried on describing an ambient signal its owner had walked away from.
+ */
+describe("UpdateTrackerRequest.signal — an ambient signal you can walk away from", () => {
+  const SPEC = { system: "media", metric: "episodes", aggregate: "sum" };
+
+  it("has three branches", () => {
+    threeBranches(UpdateTrackerRequest, "signal", SPEC);
+  });
+
+  it("borrows the create side's own spec schema, so neither can drift", () => {
+    // A nested shape restated is a nested shape that diverges. This is the
+    // clearest case in the file: the spec has a source list with a cap, a
+    // metric length, and an aggregate enum, and none of them are typed twice.
+    expect(
+      UpdateTrackerRequest.safeParse({
+        signal: { system: "not-a-system", metric: "episodes" },
+      }).success,
+    ).toBe(false);
+    expect(
+      UpdateTrackerRequest.safeParse({
+        signal: { system: "media", metric: "x".repeat(49) },
+      }).success,
+    ).toBe(false);
+    // And the create side's default still applies through the nullable wrapper.
+    const parsed = UpdateTrackerRequest.parse({
+      signal: { system: "media", metric: "episodes" },
+    });
+    expect(parsed.signal?.aggregate).toBe("sum");
+  });
+
+  it("leaves the create shape alone", () => {
+    // Nothing to remove from a tracker being made; a null here is a caller at
+    // the wrong door.
+    expect(
+      CreateTrackerRequest.safeParse({ name: "Anime", signal: null }).success,
+    ).toBe(false);
+  });
+
+  it("says nothing about `source`, which stays a plain replace", () => {
+    // The two are independent facts, deliberately. `source` has no removed
+    // state — a tracker is always produced somehow, and absent already MEANS
+    // `manual` — so it is not nullable, and clearing the spec is a separate
+    // sentence a caller has to say out loud. A server that inferred one from
+    // the other would destroy a spec nobody mentioned.
+    expect(UpdateTrackerRequest.safeParse({ source: null }).success).toBe(
+      false,
+    );
+    const both = UpdateTrackerRequest.parse({ source: "manual", signal: null });
+    expect(both.source).toBe("manual");
+    expect(both.signal).toBeNull();
   });
 });
 

@@ -43,6 +43,18 @@ const BLANK_NAME = 'Give it a name — whatever you would recognise it by.';
  * So nothing here maps one onto the other, and a negative is REJECTED rather
  * than clamped: `Math.max(0, …)` on a typed `-2` invents an abstinence goal
  * nobody chose, and with it a refusal of the group's default nobody asked for.
+ *
+ * `unit` and `signal` are the other two fields {@link UpdateTrackerRequest} made
+ * nullable, and they deliberately take the CREATE side's shape here anyway. A
+ * removed goal is a state the person TYPES — they empty the box, and the field
+ * has to be able to hold what they typed. A removed unit and a removed signal
+ * are INFERRED from what the form holds: an empty box, a surface that is no
+ * longer `derived`. Nothing would ever write `null` into either field, and
+ * making them nullable would only arm the trap {@link trackerFormDefaults}
+ * exists to disarm — superforms defaults every nullable field to `null`, so a
+ * form that never seeds would submit a clear for a unit and a signal nobody
+ * touched. The conversion happens once, on the way out, in {@link unitUpdate}
+ * and {@link signalUpdate}.
  */
 export const TrackerForm = z
 	.object({
@@ -112,6 +124,14 @@ export type TrackerSeed = Partial<
  * safe: an update carrying `null` for a goal that does not exist removes
  * nothing. What it must never be is the SCHEMA's `null` standing in for a goal
  * the person actually has — see {@link trackerFormDefaults}.
+ *
+ * `signal` is seeded for the same reason and matters just as much now that it
+ * can be removed: it is what tells the payload builder that the tracker the
+ * editor opened on was already ambient. A seed that dropped it would open every
+ * derived tracker with an empty picker and save a clear for a spec nobody
+ * touched — the goal's accident, one field over, and considerably harder to
+ * notice because the tracker keeps its name and its shelf position and only its
+ * days go blank.
  */
 export function trackerFormSeed(t?: TrackerSeed | null): TrackerFormData {
 	return {
@@ -138,6 +158,36 @@ export function trackerFormSeed(t?: TrackerSeed | null): TrackerFormData {
  */
 export function trackerFormDefaults(t?: TrackerSeed | null) {
 	return defaults(trackerFormSeed(t), zod4(TrackerForm));
+}
+
+/** The ambient signal a tracker carries when it is being MADE: the picker's spec
+ *  for an ambient tracker, nothing at all for a self-logged or external one (the
+ *  chips stay filled in while you flip between surfaces, and a spec on a manual
+ *  tracker would be a description of something nothing reads). Nothing to remove
+ *  on a create, so a surface that carries no signal is simply absence. */
+function signalCreate(data: TrackerFormData): TrackerSignalSpec | undefined {
+	return data.source === 'derived' ? data.signal : undefined;
+}
+
+/**
+ * The same spec on the UPDATE path, where its absence is a STATEMENT.
+ *
+ * "Stop deriving this — I'll log it myself" is a whole sentence a person says by
+ * moving one radio, and it had no way to travel: the payload spread
+ * `signal: undefined`, `JSON.stringify` dropped the key on its way out of the
+ * browser, and the server read the silence as "I didn't touch this" and kept the
+ * spec. The tracker went on holding a live description of an ambient signal its
+ * owner had walked away from.
+ *
+ * `undefined` is not among the answers, for the reason {@link unitUpdate} gives:
+ * the editor always renders the surface seeded from the tracker, so a form that
+ * carries no signal is only ever one somebody moved off `derived` (or a tracker
+ * that was never on it, where `null` removes nothing). It is the SIGNAL half of
+ * the same gesture the unit's second paragraph describes — switching to
+ * self-logged drops the ambient spec and the unit that came with it together.
+ */
+function signalUpdate(data: TrackerFormData): TrackerSignalSpec | null {
+	return signalCreate(data) ?? null;
 }
 
 /** The unit the tracker carries when it is being MADE: whatever the person typed
@@ -193,7 +243,7 @@ export function trackerCreatePayload(
 		color: data.color,
 		unit: unitCreate(data, signalUnit),
 		source: data.source,
-		signal: data.source === 'derived' ? data.signal : undefined,
+		signal: signalCreate(data),
 		target: typeof data.target === 'number' ? data.target : undefined
 	};
 }
@@ -202,13 +252,15 @@ export function trackerCreatePayload(
  * The same meta as `updateTracker` takes it — where an empty field is a
  * STATEMENT, not silence.
  *
- * Two of them, and they are the two {@link UpdateTrackerRequest} made nullable.
- * The goal: the editor always renders it seeded from the tracker, so it is only
- * ever empty because somebody emptied it — `null`, which removes it. `0` stays
- * `0` (an abstinence goal), and a negative is passed through unchanged for the
- * schema to reject; clamping it here is the silent repair this function was
- * rewritten to delete. The unit says the same thing for the same reason — see
- * {@link unitUpdate}, which is the half a `Tracker`'s READERS care about.
+ * Three of them, and they are the three {@link UpdateTrackerRequest} made
+ * nullable. The goal: the editor always renders it seeded from the tracker, so
+ * it is only ever empty because somebody emptied it — `null`, which removes it.
+ * `0` stays `0` (an abstinence goal), and a negative is passed through unchanged
+ * for the schema to reject; clamping it here is the silent repair this function
+ * was rewritten to delete. The unit says the same thing for the same reason —
+ * see {@link unitUpdate}, which is the half a `Tracker`'s READERS care about.
+ * The signal is the person changing their mind about the whole tracker rather
+ * than about a box in it ({@link signalUpdate}).
  */
 export function trackerUpdatePayload(
 	data: TrackerFormData,
@@ -216,6 +268,7 @@ export function trackerUpdatePayload(
 ): UpdateTrackerRequest {
 	return {
 		...trackerCreatePayload(data, signalUnit),
+		signal: signalUpdate(data),
 		unit: unitUpdate(data, signalUnit),
 		target: typeof data.target === 'number' ? data.target : null
 	};

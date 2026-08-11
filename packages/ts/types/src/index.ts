@@ -6421,10 +6421,11 @@ export type CreateTrackerRequest = z.infer<typeof CreateTrackerRequest>;
  * had stopped choosing. {@link UpdateComparisonRequest.target} spells the same
  * rule for the comparison's own shared default.
  *
- * **A form built on this must SEED `target` from the tracker it is editing.**
- * `sveltekit-superforms` infers `null` as the default for a nullable field —
- * `zod4(UpdateTrackerRequest).defaults` is `{ target: null }` — so a form
- * initialised from the bare schema submits a CLEAR for a goal nobody touched.
+ * **A form built on this must SEED every nullable field below from the tracker
+ * it is editing.** `sveltekit-superforms` infers `null` as the default for a
+ * nullable field — `zod4(UpdateTrackerRequest).defaults` is `{ target: null,
+ * unit: null, signal: null }` — so a form initialised from the bare schema
+ * submits a CLEAR for a goal, a unit and an ambient signal nobody touched.
  *
  * ```ts
  * defaults({ target: tracker.target ?? null }, zod4(UpdateTrackerRequest))
@@ -6459,6 +6460,37 @@ export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
    * comparison's side.
    */
   unit: CreateTrackerRequest.shape.unit.nullable(),
+  /**
+   * The third clearable field, and the one a person reaches for by changing
+   * their mind about the whole tracker: **"stop deriving this — I'll log it
+   * myself."**
+   *
+   * A `derived` tracker's days are not stored, they are computed from this spec
+   * on every read ({@link TrackerSignalSpec}), so the spec IS the series. While
+   * `.optional()` was the only thing this field could say, there was no way to
+   * withdraw one: absent meant "I didn't touch this", the stored spec stood, and
+   * a tracker switched to self-logged kept a live description of an ambient
+   * signal its owner had walked away from.
+   *
+   * `null` REMOVES it; absent leaves it; a spec replaces it — and "replaces" is
+   * whole-object, never a merge, so re-pointing a tracker from a group to inline
+   * sources leaves no stale `groupId` behind ({@link
+   * TrackerRepository.setSignal}).
+   *
+   * **This does not touch `source`, and `source` does not touch this.** They are
+   * two facts about a tracker, and a patch that mentions one says nothing about
+   * the other — a server that inferred the clear from `source: "manual"` would
+   * destroy a spec the caller never mentioned, which is the exact rule ("an
+   * absent key leaves the stored value alone") this whole family of nullable
+   * fields exists to keep. The tracker editor sends BOTH, because it is the one
+   * surface that shows both controls at once and knows what it is replacing.
+   *
+   * A `derived` tracker whose spec is cleared and left derived simply derives an
+   * empty series — the same nothing it shows when a spec resolves to no sources.
+   * The editor's own validation is what stops somebody parking there; the wire
+   * stays free to make the change in two steps.
+   */
+  signal: CreateTrackerRequest.shape.signal.nullable(),
 });
 export type UpdateTrackerRequest = z.infer<typeof UpdateTrackerRequest>;
 

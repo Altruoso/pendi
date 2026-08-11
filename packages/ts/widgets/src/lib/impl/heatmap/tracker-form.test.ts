@@ -140,6 +140,89 @@ describe('the ambient signal', () => {
 		);
 		expect(trackerCreatePayload(form({ source: 'manual', signal: SIGNAL })).signal).toBeUndefined();
 	});
+
+	// ── and dropping it ───────────────────────────────────────────────────────
+	//
+	// "Stop deriving this — I'll log it myself" is a whole sentence somebody says
+	// by moving one radio, and it had no way to travel: the payload spread
+	// `signal: undefined`, `JSON.stringify` dropped the key on its way out of the
+	// browser, and the server read the silence as "I didn't touch this". The
+	// tracker went on holding a live description of an ambient signal its owner
+	// had walked away from — and on a derived tracker the spec IS the series, so
+	// nothing about the switch appeared to take.
+
+	it('is what the form must NOT default on its own, which is why it takes the create shape', () => {
+		// The trap, stated from both ends. Superforms defaults every nullable
+		// field to `null`, so a form built on the bare update schema would submit
+		// a removal for a spec nobody touched — and a spec is not a caption, it is
+		// the whole series. `TrackerForm` therefore keeps the create side's
+		// `.optional()` and converts once, on the way out.
+		expect(zod4(UpdateTrackerRequest).defaults.signal).toBe(null);
+		expect(zod4(TrackerForm).defaults.signal).toBeUndefined();
+	});
+
+	it('survives an untouched form: opening the editor does not stop a tracker deriving', () => {
+		const untouched = trackerFormDefaults({
+			name: 'Anime',
+			source: 'derived',
+			signal: SIGNAL
+		}).data;
+		expect(untouched.signal).toEqual(SIGNAL);
+		expect(trackerUpdatePayload(untouched, 'episodes').signal).toEqual(SIGNAL);
+	});
+
+	it('is REMOVED when the tracker switches to self-logged — not left standing', () => {
+		// The headline. `undefined` means "unchanged" under the update's merge
+		// semantics, so the old spec used to survive every attempt to leave it.
+		expect(trackerUpdatePayload(form({ source: 'manual', signal: undefined })).signal).toBeNull();
+		// Even with the chips still filled in, which is the real gesture: the
+		// picker keeps its state while you flip between surfaces, so the source is
+		// the only thing that says whether the spec is wanted.
+		expect(trackerUpdatePayload(form({ source: 'manual', signal: SIGNAL })).signal).toBeNull();
+		expect(trackerUpdatePayload(form({ source: 'external', signal: SIGNAL })).signal).toBeNull();
+	});
+
+	it('replaces the spec with the one the picker resolved to', () => {
+		expect(trackerUpdatePayload(form({ source: 'derived', signal: SIGNAL }), 'min').signal).toEqual(
+			SIGNAL
+		);
+	});
+
+	it('stays merely ABSENT on a create, where there is nothing to remove', () => {
+		// A null on the create door is a caller confused about which door they are
+		// at — `CreateTrackerRequest.signal` is not nullable.
+		expect(trackerCreatePayload(form({ source: 'manual', signal: SIGNAL })).signal).toBeUndefined();
+		expect(CreateTrackerRequest.safeParse({ name: 'Anime', signal: null }).success).toBe(false);
+	});
+
+	it('sends a clear the request type carries, all the way to the wire shape', () => {
+		// `null` is only a removal if the DTO admits it, and only survives the trip
+		// if the key is really there — `JSON.stringify` drops an `undefined` and
+		// the server would keep the spec. This is also the contract the optimistic
+		// cache reads on the other side of the call (`applyTrackerPatch` in
+		// @pendi/app-core deletes the key on a null).
+		const parsed = UpdateTrackerRequest.parse(
+			trackerUpdatePayload(form({ source: 'manual', signal: SIGNAL }))
+		);
+		expect(parsed.signal).toBeNull();
+		expect('signal' in parsed).toBe(true);
+		expect(JSON.parse(JSON.stringify(parsed))).toHaveProperty('signal', null);
+	});
+
+	it('drops the spec, the unit and the goal together when a tracker stops deriving', () => {
+		// The whole gesture on one wire: an ambient tracker turned self-logged
+		// with an empty unit box and an empty goal box. Three nullable fields, one
+		// save — and the `source` that explains all three travelling beside them,
+		// because nothing infers any of it from anything else.
+		const patch = trackerUpdatePayload(
+			form({ source: 'manual', signal: SIGNAL, unit: '', target: null })
+		);
+		expect(patch.source).toBe('manual');
+		expect(patch.signal).toBeNull();
+		expect(patch.unit).toBeNull();
+		expect(patch.target).toBeNull();
+		expect(UpdateTrackerRequest.safeParse(patch).success).toBe(true);
+	});
 });
 
 // ── The unit ────────────────────────────────────────────────────────────────
