@@ -334,13 +334,96 @@ describe("/progress — a promoted title is one target, not two", () => {
     expect(reply.form?.fields[0].label).toContain("hours");
   });
 
-  it("keeps the pursuit, which is the row that can take an amount", async () => {
+  it("keeps the pursuit for a game, which is the row that owns hours", async () => {
     const reply = await run(promoted(), {});
     const labels = reply.choices?.options.map((o) => o.label) ?? [];
     expect(labels).toEqual(["Baldur's Gate III"]);
     expect(reply.choices?.options[0].action).toMatchObject({
       subject: "pursuit",
       id: "pursuit:9",
+    });
+  });
+
+  // ── The other half: an EPISODIC title, where the media row owns the unit ──
+  //
+  // Every fixture above uses a game, which is why preferring the pursuit
+  // unconditionally read as correct. On a promoted anime it inverts: the API
+  // mirrors media → pursuit and never back, so an amount logged into the
+  // pursuit leaves `watchedEpisodes` untouched and the card, the badge and
+  // `+1 ep` all keep reading the old number.
+  const FRIEREN_MEDIA = {
+    id: "media:1",
+    kind: "anime",
+    title: "Frieren",
+    watchedEpisodes: [1, 2, 3],
+    meta: { episodes: 28 },
+    addedAt: "2026-08-01T00:00:00.000Z",
+  };
+  const FRIEREN_PURSUIT = {
+    id: "pursuit:1",
+    title: "Frieren",
+    status: "active",
+    mediaId: "media:1",
+    progress: { unit: "episodes", current: 3, total: 28 },
+  };
+  const promotedSeries = (over: object = {}) =>
+    api({
+      getPursuits: async () => [FRIEREN_PURSUIT],
+      getProjects: async () => [],
+      getTrackedMedia: async () => [FRIEREN_MEDIA],
+      ...over,
+    });
+
+  it("keeps the MEDIA row for a promoted series, not its pursuit", async () => {
+    const reply = await run(promotedSeries(), {});
+    const labels = reply.choices?.options.map((o) => o.label) ?? [];
+    // Still exactly one target, so the picker loop stays closed…
+    expect(labels).toEqual(["Frieren"]);
+    // …but it is the row that owns `watchedEpisodes`.
+    expect(reply.choices?.options[0].action).toMatchObject({
+      subject: "media",
+      id: "media:1",
+    });
+  });
+
+  it("lands a logged amount in watchedEpisodes, where everything else reads it", async () => {
+    // The measured regression, pinned: this used to log a pursuit delta and
+    // leave the playlist row at [1,2,3] — the card still reading "3 of 28" and
+    // `+1 ep` still offering episode 4.
+    const updateTrackedMedia = vi.fn(async () => FRIEREN_MEDIA);
+    const logPursuitProgress = vi.fn();
+    await run(promotedSeries({ updateTrackedMedia, logPursuitProgress }), {
+      target: "Frieren",
+      amount: 3,
+    });
+    expect(updateTrackedMedia).toHaveBeenCalledWith("media:1", {
+      watchedEpisodes: [1, 2, 3, 4, 5, 6],
+      captureDay: "2026-08-11",
+    });
+    expect(logPursuitProgress).not.toHaveBeenCalled();
+  });
+
+  it("asks in episodes, the unit that row is actually counted in", async () => {
+    const reply = await run(promotedSeries(), { target: "Frieren" });
+    expect(reply.choices).toBeUndefined();
+    expect(reply.form?.fields[0].label).toContain("episodes");
+  });
+
+  it("keeps a finished series' pursuit, since its playlist row is not listed", async () => {
+    // A completed row is skipped below, so suppressing its pursuit too would
+    // leave the title with no target at all.
+    const reply = await run(
+      promotedSeries({
+        getTrackedMedia: async () => [
+          { ...FRIEREN_MEDIA, completedAt: "2026-08-01T00:00:00.000Z" },
+        ],
+      }),
+      {},
+    );
+    const labels = reply.choices?.options.map((o) => o.label) ?? [];
+    expect(labels).toEqual(["Frieren"]);
+    expect(reply.choices?.options[0].action).toMatchObject({
+      subject: "pursuit",
     });
   });
 

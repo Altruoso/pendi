@@ -974,7 +974,7 @@ describe("/playlist pursue — the door onto counting time", () => {
     });
 
     expect(calls).toEqual([{ mediaId: "media:9" }]);
-    expect(reply.text).toContain("counted in hours");
+    expect(reply.text).toContain("in hours");
     expect(reply.actions?.[0].action).toEqual({
       kind: "progress.pick",
       subject: "pursuit",
@@ -993,9 +993,33 @@ describe("/playlist pursue — the door onto counting time", () => {
     });
 
     expect(calls).toEqual([]);
-    expect(reply.text).toContain("already on your shelf");
+    expect(reply.text).toContain("already being counted");
     // Still offers the log, because that is what they were reaching for.
     expect(reply.actions?.[0].label).toContain("Log hours");
+  });
+
+  it("never announces counting with the product's word for setting aside", async () => {
+    // `shelved` is the pursuit status this same reply branches on to mean "not
+    // taking logs today". Announcing that counting STARTED with "on your shelf"
+    // used one word for two opposite things on one surface.
+    const bg3 = media({ id: "media:9", kind: "game", title: "BG3" });
+    const fresh = await dispatchCommand(
+      pursueCtx([bg3]).ctx,
+      "playlist",
+      "pursue",
+      {
+        title: "bg3",
+      },
+    );
+    const again = await dispatchCommand(
+      pursueCtx([bg3], [pursuit({ mediaId: "media:9" })]).ctx,
+      "playlist",
+      "pursue",
+      { title: "bg3" },
+    );
+    for (const reply of [fresh, again]) {
+      expect(reply.text.toLowerCase(), reply.text).not.toContain("shelf");
+    }
   });
 
   it("offers every candidate as a line somebody can retype", async () => {
@@ -1040,7 +1064,7 @@ describe("/playlist pursue — the door onto counting time", () => {
     const reply = await dispatchCommand(ctx, "playlist", "pursue", {
       title: "berserk",
     });
-    expect(reply.text).toContain("already on your shelf");
+    expect(reply.text).toContain("already being counted");
     expect(reply.actions).toBeUndefined();
   });
 
@@ -1058,7 +1082,7 @@ describe("/playlist pursue — the door onto counting time", () => {
     const reply = await dispatchCommand(ctx, "playlist", "pursue", {
       title: "bg3",
     });
-    expect(reply.text).toContain("counted in hours");
+    expect(reply.text).toContain("in hours");
     const card = await listReply([bg3], { status: "all" }, CARD_CAPS, [
       pursuit({ mediaId: "media:9", progress: { unit: "hours", current: 1 } }),
     ]);
@@ -1137,7 +1161,7 @@ describe("the Start counting button", () => {
       mediaId: "media:9",
     });
     expect(calls).toEqual([]);
-    expect(reply.text).toContain("already on your shelf");
+    expect(reply.text).toContain("already being counted");
   });
 
   it("answers warmly for a row that has since gone", async () => {

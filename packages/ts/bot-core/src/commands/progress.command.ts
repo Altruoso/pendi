@@ -25,7 +25,7 @@ import type { ProjectStep, Pursuit, TrackedMedia } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
-import { pursuitsByMedia } from "./media-status";
+import { EPISODIC, pursuitsByMedia } from "./media-status";
 import type { ProgressPickSubject } from "../actions/types";
 import { defineCommand } from "../spec";
 import type { CommandSpec } from "../spec";
@@ -244,8 +244,52 @@ async function collectTargets(ctx: BotCtx): Promise<Target[]> {
 
   const out: Target[] = [];
 
+  // ── One target per title, and WHICH row wins depends on the kind ──────────
+  //
+  // A promoted title is one thing with two rows behind it.
+  // `promoteMediaToPursuit` copies the title verbatim, so the pursuit and the
+  // playlist row are indistinguishable to `matchByName`: both match exactly,
+  // the match resolves to `many`, and the picker that opens offers
+  // `/progress target:<title>` on every row — the same command that just ran.
+  // That is an infinite loop at the text tier and a coin toss at the rich one,
+  // and it is reachable from the carousel's own "Log hours" fallback. So
+  // exactly one of the two rows is listed.
+  //
+  // Which one is NOT a free choice, and getting it wrong is silent. The rule is
+  // **whichever row owns the unit**, and the two kinds answer oppositely:
+  //
+  // - **Counted in time** (game, movie, book) — the PURSUIT owns it. Hours live
+  //   there and nowhere else; logging through the media door would write
+  //   episode numbers onto a game.
+  // - **Counted in numbered units** (the five {@link EPISODIC} kinds) — the
+  //   MEDIA row owns it. `watchedEpisodes` is the record `classifyMedia` reads,
+  //   the card renders and `+1 ep` advances, and the API mirrors media →
+  //   pursuit (`mirrorToPursuit`) and never back. So logging three episodes
+  //   into the PURSUIT of a promoted anime leaves the playlist row untouched:
+  //   the card still reads "3 of 28", `watchedEpisodes` is still `[1,2,3]`, and
+  //   `+1 ep` still offers episode 4. The amount lands somewhere the person is
+  //   not looking, and the two rows disagree about the same title — which is
+  //   the failure commands/media-status.ts refuses by name.
+  //
+  // The mirror's direction is what makes this safe rather than merely
+  // symmetrical: writing the media row updates both records, writing the
+  // pursuit updates one. So the episodic half loses nothing by preferring
+  // media, while the current arrangement was losing the playlist row's own
+  // progress on every promoted series.
+  const promoted = pursuitsByMedia(pursuits);
+  const supersededByMedia = new Set<string>();
+  for (const m of media) {
+    // A completed row is not listed below, so its pursuit must stay listed —
+    // otherwise a finished series with an active pursuit has no target at all.
+    if (m.completedAt) continue;
+    if (!EPISODIC.has(m.kind)) continue;
+    const p = promoted.get(m.id);
+    if (p && p.status === "active") supersededByMedia.add(p.id);
+  }
+
   for (const p of pursuits) {
     if (p.status !== "active") continue;
+    if (supersededByMedia.has(p.id)) continue;
     out.push({
       subject: "pursuit",
       id: p.id,
@@ -275,22 +319,14 @@ async function collectTargets(ctx: BotCtx): Promise<Target[]> {
     }
   }
 
-  // A promoted title is ONE thing with two rows behind it, so it gets one
-  // target. `promoteMediaToPursuit` copies the title verbatim, which means the
-  // pursuit and the playlist row are indistinguishable to `matchByName`: both
-  // match exactly, the match resolves to `many`, and the picker that opens
-  // offers `/progress target:<title>` on every row — the same command that just
-  // ran. That is an infinite loop at the text tier and a coin toss at the rich
-  // one, and it is reachable from the carousel's own "Log hours" fallback.
-  //
-  // The pursuit is the row that wins, because it is the one that can take an
-  // AMOUNT in the unit the thing is actually counted in: logging hours against
-  // a game through the media door would write episode numbers onto it.
-  const promoted = pursuitsByMedia(pursuits);
+  // The other half of the rule stated above: a playlist row steps aside only
+  // for a pursuit that owns the unit, which is the non-episodic case.
   for (const m of media) {
     if (m.completedAt) continue;
     const pursuit = promoted.get(m.id);
-    if (pursuit && pursuit.status === "active") continue;
+    if (pursuit && pursuit.status === "active" && !EPISODIC.has(m.kind)) {
+      continue;
+    }
     out.push({
       subject: "media",
       id: m.id,

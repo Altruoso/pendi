@@ -387,14 +387,24 @@ export const copy = {
      * different one. "Start counting" is the honest whole of what the tap does.
      */
     startCountingButton: () => "Start counting",
-    /** Promoted. Names the unit, because that is what the next button will ask
-     *  for and a person should not have to guess it. */
+    /**
+     * Promoted. Names the unit, because that is what the next button will ask
+     * for and a person should not have to guess it.
+     *
+     * Says "counted", not "on your shelf". A shelf is what `shelved` means in
+     * this product — the pursuit status for something deliberately set aside,
+     * the one this very reply branches on to decide it is "not taking logs
+     * today" — so announcing that counting has STARTED with the word for
+     * stopping was the surface using one word for two opposite things. It is
+     * also the `status` argument's word for a filtered view. The button says
+     * "Start counting"; this says counting started.
+     */
     pursued: (title: string, pursuitUnit: string) =>
-      `${short(title, 60)} is on your shelf now, counted in ${punit(pursuitUnit)}.`,
+      `${short(title, 60)} is being counted now, in ${punit(pursuitUnit)}.`,
     /** Asked to start counting something already counted. The state they wanted
      *  is the state they have, so this confirms rather than corrects. */
     alreadyPursued: (title: string, pursuitUnit: string) =>
-      `${short(title, 60)} is already on your shelf, counted in ${punit(pursuitUnit)}.`,
+      `${short(title, 60)} is already being counted, in ${punit(pursuitUnit)}.`,
     /** A pursuit's own count, against a finish line it knows — "12 of 40
      *  hours". The unit is the PURSUIT's, never the media kind's: a game is
      *  counted in hours and saying "episodes" beside it would be the schema
