@@ -226,32 +226,41 @@ describe('NudgeService — when a person cannot be reached', () => {
   });
 
   it('gives the tag back when the message could not even be drawn', async () => {
+    // ONE service across both deliveries, and a failure that clears. `delivered`
+    // is per-instance, so asserting against a second, freshly built service
+    // proves nothing at all — its set was empty either way, and the test passed
+    // just as happily with the release deleted.
     const dm = new FakeDm();
+    let attempts = 0;
     const config = {
       webOrigin: () => {
-        throw new Error('no origin');
+        attempts += 1;
+        if (attempts === 1) throw new Error('no origin');
+        return 'https://app.pendi.io';
       },
     } as unknown as DiscordBotConfig;
     const runtimes = {
       store: new MemoryPendingActionStore(),
     } as unknown as BotRuntimeService;
     const service = new NudgeService(config, runtimes, dm);
-    await service.deliver(
-      nudge({ data: { kind: 'message', collapseTag: 'tag' } }),
-    );
+    const tagged = () =>
+      nudge({ data: { kind: 'message', collapseTag: 'tag' } });
+
+    await service.deliver(tagged());
     expect(dm.sent).toHaveLength(0);
 
-    // A working service must not inherit the claim the broken one abandoned.
-    const healthy = build(dm);
-    await healthy.deliver(
-      nudge({ data: { kind: 'message', collapseTag: 'tag' } }),
-    );
+    // The same service, whose claim from the failed draw must have been given
+    // back — otherwise this notice is suppressed forever by an attempt that
+    // never reached Discord.
+    await service.deliver(tagged());
     expect(dm.sent).toHaveLength(1);
   });
 
-  it('keeps the tag when Discord gave a FINAL answer about the person', async () => {
-    // A refusal is not a transient failure: the notice is finished for them, and
-    // the hour-long pause is what governs what happens next.
+  it('does not retry a refused person inside the pause', async () => {
+    // Named for what it actually asserts. It does NOT prove the collapse tag is
+    // kept on a final answer: `undeliverable` is checked first and outlives the
+    // dedupe window six times over, so the pause short-circuits this before the
+    // tag is ever consulted. Keeping the claim there is legibility, not effect.
     const dm = new FakeDm();
     dm.outcomes.set(SAM, 'refused');
     const service = build(dm);

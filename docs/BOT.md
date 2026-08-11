@@ -555,7 +555,12 @@ after a transient failure is worse than the duplicate it prevents:
 so two DMs in one chat share a tag, and a 429 on the first would otherwise drop
 the second before it made a single call — nothing delivered, for a reason that
 had already resolved. So a rate limit or a socket gives the tag back; a refusal
-does not, because Discord gave a final answer and the hour-long pause takes over.
+does not, because Discord gave a final answer. That last half is very nearly
+inert and is kept for legibility rather than effect: the hour-long pause on an
+unreachable person is checked first and outlasts the ten-minute dedupe window six
+times over, so it stops the repeat long before the claim is consulted. The only
+path where the claim does the work is that pause being lost to cap eviction, which
+takes 500 other unreachable recipients inside ten minutes.
 
 **The consumer sets an explicit `prefetchCount`.** Nest's default is unlimited,
 which hands a whole backlog over at once after a restart and turns a deploy into
@@ -778,23 +783,30 @@ gateway, so it does not briefly put a second bot online beside the real one.
 
 ### 6. The environment
 
-| variable                     | required | what it is                                                                    |
-| ---------------------------- | -------- | ----------------------------------------------------------------------------- |
-| `DISCORD_BOT_TOKEN`          | yes      | the Bot tab's token. Unset ⇒ the bot idles with a health route                |
-| `DISCORD_APPLICATION_ID`     | yes      | General Information's Application ID; what commands register against          |
-| `INTEGRATION_SERVICE_SECRET` | yes      | the shared secret above. Must match the API's, or every command apologises    |
-| `PENDI_API_URL`              | no       | the API root (`…/api`). Defaults to `http://localhost:3000/api`               |
-| `PUBLIC_URL`                 | no       | the origin the core's copy links to (plans, the app). Defaults to dev's       |
-| `RABBITMQ_URL`               | no       | the shared bus. Absent ⇒ no nudges, and focus cards refresh on the next press |
-| `DISCORD_DEV_GUILD_ID`       | no       | register to one server, and clear the global set. Leave unset in production   |
-| `DISCORD_SKIP_COMMAND_SYNC`  | no       | `true` leaves the registered commands alone entirely                          |
-| `DISCORD_BOT_PORT`           | no       | the health route's port. Defaults to `3002`                                   |
+| variable                     | required | what it is                                                                     |
+| ---------------------------- | -------- | ------------------------------------------------------------------------------ |
+| `DISCORD_BOT_TOKEN`          | yes      | the Bot tab's token. Unset ⇒ the bot idles with a health route                 |
+| `DISCORD_APPLICATION_ID`     | yes      | General Information's Application ID; what commands register against           |
+| `INTEGRATION_SERVICE_SECRET` | yes      | the shared secret above. Must match the API's, or every command apologises     |
+| `PENDI_API_URL`              | no       | the API root (`…/api`). Defaults to `http://localhost:3000/api`                |
+| `PUBLIC_URL`                 | no       | the web app's origin — the base of EVERY link the bot draws. Defaults to dev's |
+| `RABBITMQ_URL`               | no       | the shared bus. Absent ⇒ no nudges, and focus cards refresh on the next press  |
+| `DISCORD_DEV_GUILD_ID`       | no       | register to one server, and clear the global set. Leave unset in production    |
+| `DISCORD_SKIP_COMMAND_SYNC`  | no       | `true` leaves the registered commands alone entirely                           |
+| `DISCORD_BOT_PORT`           | no       | the health route's port. Defaults to `3002`                                    |
 
 The three optional-looking ones are not interchangeable with silence:
 `INTEGRATION_SERVICE_SECRET` missing on **either** side means the service routes
 404 and no session can be minted, which the bot reports as a warm apology rather
 than a stack trace. That is the same failure an operator would otherwise diagnose
 from a 404 in a log.
+
+`PUBLIC_URL` grew teeth with nudges and is the easiest of these to leave alone by
+mistake. It used to feed two links in the core's copy; it is now the base of every
+door a nudge draws — `/todos`, `/social/compare/:id`, the day opened on a block —
+so a deployment that leaves the dev default in place does not merely mislabel a
+button, it sends unprompted DMs whose every button points at `localhost:5173`.
+That is the "button that leads nowhere" the adapter otherwise refuses to draw.
 
 ### What it looks like in use
 

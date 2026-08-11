@@ -216,8 +216,18 @@ export class NudgeService {
         return;
       }
       // The claim STANDS for these two: Discord gave a final answer about this
-      // person, so the notice is finished rather than pending. The pause below
-      // is what actually governs what happens next for them.
+      // person, so the notice is finished rather than pending.
+      //
+      // **That choice is almost entirely inert, and is made for legibility
+      // rather than effect.** The pause added below is checked first and lasts
+      // six times longer than the dedupe window (60 minutes against 10), so a
+      // second copy of this tag is stopped by the pause long before anything
+      // looks at the claim. The single path where it could matter is
+      // `undeliverable` losing this recipient to cap eviction — 500 other
+      // unreachable people inside ten minutes — and then the claim is the only
+      // thing left saying the notice was already answered. Releasing here would
+      // be defensible too; keeping it means the set reads as "notices taken to a
+      // conclusion" on every path rather than on most of them.
       this.undeliverable.add(to);
       // WARN rather than debug, and distinctly worded per outcome: a person who
       // opted into being spoken to and then hears nothing is invisible unless

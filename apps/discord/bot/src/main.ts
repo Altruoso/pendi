@@ -16,13 +16,26 @@ import { DiscordBotConfig } from './config/discord-bot.config';
 /**
  * How many nudges the broker may hand over before this process acknowledges one.
  *
- * Ten, which is deliberately small. A nudge costs up to three REST calls to
- * Discord and nothing else, so throughput is not the constraint — the constraint
- * is that an unbounded window (Nest's default) hands a whole backlog over at
- * once after a restart, turning a deploy into a burst of concurrent DMs against
- * a rate-limited API. Ten keeps a queue moving without ever having more than ten
- * unfinished DMs, ten redeliverable messages, or ten interleaved collapse
- * claims.
+ * Ten, which is deliberately small. Nest's default is 0 — UNLIMITED — and what
+ * that costs is not rate limiting: discord.js already serialises requests per
+ * bucket, and `POST /users/@me/channels` has no major parameter, so concurrent
+ * `createDM` calls queue inside the library whatever this number says. The bound
+ * buys three other things:
+ *
+ * - **A visible failure.** A consumer that stops acknowledging stops receiving
+ *   once the window fills. Under the unlimited default it never stops at all,
+ *   and unacknowledged messages instead age out against the queue's TTL with no
+ *   threshold anyone can watch.
+ * - **A bounded redelivery.** A crash re-delivers only what was in flight.
+ * - **A bounded interleave.** At most this many deliveries are inside
+ *   `NudgeService.deliver` together, which is what the collapse claim there is
+ *   defending against.
+ *
+ * The cost, worth knowing: discord.js retries a 429 without counting it against
+ * its retry budget, so ten handlers parked on a rate limit hold the window shut
+ * for as long as Discord keeps saying "later". That is self-healing, and the
+ * nudges waiting behind them expire against a ten-minute TTL that this design
+ * already treats as the correct outcome for a nudge nobody could deliver in time.
  */
 const NUDGE_PREFETCH = 10;
 
