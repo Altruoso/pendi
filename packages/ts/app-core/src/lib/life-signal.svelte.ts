@@ -85,5 +85,14 @@ export const TOOL_ANCHOR_FALLBACK: Record<string, ChatCardAnchor> = {
 	remove_recurring_block: 'block',
 	update_recurring_block: 'block',
 	reclassify_block: 'block',
-	set_block_outcome: 'block'
+	set_block_outcome: 'block',
+	// Trackers and the live timer. No section listens for either kind yet, so
+	// these are inert today — and they are here anyway, because this map is the
+	// source of truth for what a tool TOUCHED, not a record of who happens to be
+	// listening. The entries that were missing above (`set_break`, the block
+	// tools) each cost a surface that silently stopped reseeding; the fix is to
+	// keep the map exhaustive as tools land, not to remember later.
+	log_tracker: 'tracker',
+	start_focus: 'focus',
+	stop_focus: 'focus'
 };
