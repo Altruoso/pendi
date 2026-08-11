@@ -49,7 +49,11 @@ describe('toApplicationCommands — the real command set', () => {
 
   it('surfaces every subcommand the core declares, with no list of its own', () => {
     // The proof that a new core branch reaches Discord without anybody editing
-    // this adapter — `/link unlink` and `/playlist ep` arrived exactly this way.
+    // this adapter — `/link unlink`, `/playlist ep` and now `/playlist pursue`
+    // arrived exactly this way. The last one is the carousel's "Start counting"
+    // button spelled as a command: the button and the typed door are the same
+    // capability, so the day the core grew one it had to grow both, and this
+    // literal is the witness that the second half landed here for free.
     const mapped = toApplicationCommands(BOT_COMMAND_DESCRIPTORS);
     const branches = (name: string) =>
       (mapped.find((c) => c.name === name)?.options ?? [])
@@ -57,7 +61,7 @@ describe('toApplicationCommands — the real command set', () => {
         .map((o) => o.name);
 
     expect(branches('link')).toEqual(['status', 'unlink']);
-    expect(branches('playlist')).toEqual(['add', 'list', 'ep']);
+    expect(branches('playlist')).toEqual(['add', 'list', 'ep', 'pursue']);
 
     // …and every branch of every command, not just the two we went looking for.
     for (const descriptor of BOT_COMMAND_DESCRIPTORS) {
