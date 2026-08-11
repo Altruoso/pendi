@@ -58,6 +58,57 @@ function repo(...script: unknown[][]) {
 /** A transaction's answer: BEGIN, the closing RETURN's value, COMMIT. */
 const tx = (payload: unknown) => [ok(), ok(payload), ok()];
 
+describe("IntegrationLinkRepository.findRequestByCodeHash — the peek", () => {
+  const pending = {
+    codeHash: "h1",
+    platform: "discord",
+    platformUserId: "99",
+    label: "sam",
+    expiresAt: "2026-08-11T09:10:00.000Z",
+    createdAt: "2026-08-11T09:00:00.000Z",
+  };
+
+  it("returns the pending request the hash names", async () => {
+    const { r } = repo([ok([pending])]);
+    const out = await r.findRequestByCodeHash("h1");
+    expect(out?.platform).toBe("discord");
+    expect(out?.label).toBe("sam");
+  });
+
+  it("answers null for a code nobody issued", async () => {
+    const { r } = repo([ok([])]);
+    expect(await r.findRequestByCodeHash("nope")).toBeNull();
+  });
+
+  it("SPENDS NOTHING — it selects, it never deletes", async () => {
+    // The bug this method exists to prevent: peeking through `consumeRequest`
+    // would burn the code while the approval page was still drawing, so the
+    // button the person then clicked would 404 the link they were reading.
+    const { r, calls } = repo([ok([pending])]);
+    await r.findRequestByCodeHash("h1");
+    expect(calls[0]?.sql).toContain("SELECT * FROM integration_link_request");
+    expect(calls[0]?.sql).not.toContain("DELETE");
+    expect(calls[0]?.sql).not.toContain("RETURN BEFORE");
+  });
+
+  it("leaves the code usable, so a peek then an approve still works", async () => {
+    // Both doors in sequence, against a store that only the DELETE empties.
+    const { r } = repo([ok([pending])], [ok([pending])], [ok([])]);
+    expect(await r.findRequestByCodeHash("h1")).not.toBeNull();
+    expect(await r.consumeRequest("h1")).not.toBeNull();
+    // …and only THEN is it spent.
+    expect(await r.findRequestByCodeHash("h1")).toBeNull();
+  });
+
+  it("does not filter on expiry — the caller compares the window", async () => {
+    // Same division as `consumeRequest`. A clock in the predicate would let a
+    // code read as absent to the page and present to the approve.
+    const { r, calls } = repo([ok([pending])]);
+    await r.findRequestByCodeHash("h1");
+    expect(calls[0]?.sql).not.toContain("expiresAt");
+  });
+});
+
 describe("IntegrationLinkRepository.consumeRequest — single use", () => {
   it("reads and burns the code in one statement", async () => {
     const { r, calls } = repo([

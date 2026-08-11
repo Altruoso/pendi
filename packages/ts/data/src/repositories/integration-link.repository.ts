@@ -85,6 +85,59 @@ export class IntegrationLinkRepository extends BaseRepository {
     return parsed.success ? parsed.data : null;
   }
 
+  /** One pending-approval row, or null if it is not one. Shared by the peek and
+   *  the consume so the two doors can never disagree about the shape. */
+  private toRequestRow(raw: unknown): IntegrationLinkRequestRow | null {
+    const row = this.plain(raw);
+    if (
+      !row ||
+      typeof row.codeHash !== "string" ||
+      typeof row.platform !== "string" ||
+      typeof row.platformUserId !== "string" ||
+      typeof row.expiresAt !== "string"
+    ) {
+      return null;
+    }
+    return {
+      codeHash: row.codeHash,
+      platform: row.platform as ChatPlatformKind,
+      platformUserId: row.platformUserId,
+      ...(typeof row.label === "string" ? { label: row.label } : {}),
+      expiresAt: row.expiresAt,
+      createdAt:
+        typeof row.createdAt === "string" ? row.createdAt : row.expiresAt,
+    };
+  }
+
+  /**
+   * Read a pending approval WITHOUT spending it — the approval page's peek.
+   *
+   * The difference from {@link consumeRequest} is the entire reason both exist.
+   * That one is `DELETE … RETURN BEFORE`, single-use by construction, and it is
+   * the APPROVE step. Peeking through it would burn the code while the page was
+   * still drawing, so the button the person then clicked would 404 the very
+   * link they were reading. This one touches nothing.
+   *
+   * Expiry is the CALLER's comparison, exactly as on {@link consumeRequest}:
+   * this returns whatever row the hash names, and the service compares
+   * `expiresAt` and answers 404. Keeping the predicate free of a clock keeps
+   * both doors reading the same rows, so a code cannot look absent to the page
+   * and present to the approve.
+   *
+   * Reading is not approving: this says what is being asked for, and only
+   * {@link consumeRequest} spends it.
+   */
+  async findRequestByCodeHash(
+    codeHash: string,
+  ): Promise<IntegrationLinkRequestRow | null> {
+    const [rows] = await runQuery(
+      this.db,
+      `SELECT * FROM integration_link_request WHERE codeHash = $hash LIMIT 1;`,
+      { hash: codeHash },
+    );
+    return this.toRequestRow((rows as unknown[])?.[0]);
+  }
+
   /**
    * Record a pending approval, and sweep whatever has expired while we were
    * here.
@@ -139,25 +192,7 @@ export class IntegrationLinkRepository extends BaseRepository {
       `DELETE integration_link_request WHERE codeHash = $hash RETURN BEFORE;`,
       { hash: codeHash },
     );
-    const row = this.plain((rows as unknown[])?.[0]);
-    if (
-      !row ||
-      typeof row.codeHash !== "string" ||
-      typeof row.platform !== "string" ||
-      typeof row.platformUserId !== "string" ||
-      typeof row.expiresAt !== "string"
-    ) {
-      return null;
-    }
-    return {
-      codeHash: row.codeHash,
-      platform: row.platform as ChatPlatformKind,
-      platformUserId: row.platformUserId,
-      ...(typeof row.label === "string" ? { label: row.label } : {}),
-      expiresAt: row.expiresAt,
-      createdAt:
-        typeof row.createdAt === "string" ? row.createdAt : row.expiresAt,
-    };
+    return this.toRequestRow((rows as unknown[])?.[0]);
   }
 
   /**
