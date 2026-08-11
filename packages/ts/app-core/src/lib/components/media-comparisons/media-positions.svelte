@@ -253,7 +253,11 @@
 				for (const id of covered) revealed.add(id);
 			}}
 		>
-			<Eye class="size-3.5" /> Show how far everyone is
+			<!-- "how far … has got" is this feature's one phrasing for the one
+			     concept — the consent line, the card's offer and `positionAria` all
+			     use it — so this control does too, even though it can never appear
+			     beside the notice below that also uses it. -->
+			<Eye class="size-3.5" /> Show how far everyone has got
 		</Button>
 	{/if}
 	{#if trouble}

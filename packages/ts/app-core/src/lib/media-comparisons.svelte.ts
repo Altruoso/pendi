@@ -130,12 +130,20 @@ class MediaComparisonsStore {
 	 */
 	progress(id: string): MediaComparisonProgressResponse | null | undefined {
 		if (this.#progress.has(id)) return this.#progress.get(id);
-		// Reading the settled marker is what makes {@link retryProgress} work: a
-		// read that failed with anything but a `ServerRequiredError` writes nothing
-		// to `#progress`, so there is no cache entry whose deletion could wake this
-		// derived. The marker is the dependency it leaves behind — set on the way
-		// out, cleared by a retry — which both stops an unrelated re-render from
-		// hammering a dead endpoint and gives the retry something to change.
+		// The marker earns its place twice, and NEITHER reason is "it wakes this
+		// derived on a retry" — `SvelteMap.has()` tracks the map's version on a
+		// MISS (svelte/src/reactivity/map.js: "in case the Set ever gets this value
+		// in the future"), so the successful read's own `#progress.set` wakes this
+		// on its own, and `retryProgress` calls `#fetchProgress` directly anyway.
+		// What it actually does:
+		//
+		//  1. **Stops a re-render re-firing a dead endpoint.** A read that failed
+		//     with anything but a `ServerRequiredError` writes nothing, so without
+		//     this every unrelated invalidation would fetch again.
+		//  2. **Lets a WRITE restart a failed read.** `accept`, `bind` and a
+		//     playlist edit all go through `#invalidateProgress`, which clears it —
+		//     and none of them fetches anything itself, so this line is what turns
+		//     their invalidation into the next read.
 		if (!this.#progressSettled.has(id) && !this.#progressInflight.has(id)) {
 			void this.#fetchProgress(id);
 		}
@@ -150,11 +158,33 @@ class MediaComparisonsStore {
 		return this.#progressSettled.has(id);
 	}
 
-	/** Ask for the positions again after a failed read. Drops the marker AND the
-	 *  cached answer, so the next read starts clean; awaited, so a caller can
-	 *  show that something is happening. */
+	/**
+	 * Ask for the positions again after a failed read. Awaited, so a caller can
+	 * show that something is happening.
+	 *
+	 * **It deliberately does NOT go through `#invalidateProgress`, and the one
+	 * line of difference is the whole of it: the marker STAYS.** A surface
+	 * renders its failure notice from `progressSettled`, so clearing it here
+	 * unmounted the notice — and with it the very button being pressed, carrying
+	 * its own `disabled` and its "Checking…" — the instant the retry began. The
+	 * person got the explanation replaced by a blank column for the whole failure
+	 * latency, which is precisely the silent blank the notice exists to end,
+	 * re-created inside the retry. Under a full outage the sentence additionally
+	 * flipped to blaming the playlist and back as the two reads settled.
+	 *
+	 * Leaving it set is correct in both outcomes, because `#fetchProgress`'s
+	 * `finally` re-adds it under the same generation: on success `#progress.set`
+	 * makes `progress()` defined and the notice goes away because there is data;
+	 * on failure the `add` is a no-op on a value that never left, so the notice
+	 * simply stays and the caller's own busy flag flips the label back.
+	 *
+	 * Nothing is lost by keeping it. The marker's job is to stop a re-render
+	 * re-firing a dead endpoint, and this method does not consult it — it calls
+	 * `#fetchProgress` directly, whose only guard is `#progressInflight`.
+	 */
 	async retryProgress(id: string): Promise<void> {
-		this.#invalidateProgress(id);
+		this.#bumpGen(id);
+		this.#progress.delete(id);
 		await this.#fetchProgress(id);
 	}
 
