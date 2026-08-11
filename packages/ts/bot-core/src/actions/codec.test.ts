@@ -7,6 +7,7 @@ import {
   decodeAction,
   encodeAction,
   encodeActionRef,
+  pageCursorBudget,
 } from "./codec";
 import type { BotAction } from "./types";
 
@@ -25,6 +26,8 @@ const EVERY_ACTION: BotAction[] = [
   { kind: "pomodoro.ctl", op: "pause" },
   { kind: "pomodoro.ctl", op: "resume" },
   { kind: "pomodoro.ctl", op: "stop" },
+  { kind: "page.turn", cursor: "playlist:tv", page: 1 },
+  { kind: "page.turn", cursor: "playlist:tv", page: 3 },
   { kind: "ai.commit", nonce: "abc123" },
   { kind: "ai.dismiss", nonce: "abc123" },
   { kind: "link.unlink", confirmed: false },
@@ -181,5 +184,80 @@ describe("action codec", () => {
     const small: BotAction = { kind: "todo.done", todoId: "todo:1" };
     expect(await encodeActionRef(small, store)).toBe(encodeAction(small));
     expect(puts).toBe(0);
+  });
+});
+
+describe("page.turn", () => {
+  it("refuses a page number that would address no page", () => {
+    // `Number("")` is 0 and `Number("0")` is 0, so a truncated or hand-edited
+    // id would otherwise decode to page zero and every list handler would have
+    // to defend against it separately.
+    expect(decodeAction("1|page.turn|cursor|0")).toBeNull();
+    expect(decodeAction("1|page.turn|cursor|")).toBeNull();
+    expect(decodeAction("1|page.turn|cursor|-2")).toBeNull();
+    expect(decodeAction("1|page.turn|cursor|nope")).toBeNull();
+  });
+
+  it("refuses an empty cursor, which resolves to no list", () => {
+    expect(decodeAction("1|page.turn||2")).toBeNull();
+  });
+
+  it("keeps a cursor whose characters would break the field split", () => {
+    // A cursor is opaque, so it may legally contain the separator; escaping has
+    // to survive the round trip or every field after it shifts.
+    const action: BotAction = {
+      kind: "page.turn",
+      cursor: "a|b\\c",
+      page: 2,
+    };
+    expect(decodeAction(encodeAction(action))).toEqual(action);
+  });
+
+  it("says exactly how much cursor fits, to the character", () => {
+    // The boundary is the whole point of the number: one char under encodes
+    // inline and works forever, one char over spills to a store with a TTL.
+    const budget = pageCursorBudget(DISCORD_LIMITS.actionIdChars);
+    const exact: BotAction = {
+      kind: "page.turn",
+      cursor: "c".repeat(budget),
+      page: 9999,
+    };
+    expect(() =>
+      encodeAction(exact, DISCORD_LIMITS.actionIdChars),
+    ).not.toThrow();
+
+    const oversize: BotAction = {
+      kind: "page.turn",
+      cursor: "c".repeat(budget + 1),
+      page: 9999,
+    };
+    expect(() => encodeAction(oversize, DISCORD_LIMITS.actionIdChars)).toThrow(
+      ActionTooLargeError,
+    );
+  });
+
+  it("gives a richer platform a bigger cursor than the conservative default", () => {
+    expect(pageCursorBudget(DISCORD_LIMITS.actionIdChars)).toBeGreaterThan(
+      pageCursorBudget(),
+    );
+  });
+
+  it("spills an oversized cursor to the store and still turns the page", async () => {
+    // The TTL tradeoff the docs describe, demonstrated: paging never breaks
+    // because a cursor got long, it just stops outliving the store entry.
+    const store = new MemoryPendingActionStore();
+    const big: BotAction = {
+      kind: "page.turn",
+      cursor: "c".repeat(pageCursorBudget(DISCORD_LIMITS.actionIdChars) + 20),
+      page: 4,
+    };
+    const id = await encodeActionRef(big, store, DISCORD_LIMITS.actionIdChars);
+    const decoded = decodeAction(id);
+    expect(decoded).toEqual({
+      kind: "ref",
+      of: "page.turn",
+      nonce: expect.any(String),
+    });
+    expect(await store.peek((decoded as { nonce: string }).nonce)).toEqual(big);
   });
 });

@@ -85,6 +85,7 @@ import {
   createDeviceAuthTokenBroker,
   degrade,
   encodeAction,
+  replyCards,
   type Reply,
   type ReplyCapabilities,
 } from "@pendi/bot-core";
@@ -132,19 +133,24 @@ await new REST()
 // ── Rendering a Reply ──────────────────────────────────────────────────────
 function render(reply: Reply) {
   const r = degrade(reply, CAPS); // ALWAYS degrade before rendering.
-  const embeds = r.card
-    ? [
-        new EmbedBuilder()
-          .setTitle(r.card.title)
-          .setDescription(r.card.subtitle ?? null)
-          .addFields(
-            (r.card.fields ?? []).map((f) => ({
-              name: f.label,
-              value: f.value,
-            })),
-          ),
-      ]
-    : [];
+  // `replyCards` is the one place `card` and `cards` become the sequence they
+  // describe — and the sequence `degrade` already clamped to `limits.cards`.
+  // Reading `r.card` on its own draws the first row of a ten-row list.
+  const embeds = replyCards(r).map((card) => {
+    const embed = new EmbedBuilder()
+      .setTitle(card.title)
+      .setDescription(card.subtitle ?? null)
+      .addFields(
+        (card.fields ?? []).map((f) => ({ name: f.label, value: f.value })),
+      );
+    if (card.url) embed.setURL(card.url);
+    // The prominence axis, translated into Discord's two nouns: a small
+    // right-aligned picture that lets a list keep scanning, or a full-width one
+    // that makes the card about the picture.
+    if (card.image?.prominence === "inset") embed.setThumbnail(card.image.url);
+    if (card.image?.prominence === "hero") embed.setImage(card.image.url);
+    return embed;
+  });
 
   const components = r.actions?.length
     ? [
@@ -168,11 +174,39 @@ function render(reply: Reply) {
       ]
     : [];
 
+  // A paged reply says WHERE it sits and hands you a cursor; what "next" looks
+  // like is yours. Here it is two buttons — at the text tier `degrade` already
+  // turned the same fact into a line somebody can type.
+  const paging = r.paging;
+  const pageRow = paging
+    ? [
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          [paging.page - 1, paging.page + 1]
+            .filter((p) => p >= 1 && p <= paging.pageCount)
+            .map((p) =>
+              new ButtonBuilder()
+                .setLabel(p < paging.page ? "Previous" : "Next")
+                .setStyle(ButtonStyle.Secondary)
+                // Inline and permanent as long as the cursor fits
+                // `pageCursorBudget(DISCORD_LIMITS.actionIdChars)`. A longer one
+                // needs `encodeActionRef`, and then the button lives on the
+                // store's TTL instead of forever.
+                .setCustomId(
+                  encodeAction(
+                    { kind: "page.turn", cursor: paging.cursor, page: p },
+                    DISCORD_LIMITS.actionIdChars,
+                  ),
+                ),
+            ),
+        ),
+      ]
+    : [];
+
   // NOTE: no `ephemeral` here. `editReply` cannot change the visibility of an
   // interaction that was already deferred — passing it is silently ignored, and
   // a reply you believed was private is posted to the channel. Visibility is
   // decided at `deferReply` time; see `respond` below.
-  return { content: r.text, embeds, components };
+  return { content: r.text, embeds, components: [...components, ...pageRow] };
 }
 
 // ── Wiring the two entry points ────────────────────────────────────────────
@@ -336,6 +370,7 @@ const MY_LIMITS: PlatformLimits = {
   actionIdChars: 96, // characters in a button's opaque id
   buttons: 5, // buttons on one message
   choiceOptions: 25, // options in one select
+  cards: 10, // cards on one message
   cardFields: 25, // rows on one card
   formFields: 5, // inputs in one form
   labelChars: 80, // characters in a button/option label
@@ -358,8 +393,14 @@ command that picks each row; every button contributes its `textFallback` line.
 Buttons past `maxButtons` move into `followUps` rather than being dropped, and
 labels past `labelChars` are trimmed rather than rejected by the platform.
 
+Cards fold the same way: every card in the sequence becomes its own block of
+lines at the `text` tier, and cards past `limits.cards` move into `followUps`.
+Paging becomes a line naming where you are and what to type — `Page 2 of 5 —
+/playlist list page:3` — wherever no button can be drawn.
+
 A `maxButtons` below 1 means "this platform draws no buttons": they fold to
-their text fallbacks, exactly as at the `text` tier.
+their text fallbacks, exactly as at the `text` tier, and paging folds to its
+line for the same reason.
 
 ```ts
 const forIrc = degrade(reply, {
@@ -368,8 +409,9 @@ const forIrc = degrade(reply, {
   edits: false,
   maxButtons: 0,
 });
-// forIrc.card / .actions / .choices / .form are all undefined;
-// forIrc.text carries everything, including "→ /track log water".
+// forIrc.card / .cards / .actions / .choices / .form / .paging are all
+// undefined; forIrc.text carries everything, including "→ /track log water"
+// and the "Page 2 of 5 — …" line.
 ```
 
 Send `reply.followUps` after the first message. They belong to the same answer.
@@ -383,6 +425,46 @@ the floor: the poorest surface still gets a complete answer.
 absent also means private. Honour it: a person's day and to-dos are theirs, and
 a bot that answers in a channel by default has published somebody's life to a
 room.
+
+**Cards, and more than one of them.** A reply's cards are `card` followed by
+`cards` — one sequence, and `replyCards(reply)` is the only sanctioned way to
+read it. `card` stayed for compatibility rather than being renamed, so an
+adapter written before `cards` existed still works; it just draws the first row
+of a list and misses the rest, which is why the helper exists. `degrade` clamps
+the sequence to `limits.cards` (Discord: 10 embeds a message) and moves the
+remainder into `followUps`.
+
+If a list is long enough to overflow, **page it instead of letting it spill**.
+Overflow splits cards across messages while the buttons stay on the first, so a
+row's button ends up nowhere near its row — the exact confusion paging exists to
+prevent.
+
+**Imagery.** A card may carry `image: { url, prominence, alt? }`. `prominence`
+is the axis, not a platform's vocabulary: `inset` is a small picture beside the
+words, so ten rows still scan as ten rows, and `hero` is a full-width one that
+makes the card about the picture. It is required — there is no guess that is
+right more often than it is wrong. A platform that draws no pictures ignores it
+and loses nothing, because a poster carries no instruction; at the `text` tier
+it folds to its address, labelled with `alt` when there is one. `card.url` makes
+the title a link — somewhere to **go**, never something to **do**, which is what
+a `BotButton` is for.
+
+Colour is deliberately not on the card. It would be either a hex constant on an
+agnostic path or a second, disagreeing source of the user's accent, so each
+adapter holds one accent of its own and draws every card in it.
+
+**Paging.** A reply that is one page of a longer answer sets `paging: { page,
+pageCount, cursor, textFallback }`. The reply declares where it sits; the
+platform decides what turning a page looks like. Press a page button and you get
+the `page.turn` action back, carrying your own `cursor` and the page being asked
+for — core never parses the cursor, so its grammar is entirely yours.
+
+Two things to honour. Keep the cursor inside `pageCursorBudget(...)`: past it the
+action spills into the pending store and the button starts living on a TTL
+instead of forever. And write `textFallback` in your command's real syntax
+(`/playlist list page:3`) — at the text tier it is the only way to turn a page,
+and core cannot invent an argument name it doesn't know. A `pageCount` of 1 is
+dropped entirely, so a list that happened to fit never draws a dead "next".
 
 **Forms.** When a reply carries `form`, use **the action id you just
 dispatched** as the modal's own id. The submission then comes straight back.
@@ -647,12 +729,13 @@ The surface includes, among others:
   `SubcommandSpec`, `CommandDescriptor`.
 - **Arguments** — `arg`, `walkArgs`, `UserRef`, and the type `ArgDescriptor`.
 - **Actions** — `BOT_ACTIONS`, `dispatchAction`, `encodeAction`,
-  `encodeActionRef`, `decodeAction`, `ActionTooLargeError`, and the types
-  `BotAction`, `ActionSpec`.
-- **Rendering** — `degrade`, `cardToLines`, `capLimit`, `DISCORD_LIMITS`,
-  `CONSERVATIVE_LIMITS`, and the types `Reply`, `BotButton`, `BotCard`,
-  `BotChoices`, `BotChoiceOption`, `BotForm`, `BotFormField`,
-  `ReplyCapabilities`, `PlatformLimits`, `ReplyAudience`.
+  `encodeActionRef`, `decodeAction`, `pageCursorBudget`, `ActionTooLargeError`,
+  and the types `BotAction`, `ActionSpec`.
+- **Rendering** — `degrade`, `cardToLines`, `replyCards`, `capLimit`,
+  `DISCORD_LIMITS`, `CONSERVATIVE_LIMITS`, and the types `Reply`, `BotButton`,
+  `BotCard`, `BotCardImage`, `BotImageProminence`, `BotPaging`, `BotChoices`,
+  `BotChoiceOption`, `BotForm`, `BotFormField`, `ReplyCapabilities`,
+  `PlatformLimits`, `ReplyAudience`.
 - **Ports and brokers** — `MemoryPendingActionStore`, `createHttpTokenBroker`,
   `createDeviceAuthTokenBroker`, `MemoryDeviceGrantStore`, and the types
   `TokenBroker`, `LinkResolution`, `PendingActionStore`, `ReplyPort`,

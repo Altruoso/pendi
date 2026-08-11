@@ -34,6 +34,67 @@ export interface BotCardField {
 }
 
 /**
+ * How much room a picture is asking for.
+ *
+ * The axis is PROMINENCE — how much of the card the image claims, and therefore
+ * whether a list of them still scans as a list. Discord happens to call these
+ * `thumbnail` and `image`, but the decision is the same one on every surface
+ * that draws pictures at all, so the names here are the decision rather than
+ * one vendor's nouns.
+ *
+ * - `inset` — small, set beside the card's words. Ten of these still read as
+ *   ten rows, which is what a list of tracked titles needs.
+ * - `hero` — large, full width. One thing, shown properly. Ten of these are not
+ *   a list any more, they are ten posters with captions.
+ *
+ * A platform that cannot draw pictures ignores both; see {@link degrade}.
+ */
+export type BotImageProminence = "inset" | "hero";
+
+/**
+ * A picture on a card — a poster, cover art, a preview.
+ *
+ * `prominence` is REQUIRED, deliberately. It is the whole difference between a
+ * list that scans and a wall of posters, and a default would make that choice
+ * on behalf of an author who never considered it. There is no guess that is
+ * right more often than it is wrong, so the model asks.
+ *
+ * `alt` is what a platform with alternative text should use, and what the text
+ * tier prints beside the URL so the link isn't naked. Absent means the URL
+ * stands on its own — still legible, just less kind.
+ */
+export interface BotCardImage {
+  url: string;
+  prominence: BotImageProminence;
+  alt?: string;
+}
+
+// **Colour is a platform constant, not a card field, and that is a decision
+// rather than an omission.**
+//
+// It is tempting to put an accent on `BotCard`: Discord draws an embed's left
+// edge in whatever colour you hand it, and per-card colour is one more optional
+// field. Three reasons it does not live here.
+//
+// 1. A colour VALUE on an agnostic path is the mistake limits.ts exists to
+//    undo. `oklch(0.68 0.16 55)` is a fact about Pendi's web theme, and a hex
+//    on a card would be a brand constant sitting in the road every future
+//    platform has to walk down.
+// 2. DESIGN.md's accent is a per-USER preference (`data-accent`, read from
+//    `pendi_prefs` in the app). A bot rendering a card has no such preference
+//    in hand, so anything chosen here would be a SECOND source of accent truth,
+//    free to disagree with the app the same person is looking at.
+// 3. One accent, everywhere, is what DESIGN.md asks for — Clementine, which the
+//    Discord adapter already holds as a single constant. A list whose rows each
+//    pick their own colour is a status board, and "these are comfort cues, not
+//    alarms" is the line that rules it out.
+//
+// So the adapter holds one constant and draws every card in it. If a real need
+// for a tint ever arrives, energy and kinds-of-time are the only candidates
+// DESIGN.md names, and it arrives as a SEMANTIC enum — `energy: "high"` — that
+// each adapter maps into its own palette. Never as a colour.
+
+/**
  * The structured summary a rich platform draws as an embed.
  *
  * A card never says anything `text` didn't — it re-says it in a shape that
@@ -44,6 +105,26 @@ export interface BotCard {
   title: string;
   subtitle?: string;
   fields?: BotCardField[];
+  /**
+   * Where the title points. Absent means the title is plain words.
+   *
+   * This is a place to GO, not a thing to do — a title link is how somebody
+   * reaches the film's page, and it is never how they act on it. Anything with
+   * a verb in it is a {@link BotButton}, whose URL form exists for exactly that
+   * and which every tier can fold into an instruction. A platform that cannot
+   * link a title drops this; that is a link lost, not an action lost, which is
+   * the reason the asymmetry is acceptable.
+   */
+  url?: string;
+  /**
+   * A picture for this card. Absent means a card of words, which is what every
+   * card was before this field existed and still a complete answer.
+   *
+   * Decoration, in the precise sense `degrade` cares about: it carries no
+   * instruction, so a platform that can't draw it loses nothing a person needed
+   * in order to act.
+   */
+  image?: BotCardImage;
 }
 
 /** How a button reads. `danger` is reserved for a step that removes something
@@ -119,6 +200,53 @@ export interface BotForm {
 }
 
 /**
+ * This reply is one page of a longer answer.
+ *
+ * Neutral on purpose. The reply DECLARES where it sits and how to ask for
+ * another page; it never draws the affordance, because "next" is a button on
+ * Discord, a line of text on IRC, and something else again on the platform
+ * nobody has written an adapter for yet. Core supplies the fact, each adapter
+ * supplies the gesture.
+ */
+export interface BotPaging {
+  /** Which page this is, 1-based. */
+  page: number;
+  /**
+   * How many pages there are in total.
+   *
+   * Required, and it means what it says. If a command genuinely cannot know its
+   * own total then it does not have pages, it has a cursor, and this model does
+   * not serve that shape yet — say so rather than passing a number you guessed,
+   * because "page 2 of 3" printed over a list of forty is worse than no paging
+   * at all. A `pageCount` of 1 is not an error: {@link degrade} drops the whole
+   * affordance, so a list that happened to fit draws no dead buttons.
+   */
+  pageCount: number;
+  /**
+   * The opaque handle a page turn carries back — see the `page.turn` action.
+   *
+   * **Opaque to core, and small.** Core never parses it; the command that
+   * emitted it is the only thing that knows what it says. Small because it
+   * rides inside a platform button id — `pageCursorBudget()` is the exact
+   * number of characters that fit, and past it the cursor spills to the pending
+   * store, where a TTL eventually turns an old page button into "that button is
+   * from an older Pendi".
+   */
+  cursor: string;
+  /**
+   * What to TYPE to reach another page, in the command's own words —
+   * `/playlist list page:3`.
+   *
+   * Required, because at the text tier this string is the only way to turn a
+   * page at all, and a line reading "page 2 of 5" for somebody with no way to
+   * reach page 3 is the "pick one below" failure this file's header warns
+   * about. Core cannot write it: only the command knows its own argument names,
+   * and a syntax invented here would print instructions that don't parse.
+   */
+  textFallback: string;
+}
+
+/**
  * One answer from a command or an action.
  *
  * `followUps` are additional replies that belong to the same answer — the
@@ -130,12 +258,44 @@ export interface Reply {
   /** The complete answer, in words. Always present — see the file header. */
   text: string;
   card?: BotCard;
+  /**
+   * Further cards, drawn after {@link card}.
+   *
+   * A list of tracked titles is N rows each with its own poster, and one card
+   * slot could never say that — which is why `/playlist list` shipped as text
+   * bullets with a row of identical buttons underneath, none of them visibly
+   * belonging to any title.
+   *
+   * Additive on purpose. `card` is a published field with callers in the wild,
+   * so renaming it to `cards` would be a breaking change bought for nothing but
+   * tidiness. The cards of a reply are always `[card, ...cards]` — read them
+   * with {@link replyCards} rather than re-deriving that, because two places
+   * deriving it differently is how a card goes missing on one platform only.
+   *
+   * Absent means "no further cards", which is exactly right for every caller
+   * written before this field existed.
+   */
+  cards?: BotCard[];
   actions?: BotButton[];
   choices?: BotChoices;
   form?: BotForm;
   /** Absent means private. See {@link ReplyAudience}. */
   audience?: ReplyAudience;
+  /** Absent means this reply is the whole answer. See {@link BotPaging}. */
+  paging?: BotPaging;
   followUps?: Reply[];
+}
+
+/**
+ * Every card on a reply, in draw order.
+ *
+ * The ONE place `card` and `cards` are flattened into the sequence they
+ * describe. Exported because an adapter needs the same list `degrade` used, and
+ * an adapter that reads `reply.card` alone — as every adapter written before
+ * `cards` existed does — silently draws one row of a ten-row list.
+ */
+export function replyCards(reply: Reply): BotCard[] {
+  return [...(reply.card ? [reply.card] : []), ...(reply.cards ?? [])];
 }
 
 /**
@@ -229,8 +389,35 @@ export function cardToLines(card: BotCard, maxFields?: number): string[] {
   for (const f of (card.fields ?? []).slice(0, cap)) {
     lines.push(`${f.label}: ${f.value}`);
   }
+  // Links last, after the substance. A URL is where to go once you have read
+  // the thing, so it belongs at the bottom of the block rather than wedged
+  // between the title and the rows.
+  //
+  // The image folds to its address rather than vanishing: at this tier a poster
+  // is a link somebody may well want, and `alt` is the difference between a
+  // labelled one and a naked URL. Above this tier it stays on the card and a
+  // platform that can't draw pictures simply ignores it — nothing is folded to
+  // text there, because a poster carries no instruction to lose.
+  if (card.url) lines.push(card.url);
+  if (card.image) {
+    lines.push(
+      card.image.alt ? `${card.image.alt}: ${card.image.url}` : card.image.url,
+    );
+  }
   return lines;
 }
+
+/** Trim a card's rows to the platform's cap, returning the card itself when
+ *  there is nothing to trim so an untouched reply keeps its identity. */
+function clampCardFields(card: BotCard, maxFields: number): BotCard {
+  if (!card.fields || card.fields.length <= maxFields) return card;
+  return { ...card, fields: card.fields.slice(0, maxFields) };
+}
+
+/** The lead-in on an overflow follow-up. One string, because cards and buttons
+ *  overflow for the same reason and a person meeting both should not be told
+ *  about it in two different voices. */
+const MORE = "…and more:";
 
 function appendLines(text: string, lines: string[]): string {
   if (lines.length === 0) return text;
@@ -288,6 +475,7 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   let text = out.text;
 
   const maxCardFields = capLimit(caps, "cardFields");
+  const maxCards = capLimit(caps, "cards");
   const maxFormFields = capLimit(caps, "formFields");
   const maxChoices = capLimit(caps, "choiceOptions");
   const maxLabel = capLimit(caps, "labelChars");
@@ -305,17 +493,25 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   // empty pieces forever.
   const maxButtons = buttonBudget(caps);
 
-  // ── Card ────────────────────────────────────────────────────────────────
-  if (out.card) {
-    if (caps.tier === "text") {
-      text = appendLines(text, cardToLines(out.card, maxCardFields));
-      out.card = undefined;
-    } else if (out.card.fields && out.card.fields.length > maxCardFields) {
-      out.card = {
-        ...out.card,
-        fields: out.card.fields.slice(0, maxCardFields),
-      };
+  // ── Cards ───────────────────────────────────────────────────────────────
+  // `card` and `cards` are one sequence (see replyCards), so this branch reads
+  // them flattened and writes them back split. A reply carrying only `card` —
+  // which is every reply written before `cards` existed — goes through here and
+  // comes out byte-identical to what the single-card branch used to produce.
+  let cardOverflow: BotCard[] = [];
+  const cards = replyCards(out);
+  if (caps.tier === "text") {
+    for (const c of cards) {
+      text = appendLines(text, cardToLines(c, maxCardFields));
     }
+    out.card = undefined;
+    out.cards = undefined;
+  } else {
+    const clamped = cards.map((c) => clampCardFields(c, maxCardFields));
+    const kept = clamped.slice(0, maxCards);
+    cardOverflow = clamped.slice(maxCards);
+    out.card = kept[0];
+    out.cards = kept.length > 1 ? kept.slice(1) : undefined;
   }
 
   // ── Form ────────────────────────────────────────────────────────────────
@@ -381,17 +577,55 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
     }
   }
 
+  // ── Paging ──────────────────────────────────────────────────────────────
+  // Last, so the page line lands under the list it belongs to rather than
+  // between the list and the instructions for acting on it.
+  if (out.paging) {
+    const page = limit(out.paging.page, 1);
+    // A `pageCount` below the page we are on is nonsense from somewhere
+    // upstream; believing the larger of the two prints "page 3 of 3" instead of
+    // the flatly impossible "page 3 of 1".
+    const pageCount = Math.max(page, limit(out.paging.pageCount, 1));
+    if (pageCount <= 1) {
+      // One page is not paging. Dropping it here rather than asking every
+      // adapter to check means a list that happened to fit never draws a dead
+      // "next" button — on ANY tier, which is why this precedes the tier test.
+      out.paging = undefined;
+    } else if (caps.tier === "text" || maxButtons < 1) {
+      // No buttons to turn a page with, so the turn becomes an instruction. The
+      // command supplies its own syntax; core supplies only where you are.
+      text = appendLines(text, [
+        `Page ${page} of ${pageCount} — ${out.paging.textFallback}`,
+      ]);
+      out.paging = undefined;
+    }
+  }
+
   out.text = text;
 
-  // Overflow buttons become follow-up replies rather than being dropped: the
-  // eleventh to-do is not less real than the tenth. Each carries the same
-  // audience, and is degraded in turn so its own overflow keeps chaining.
-  // `maxButtons` is ≥ 1 to reach here, so this always makes progress.
+  // Overflow becomes follow-up replies rather than being dropped: the eleventh
+  // to-do is not less real than the tenth. Each carries the same audience, and
+  // is degraded in turn so its own overflow keeps chaining. Both caps are ≥ 1
+  // to reach here, so both loops make progress.
+  //
+  // Cards before buttons, because cards are the answer and buttons are what you
+  // do about it — a reader meeting "…and more:" wants the next rows before the
+  // next verbs.
   const tail: Reply[] = [];
+  while (cardOverflow.length > 0) {
+    const chunk = cardOverflow.slice(0, maxCards);
+    cardOverflow = cardOverflow.slice(maxCards);
+    tail.push({
+      text: MORE,
+      card: chunk[0],
+      ...(chunk.length > 1 ? { cards: chunk.slice(1) } : {}),
+      audience: out.audience,
+    });
+  }
   while (overflow.length > 0) {
     const chunk = overflow.slice(0, maxButtons);
     overflow = overflow.slice(maxButtons);
-    tail.push({ text: "…and more:", actions: chunk, audience: out.audience });
+    tail.push({ text: MORE, actions: chunk, audience: out.audience });
   }
 
   const existing = (out.followUps ?? []).map((r) => degrade(r, caps));

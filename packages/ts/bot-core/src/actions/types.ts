@@ -49,6 +49,22 @@ export type BotAction =
       extra?: string;
     }
   | { kind: "pomodoro.ctl"; op: PomodoroOp }
+  /**
+   * Show another page of a list that didn't fit in one message.
+   *
+   * `cursor` is OPAQUE to this package — the command that drew the page is the
+   * only thing that knows what it says, and core never parses it. That is why
+   * there is one `page.turn` rather than one per list: the vocabulary is core's,
+   * the grammar inside the cursor belongs to whoever emitted it.
+   *
+   * `page` is the 1-based page being ASKED FOR, not the one being left. An
+   * adapter draws "previous" as `page - 1` and "next" as `page + 1`.
+   *
+   * Small, like everything here: the encoding is `1|page.turn|<cursor>|<page>`,
+   * so the fixed part costs 16 characters and the cursor gets the rest of the
+   * budget. See {@link pageCursorBudget}, which computes exactly how much.
+   */
+  | { kind: "page.turn"; cursor: string; page: number }
   /** Confirm one previewed change from an AI turn. */
   | { kind: "ai.commit"; nonce: string }
   /** Settle one previewed change without applying it. */

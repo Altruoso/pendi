@@ -37,6 +37,18 @@ export interface PlatformLimits {
   buttons: number;
   /** Options in one select menu. */
   choiceOptions: number;
+  /**
+   * Cards on one message.
+   *
+   * A list of tracked titles is one card per title, so this is the ceiling on
+   * how many rows one message can carry before the rest has to go somewhere.
+   * `degrade` moves the remainder into `followUps` rather than dropping it —
+   * but a handler that expects to exceed this wants `paging`, not overflow, or
+   * its per-card buttons end up on a different message from their cards.
+   *
+   * Discord's is 10: embeds per message.
+   */
+  cards: number;
   /** Rows on one card. */
   cardFields: number;
   /** Inputs in one form. */
@@ -61,6 +73,8 @@ export const DISCORD_LIMITS: PlatformLimits = {
   // `maxButtons` — see the field's doc. This stays the raw ceiling.
   buttons: 25,
   choiceOptions: 25,
+  // Embeds per message.
+  cards: 10,
   cardFields: 25,
   formFields: 5,
   labelChars: 80,
@@ -80,6 +94,10 @@ export const CONSERVATIVE_LIMITS: PlatformLimits = {
   actionIdChars: 64,
   buttons: 3,
   choiceOptions: 10,
+  // One. A platform that draws cards at all draws one, and a caller with no
+  // platform in hand that gets one card everywhere is right; one that assumes
+  // ten and gets a single message with nine rows missing is not.
+  cards: 1,
   cardFields: 10,
   formFields: 5,
   labelChars: 40,

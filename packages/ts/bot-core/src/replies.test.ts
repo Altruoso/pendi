@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { BUTTON_CAPS, RICH_CAPS, TEXT_CAPS } from "./testing/fakes";
-import { degrade, type Reply, type ReplyCapabilities } from "./replies";
+import {
+  cardToLines,
+  degrade,
+  replyCards,
+  type BotCard,
+  type Reply,
+  type ReplyCapabilities,
+} from "./replies";
 import { CONSERVATIVE_LIMITS, DISCORD_LIMITS } from "./limits";
 
 /** A reply using every enrichment at once, so each tier's folding is exercised
@@ -335,5 +342,284 @@ describe("degrade", () => {
         }),
       ).not.toThrow();
     });
+  });
+});
+
+/** A card with everything a poster-bearing row carries. */
+function poster(title: string): BotCard {
+  return {
+    title,
+    subtitle: "2 of 8 episodes",
+    url: `https://pendi.test/media/${title}`,
+    image: {
+      url: `https://img.test/${title}.jpg`,
+      prominence: "inset",
+      alt: `${title} poster`,
+    },
+  };
+}
+
+describe("card imagery", () => {
+  it("keeps pictures and links on the card wherever cards are drawn", () => {
+    // Above the text tier the card carries them and a platform that cannot draw
+    // pictures ignores them. Nothing is folded, because a poster is not an
+    // instruction — there is nothing to lose by not drawing it.
+    const reply: Reply = { text: "Arcane", card: poster("Arcane") };
+    for (const caps of [RICH_CAPS, BUTTON_CAPS]) {
+      const out = degrade(reply, caps);
+      expect(out.card?.image).toEqual(reply.card?.image);
+      expect(out.card?.url).toBe(reply.card?.url);
+    }
+  });
+
+  it("folds a picture to its address, labelled, at the text tier", () => {
+    const out = degrade({ text: "Arcane", card: poster("Arcane") }, TEXT_CAPS);
+    expect(out.card).toBeUndefined();
+    // The link survives as somewhere to go…
+    expect(out.text).toContain("https://pendi.test/media/Arcane");
+    // …and the poster as a labelled address rather than a naked URL.
+    expect(out.text).toContain("Arcane poster: https://img.test/Arcane.jpg");
+  });
+
+  it("prints a picture with no alt text as the bare URL", () => {
+    const out = degrade(
+      {
+        text: "x",
+        card: {
+          title: "t",
+          image: { url: "https://img.test/a.jpg", prominence: "hero" },
+        },
+      },
+      TEXT_CAPS,
+    );
+    expect(out.text).toContain("https://img.test/a.jpg");
+    // No stray separator from an absent label.
+    expect(out.text).not.toContain(": https://img.test/a.jpg");
+  });
+
+  it("puts links after the card's substance, not between title and rows", () => {
+    const lines = cardToLines({
+      title: "Arcane",
+      subtitle: "sub",
+      fields: [{ label: "Kind", value: "tv" }],
+      url: "https://pendi.test/x",
+      image: { url: "https://img.test/x.jpg", prominence: "inset" },
+    });
+    expect(lines).toEqual([
+      "Arcane",
+      "sub",
+      "Kind: tv",
+      "https://pendi.test/x",
+      "https://img.test/x.jpg",
+    ]);
+  });
+});
+
+describe("more than one card", () => {
+  const four: Reply = {
+    text: "Your tracked titles:",
+    card: poster("Arcane"),
+    cards: [poster("Severance"), poster("Shogun"), poster("Andor")],
+  };
+
+  it("reads card and cards as one sequence, in order", () => {
+    expect(replyCards(four).map((c) => c.title)).toEqual([
+      "Arcane",
+      "Severance",
+      "Shogun",
+      "Andor",
+    ]);
+    // The two absent cases, which every pre-`cards` caller relies on.
+    expect(replyCards({ text: "x" })).toEqual([]);
+    expect(replyCards({ text: "x", card: poster("A") })).toHaveLength(1);
+  });
+
+  it("draws every card on a platform that takes them all", () => {
+    const out = degrade(four, { ...RICH_CAPS, limits: DISCORD_LIMITS });
+    expect(replyCards(out).map((c) => c.title)).toEqual([
+      "Arcane",
+      "Severance",
+      "Shogun",
+      "Andor",
+    ]);
+  });
+
+  it("folds every card to text in order, not just the first", () => {
+    // The bug this whole field exists to prevent: a list rendered as one row.
+    const out = degrade(four, TEXT_CAPS);
+    expect(out.card).toBeUndefined();
+    expect(out.cards).toBeUndefined();
+    for (const title of ["Arcane", "Severance", "Shogun", "Andor"]) {
+      expect(out.text).toContain(title);
+    }
+    expect(out.text.indexOf("Arcane")).toBeLessThan(
+      out.text.indexOf("Severance"),
+    );
+  });
+
+  it("moves cards past the platform's cap into follow-ups rather than dropping them", () => {
+    // Per-card BUTTONS do not follow their cards across this split, which is
+    // precisely why a long list should page instead of overflowing.
+    const out = degrade(four, { ...RICH_CAPS, limits: { cards: 2 } });
+    expect(replyCards(out).map((c) => c.title)).toEqual([
+      "Arcane",
+      "Severance",
+    ]);
+    const spilled = (out.followUps ?? []).flatMap((r) => replyCards(r));
+    expect(spilled.map((c) => c.title)).toEqual(["Shogun", "Andor"]);
+  });
+
+  it("clamps every card's rows, not only the first one's", () => {
+    const wide = (title: string): BotCard => ({
+      title,
+      fields: Array.from({ length: 12 }, (_, i) => ({
+        label: `l${i}`,
+        value: `v${i}`,
+      })),
+    });
+    const out = degrade(
+      { text: "x", card: wide("a"), cards: [wide("b")] },
+      { ...RICH_CAPS, limits: { cards: 5, cardFields: 3 } },
+    );
+    for (const c of replyCards(out)) expect(c.fields).toHaveLength(3);
+  });
+
+  it("leaves a single-card reply exactly as it was", () => {
+    // The published contract: every caller written before `cards` existed must
+    // come out the other side unchanged.
+    const one: Reply = {
+      text: "Water",
+      card: { title: "Water", subtitle: "today" },
+    };
+    const out = degrade(one, RICH_CAPS);
+    expect(out.card).toBe(one.card);
+    expect(out.cards).toBeUndefined();
+    expect(out.followUps).toBeUndefined();
+  });
+
+  it("gives card overflow the parent's audience and keeps folding it", () => {
+    const many: Reply = {
+      text: "x",
+      audience: "channel",
+      cards: Array.from({ length: 5 }, (_, i) => poster(`t${i}`)),
+    };
+    const out = degrade(many, { ...RICH_CAPS, limits: { cards: 2 } });
+    for (const f of out.followUps ?? []) expect(f.audience).toBe("channel");
+  });
+});
+
+describe("paging", () => {
+  const paged: Reply = {
+    text: "Your tracked titles:",
+    cards: [poster("Arcane"), poster("Severance")],
+    paging: {
+      page: 2,
+      pageCount: 5,
+      cursor: "playlist:tv",
+      textFallback: "/playlist list page:3",
+    },
+  };
+
+  it("leaves the declaration alone where the platform can draw a page turn", () => {
+    // Core never draws the affordance: "next" is a button here and a line of
+    // text on IRC, and only the adapter knows which.
+    const out = degrade(paged, RICH_CAPS);
+    expect(out.paging).toEqual(paged.paging);
+    expect(out.text).not.toContain("Page 2 of 5");
+  });
+
+  it("becomes an instruction in the command's own words at the text tier", () => {
+    const out = degrade(paged, TEXT_CAPS);
+    expect(out.paging).toBeUndefined();
+    expect(out.text).toContain("Page 2 of 5 — /playlist list page:3");
+  });
+
+  it("becomes an instruction wherever no button can be drawn", () => {
+    // A platform with a card tier but no room for buttons cannot turn a page by
+    // tapping, so the text has to carry it — the same test the buttons use.
+    const out = degrade(paged, { ...BUTTON_CAPS, maxButtons: 0 });
+    expect(out.paging).toBeUndefined();
+    expect(out.text).toContain("/playlist list page:3");
+  });
+
+  it("drops paging entirely when there is only one page", () => {
+    // A list that happened to fit must not draw a dead "next" button, on any
+    // tier — so this is decided before the tier is consulted.
+    const single: Reply = {
+      text: "x",
+      paging: {
+        page: 1,
+        pageCount: 1,
+        cursor: "c",
+        textFallback: "/playlist list page:2",
+      },
+    };
+    for (const caps of [RICH_CAPS, BUTTON_CAPS, TEXT_CAPS]) {
+      const out = degrade(single, caps);
+      expect(out.paging).toBeUndefined();
+      expect(out.text).not.toContain("Page");
+    }
+  });
+
+  it("never prints a page number larger than the total it claims", () => {
+    const wrong: Reply = {
+      text: "x",
+      paging: {
+        page: 3,
+        pageCount: 1,
+        cursor: "c",
+        textFallback: "/playlist list page:4",
+      },
+    };
+    const out = degrade(wrong, TEXT_CAPS);
+    expect(out.text).toContain("Page 3 of 3");
+    expect(out.text).not.toContain("of 1");
+  });
+
+  it("survives a nonsensical page and total without hanging or printing NaN", () => {
+    const broken: Reply = {
+      text: "x",
+      paging: {
+        page: Number.NaN,
+        pageCount: -4,
+        cursor: "c",
+        textFallback: "/playlist list page:2",
+      },
+    };
+    const out = degrade(broken, TEXT_CAPS);
+    expect(out.text).not.toContain("NaN");
+  });
+
+  it("folds a paged list of cards whole, list then page line", () => {
+    const out = degrade(paged, TEXT_CAPS);
+    // Both rows, then where you are — the footer reads last because it is one.
+    expect(out.text.indexOf("Arcane")).toBeLessThan(
+      out.text.indexOf("Page 2 of 5"),
+    );
+    expect(out.text.indexOf("Severance")).toBeLessThan(
+      out.text.indexOf("Page 2 of 5"),
+    );
+  });
+
+  it("is idempotent with everything new at once", () => {
+    for (const caps of [RICH_CAPS, BUTTON_CAPS, TEXT_CAPS]) {
+      const once = degrade(paged, caps);
+      expect(degrade(once, caps)).toEqual(once);
+    }
+  });
+
+  it("cannot hang on a nonsensical card cap", () => {
+    // The chunking loop's floor, from the same family of bugs as maxButtons: 0.
+    const many: Reply = {
+      text: "x",
+      cards: Array.from({ length: 4 }, (_, i) => poster(`t${i}`)),
+    };
+    for (const cards of [0, -1, Number.NaN]) {
+      const out = degrade(many, { ...RICH_CAPS, limits: { cards } });
+      // Nothing is lost, however absurd the number.
+      expect(
+        [out, ...(out.followUps ?? [])].flatMap((r) => replyCards(r)),
+      ).toHaveLength(4);
+    }
   });
 });

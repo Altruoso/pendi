@@ -50,6 +50,7 @@ export {
   decodeAction,
   encodeAction,
   encodeActionRef,
+  pageCursorBudget,
 } from "./actions/codec";
 export type {
   BotAction,
@@ -59,7 +60,13 @@ export type {
 } from "./actions/types";
 
 // ── Replies and rendering ──────────────────────────────────────────────────
-export { buttonBudget, capLimit, cardToLines, degrade } from "./replies";
+export {
+  buttonBudget,
+  capLimit,
+  cardToLines,
+  degrade,
+  replyCards,
+} from "./replies";
 
 // ── Platform limits ────────────────────────────────────────────────────────
 // The numbers that belong to a vendor rather than to us. An adapter passes its
@@ -70,10 +77,13 @@ export type {
   BotButton,
   BotCard,
   BotCardField,
+  BotCardImage,
   BotChoiceOption,
   BotChoices,
   BotForm,
   BotFormField,
+  BotImageProminence,
+  BotPaging,
   ButtonStyle,
   Reply,
   ReplyAudience,

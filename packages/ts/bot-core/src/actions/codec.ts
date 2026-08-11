@@ -99,6 +99,8 @@ function fieldsOf(a: BotAction): string[] {
       return [a.subject, a.id, a.extra ?? ""];
     case "pomodoro.ctl":
       return [a.op];
+    case "page.turn":
+      return [a.cursor, String(a.page)];
     case "ai.commit":
       return [a.nonce];
     case "ai.dismiss":
@@ -130,6 +132,44 @@ export function encodeAction(
     throw new ActionTooLargeError(encoded, action.kind, budget);
   }
   return encoded;
+}
+
+// What `page.turn` costs before the cursor gets a single character: the
+// version, the kind, the separators and a page number. MEASURED rather than
+// counted by hand, so it cannot drift the next time the wire format changes —
+// a hardcoded 16 here would go quietly wrong on the day someone bumps VERSION
+// to a two-digit number, and "quietly wrong" means cursors that spill to the
+// store for no reason a reader could see.
+const PAGE_TURN_OVERHEAD = encodeAction(
+  { kind: "page.turn", cursor: "", page: 9999 },
+  Number.MAX_SAFE_INTEGER,
+).length;
+
+/**
+ * How many characters of cursor fit inline in a page button, for this platform.
+ *
+ * A cursor over this length still WORKS — {@link encodeActionRef} parks it in
+ * the pending store and draws a `ref` — but a stored payload has a TTL, so a
+ * page button somebody scrolls back to next week answers "that button is from
+ * an older Pendi" where an inline one would still turn the page. Paging is
+ * exactly the feature people scroll back to, so the difference is worth
+ * designing a cursor around: offsets and short ids fit, a serialised query
+ * doesn't.
+ *
+ * Two caveats the arithmetic can't hide:
+ *
+ * - `|` and `\` inside a cursor are escaped, so each one costs two characters
+ *   of this budget. Keep cursors to plain id characters and neither appears.
+ * - The reserve assumes a page number of at most four digits. A list with ten
+ *   thousand pages has a problem this function is not the answer to.
+ */
+export function pageCursorBudget(
+  maxIdChars: number = ACTION_ID_BUDGET,
+): number {
+  return Math.max(
+    0,
+    limit(maxIdChars, ACTION_ID_BUDGET, 8) - PAGE_TURN_OVERHEAD,
+  );
 }
 
 /** Just enough of the pending store for the codec; the full port is in
@@ -172,6 +212,7 @@ const KINDS = new Set<BotActionKind>([
   "playlist.ep",
   "progress.pick",
   "pomodoro.ctl",
+  "page.turn",
   "ai.commit",
   "ai.dismiss",
   "link.unlink",
@@ -238,6 +279,18 @@ export function decodeAction(raw: string): BotAction | null {
         return null;
       }
       return { kind: "pomodoro.ctl", op };
+    }
+    case "page.turn": {
+      // The `tracker.log` trap again, and worth repeating rather than trusting
+      // the reader to remember it: `Number("")` is 0, so a truncated id would
+      // decode as page ZERO — a page that does not exist, which every handler
+      // would then have to defend against separately. An empty cursor is the
+      // same class of nothing: the command has no list to resolve. Both are
+      // "not a button we can act on", which is what null means here.
+      if (!fields[0] || !fields[1]?.trim()) return null;
+      const page = Number(fields[1]);
+      if (!Number.isFinite(page) || page < 1) return null;
+      return { kind: "page.turn", cursor: fields[0], page: Math.floor(page) };
     }
     case "ai.commit":
       return fields[0] ? { kind: "ai.commit", nonce: fields[0] } : null;
