@@ -3,6 +3,7 @@ import { CreateTodoRequest, Todo, UpdateTodoRequest } from '@pendi/types';
 import type { WidgetContext } from '@pendi/widgets';
 import {
 	applyTodoPatch,
+	applyTodoStatus,
 	normalizeTodoPatch,
 	todoCreateInput,
 	type TodoAddOptions,
@@ -189,5 +190,107 @@ describe('the patch door', () => {
 		expect(applyTodoPatch(withSteps, normalizeTodoPatch({ title: 'x' })).subtasks).toEqual(
 			withSteps.subtasks
 		);
+	});
+});
+
+/**
+ * The third door: the checkbox.
+ *
+ * It writes one field on the wire and gets TWO back, because `completedAt` is
+ * derived from the transition rather than sent — so the row a tick produces is
+ * not the row a spread of `{ status }` produces, and for a while the store
+ * believed otherwise. These tests are about the optimistic half: the row shown
+ * during the round trip, which the server's answer then replaces.
+ */
+const AT = '2026-08-11T18:20:00.000Z';
+
+/** "Done lately", exactly as `plate-section` derives it — the read that decides
+ *  whether a tick is visible at all, restated here because it is the reason the
+ *  stamp on an optimistic row matters rather than a detail of one. */
+const doneRecent = (list: Todo[]): Todo[] =>
+	list
+		.filter((t) => t.status === 'done')
+		.sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))
+		.slice(0, 5);
+
+describe('the status door', () => {
+	it('leaves a ticked to-do carrying a completion instant', () => {
+		// The whole bug in one line: the row the person is looking at has to say
+		// WHEN it was finished, not merely that it was.
+		const next = applyTodoStatus(BASE, 'done', AT);
+		expect(next.status).toBe('done');
+		expect(next.completedAt).toBe(AT);
+	});
+
+	it('keeps the thing just ticked inside a full "Done lately"', () => {
+		// The symptom, in the shape the plate reads it: five older finishes and a
+		// list that keeps five. An unstamped row sorts on `''` — last — and falls
+		// off the end, so the one thing the person did just now is the one thing
+		// they cannot see.
+		const older: Todo[] = Array.from({ length: 5 }, (_, i) => ({
+			...BASE,
+			id: `old${i}`,
+			status: 'done' as const,
+			completedAt: `2026-08-0${i + 1}T09:00:00.000Z`
+		}));
+		const list = [...older, applyTodoStatus(BASE, 'done', AT)];
+		expect(doneRecent(list)[0].id).toBe(BASE.id);
+	});
+
+	it('keeps the ORIGINAL instant when done is re-asserted', () => {
+		// Set-once, the same rule as the server's `completedAt = (completedAt ?? $now)`.
+		// A retry or a second tick records when the work finished, not when a write
+		// last mentioned it — otherwise it walks back to the top of "Done lately"
+		// for something that happened yesterday.
+		const finished: Todo = { ...BASE, status: 'done', completedAt: '2026-08-10T09:00:00.000Z' };
+		expect(applyTodoStatus(finished, 'done', AT).completedAt).toBe('2026-08-10T09:00:00.000Z');
+	});
+
+	it('REMOVES the stamp when a to-do is re-opened, rather than storing undefined', () => {
+		// The server answers a re-open with `completedAt = NONE`, so the key is gone
+		// — and `'completedAt' in row` is the difference between a row that agrees
+		// with the server and one that only looks like it does.
+		const finished: Todo = { ...BASE, status: 'done', completedAt: AT };
+		const next = applyTodoStatus(finished, 'open', AT);
+		expect(next.status).toBe('open');
+		expect('completedAt' in next).toBe(false);
+		expect(next.completedAt).toBeUndefined();
+	});
+
+	it('never shows an open to-do that was finished at some time', () => {
+		// The pair a stale stamp makes reachable, stated as the invariant rather
+		// than as two cases: whichever way the checkbox goes, "is this finished"
+		// answers the same whether you ask the status or the stamp.
+		for (const from of [BASE, { ...BASE, status: 'done' as const, completedAt: AT }]) {
+			for (const status of ['open', 'done'] as const) {
+				const next = applyTodoStatus(from, status, AT);
+				expect(Boolean(next.completedAt)).toBe(next.status === 'done');
+			}
+		}
+	});
+
+	it('leaves a row that still parses as a Todo, either way', () => {
+		expect(Todo.safeParse(applyTodoStatus(BASE, 'done', AT)).success).toBe(true);
+		expect(
+			Todo.safeParse(applyTodoStatus({ ...BASE, status: 'done', completedAt: AT }, 'open', AT))
+				.success
+		).toBe(true);
+	});
+
+	it('touches nothing else on the row', () => {
+		const next = applyTodoStatus(BASE, 'done', AT);
+		expect({ ...next, status: BASE.status, completedAt: undefined }).toEqual({
+			...BASE,
+			completedAt: undefined
+		});
+	});
+
+	it('writes a status the wire would accept', () => {
+		// The cache and the request carry the same two words: a status the store
+		// writes locally but `UpdateTodoRequest` refuses is a row nothing can save.
+		for (const status of ['open', 'done'] as const) {
+			expect(UpdateTodoRequest.safeParse({ status }).success).toBe(true);
+			expect(applyTodoStatus(BASE, status, AT).status).toBe(status);
+		}
 	});
 });
