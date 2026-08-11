@@ -482,6 +482,14 @@ class TrackerStateStore {
 			// cache as it stands — including whatever the server said that tap
 			// totalled.
 			if (inflight) await inflight.catch(() => {});
+			// The mirror of the drop in `#writeData`, and needed in BOTH directions:
+			// a tap that arrived after this blob was scheduled is already in the
+			// cache we are about to send, so leaving it queued would send it twice —
+			// once inside the blob and once as a delta on top of it. `#writeData`
+			// covers edit-then-tap; this covers tap-arriving-before-the-blob-lands.
+			this.#takeDeltas(id);
+			clearTimeout(this.#deltaTimers.get(id));
+			this.#deltaTimers.delete(id);
 			const current = this.#cache.get(id) ?? t;
 			await api.updateTracker(id, { data: current.data }).catch(() => {});
 		})();

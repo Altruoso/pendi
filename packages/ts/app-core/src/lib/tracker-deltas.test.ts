@@ -189,6 +189,37 @@ describe('the two doors cannot interleave into a double count', () => {
 		expect(order).toEqual(['log', 'update']);
 	});
 
+	it('folds a tap that lands AFTER a wholesale edit was queued', async () => {
+		// The mirror of the case above, and the one that was wrong: the edit
+		// schedules a blob, the tap moves the cache the blob will be built from,
+		// and sending the delta as well put the server a full tap ahead of the
+		// truth (11 on screen, 12 stored — then adopted back so the UI agreed).
+		const store = await freshStore({ [DAY]: 1 });
+		store.setCount(ID, DAY, 10);
+		await vi.advanceTimersByTimeAsync(100);
+		store.bump(ID, DAY, 1);
+		expect(countOf(store)).toBe(11);
+
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(h.logTracker).not.toHaveBeenCalled();
+		expect(h.updateTracker).toHaveBeenCalledTimes(1);
+		expect(h.updateTracker).toHaveBeenCalledWith(ID, { data: { counts: { [DAY]: 11 } } });
+		expect(countOf(store)).toBe(11);
+	});
+
+	it('still sends a tap that arrives after the blob was built', async () => {
+		// The drop must not overreach: this tap is NOT in the snapshot that just
+		// went out, so it is the delta's job after all.
+		const store = await freshStore({ [DAY]: 1 });
+		store.setCount(ID, DAY, 10);
+		await vi.advanceTimersByTimeAsync(800);
+		expect(h.updateTracker).toHaveBeenCalledTimes(1);
+
+		store.bump(ID, DAY, 1);
+		await vi.advanceTimersByTimeAsync(800);
+		expect(h.logTracker).toHaveBeenCalledWith(ID, { date: DAY, delta: 1 });
+	});
+
 	it('leaves absolute edits on the wholesale door', async () => {
 		const store = await freshStore({ [DAY]: 3 });
 		store.setCount(ID, DAY, 8);
