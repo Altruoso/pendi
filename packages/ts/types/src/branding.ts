@@ -24,29 +24,17 @@ export const BrandConfig = z.object({
 export type BrandConfig = z.infer<typeof BrandConfig>;
 
 /**
- * The cache epoch for MUTABLE static assets — the ones served from a stable URL
- * whose bytes can change under it (the FloraSynth bark/foliage textures being
- * the ones that bit us).
+ * The cache epoch for MUTABLE static assets — those served from a stable URL
+ * whose bytes can change under it. nginx stamps images `max-age=604800` with no
+ * `must-revalidate`, so a browser that already holds one keeps it for a week
+ * without ever asking; no redeploy or CDN purge can reach a client that makes no
+ * request. The app appends `?v=<version>` to change the cache KEY instead.
  *
- * nginx stamps images `Cache-Control: public, max-age=604800` with no
- * `must-revalidate`, which is correct for an asset whose URL identifies its
- * content and wrong for one whose URL is just a name. When the bytes behind such
- * a name change, every browser that already has it keeps the old copy for a
- * week and never asks — no redeploy, no CDN purge and no cache-rule change
- * reaches it, because the client does not make a request at all.
+ * ABSENT means "never bumped": the app omits the parameter entirely, so a fresh
+ * install's URLs stay byte-identical to the ones already cached.
  *
- * So the app appends `?v=<version>` to those URLs, and an admin can bump the
- * number to change the cache KEY. It is deliberately a plain integer rather than
- * a timestamp or hash: it has to be readable in a log, comparable at a glance,
- * and typeable by a human in a hurry.
- *
- * Absent means "never bumped" — the app then omits the parameter entirely, so a
- * fresh install's URLs stay clean and byte-identical to the ones nginx and
- * Cloudflare already have cached.
- *
- * This can only reach URLs the APP BUILDS AT RUNTIME. An asset referenced from
- * a static page's own HTML or CSS (the Tree Studio's markup) is not stamped by
- * this and needs a content-hashed filename instead.
+ * This reaches ONLY URLs the app builds AT RUNTIME. An asset referenced from a
+ * static page's own HTML or CSS needs a content-hashed filename instead.
  */
 export const AssetConfig = z.object({
   version: z.number().int().min(0).optional(),
