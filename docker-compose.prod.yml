@@ -188,6 +188,12 @@ services:
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Chat-platform bots. This is what serves /api/integrations/service/* —
+      # UNSET, those three routes 404 and a deployment with no bot cannot even
+      # be probed for whether it has one. It must match the discord-bot
+      # service's value below; the secret authenticates the BOT, never a person
+      # (docs/BOT.md § "Service auth"). Firewall the routes at the proxy.
+      INTEGRATION_SERVICE_SECRET: ${INTEGRATION_SERVICE_SECRET:-}
     depends_on:
       - surrealdb
       - valkey
@@ -293,6 +299,62 @@ services:
     #   - traefik.http.services.pendi-admin-api.loadbalancer.server.port=3001
     #   - "traefik.http.routers.pendi-admin-api.middlewares=admin-allowlist@docker"
     #   - "traefik.http.middlewares.admin-allowlist.ipallowlist.sourcerange=203.0.113.0/24,10.0.0.0/8"
+
+  # ── Chat-platform bot ───────────────────────────────────────────────────────
+  # The Discord adapter (apps/discord/bot). It holds no database and no engine:
+  # it opens a websocket OUT to Discord and calls the API over the compose
+  # network as whichever person is speaking. If this container is compromised
+  # the attacker holds ONE rotatable secret and no data — which is the whole
+  # reason it is a separate service rather than a module inside the API.
+  #
+  # NOT routed by Traefik, and there are no labels to uncomment: nothing needs
+  # to reach it from outside. Leave DISCORD_BOT_TOKEN unset and it idles with a
+  # health route, so a deployment that does not want a bot simply does not
+  # configure one.
+  discord-bot:
+    build:
+      context: .
+      dockerfile: docker/prod/Dockerfile.discord-bot
+    environment:
+      NODE_ENV: production
+      DISCORD_BOT_PORT: "3002"
+      # The Discord application's own credentials. Both are needed to connect;
+      # DISCORD_APPLICATION_ID is also what commands are registered against.
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_APPLICATION_ID: ${DISCORD_APPLICATION_ID:-}
+      # MUST mirror the api service's value: the bot presents it as
+      # `x-integration-secret`, and a mismatch means every command answers with
+      # an apology. Per-service env deployments (e.g. Dokploy) must set it on
+      # BOTH services. Rotating it needs both restarted; links survive, because
+      # the secret authenticates the bot and not the person.
+      INTEGRATION_SERVICE_SECRET: ${INTEGRATION_SERVICE_SECRET:-}
+      # In-network hostname — the bot is a client of the same API every other
+      # Pendi client talks to, and never reaches the database itself.
+      PENDI_API_URL: http://api:3000/api
+      # Where the core's copy points people: the approval page, the plans page,
+      # the app itself. Same origin the API uses for email links.
+      PUBLIC_URL: ${PUBLIC_URL}
+      # The realtime bus, so a focus card drawn in Discord follows a timer
+      # paused on somebody's phone. Without it the bot still works and the card
+      # is simply as fresh as the last press.
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pendi}:${RABBITMQ_PASS}@rabbitmq:5672
+    depends_on:
+      - api
+      - rabbitmq
+    restart: unless-stopped
+    # Up = the process is answering, which is more than "it has not exited".
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/_health').then(()=>process.exit(0)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
 
 volumes:
   surreal-data:

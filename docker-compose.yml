@@ -26,9 +26,11 @@ x-app-volumes: &app-volumes
   - /app/apps/pendi/web/node_modules
   - /app/apps/admin/api/node_modules
   - /app/apps/admin/web/node_modules
+  - /app/apps/discord/bot/node_modules
   - /app/packages/ts/agent/node_modules
   - /app/packages/ts/app-core/node_modules
   - /app/packages/ts/billing/node_modules
+  - /app/packages/ts/bot-core/node_modules
   - /app/packages/ts/client/node_modules
   - /app/packages/ts/data/node_modules
   - /app/packages/ts/engine/node_modules
@@ -252,6 +254,37 @@ services:
       packages-watch:
         condition: service_healthy
       admin-api:
+        condition: service_started
+    restart: unless-stopped
+
+  # Discord bot — the chat-platform adapter. No published ports: it opens a
+  # websocket OUT to Discord and calls the API over the compose network, so
+  # nothing needs to reach it except the healthcheck. Everything it is
+  # configured with (DISCORD_BOT_TOKEN, DISCORD_APPLICATION_ID,
+  # DISCORD_DEV_GUILD_ID, INTEGRATION_SERVICE_SECRET) comes through env_file;
+  # unset, it logs one warm line and idles instead of restart-looping.
+  discord-bot:
+    container_name: pendi-discord-bot
+    image: pendi-dev
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    command: pnpm --filter @pendi/discord-bot dev
+    env_file: .env
+    environment:
+      DISCORD_BOT_PORT: "3002"
+      # In-network hostnames — the .env defaults point at localhost, which is
+      # the host's, not this container's.
+      PENDI_API_URL: http://api:3000/api
+      RABBITMQ_URL: amqp://pendi:pendi@rabbitmq:5672
+      CI: "true" # see api service — non-interactive pnpm auto-install
+    volumes: *app-volumes
+    depends_on:
+      packages-watch:
+        condition: service_healthy
+      api:
+        condition: service_started
+      rabbitmq:
         condition: service_started
     restart: unless-stopped
 
