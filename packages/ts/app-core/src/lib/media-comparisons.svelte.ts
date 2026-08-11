@@ -329,7 +329,18 @@ class MediaComparisonsStore {
 		} catch {
 			// Put it back rather than pretend — a failed leave that looks like a
 			// success is the one outcome nobody can act on.
-			await this.refreshList();
+			//
+			// **Re-absorbed from the row we still hold, NOT re-read.** The dominant
+			// cause of a failed leave is an unreachable server, and `refreshList`
+			// cannot repair this one: its own catch only fills a list that has never
+			// landed, so it cannot repopulate a `#cache` entry `#forget` has just set
+			// to `null`. Offline, that left the page saying "This one isn't here any
+			// more" under a toast saying the opposite, with a comparison the person
+			// still belongs to invisible for the rest of the session. `#absorb`
+			// without a generation supersedes anything in flight, which is exactly
+			// what an undo of a local drop needs.
+			if (gone) this.#absorb(gone);
+			else await this.refreshList();
 			throw new Error('leave failed');
 		}
 	}
@@ -353,8 +364,17 @@ class MediaComparisonsStore {
 
 	/**
 	 * The viewer's own playlist row moved (they marked an episode), so every
-	 * position they are showing has changed. Called by whatever wrote the row —
-	 * there is no server event for this feature to hear it from.
+	 * position they are showing has changed.
+	 *
+	 * **Called from `media-store.patch`, which is the one write path for a
+	 * tracked row** — every shelf, the backlog's "mark watched" and the detail
+	 * dialog all go through it, so hooking any single component would have left
+	 * the others stale. There is no server event for this feature to hear it
+	 * from (see the header), and `#progress` is a singleton nothing else evicts,
+	 * so without this every position freezes after the first read — including the
+	 * viewer's OWN, which is what the spoiler gate measures against. That is the
+	 * feature failing at the exact moment it matters: a friend stays behind a lid
+	 * the viewer has already caught up to.
 	 */
 	invalidateForMedia(mediaId: string): void {
 		for (const [id, c] of this.#cache) {

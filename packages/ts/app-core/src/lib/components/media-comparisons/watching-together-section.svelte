@@ -55,10 +55,13 @@
 			<MediaComparisonCard comparison={c} {currentUserId} />
 		{/each}
 		{#if !mine.length}
+			<!-- Arrangement words, not role words. "Follow along" is this feature's
+			     name for the ONE-WAY arrangement, so using it for the ordinary mutual
+			     one made the same phrase mean both things two lines apart. -->
 			<p class="text-xs text-muted-foreground">
 				{scope === 'friend'
-					? `A show or a book you're both somewhere in — follow along without spoiling it.`
-					: `A show or a book the circle is somewhere in — follow along without spoiling it.`}
+					? `A show or a book you're both somewhere in — see how far the other has got, without spoiling it.`
+					: `A show or a book the circle is somewhere in — see how far everyone has got, without spoiling it.`}
 			</p>
 		{/if}
 		<Button size="sm" variant="outline" class="gap-1.5" onclick={() => (startOpen = true)}>

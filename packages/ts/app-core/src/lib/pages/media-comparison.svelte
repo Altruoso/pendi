@@ -246,7 +246,10 @@
 			<div class="space-y-2.5 rounded-xl border p-4">
 				<p class="text-sm text-muted-foreground">
 					{#if asWatcher}
-						An invitation to follow along. You'd see how far they've got and show none of your own.
+						<!-- The upgrade is theirs to make, so the offer says so rather than
+						     leaving the one-way arrangement looking final. -->
+						An invitation to follow along. You'd see how far they've got and show none of your own — and
+						you can put your own copy in whenever you like.
 					{:else if pending}
 						An invitation to watch this one side by side.
 					{:else}

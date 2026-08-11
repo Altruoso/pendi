@@ -142,8 +142,13 @@
 			{#if asWatcher}
 				<!-- One-way, and said plainly: following along is agreeing to receive
 				     how far somebody has got, so the offer names what they get and what
-				     they give. Nothing here reads as a lesser way to be in it. -->
-				An invitation to follow along. You'd see how far they've got and show none of your own.
+				     they give. Nothing here reads as a lesser way to be in it — and the
+				     last clause is the mirror of the door a PARTICIPANT invitee already
+				     gets ("Just follow along" in the bind modal). The upgrade is theirs
+				     to make, so the offer has to say the arrangement is not final; a
+				     watcher who never takes it is in this exactly as much as anybody. -->
+				An invitation to follow along. You'd see how far they've got and show none of your own — and you
+				can put your own copy in whenever you like.
 			{:else if pending}
 				<!-- Deliberately names nobody. The only field that looks like an author
 				     is `owner`, the historical CREATOR, which happily names somebody who

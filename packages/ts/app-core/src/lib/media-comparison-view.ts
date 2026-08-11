@@ -28,7 +28,9 @@
  *     **at all**, so a resting surface cannot print a spoiler it does not hold.
  *     The numbers arrive only when the viewer's own act adds that member to
  *     `revealed` and the rows are rebuilt — the ask, in code, mirroring the ask
- *     on screen.
+ *     on screen. The gate **fails closed**: it protects the READER, so a viewer
+ *     whose own point is unknown is covered rather than shown, and only a reader
+ *     with no place in the story at all is ungated. See {@link CoverReason}.
  *
  * Those two reinforce each other, which is the point: you cannot sort members
  * by a `furthest` that is absent from most of the rows, and narrowing the union
@@ -232,8 +234,26 @@ export interface OpenPosition {
 }
 
 /**
- * A position the viewer has not asked to see — past where they are in the
- * story, and therefore carrying **no numbers at all**.
+ * Why a position is covered.
+ *
+ * **It is a fact about the VIEWER, not about the member whose row it sits on**,
+ * so it is identical on every covered row in one rendering and discloses
+ * nothing about anybody — {@link coverReason} asserts that uniformity, and a
+ * test pins it. It exists because the two cases need different words: "past
+ * your spot" is meaningless said to somebody who has no spot.
+ *
+ *  - **`past`** — the viewer's own point is known (from the comparison, or from
+ *    their own playlist row) and this member is beyond it.
+ *  - **`unplaced`** — the viewer has a place in this story but nothing says
+ *    where, so the gate assumes the very start and covers everything. Fail
+ *    closed, the direction this feature already commits to twice: `openToCompany`
+ *    absent means no, and blocks fail closed.
+ */
+export type CoverReason = 'past' | 'unplaced';
+
+/**
+ * A position the viewer has not asked to see, and therefore carrying **no
+ * numbers at all**.
  *
  * That emptiness is the enforcement. A surface holding one of these cannot
  * print a spoiler, cannot order by it, and cannot leak it into an aria-label,
@@ -241,6 +261,8 @@ export interface OpenPosition {
  */
 export interface CoveredPosition {
 	covered: true;
+	/** See {@link CoverReason} — a fact about the viewer, uniform across rows. */
+	reason: CoverReason;
 	/**
 	 * Kept even here, because it is not a position and cannot spoil one: which
 	 * day somebody last watched says nothing about WHERE they are. It is the
@@ -274,6 +296,82 @@ export interface MediaMemberRow {
 }
 
 /**
+ * The viewer's own playlist row, reduced to what the spoiler gate needs.
+ *
+ * This exists because the gate protects the READER, and a reader can be
+ * somewhere in a story without the COMPARISON knowing it: a watcher binds
+ * nothing, so no `progress` entry is ever sent for them, and yet they may be
+ * three episodes in. Their own row is the honest answer to "where are you", and
+ * every surface in this feature already holds it — it is what the cover art
+ * falls back to.
+ */
+export interface ViewerCopy {
+	/** Part numbers marked on the viewer's own playlist row. */
+	watchedEpisodes: number[];
+	/** Their own row's completion, if any. */
+	completedAt?: string;
+	/** The run length their own row already knows, so a total they HAVE is not
+	 *  withheld from them on somebody else's row. */
+	total?: number;
+}
+
+/**
+ * Reduce a playlist row to {@link ViewerCopy} — one place that does it, so no
+ * two surfaces can feed the gate differently.
+ */
+export function viewerCopyOf(
+	row:
+		| { watchedEpisodes: number[]; completedAt?: string; meta?: { episodes?: number | null } }
+		| undefined
+): ViewerCopy | undefined {
+	if (!row) return undefined;
+	const eps = row.meta?.episodes;
+	return {
+		watchedEpisodes: row.watchedEpisodes,
+		completedAt: row.completedAt,
+		total: typeof eps === 'number' && eps > 0 ? eps : undefined
+	};
+}
+
+/**
+ * The viewer's own row read as a position, so the gate can measure against it.
+ *
+ * `furthest` is folded rather than `Math.max(...eps)`: a thousand-chapter manga
+ * is a real playlist row, and spreading one into an argument list is how that
+ * becomes a stack overflow on somebody's library.
+ */
+function localPoint(
+	userId: string,
+	copy: ViewerCopy | undefined
+): MediaComparisonMemberProgress | undefined {
+	if (!copy) return undefined;
+	let furthest: number | undefined;
+	for (const n of copy.watchedEpisodes) if (furthest === undefined || n > furthest) furthest = n;
+	return {
+		userId,
+		watched: copy.watchedEpisodes.length,
+		furthest,
+		total: copy.total,
+		completedAt: copy.completedAt
+	};
+}
+
+/**
+ * Whether the viewer has a place in this story at all — somebody the gate owes
+ * protection even when nothing says where they are.
+ *
+ * An ACCEPTED PARTICIPANT is exactly that: they bound their own copy, so they
+ * are watching this, and a `progress` payload that happens not to carry them
+ * (it is per-viewer, and a read can be transient) must not become permission to
+ * spoil them. Anybody else with no position — a pending invitee, a non-member,
+ * a watcher with no playlist row of their own — has nothing this can protect.
+ */
+function viewerIsPlaced(c: MediaComparison, userId: string): boolean {
+	const me = viewerRow(c, userId);
+	return !!me && me.status === 'accepted' && isComparisonParticipant(me.kind);
+}
+
+/**
  * Whether ONE member's position sits past the viewer's own — the spoiler
  * question, and the only thing that decides whether a row is covered.
  *
@@ -281,18 +379,18 @@ export interface MediaMemberRow {
  * loose in the module is the seed of every "who is ahead" a reviewer would
  * later have to find: the moment it is callable from a component, it can be fed
  * two members instead of a member and the viewer. It is used here exactly once,
- * against `mine`, and never against another member.
+ * against the viewer's own point, and never against another member.
+ *
+ * **The gate protects the READER, not the sender**, and that is the whole of
+ * why it takes a point rather than a membership. Participants already consented
+ * to disclose their numbers to everyone in the comparison — nothing here is
+ * about them. Consent-to-RECEIVE is settled once, at accept; whether a number
+ * is shown AT REST is a different question, asked on every viewing, and
+ * answering the second with the first is what a watcher exemption would do.
+ * The harm is asymmetric: a spoiler cannot be un-seen, and a lid costs one tap.
  *
  * The clauses, in order:
  *
- *  - **No position of the viewer's own means the gate does not apply.** "Is
- *    this past where you are" is unanswerable without a where-you-are, and an
- *    unanswerable question does not default to yes. A WATCHER is the case that
- *    matters: their whole membership is the ask — they agreed to see how far
- *    the participants have got and put nothing of their own in — so covering
- *    every row would leave them a surface of lids and nothing else. The gate
- *    switches itself on the moment they bind their own copy and mark something,
- *    which is exactly when there is something of theirs to protect.
  *  - **Finishing is covered independently**, because it leaks along a different
  *    axis: a member who is done has a `watched` and a `total` that between them
  *    say the run is over and how long it was, whatever their `furthest` is.
@@ -303,9 +401,8 @@ export interface MediaMemberRow {
  */
 function pastViewer(
 	theirs: MediaComparisonMemberProgress,
-	mine: MediaComparisonMemberProgress | undefined
+	mine: MediaComparisonMemberProgress
 ): boolean {
-	if (!mine) return false;
 	if (theirs.completedAt !== undefined && mine.completedAt === undefined) return true;
 	if (theirs.furthest === undefined) return false;
 	if (mine.furthest === undefined) return true;
@@ -335,21 +432,42 @@ function pastViewer(
  * appended: the viewer cannot see that member, so there is no name to put on
  * the row, and a row of numbers with nobody attached is worse than no row.
  *
- * @param revealed User ids the viewer has ASKED to see. Everything else past
- *   their own point comes back {@link CoveredPosition} — carrying no numbers,
- *   which is what makes the rule structural instead of remembered. Omit it for
- *   a resting surface.
+ * **BOTH halves of the spoiler gate are decided here**, and that is deliberate.
+ * An earlier cut left the "is the viewer even placed" half to two templates
+ * remembering to compute a `needsMe` before they rendered — which made a rule
+ * this module's own header calls structural depend on a call site, and left an
+ * accepted, bound participant whom a per-viewer payload happened not to carry
+ * seeing every frontier uncovered. A guard that two components have to remember
+ * is not a guard.
+ *
+ * @param opts.revealed User ids the viewer has ASKED to see. Everything else
+ *   past their own point comes back {@link CoveredPosition} — carrying no
+ *   numbers, which is what makes the rule structural instead of remembered.
+ * @param opts.viewerCopy The viewer's own playlist row ({@link viewerCopyOf}).
+ *   Pass it wherever it is available: it is what protects a WATCHER, who is
+ *   never in `progress` and may still be three episodes in.
  */
 export function memberRows(
 	c: MediaComparison,
 	progress: readonly MediaComparisonMemberProgress[] | undefined,
 	viewerUserId: string,
-	revealed?: ReadonlySet<string>
+	opts?: { revealed?: ReadonlySet<string>; viewerCopy?: ViewerCopy }
 ): readonly MediaMemberRow[] {
 	const byUser = new Map((progress ?? []).map((p) => [p.userId, p]));
-	const mine = byUser.get(viewerUserId);
-	// The viewer's own row is the only thing another row's `total` is read
-	// beside, so it is what decides whether a run length is a disclosure at all.
+
+	// Where the viewer is, in falling order of authority: what the comparison
+	// says, then their own playlist row, then — for somebody who has a place in
+	// this story that nothing can locate — the very start, which covers
+	// everything. Only a reader with no place at all is ungated.
+	const known = byUser.get(viewerUserId) ?? localPoint(viewerUserId, opts?.viewerCopy);
+	const placed = viewerIsPlaced(c, viewerUserId);
+	const mine = known ?? (placed ? { userId: viewerUserId, watched: 0 } : undefined);
+	const reason: CoverReason = known ? 'past' : 'unplaced';
+
+	// What the viewer already knows the run length to be — from the comparison
+	// or from their own row. Read off the SAME point the frontier is read off,
+	// because two rules in one function reading one absence in opposite
+	// directions is exactly the defect this rewrite exists to remove.
 	const knowsTotal = mine?.total !== undefined;
 
 	return c.members.map((member): MediaMemberRow => {
@@ -358,9 +476,13 @@ export function memberRows(
 		if (!p) return { member, isViewer };
 
 		// Asked for, or their own — either way the whole of it.
-		const asked = isViewer || (revealed?.has(member.user.id) ?? false);
-		if (!asked && pastViewer(p, mine)) {
-			return { member, isViewer, position: { covered: true, lastWatchedDay: p.lastWatchedDay } };
+		const asked = isViewer || (opts?.revealed?.has(member.user.id) ?? false);
+		if (!asked && mine && pastViewer(p, mine)) {
+			return {
+				member,
+				isViewer,
+				position: { covered: true, reason, lastWatchedDay: p.lastWatchedDay }
+			};
 		}
 		return {
 			member,
@@ -380,14 +502,33 @@ export function memberRows(
 }
 
 /**
- * Which rows the viewer could ask to see — the ids a "show everything" control
- * would pass to {@link memberRows}, and the answer to whether to offer one.
+ * Which rows the viewer could ask to see — the ids a "show everyone" control
+ * passes back to {@link memberRows}, and the answer to whether to offer one.
  *
  * Returns them in row order for the same reason the rows are in row order: it
  * is `members`' order, and nothing here re-sorts anything.
  */
 export function coveredIds(rows: readonly MediaMemberRow[]): string[] {
 	return rows.filter((r) => r.position?.covered === true).map((r) => r.member.user.id);
+}
+
+/**
+ * Why this rendering's covered rows are covered — undefined when none are.
+ *
+ * Single-valued because {@link CoverReason} is a fact about the VIEWER: every
+ * covered row in one call to {@link memberRows} carries the same one, so
+ * reading the first is reading all of them, and nothing about which member a
+ * lid sits on can be inferred from it.
+ *
+ * It decides two things a surface owes: the words on the lid (there is no
+ * "past your spot" for somebody with no spot), and whether to offer the
+ * one-tap reveal. That offer is for `unplaced` alone — for a reader whose own
+ * point IS known, per-row is the courtesy, and a "show me everything" beside it
+ * would just be the lid with an extra step.
+ */
+export function coverReason(rows: readonly MediaMemberRow[]): CoverReason | undefined {
+	for (const r of rows) if (r.position?.covered === true) return r.position.reason;
+	return undefined;
 }
 
 /**
@@ -406,7 +547,12 @@ export function coveredIds(rows: readonly MediaMemberRow[]): string[] {
 export function absentReason(row: MediaMemberRow): string | undefined {
 	const m = row.member;
 	if (m.status === 'pending') return 'Not in yet';
-	if (isComparisonWatcher(m.kind)) return 'Watching along';
+	// "Following along", not "watching along": every button in this feature says
+	// follow ("Follow along", "Just follow along", "Stop following"), and inside a
+	// section already titled "Watching together" a second watching-word carries no
+	// distinguishing information at all. One word for one thing — the same
+	// ambiguity the sibling feature removed rather than lived with.
+	if (isComparisonWatcher(m.kind)) return 'Following along';
 	if (!m.hasBound) return row.isViewer ? 'Your copy isn’t linked' : 'Not on their playlist yet';
 	return undefined;
 }
@@ -535,18 +681,52 @@ export function positionLine(p: OpenPosition, kind: MediaKind): string {
  * `@internationalized/date` rather than `Date` arithmetic, per DESIGN.md, and
  * the same `'en'` formatter the rest of the app builds its short days with.
  */
-export function lastWatchedLabel(day: string): string {
-	return LAST_WATCHED_FMT.format(parseDate(day).toDate(getLocalTimeZone()));
+export function lastWatchedLabel(
+	day: string,
+	currentYear: number = new Date().getFullYear()
+): string {
+	const d = parseDate(day);
+	const fmt = d.year === currentYear ? LAST_WATCHED_FMT : LAST_WATCHED_FMT_YEAR;
+	return fmt.format(d.toDate(getLocalTimeZone()));
 }
 
 const LAST_WATCHED_FMT = new DateFormatter('en', { month: 'short', day: 'numeric' });
+/**
+ * The same date with its year, for anything outside the current one.
+ *
+ * The field has no lower bound in time — a title somebody drifted away from
+ * fourteen months ago is an ordinary row — and "Aug 3" for a day in a previous
+ * year reads as recent, which is the one thing an absolute date was chosen to
+ * avoid. Adding the year keeps it absolute and still counts nothing.
+ */
+const LAST_WATCHED_FMT_YEAR = new DateFormatter('en', {
+	month: 'short',
+	day: 'numeric',
+	year: 'numeric'
+});
+
+/**
+ * The words on a lid.
+ *
+ * Two, because a reader with no point of their own has no "spot" for anything
+ * to be past — telling them a number is past a place they were never given is
+ * a sentence that cannot be acted on. Both are the same length of promise: one
+ * tap, and no verdict about anybody in either.
+ */
+export function coverLabel(reason: CoverReason): string {
+	return reason === 'past' ? 'Past your spot' : 'Show how far';
+}
 
 export function positionAria(name: string, row: MediaMemberRow, kind: MediaKind): string {
 	const absent = absentReason(row);
 	if (absent) return `${name}: ${absent}`;
 	const p = row.position;
 	if (!p) return name;
-	if (p.covered) return `Show how far ${name} has got. It is past where you are.`;
+	if (p.covered) {
+		return p.reason === 'past'
+			? `Show how far ${name} has got. It is past where you are.`
+			: `Show how far ${name} has got. It is hidden so nothing gets spoiled.`;
+	}
 	if (p.furthest === undefined) return `${name}: nothing marked yet`;
 	const noun = partNoun(kind);
 	const count = p.total === undefined ? `${p.watched} marked` : `${p.watched} of ${p.total} marked`;

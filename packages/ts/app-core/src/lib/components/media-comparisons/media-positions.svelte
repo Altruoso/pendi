@@ -16,23 +16,32 @@
 	//  - **A position past the viewer's own is revealed on ask.** The covered
 	//    rows carry no numbers, so this template CANNOT print one at rest, in a
 	//    tooltip, or into an aria-label. Asking rebuilds the rows with that
-	//    member added to `revealed`, which is the ask in code.
-	//  - **Absence is absence.** A watcher is watching along, a pending invitee
+	//    member added to `revealed`, which is the ask in code. The gate fails
+	//    CLOSED, so this file owes it two things it cannot get from the
+	//    comparison: the viewer's own playlist row (what places a watcher, who is
+	//    never in `progress`) and the fact that the playlist has answered at all.
+	//  - **Absence is absence.** A watcher is following along, a pending invitee
 	//    is not in yet, a dangling binding is not on their playlist yet, and a
 	//    bound participant the per-viewer payload did not carry gets no words at
 	//    all. Never a zero, and never a shortfall.
+	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { MediaComparison } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
-	import { EyeOff } from '@lucide/svelte';
+	import { Eye, EyeOff } from '@lucide/svelte';
 	import { mediaComparisons } from '$lib/media-comparisons.svelte.js';
+	import { media } from '$lib/media-store.svelte.js';
 	import {
 		absentReason,
+		coverLabel,
+		coverReason,
+		coveredIds,
 		firstName,
 		lastWatchedLabel,
 		memberRows,
 		positionAria,
-		positionLine
+		positionLine,
+		viewerCopyOf
 	} from '$lib/media-comparison-view.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 
@@ -57,6 +66,8 @@
 		mineAction?: import('svelte').Snippet;
 	} = $props();
 
+	onMount(() => void media.load());
+
 	const res = $derived(mediaComparisons.progress(comparison.id));
 
 	/**
@@ -70,9 +81,52 @@
 	 */
 	const revealed = new SvelteSet<string>();
 
-	const rows = $derived(memberRows(comparison, res?.progress, currentUserId, revealed));
+	/**
+	 * The viewer's own playlist row, handed to the gate as their point.
+	 *
+	 * This is what protects a WATCHER, who is never in `progress` — they bound
+	 * nothing — and may still be three episodes in. Without it the gate has no
+	 * where-you-are for them and would fail OPEN on the one reader with no other
+	 * defence.
+	 */
+	const viewerCopy = $derived(
+		viewerCopyOf(
+			media.tracked.find(
+				(t) => t.provider === comparison.provider && t.externalId === comparison.externalId
+			)
+		)
+	);
+
+	/**
+	 * Whether the playlist has answered at all.
+	 *
+	 * Load-bearing for the gate, not for the layout. Until it has, an empty
+	 * `media.tracked` is indistinguishable from "the viewer does not track this",
+	 * which for a WATCHER is the difference between covered and ungated — so
+	 * drawing positions in that window would flash every frontier on screen and
+	 * then hide them, which is the one failure a spoiler gate cannot recover
+	 * from. `unavailable` counts as answered: a mode with no playlist backend has
+	 * no copy of the viewer's to protect.
+	 */
+	const playlistKnown = $derived(media.loaded || media.unavailable);
+
+	const rows = $derived(
+		memberRows(comparison, res?.progress, currentUserId, { revealed, viewerCopy })
+	);
 	const shown = $derived(limit === undefined ? rows : rows.slice(0, limit));
 	const hidden = $derived(rows.length - shown.length);
+
+	/**
+	 * The one-tap reveal, offered ONLY to a reader whose own point is unknown.
+	 *
+	 * For somebody the gate can place, per-row is the courtesy — they asked about
+	 * one person, and a "show me everything" beside it is just the lid with an
+	 * extra step. For a reader it cannot place, every row is covered on an
+	 * assumption rather than a measurement, so one deliberate tap out is fair
+	 * where a tap per person would be friction with nothing behind it.
+	 */
+	const reason = $derived(coverReason(rows));
+	const covered = $derived(coveredIds(rows));
 
 	const nameOf = (id: string, name: string) => (id === currentUserId ? 'You' : firstName(name));
 </script>
@@ -90,7 +144,7 @@
 					<span class="min-w-0 flex-1 text-right">
 						{#if absent}
 							<span class="truncate text-xs text-muted-foreground">{absent}</span>
-						{:else if p === undefined || res === undefined}
+						{:else if p === undefined || res === undefined || !playlistKnown}
 							<!-- Bound, accepted, and the response carried nothing for them.
 							     Anything said here would be a claim about numbers nobody sent. -->
 							&nbsp;
@@ -100,8 +154,10 @@
 							     so there is nothing here to leak into the label, the title
 							     attribute or the DOM. Tapping adds this person to `revealed`
 							     and the rows are rebuilt WITH their numbers — the ask.
-							     "Past your spot" is deliberately spoiler vocabulary and not
-							     racing vocabulary: it says why the number is covered, not that
+							     The words come from `coverLabel`, which has two: a reader the
+							     gate could place has a spot for something to be past, and one it
+							     could not has none. Both are spoiler vocabulary rather than
+							     racing vocabulary — they say why a number is covered, never that
 							     somebody is winning. -->
 							<Button
 								variant="ghost"
@@ -110,15 +166,20 @@
 								aria-label={positionAria(name, row, comparison.mediaKind)}
 								onclick={() => revealed.add(row.member.user.id)}
 							>
-								<EyeOff class="size-3.5" /> Past your spot
+								<EyeOff class="size-3.5" />
+								{coverLabel(p.reason)}
 							</Button>
 						{:else}
-							<span
-								class="truncate text-xs tabular-nums text-muted-foreground"
-								aria-label={positionAria(name, row, comparison.mediaKind)}
-							>
+							<!-- The visible reading is hidden from AT and the full sentence
+							     given to it instead. An `aria-label` on a bare <span> is
+							     DISCARDED — a span maps to the `generic` role, which is
+							     prohibited from accepting an accessible name — so the label was
+							     never reaching anybody and a screen-reader user heard the raw
+							     "Ep 12 · 6 of 12". WCAG 2.2 AA is PRODUCT.md's floor. -->
+							<span class="truncate text-xs tabular-nums text-muted-foreground" aria-hidden="true">
 								{positionLine(p, comparison.mediaKind)}
 							</span>
+							<span class="sr-only">{positionAria(name, row, comparison.mediaKind)}</span>
 						{/if}
 					</span>
 				</div>
@@ -142,5 +203,19 @@
 		<p class="text-xs text-muted-foreground">
 			{hidden} more {hidden === 1 ? 'person' : 'people'} in this one.
 		</p>
+	{/if}
+	{#if playlistKnown && reason === 'unplaced' && covered.length > 1}
+		<!-- Remove-empty chrome: only when the gate is covering on an assumption,
+		     and only when there is more than one lid to lift. -->
+		<Button
+			variant="ghost"
+			size="sm"
+			class="-ml-2 h-8 gap-1.5 px-2 text-xs font-normal text-muted-foreground"
+			onclick={() => {
+				for (const id of covered) revealed.add(id);
+			}}
+		>
+			<Eye class="size-3.5" /> Show how far everyone is
+		</Button>
 	{/if}
 </div>

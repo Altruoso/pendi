@@ -7,6 +7,8 @@ import type {
 import {
 	absentReason,
 	companionsState,
+	coverLabel,
+	coverReason,
 	coveredIds,
 	forTitle,
 	invitedAs,
@@ -19,6 +21,7 @@ import {
 	partNoun,
 	positionAria,
 	positionLine,
+	viewerCopyOf,
 	withFriend,
 	withWhomLabel,
 	type MediaMemberRow,
@@ -124,7 +127,7 @@ describe('the ranking refusal', () => {
 		for (const p of orders) {
 			// A viewer past everybody, so nothing is covered and the numbers are all
 			// visible — the state in which a leaderboard would be easiest to build.
-			const rows = memberRows(c, p, 'u1', new Set(['u2', 'u3']));
+			const rows = memberRows(c, p, 'u1', { revealed: new Set(['u2', 'u3']) });
 			expect(rows.map((r) => r.member.user.id)).toEqual(['u1', 'u2', 'u3']);
 		}
 	});
@@ -158,7 +161,7 @@ describe('the ranking refusal', () => {
 			c,
 			[progress('u1', { watched: 3, furthest: 3 }), progress('u2', { watched: 9, furthest: 9 })],
 			'u1',
-			new Set(['u2'])
+			{ revealed: new Set(['u2']) }
 		);
 		const banned = [
 			'rank',
@@ -283,10 +286,13 @@ describe('absentReason reads kind before hasBound', () => {
 	 * anything for them to bind. Reading the flag bare puts an "add this" prompt
 	 * in front of somebody who asked for none, permanently.
 	 */
-	it('says a watcher is watching along, never that they are missing a copy', () => {
+	it('says a watcher is following along, never that they are missing a copy', () => {
 		const c = comparison([member('u2', 'Alex', { kind: 'watcher', hasBound: false })]);
 		const rows = memberRows(c, [], 'u1');
-		expect(absentReason(rows[0])).toBe('Watching along');
+		// One word for one thing: every button in this feature says "follow", and
+		// a second watching-word inside a section titled "Watching together"
+		// distinguishes nothing.
+		expect(absentReason(rows[0])).toBe('Following along');
 	});
 
 	it('says a participant with a dangling binding is not on their playlist yet', () => {
@@ -360,7 +366,7 @@ describe('a position past the viewer’s own is revealed on ask, not at rest', (
 			progress('u3', { watched: 9, furthest: 9 })
 		];
 		expect(coveredIds(memberRows(c, p, 'u1'))).toEqual(['u2', 'u3']);
-		const asked = memberRows(c, p, 'u1', new Set(['u2']));
+		const asked = memberRows(c, p, 'u1', { revealed: new Set(['u2']) });
 		expect(open(asked[1]).furthest).toBe(11);
 		expect(coveredIds(asked)).toEqual(['u3']);
 	});
@@ -388,12 +394,40 @@ describe('a position past the viewer’s own is revealed on ask, not at rest', (
 	});
 
 	/**
-	 * The gate is unanswerable without a position of the viewer's own, and an
-	 * unanswerable question does not default to "hide". A WATCHER is the case
-	 * that matters: their whole membership is the ask, so covering every row
-	 * would hand them a surface of lids and nothing else.
+	 * **The gate protects the READER, and it fails CLOSED.**
+	 *
+	 * A watcher binds nothing, so no `progress` entry is ever sent for them — and
+	 * they may still be three episodes in. Consent to RECEIVE is settled once, at
+	 * accept; whether a number is shown AT REST is a different question asked on
+	 * every viewing, and answering the second with the first is what an earlier
+	 * cut of this did. Their own playlist row is the honest answer to "where are
+	 * you", and every surface already holds it.
 	 */
-	it('does not apply at all to a viewer with no position of their own', () => {
+	it('places a watcher from their own playlist row', () => {
+		const c = comparison([
+			member('u1', 'Sam'),
+			member('u9', 'Wren', { kind: 'watcher', hasBound: false })
+		]);
+		const p = [progress('u1', { watched: 11, furthest: 11 })];
+		const rows = memberRows(c, p, 'u9', {
+			viewerCopy: { watchedEpisodes: [1, 2, 3] }
+		});
+		expect(coveredIds(rows)).toEqual(['u1']);
+		expect(coverReason(rows)).toBe('past');
+		// Caught up, and the same watcher sees it plainly.
+		const caughtUp = memberRows(c, p, 'u9', {
+			viewerCopy: { watchedEpisodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }
+		});
+		expect(open(caughtUp[0]).furthest).toBe(11);
+	});
+
+	/**
+	 * The one reader the gate genuinely cannot owe anything: no entry in the
+	 * comparison, no row on their own playlist, and no place in the story — a
+	 * watcher who does not track this title at all. There is nothing of theirs to
+	 * protect, so there is no friction to impose.
+	 */
+	it('leaves a reader with no place in the story ungated', () => {
 		const c = comparison([
 			member('u1', 'Sam'),
 			member('u9', 'Wren', { kind: 'watcher', hasBound: false })
@@ -401,6 +435,76 @@ describe('a position past the viewer’s own is revealed on ask, not at rest', (
 		const rows = memberRows(c, [progress('u1', { watched: 11, furthest: 11 })], 'u9');
 		expect(open(rows[0]).furthest).toBe(11);
 		expect(coveredIds(rows)).toEqual([]);
+		expect(coverReason(rows)).toBeUndefined();
+	});
+
+	/**
+	 * The half that used to rest on two templates remembering to compute a
+	 * `needsMe` before they rendered. An ACCEPTED PARTICIPANT with `hasBound`
+	 * true whom the per-viewer payload happens not to carry has a place in this
+	 * story; absence of data about them is not permission to spoil them.
+	 */
+	it('fails closed for an accepted participant the payload did not carry', () => {
+		const c = comparison([member('u1', 'Sam'), member('u2', 'Alex')]);
+		const rows = memberRows(c, [progress('u2', { watched: 11, furthest: 11 })], 'u1');
+		expect(coveredIds(rows)).toEqual(['u2']);
+		expect(coverReason(rows)).toBe('unplaced');
+		// And a member who has marked nothing still spoils nobody, so nothing is
+		// covered that had nothing to hide.
+		const quiet = memberRows(c, [progress('u2', { watched: 0 })], 'u1');
+		expect(coveredIds(quiet)).toEqual([]);
+	});
+
+	it('does not guard a pending invitee, who has no place yet', () => {
+		const c = comparison([
+			member('u1', 'Sam'),
+			member('u2', 'Alex', { status: 'pending', hasBound: false })
+		]);
+		const rows = memberRows(c, [progress('u1', { watched: 11, furthest: 11 })], 'u2');
+		expect(open(rows[0]).furthest).toBe(11);
+	});
+
+	/** The comparison's own answer outranks the local row: the server knows what
+	 *  this member is actually showing, and the playlist row is the fallback. */
+	it('prefers the comparison’s own answer to the playlist row', () => {
+		const c = comparison([member('u1', 'Sam'), member('u2', 'Alex')]);
+		const rows = memberRows(
+			c,
+			[progress('u1', { watched: 11, furthest: 11 }), progress('u2', { watched: 5, furthest: 5 })],
+			'u1',
+			{ viewerCopy: { watchedEpisodes: [1] } }
+		);
+		// Placed at 11 by the comparison, so Alex at 5 is not covered — the local
+		// row's single episode is ignored.
+		expect(open(rows[1]).furthest).toBe(5);
+	});
+
+	/**
+	 * The reason is a fact about the VIEWER, so it is the same on every covered
+	 * row — which is what makes it safe to put on a shape whose whole purpose is
+	 * to carry nothing about the member it describes.
+	 */
+	it('gives every covered row in one rendering the same reason', () => {
+		const c = comparison([member('u1', 'Sam'), member('u2', 'Alex'), member('u3', 'Robin')]);
+		const rows = memberRows(
+			c,
+			[progress('u2', { watched: 11, furthest: 11 }), progress('u3', { watched: 4, furthest: 4 })],
+			'u1'
+		);
+		const reasons = rows
+			.map((r) => r.position)
+			.filter((p) => p?.covered === true)
+			.map((p) => (p as { reason: string }).reason);
+		expect(reasons).toHaveLength(2);
+		expect(new Set(reasons).size).toBe(1);
+		expect(coverReason(rows)).toBe('unplaced');
+	});
+
+	it('says different words for a reader it could place and one it could not', () => {
+		// "Past your spot" cannot be said to somebody who has no spot.
+		expect(coverLabel('past')).toBe('Past your spot');
+		expect(coverLabel('unplaced')).toBe('Show how far');
+		expect(coverLabel('past')).not.toBe(coverLabel('unplaced'));
 	});
 
 	/** `furthest: 0` is a real episode — an ep 0, a prologue chapter — so it must
@@ -440,7 +544,9 @@ describe('finishing is never paid out, and never leaked', () => {
 		// And asking for the position does NOT buy a completed state about
 		// somebody else: the reveal is a spoiler courtesy, not a way through the
 		// refusal to pay anything out for finishing.
-		expect(open(memberRows(twoPeople, p, 'u1', new Set(['u2']))[1]).completedAt).toBeUndefined();
+		expect(
+			open(memberRows(twoPeople, p, 'u1', { revealed: new Set(['u2']) })[1]).completedAt
+		).toBeUndefined();
 	});
 
 	/**
@@ -520,7 +626,7 @@ describe('total is a disclosure of its own', () => {
 				progress('u2', { watched: 9, furthest: 9, total: 12 })
 			],
 			'u1',
-			new Set(['u2'])
+			{ revealed: new Set(['u2']) }
 		);
 		expect(open(rows[1]).total).toBe(12);
 	});
@@ -550,9 +656,74 @@ describe('lastWatchedDay survives the cover, and is never a lapse', () => {
 	 *  the days since, chase, or turn "when did you last watch" into something to
 	 *  fall behind on. */
 	it('reads as a date and mentions no elapsed time', () => {
-		const label = lastWatchedLabel('2026-08-08');
+		// The year is passed rather than read off the clock, so this asserts the
+		// same thing on every day it ever runs.
+		const label = lastWatchedLabel('2026-08-08', 2026);
 		expect(label).toBe('Aug 8');
 		expect(label).not.toMatch(/ago|day|week|month|since/i);
+	});
+
+	/**
+	 * The field has no lower bound in time — a title somebody drifted away from
+	 * fourteen months ago is an ordinary row — and a bare "Aug 3" for a day in a
+	 * previous year reads as recent, which is the one thing an absolute date was
+	 * chosen to avoid. Adding the year keeps it absolute and still counts nothing.
+	 */
+	it('carries the year outside the current one, and still counts nothing', () => {
+		const label = lastWatchedLabel('2025-08-03', 2026);
+		expect(label).toBe('Aug 3, 2025');
+		expect(label).not.toMatch(/ago|since|month|year(?!$)/i);
+	});
+});
+
+describe('viewerCopyOf — one reading of a playlist row', () => {
+	it('carries the marks, the completion and a known run length', () => {
+		expect(
+			viewerCopyOf({
+				watchedEpisodes: [1, 2, 3],
+				completedAt: '2026-08-09T00:00:00.000Z',
+				meta: { episodes: 12 }
+			})
+		).toEqual({
+			watchedEpisodes: [1, 2, 3],
+			completedAt: '2026-08-09T00:00:00.000Z',
+			total: 12
+		});
+	});
+
+	it('treats an absent or zero episode count as no run length', () => {
+		// Absent means "not known", never 0 and never "they are done".
+		expect(viewerCopyOf({ watchedEpisodes: [] })?.total).toBeUndefined();
+		expect(viewerCopyOf({ watchedEpisodes: [], meta: { episodes: 0 } })?.total).toBeUndefined();
+		expect(viewerCopyOf({ watchedEpisodes: [], meta: { episodes: null } })?.total).toBeUndefined();
+	});
+
+	it('is undefined for somebody who does not track the title', () => {
+		expect(viewerCopyOf(undefined)).toBeUndefined();
+	});
+
+	/** A run length the viewer's own row already knows is not a disclosure, so
+	 *  it stops being withheld from somebody else's row. */
+	it('unlocks other members’ totals once the viewer’s own row knows one', () => {
+		const c = comparison([member('u1', 'Sam'), member('u2', 'Alex')]);
+		const p = [progress('u2', { watched: 1, furthest: 1, total: 12 })];
+		expect(open(memberRows(c, p, 'u1', { viewerCopy: { watchedEpisodes: [1, 2] } })[1]).total).toBe(
+			undefined
+		);
+		expect(
+			open(memberRows(c, p, 'u1', { viewerCopy: { watchedEpisodes: [1, 2], total: 12 } })[1]).total
+		).toBe(12);
+	});
+
+	/** A thousand-chapter manga is an ordinary playlist row; spreading one into
+	 *  `Math.max(...)` is how that becomes a stack overflow on someone's library. */
+	it('places a viewer with a very long playlist row', () => {
+		const c = comparison([member('u1', 'Sam'), member('u2', 'Alex')]);
+		const many = Array.from({ length: 200_000 }, (_, i) => i + 1);
+		const rows = memberRows(c, [progress('u2', { watched: 3, furthest: 3 })], 'u1', {
+			viewerCopy: { watchedEpisodes: many }
+		});
+		expect(open(rows[1]).furthest).toBe(3);
 	});
 });
 
@@ -620,7 +791,7 @@ describe('what a row says out loud', () => {
 
 	it('carries the absent reason rather than inventing numbers', () => {
 		const c = comparison([member('u2', 'Alex', { kind: 'watcher', hasBound: false })]);
-		expect(positionAria('Alex', memberRows(c, [], 'u1')[0], 'anime')).toBe('Alex: Watching along');
+		expect(positionAria('Alex', memberRows(c, [], 'u1')[0], 'anime')).toBe('Alex: Following along');
 	});
 });
 

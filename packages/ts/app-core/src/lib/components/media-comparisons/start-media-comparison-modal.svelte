@@ -3,12 +3,15 @@
 	// friend's page, a circle's page, or from a friend who turned up in the
 	// companions list for a title you both have.
 	//
-	// It VALIDATES against `CreateMediaComparisonRequest` itself rather than
-	// against a copy of its field names, and needs no extension to do it: the
-	// request has exactly four fields, the audience is fixed by whoever opened
-	// this, and the two the person actually answers — which title, and who puts a
-	// copy in — map 1:1 onto it. So the manual path and any future assistant path
-	// cannot drift, which is what AI.md asks of every form.
+	// It VALIDATES against `CreateMediaComparisonRequest` rather than against a
+	// copy of its field names — `StartMediaComparisonForm` is that request with
+	// its two id fields given a `min(1)` and nothing restated — so the manual
+	// path and any future assistant path cannot drift, which is what AI.md asks
+	// of every form. Validating the bare wire DTO was NOT enough: its ids are
+	// `z.string()` because the service resolves them, so an unpicked title
+	// validated, the POST 400'd, and the person got a generic failure for a
+	// mistake the form could name under the list that asked. See
+	// `media-comparison-forms.ts`.
 	//
 	// The subject is DERIVED from `mediaId` server-side: the title, its art, its
 	// catalog identity and the medium are all read off the caller's own playlist
@@ -24,7 +27,6 @@
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
-		CreateMediaComparisonRequest,
 		type ComparisonMemberKind,
 		type ComparisonScope,
 		type MediaComparison
@@ -40,6 +42,7 @@
 	import { media } from '$lib/media-store.svelte.js';
 	import { mediaComparisons } from '$lib/media-comparisons.svelte.js';
 	import { SHARES_ON_BINDING } from '$lib/media-comparison-view.js';
+	import { StartMediaComparisonForm } from '$lib/media-comparison-forms.js';
 
 	let {
 		open = $bindable(false),
@@ -95,12 +98,12 @@
 		};
 	}
 
-	const form = superForm(defaults(seed(), zod4(CreateMediaComparisonRequest)), {
+	const form = superForm(defaults(seed(), zod4(StartMediaComparisonForm)), {
 		SPA: true,
 		// Keep what the user chose — never snap back to the seed, even on a failed
 		// save (superforms SPA resets to defaults otherwise).
 		resetForm: false,
-		validators: zod4Client(CreateMediaComparisonRequest),
+		validators: zod4Client(StartMediaComparisonForm),
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			try {

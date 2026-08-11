@@ -9,6 +9,7 @@ import type {
 	UpdateTrackedRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+import { mediaComparisons } from './media-comparisons.svelte.js';
 import { trackerState } from './tracker-state.svelte.js';
 
 class MediaStore {
@@ -65,6 +66,14 @@ class MediaStore {
 		// Marking episodes captures the "episodes watched" ambient signal; drop any
 		// derived media series so a tracker over it reflects the change.
 		trackerState.invalidateSignal('media', id);
+		// Any comparison this row is bound to is now showing a stale position — the
+		// viewer's own, which is also what its spoiler gate measures everybody else
+		// against. Watching together has no realtime event of its own, so this write
+		// is the only thing that knows. Narrowed to the two fields that move a
+		// position: a cover change or an `openToCompany` toggle moves nothing.
+		if (input.watchedEpisodes !== undefined || input.completed !== undefined) {
+			mediaComparisons.invalidateForMedia(id);
+		}
 		return updated;
 	}
 
