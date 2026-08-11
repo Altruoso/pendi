@@ -181,10 +181,30 @@ class MediaComparisonsStore {
 	 * Nothing is lost by keeping it. The marker's job is to stop a re-render
 	 * re-firing a dead endpoint, and this method does not consult it — it calls
 	 * `#fetchProgress` directly, whose only guard is `#progressInflight`.
+	 *
+	 * **The cached answer is left alone too, and for the same class of reason.**
+	 * The notice retries BOTH reads, so this is also called when the positions
+	 * are fine and the PLAYLIST is what failed — and there the cached answer is
+	 * good. Dropping it made `progress()` undefined for the length of the round
+	 * trip, which a surface distinguishing the two failures can only read as the
+	 * positions read having failed: the person tapped "Your playlist didn't
+	 * load…" and watched it become "Couldn't load how far everyone has got.",
+	 * a past-tense claim about a read that had succeeded, caused by a deletion
+	 * rather than by anything the server said.
+	 *
+	 * It bought nothing on either branch. On the positions branch there is no
+	 * entry to drop; on the playlist branch positions are not drawn anyway while
+	 * the gate is `failed`. And it is not what makes the refetch happen — the
+	 * generation bump is what stops a superseded read writing back, and
+	 * `#progress.set` replaces the answer when its replacement lands.
+	 *
+	 * That leaves an invariant the surface depends on, and every site now keeps
+	 * it: **a settled read with no cached answer means the read failed.** Both
+	 * paths that drop the answer (`#invalidateProgress`, `#forget`) clear the
+	 * marker in the same breath, and this one drops neither.
 	 */
 	async retryProgress(id: string): Promise<void> {
 		this.#bumpGen(id);
-		this.#progress.delete(id);
 		await this.#fetchProgress(id);
 	}
 

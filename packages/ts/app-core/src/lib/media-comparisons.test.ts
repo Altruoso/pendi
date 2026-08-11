@@ -189,6 +189,43 @@ describe('retryProgress keeps the marker the notice is drawn from', () => {
 		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
 	});
 
+	/**
+	 * **The PLAYLIST branch, which the cases above never reach.**
+	 *
+	 * The notice retries both reads, so this method is also called when the
+	 * positions are perfectly good and the playlist is what failed. Dropping the
+	 * cached answer there made `progress()` undefined for the length of the round
+	 * trip — and a surface that tells the two failures apart can only read a
+	 * settled read with no answer as that read having failed. The person tapped
+	 * "Your playlist didn't load…" and watched it become "Couldn't load how far
+	 * everyone has got.", a past-tense claim about a read that had succeeded.
+	 *
+	 * Asserted MID-FLIGHT, because that is the whole of the window it was wrong
+	 * in, and the invariant it protects is: a settled read with no cached answer
+	 * means the read failed.
+	 */
+	it('keeps a good answer through a retry, so a healthy read never reads as failed', async () => {
+		const store = await freshStore();
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progress(ID)).not.toBeUndefined());
+
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValue(d.promise);
+		const inFlight = store.retryProgress(ID);
+
+		// The answer that already succeeded is still here, so nothing can mistake
+		// its absence for a failure of the read that produced it.
+		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+		expect(store.progressSettled(ID)).toBe(true);
+
+		const moved = answer();
+		moved.progress = [{ userId: 'u1', watched: 9, furthest: 9 }];
+		d.resolve(moved);
+		await inFlight;
+		// Replaced when its replacement lands, never blanked in between.
+		expect(store.progress(ID)?.progress[0].furthest).toBe(9);
+	});
+
 	it('actually re-asks the server, unlike a plain read of a settled failure', async () => {
 		const store = await freshStore();
 		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
