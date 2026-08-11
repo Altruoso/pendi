@@ -79,9 +79,15 @@ export const dayCommand: CommandSpec = defineCommand({
       // chain into follow-ups; fields just stop. (The rule, in full, is in
       // playlist.command.ts.)
       text: [copy.day.header(date), ...lines].join("\n"),
-      // A heading and the encouraging line — the one thing here the words above
-      // don't carry. A rich adapter draws the day itself as the body of this
-      // card, which is where the schedule was always meant to be read.
+      // A heading, and the encouraging line — the one thing here the words
+      // above don't carry, which is also why the card cannot simply be dropped.
+      //
+      // This is not an empty box. The schedule lives in `text`, and a rich
+      // adapter folds that text into THIS card's description, so what a person
+      // sees is a titled card with their day inside it. `fields` stays empty
+      // deliberately: `degrade` clamps rows to `cardFields` and has no overflow
+      // path for them, so the same schedule as fields would be truncated on a
+      // long day — and, once the text is folded in, printed twice besides.
       card: {
         title: copy.day.header(date),
         ...(plan.intro ? { subtitle: plan.intro } : {}),

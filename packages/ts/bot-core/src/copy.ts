@@ -73,7 +73,11 @@ const UNIT_WORDS: Record<string, { short: string; one: string; many: string }> =
     anime: { short: "ep", one: "episode", many: "episodes" },
     tv: { short: "ep", one: "episode", many: "episodes" },
     manga: { short: "ch", one: "chapter", many: "chapters" },
-    webtoon: { short: "ch", one: "chapter", many: "chapters" },
+    // Webtoons are numbered in EPISODES by the platforms that publish them —
+    // the reader's own word, and the one printed above the page they are on.
+    // "Chapter" is what the neighbouring manga row says, which is exactly why
+    // it is worth not borrowing here.
+    webtoon: { short: "ep", one: "episode", many: "episodes" },
     fiction: { short: "ch", one: "chapter", many: "chapters" },
   };
 
@@ -227,7 +231,11 @@ export const copy = {
      * is what stops four of these from reading identically.
      */
     episodeButton: (kind: string) => `+1 ${unit(kind).short}`,
-    episodePlaceholder: "Mark an episode",
+    /** Kind-NEUTRAL, and it has to be: one select spans anime and manga at
+     *  once, so there is no single kind in hand to name a unit from. "Mark an
+     *  episode" over a row reading "+1 ch" is the bot contradicting itself in
+     *  one glance. */
+    episodePlaceholder: "Mark one more",
     episodeLogged: (title: string, n: number, kind: string) =>
       `${short(title, 60)} — ${unit(kind).one} ${n} ✓`,
     /** Everything watched. Warm, and offers the natural next thing. */
@@ -377,6 +385,18 @@ export const copy = {
      * the platform's label limit — call that, not this, when building a button.
      */
     withSubject: (verb: string, subject: string) => `${verb} · ${subject}`,
+    /**
+     * Where a page sits in a longer answer.
+     *
+     * The words live here for the reason this file exists — tone is reviewable
+     * only in aggregate — while the function adapters actually call is
+     * `pagePosition` in replies.ts, which delegates to this. The split is
+     * deliberate: core owns WHERE YOU ARE (the same sentence on every platform)
+     * and each command owns how to REACH another page (its own syntax), and
+     * `degrade` prints the two together wherever no button can be drawn.
+     */
+    pagePosition: (page: number, pageCount: number) =>
+      `Page ${page} of ${pageCount}`,
     /**
      * A 401 mid-handler: the minted session lapsed between resolving it and
      * using it.

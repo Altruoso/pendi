@@ -20,11 +20,14 @@
 //
 // **`text` carries the answer, unless the answer is a list of rows.** A reply
 // whose answer fits one card — `/day`, `/free`, `/track list` — says the whole
-// thing in words and gives the card a title and a subtitle, nothing more. A
-// reply whose answer is N rows gives each row its own card and lets `text` be a
-// lead line, because repeating twenty titles above twenty cards says everything
-// twice on any platform that draws both, which is the wall this command shipped
-// as.
+// thing in words and gives the card a title and a subtitle, nothing more. That
+// is not a bare heading over an empty box: a rich adapter folds the message
+// text into that card's description, so the person sees a titled card with the
+// answer inside it, and the poorest surface reads the same words with no card
+// at all. A reply whose answer is N rows gives each row its own card and lets
+// `text` be a lead line, because repeating twenty titles above twenty cards
+// says everything twice on any platform that draws both, which is the wall this
+// command shipped as.
 //
 // **Fields only ever carry what the words do NOT.** This is the part that is
 // easy to get wrong, and it is not a matter of taste: `degrade` clamps a card's
@@ -133,9 +136,11 @@ const TEXT_PAGE_SIZE = 5;
  *   `CONSERVATIVE_LIMITS` — which is right as "an id that fits here fits
  *   everywhere" and absurd as a page size, because a forty-title playlist
  *   becomes forty pages of one card. An adapter that declares nothing gets a
- *   readable page instead, and, if it really does draw a single card, one
- *   overflow message. That is the better of two bad answers, and the reason the
- *   README asks adapters to supply `limits`.
+ *   readable page instead — and, if it really does draw a single card, FOUR
+ *   follow-up messages behind it, since `degrade` chunks the overflow by that
+ *   same limit of one. Five messages a page against forty single-card pages is
+ *   the better of two bad answers, and neither is good: it is the reason the
+ *   README asks every adapter to supply `limits`.
  * - **The tier is `text`.** There `degrade` draws no cards at all — it folds
  *   each into words — so a declared card ceiling describes nothing that is
  *   being drawn, and the readable-length figure is the honest one.
@@ -457,7 +462,10 @@ const epArgs = z.object({
  */
 const ep = defineSubcommand({
   name: "ep",
-  description: "Mark the next episode of something you're watching",
+  // The NAME stays `ep`: it is syntax, and `/playlist ep <title>` is the typed
+  // door every button falls back to. The description is prose, and prose that
+  // says "episode" describes a command that also marks chapters.
+  description: "Mark the next one of something you're watching or reading",
   args: epArgs,
   async handler(ctx, a): Promise<Reply> {
     const watching = (await ctx.api.getTrackedMedia()).filter(

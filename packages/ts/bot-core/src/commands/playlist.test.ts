@@ -116,6 +116,12 @@ describe("/playlist list — one card per title", () => {
     expect(manga.actions?.[0].label).toBe("+1 ch · Berserk");
     const anime = await listReply([media({ title: "Frieren" })]);
     expect(anime.actions?.[0].label).toBe("+1 ep · Frieren");
+    // Webtoons are numbered in episodes by the platforms that publish them —
+    // the reader's word, not the neighbouring manga row's.
+    const webtoon = await listReply([
+      media({ kind: "webtoon", title: "Tower of God" }),
+    ]);
+    expect(webtoon.actions?.[0].label).toBe("+1 ep · Tower of God");
   });
 
   it("calls an untouched title not started, rather than nothing", async () => {
@@ -208,32 +214,39 @@ describe("/playlist list — the +1 ep button names its subject", () => {
     for (const label of labels) expect(label.length).toBeLessThanOrEqual(24);
   });
 
-  it("never cuts a title in half a character", async () => {
+  it("never cuts a title in half a character, at any budget", async () => {
     // An emoji is two code units. Cutting between them yields a lone surrogate,
-    // which renders as U+FFFD — not a shortened label, a broken one. This
-    // function introduced two new places to land mid-character on labels that
-    // used to be constants.
-    const reply = await listReply(
-      [media({ title: "🎬".repeat(50) })],
-      {},
-      { ...CARD_CAPS, limits: { ...DISCORD_LIMITS, labelChars: 24 } },
-    );
-    const label = reply.actions?.[0].label ?? "";
-    expect(label).not.toContain("�");
-    // No unpaired surrogate anywhere in it.
-    for (let i = 0; i < label.length; i++) {
-      const code = label.charCodeAt(i);
-      if (code >= 0xd800 && code <= 0xdbff) {
-        const next = label.charCodeAt(i + 1);
-        expect(next >= 0xdc00 && next <= 0xdfff, `high at ${i}`).toBe(true);
-        i++;
-      } else {
-        expect(code >= 0xdc00 && code <= 0xdfff, `lone low at ${i}`).toBe(
-          false,
-        );
+    // which renders as U+FFFD — not a shortened label, a broken one. There are
+    // TWO cut points, the head and the tail, and whether either lands on a pair
+    // boundary depends on the budget: at a single width one of the two nudges
+    // can be deleted with every test still green. So sweep the widths.
+    for (let labelChars = 10; labelChars <= 40; labelChars++) {
+      const reply = await listReply(
+        [media({ title: "🎬".repeat(50) })],
+        {},
+        { ...CARD_CAPS, limits: { ...DISCORD_LIMITS, labelChars } },
+      );
+      const label = reply.actions?.[0].label ?? "";
+      expect(label, `${labelChars}`).not.toContain("�");
+      // No unpaired surrogate anywhere in it.
+      for (let i = 0; i < label.length; i++) {
+        const code = label.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = label.charCodeAt(i + 1);
+          expect(
+            next >= 0xdc00 && next <= 0xdfff,
+            `high at ${i} of ${labelChars}`,
+          ).toBe(true);
+          i++;
+        } else {
+          expect(
+            code >= 0xdc00 && code <= 0xdfff,
+            `lone low at ${i} of ${labelChars}`,
+          ).toBe(false);
+        }
       }
+      expect(label.length, `${labelChars}`).toBeLessThanOrEqual(labelChars);
     }
-    expect(label.length).toBeLessThanOrEqual(24);
   });
 
   it("survives a label budget with no room for a title at all", async () => {
@@ -254,6 +267,9 @@ describe("/playlist list — the +1 ep button names its subject", () => {
     const labels = (reply.choices?.options ?? []).map((o) => o.label);
     expect(labels).toHaveLength(9);
     expect(new Set(labels).size).toBe(9);
+    // One select spans every kind at once, so its placeholder cannot name a
+    // unit: "Mark an episode" over a row reading "+1 ch" contradicts itself.
+    expect(reply.choices?.placeholder).not.toMatch(/episode|chapter/i);
   });
 });
 
@@ -486,6 +502,19 @@ describe("/playlist list — what the poorest surface gets", () => {
     const reply = await listReply(shelf(24), {}, TEXT_CAPS);
     expect(reply.paging).toMatchObject({ page: 1, pageCount: 5 });
     expect([reply.card, ...(reply.cards ?? [])]).toHaveLength(5);
+  });
+
+  it("pages a text platform by the readable number even when it declares cards", async () => {
+    // A declared `cards` is a count of cards DRAWN, and the text tier draws
+    // none — it folds each into five lines of words. Without this clause a text
+    // bridge that supplied Discord's limits would page by ten, which is a
+    // fifty-line message. Both default fixtures omit `limits`, so only a
+    // declaring text platform can tell the two clauses apart.
+    const reply = await listReply(shelf(24), {}, {
+      ...TEXT_CAPS,
+      limits: DISCORD_LIMITS,
+    } as ReplyCapabilities);
+    expect(reply.paging?.pageCount).toBe(5);
   });
 
   it("does not page a rich platform one card at a time because it declared nothing", async () => {

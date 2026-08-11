@@ -104,11 +104,16 @@ const list = defineSubcommand({
         copy.track.listHeader(),
         ...counts.map((c) => `• ${c.name}: ${c.value}`),
       ].join("\n"),
-      // A heading, and nothing the words above already said. The counts are
-      // NOT fields: `degrade` clamps a card's rows to `cardFields` with no
-      // overflow path, so eleven trackers on a platform reporting ten would
-      // lose one — silently, and only for that person. Cards may overflow into
-      // follow-ups; fields simply stop. See the rule in playlist.command.ts.
+      // A heading over the counts — not an empty box. The counts live in
+      // `text`, and a rich adapter folds that text into THIS card's
+      // description, so what a person sees is a titled card with today inside
+      // it.
+      //
+      // They are deliberately not card FIELDS: `degrade` clamps a card's rows
+      // to `cardFields` with no overflow path, so an eleventh tracker on a
+      // platform reporting ten would simply vanish — silently, and only for
+      // that person. Cards chain into follow-ups; fields stop. See the rule in
+      // playlist.command.ts.
       card: { title: copy.track.cardTitle(day) },
     };
     if (manual.length <= buttonBudget(ctx.caps)) {

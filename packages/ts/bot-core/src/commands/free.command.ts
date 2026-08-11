@@ -162,9 +162,13 @@ function dayLine(d: DayEntry): string {
 }
 
 /**
- * A heading over the days, and nothing the words already said.
+ * A heading over the days.
  *
- * The days are deliberately NOT card fields. `degrade` clamps a card's rows to
+ * Not an empty box: the days live in `text`, and a rich adapter folds that text
+ * into THIS card's description, so what a person sees is a titled card with the
+ * window inside it.
+ *
+ * They are deliberately not card FIELDS. `degrade` clamps a card's rows to
  * `cardFields` and there is no overflow path for them, so a fourteen-day window
  * would lose four days on any platform reporting ten — which is every platform
  * that supplies no limits at all. Cards chain into follow-ups; fields simply

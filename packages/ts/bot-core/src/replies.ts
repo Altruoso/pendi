@@ -13,6 +13,8 @@
 // the text isn't carrying its own weight yet.
 
 import type { BotAction } from "./actions/types";
+// copy.ts imports nothing, so this edge cannot close a cycle.
+import { copy } from "./copy";
 import { CONSERVATIVE_LIMITS, limit, type PlatformLimits } from "./limits";
 
 /**
@@ -292,11 +294,14 @@ export interface BotPaging {
  *
  * Pass a `paging` that has been through {@link degrade} and the numbers are
  * already floored; pass a raw one and this reports exactly what it was given.
+ *
+ * The sentence itself lives in copy.ts with every other user-facing string —
+ * tone is reviewable only in aggregate — and this is the shape adapters call.
  */
 export function pagePosition(
   paging: Pick<BotPaging, "page" | "pageCount">,
 ): string {
-  return `Page ${paging.page} of ${paging.pageCount}`;
+  return copy.general.pagePosition(paging.page, paging.pageCount);
 }
 
 /**
