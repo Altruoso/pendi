@@ -442,6 +442,19 @@ of a list and misses the rest, which is why the helper exists. `degrade` clamps
 the sequence to `limits.cards` (Discord: 10 embeds a message) and moves the
 remainder into `followUps`.
 
+**Is a card the answer, or a row?** `role` says so out loud. Absent — or
+`'answer'`, which means the same thing — is "this card IS the reply", so a
+platform whose container holds prose may draw `text` inside it. `'entry'` is
+"this card is one item in a list", so `text` is the heading over the list and
+belongs above the entries, never inside one. Set it on every row you emit: a
+heading folded into a row becomes that row's own words, and `In your playlist:`
+ends up reading as the description of *Frieren*. Don't infer it from the card
+either — whether a row happens to carry a poster is not what makes it a row, and
+a page holding a single imageless title is where that guess breaks. At the `text`
+tier there is no container to fold anything into, so the distinction becomes the
+other one an entry needs: each leads with a bullet, so consecutive rows stop
+running together into one paragraph.
+
 If a list is long enough to overflow, **page it instead of letting it spill**.
 Overflow splits cards across messages while the buttons stay on the first, so a
 row's button ends up nowhere near its row — the exact confusion paging exists to
@@ -757,7 +770,8 @@ The surface includes, among others:
   `PAGE_CONTROL_SLOTS`, `pagePosition`, `DISCORD_LIMITS`, `CONSERVATIVE_LIMITS`,
   and the types
   `Reply`, `BotButton`,
-  `BotCard`, `BotCardImage`, `BotImageProminence`, `BotPaging`, `BotChoices`,
+  `BotCard`, `BotCardImage`, `BotCardRole`, `BotImageProminence`, `BotPaging`,
+  `BotChoices`,
   `BotChoiceOption`, `BotForm`, `BotFormField`, `ReplyCapabilities`,
   `PlatformLimits`, `ReplyAudience`.
 - **Ports and brokers** — `MemoryPendingActionStore`, `createHttpTokenBroker`,

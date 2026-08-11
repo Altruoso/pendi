@@ -417,6 +417,158 @@ describe("card imagery", () => {
   });
 });
 
+describe("a card's role", () => {
+  /** A playlist row without a poster — the case the renderer's old `inset`
+   *  proxy read as "this card is the answer" and captioned with the heading. */
+  const entry = (title: string): BotCard => ({
+    title,
+    role: "entry",
+    fields: [{ label: "Kind", value: "tv" }],
+  });
+
+  it("means the answer when absent, and spelling that out changes nothing", () => {
+    // The published contract: every card written before this field existed
+    // folds exactly as it always did.
+    const card: BotCard = { title: "Water", subtitle: "today" };
+    const plain = degrade({ text: "Logged.", card }, TEXT_CAPS);
+    expect(plain.text).toBe("Logged.\nWater\ntoday");
+    expect(
+      degrade({ text: "Logged.", card: { ...card, role: "answer" } }, TEXT_CAPS)
+        .text,
+    ).toBe(plain.text);
+    expect(cardToLines(card)).toEqual(cardToLines({ ...card, role: "answer" }));
+  });
+
+  it("gives each entry a seam where a list folds to words", () => {
+    // Without one the rows run together into a single paragraph, and nothing
+    // says where the first title stops and the second starts.
+    const out = degrade(
+      {
+        text: "In your playlist:",
+        card: entry("Frieren"),
+        cards: [entry("Dungeon Meshi")],
+      },
+      TEXT_CAPS,
+    );
+    expect(out.text).toBe(
+      [
+        "In your playlist:",
+        "• Frieren",
+        "Kind: tv",
+        "• Dungeon Meshi",
+        "Kind: tv",
+      ].join("\n"),
+    );
+  });
+
+  it("bullets the entry's title only, never its rows", () => {
+    expect(cardToLines(entry("Frieren"))).toEqual(["• Frieren", "Kind: tv"]);
+  });
+
+  it("does not depend on the card having a picture", () => {
+    // The whole defect this field replaces: `image.prominence === "inset"` was
+    // a proxy for "row", so a row without a poster stopped being one.
+    expect(cardToLines({ ...poster("Frieren"), role: "entry" })[0]).toBe(
+      "• Frieren",
+    );
+    expect(cardToLines(entry("Frieren"))[0]).toBe("• Frieren");
+    // And an imageless card that really is the answer keeps its plain title.
+    expect(cardToLines({ title: "Frieren" })[0]).toBe("Frieren");
+  });
+
+  it("survives having its rows clamped", () => {
+    const wide: BotCard = {
+      title: "Frieren",
+      role: "entry",
+      fields: Array.from({ length: 9 }, (_, i) => ({
+        label: `l${i}`,
+        value: `v${i}`,
+      })),
+    };
+    const out = degrade(
+      { text: "In your playlist:", card: wide },
+      { ...RICH_CAPS, limits: { cardFields: 2 } },
+    );
+    expect(out.card?.fields).toHaveLength(2);
+    expect(out.card?.role).toBe("entry");
+  });
+
+  it("survives the move into a follow-up when a list overflows", () => {
+    // A row that spilled is still a row. Dropping the role here is how the tail
+    // of a list comes back as a page of answers, each captioned "…and more:".
+    const out = degrade(
+      {
+        text: "In your playlist:",
+        card: entry("a"),
+        cards: [entry("b"), entry("c")],
+      },
+      { ...RICH_CAPS, limits: { cards: 1 } },
+    );
+    expect(out.card?.role).toBe("entry");
+    const spilled = (out.followUps ?? []).flatMap((r) => replyCards(r));
+    expect(spilled.map((c) => c.role)).toEqual(["entry", "entry"]);
+  });
+});
+
+describe("one entry, paged — the carousel shape", () => {
+  const page = (): Reply => ({
+    text: "In your playlist:",
+    card: {
+      title: "Frieren",
+      role: "entry",
+      fields: [{ label: "Progress", value: "12 of 28" }],
+    },
+    paging: {
+      page: 2,
+      pageCount: 8,
+      cursor: "pl:*",
+      textFallback: "/playlist list page:3",
+    },
+    actions: [
+      {
+        label: "+1 ep",
+        style: "secondary",
+        action: { kind: "playlist.ep", mediaId: "m:1" },
+        textFallback: "/playlist ep Frieren",
+      },
+    ],
+  });
+
+  it("keeps the card, the page and the button, with the page controls paid for", () => {
+    // A page of one is just a page size the command chose, so nothing here is
+    // new: the card survives whole, paging survives floored, and the button
+    // fits because degrade reserved the two page slots before clamping.
+    const out = degrade(page(), RICH_CAPS);
+    expect(out.card?.role).toBe("entry");
+    expect(out.paging).toEqual({
+      page: 2,
+      pageCount: 8,
+      cursor: "pl:*",
+      textFallback: "/playlist list page:3",
+    });
+    expect(out.actions).toHaveLength(1);
+    // Nothing spilled: one card is one card, and one button fits in the three
+    // slots left of five.
+    expect(out.followUps).toBeUndefined();
+  });
+
+  it("folds to a heading, the entry, the verb and the position, in that order", () => {
+    const out = degrade(page(), TEXT_CAPS);
+    expect(out.text).toBe(
+      [
+        "In your playlist:",
+        "• Frieren",
+        "Progress: 12 of 28",
+        "→ /playlist ep Frieren",
+        "Page 2 of 8 — /playlist list page:3",
+      ].join("\n"),
+    );
+    expect(out.card).toBeUndefined();
+    expect(out.paging).toBeUndefined();
+    expect(out.actions).toBeUndefined();
+  });
+});
+
 describe("more than one card", () => {
   const four: Reply = {
     text: "Your tracked titles:",

@@ -97,6 +97,38 @@ export interface BotCardImage {
 // each adapter maps into its own palette. Never as a colour.
 
 /**
+ * What a card IS, relative to the reply's own words.
+ *
+ * The axis is whether the card stands for the whole answer or for one of
+ * several things the answer is ABOUT — which settles who owns `Reply.text`.
+ * That question has the same answer on every surface, so this is a semantic and
+ * not a layout hint; each platform decides for itself what it looks like.
+ *
+ * - `answer` — the card IS the reply. `text` is this card's own words, so a
+ *   platform whose container holds prose (a Discord embed's description, a
+ *   Slack section) may put them inside it.
+ * - `entry` — the card is one item in a list. `text` is the heading OVER the
+ *   list — "In your playlist:" — so it belongs above the entries and never
+ *   inside one. Folded in, a heading becomes the item's own blurb, and the
+ *   reader is told that Frieren is called "In your playlist".
+ *
+ * **Absent means `answer`.** That is what every card meant before this field
+ * existed and stays right for most of them: a card is normally the answer, and
+ * a list is the case that has to say so out loud.
+ *
+ * An enum rather than a boolean because this is an axis that can grow — a
+ * summary card standing over a list is the obvious next value — and a new kind
+ * of card should be a new VALUE here rather than a second boolean every adapter
+ * has to learn to check.
+ *
+ * A platform with no containers at all — IRC, SMS — has no "inside the card" to
+ * fold anything into, so the distinction it keeps is the other one: consecutive
+ * entries need a visible seam or they read as a single paragraph. See
+ * {@link cardToLines}.
+ */
+export type BotCardRole = "answer" | "entry";
+
+/**
  * The structured summary a rich platform draws as an embed.
  *
  * A card never says anything `text` didn't — it re-says it in a shape that
@@ -127,6 +159,19 @@ export interface BotCard {
    * in order to act.
    */
   image?: BotCardImage;
+  /**
+   * Whether this card is the answer or one row of a list. Absent means the
+   * answer — see {@link BotCardRole}.
+   *
+   * **Why a card says this rather than a renderer inferring it.** The Discord
+   * adapter used to read `image.prominence === "inset"` as "this is a row",
+   * which is true of a list whose rows carry posters and silently false of one
+   * whose rows don't. A page holding a single imageless title then captioned it
+   * with the list's own heading. A card's role is not a fact about whether it
+   * happens to have a picture, and any proxy for it fails on the day the list
+   * gets short.
+   */
+  role?: BotCardRole;
 }
 
 /** How a button reads. `danger` is reserved for a step that removes something
@@ -437,11 +482,34 @@ export function buttonBudget(caps: ReplyCapabilities): number {
   return limit(caps.maxButtons, capLimit(caps, "buttons"), 0);
 }
 
-/** Render a card as plain lines — the shape `text` takes when no card can be
- *  drawn. Exported because an adapter with a half-tier (a card but no fields)
- *  may want the same folding for part of it. */
+/**
+ * The seam between one entry and the next, at a tier with no containers to
+ * separate them.
+ *
+ * `•` rather than a blank line or an indent: `/todo list` and `/track today`
+ * already bullet their rows in exactly this character, so a folded card list
+ * arrives looking like the lists this bot already writes. A blank line costs a
+ * line per entry on the surface least able to spare one, and leading whitespace
+ * is the first thing a transport eats.
+ */
+const ENTRY_BULLET = "• ";
+
+/**
+ * Render a card as plain lines — the shape `text` takes when no card can be
+ * drawn. Exported because an adapter with a half-tier (a card but no fields)
+ * may want the same folding for part of it.
+ *
+ * An `entry` card leads with {@link ENTRY_BULLET}, because at this tier the
+ * cards of a list are appended one after another with nothing between them:
+ * "Frieren / Kind: tv / Dungeon Meshi / Kind: tv" is one paragraph with no
+ * visible seam, and the bullet is the seam. An `answer` card — which is every
+ * card that does not say otherwise — has no neighbour to be told apart from,
+ * and bulleting a lone card would be punctuation for a list of one.
+ */
 export function cardToLines(card: BotCard, maxFields?: number): string[] {
-  const lines = [card.title];
+  const lines = [
+    card.role === "entry" ? `${ENTRY_BULLET}${card.title}` : card.title,
+  ];
   if (card.subtitle) lines.push(card.subtitle);
   const cap = limit(maxFields, Number.MAX_SAFE_INTEGER);
   for (const f of (card.fields ?? []).slice(0, cap)) {
@@ -561,6 +629,17 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   // Every read in this package is truthiness-based and would not care, but the
   // claim above is "identical", and a key that only appears after folding is
   // enough to break a `toStrictEqual` or anything enumerating keys.
+  //
+  // `role` is handled differently at each tier, and both halves are deliberate.
+  // At `text` it has already done its work by the time we get here: cardToLines
+  // reads it and bullets an entry, which is the only distinction a surface with
+  // no containers can keep. Above `text` there is nothing to fold, because the
+  // decision role informs — whether the reply's words go INSIDE this card — is
+  // the adapter's to make against containers this function cannot see; folding
+  // it here would be guessing at someone else's layout. What degrade owes it on
+  // that path is that it SURVIVES: clamping rows and chunking overflow both
+  // rebuild cards, and a role dropped in either would turn the tail of a list
+  // back into a page of answers.
   let cardOverflow: BotCard[] = [];
   const cards = replyCards(out);
   if (caps.tier === "text") {

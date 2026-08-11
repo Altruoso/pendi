@@ -80,6 +80,7 @@ export type {
   BotCard,
   BotCardField,
   BotCardImage,
+  BotCardRole,
   BotChoiceOption,
   BotChoices,
   BotForm,
