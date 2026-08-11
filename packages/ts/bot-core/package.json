@@ -20,7 +20,7 @@
     "dist",
     "src/**/*.ts",
     "!src/**/*.test.ts",
-    "!src/testing"
+    "!src/testing/**"
   ],
   "sideEffects": false,
   "publishConfig": {
@@ -44,6 +44,7 @@
     "sdk"
   ],
   "scripts": {
+    "prepack": "tsdown",
     "build": "tsdown",
     "dev": "tsdown --watch",
     "check": "tsc --noEmit",
