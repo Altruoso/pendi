@@ -7,7 +7,7 @@
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import { Separator } from '@pendi/ui/separator';
-	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { UserPlus, CalendarHeart, Clock, LogOut, Trash2, X, Upload } from '@lucide/svelte';
@@ -546,21 +546,19 @@
 	</section>
 </div>
 
-<!-- Plan a hangout -->
-<Dialog.Root open={showPlan} onOpenChange={(v) => (showPlan = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Plan a hangout</Dialog.Title>
-			<Dialog.Description>
-				When members are in, it lands on their calendars as connection time.
-			</Dialog.Description>
-		</Dialog.Header>
-		<!-- Mounted only while open so the form is always fresh on reopen. -->
-		{#if showPlan}
-			<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<!-- Plan a hangout — a form, so it gets the platform-aware shell (AI.md). -->
+<ResponsiveModal
+	open={showPlan}
+	onOpenChange={(v) => (showPlan = v)}
+	title="Plan a hangout"
+	description="When members are in, it lands on their calendars as connection time."
+	class="sm:max-w-md"
+>
+	<!-- Mounted only while open so the form is always fresh on reopen. -->
+	{#if showPlan}
+		<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
+	{/if}
+</ResponsiveModal>
 
 <!-- Destructive confirms -->
 <ConfirmDialog

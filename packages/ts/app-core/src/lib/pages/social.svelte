@@ -11,7 +11,6 @@
 		type Meetup,
 		type TrackerComparison
 	} from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
 	import Loader from '@pendi/ui/loader';
 	import * as Popover from '@pendi/ui/popover';
 	import { Button } from '@pendi/ui/button';
@@ -599,35 +598,32 @@
 	{/if}
 </main>
 
-<!-- Plan a hangout (pick a circle, or some people → an existing/new circle) -->
-<Dialog.Root open={showPlan} onOpenChange={(v) => (showPlan = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Plan a hangout</Dialog.Title>
-			<Dialog.Description>
-				Pick a circle or some people — it lands on everyone's calendar when they're in.
-			</Dialog.Description>
-		</Dialog.Header>
-		{#if showPlan}
-			<PlanHangoutFlow onPlanned={onHangoutPlanned} />
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<!-- Plan a hangout (pick a circle, or some people → an existing/new circle).
+     Both of these wrap a form, so both take the platform-aware shell (AI.md). -->
+<ResponsiveModal
+	open={showPlan}
+	onOpenChange={(v) => (showPlan = v)}
+	title="Plan a hangout"
+	description="Pick a circle or some people — it lands on everyone's calendar when they're in."
+	class="sm:max-w-md"
+>
+	{#if showPlan}
+		<PlanHangoutFlow onPlanned={onHangoutPlanned} />
+	{/if}
+</ResponsiveModal>
 
 <!-- New circle -->
-<Dialog.Root open={showCreate} onOpenChange={(v) => (showCreate = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>New circle</Dialog.Title>
-			<Dialog.Description>
-				A shared group — everyone in it can see each other and plan together.
-			</Dialog.Description>
-		</Dialog.Header>
-		{#if showCreate}
-			<CreateCircleForm onCreated={onCircleCreated} />
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<ResponsiveModal
+	open={showCreate}
+	onOpenChange={(v) => (showCreate = v)}
+	title="New circle"
+	description="A shared group — everyone in it can see each other and plan together."
+	class="sm:max-w-md"
+>
+	{#if showCreate}
+		<CreateCircleForm onCreated={onCircleCreated} />
+	{/if}
+</ResponsiveModal>
 
 <!-- Answering a comparison offer: the picker IS the acceptance, so there is no
      separate yes to press — which makes it a consent surface, and the picker

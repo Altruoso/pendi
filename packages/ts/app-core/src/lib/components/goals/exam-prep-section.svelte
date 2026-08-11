@@ -4,6 +4,7 @@
 	import type { ExamPlan, OnboardingProfile, Pursuit } from '@pendi/types';
 	import { filterGoalPresets, inferRegion, EXAM_PRESETS, type GoalPreset } from '@pendi/presets';
 	import * as Dialog from '@pendi/ui/dialog';
+	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
 	import { Label } from '@pendi/ui/label';
@@ -139,8 +140,20 @@
 	}
 	let busy = $state(false);
 
-	// ── Confirm-slot dialog (admit cards out → real sitting time) ────────────
+	// ── Confirm-slot modal (admit cards out → real sitting time) ─────────────
+	// `confirmPlan` drops to null the moment the modal reports closed, but the
+	// surface stays mounted for its whole exit animation, and ResponsiveModal owns
+	// the title so it must resolve while closed. Hold the last plan for both: the
+	// bottom sheet keeps its shape all the way off screen, and a reopen overwrites
+	// this before the browser paints, so no stale title ever shows.
 	let confirmPlan = $state<ExamPlan | null>(null);
+	let confirmShown = $state<ExamPlan | null>(null);
+	$effect(() => {
+		if (confirmPlan) confirmShown = confirmPlan;
+	});
+	const confirmTitle = $derived(
+		confirmShown ? `Confirm ${confirmShown.label.replace(/ prep$/i, '')}` : ''
+	);
 	let confirmDate = $state('');
 	let confirmSlot = $state('');
 
@@ -292,54 +305,50 @@
 	onSaved={onFormSaved}
 />
 
-<!-- Confirm-slot dialog: lock practice to the real sitting time. -->
-<Dialog.Root open={confirmPlan !== null} onOpenChange={(v) => !v && (confirmPlan = null)}>
-	<Dialog.Content class="sm:max-w-md">
-		{#if confirmPlan}
-			{@const slots = confirmPlan.config?.slots ?? []}
-			<Dialog.Header>
-				<Dialog.Title>Confirm {confirmPlan.label.replace(/ prep$/i, '')}</Dialog.Title>
-				<Dialog.Description>
-					Practice re-pins to your actual sitting time from here on.
-				</Dialog.Description>
-			</Dialog.Header>
-			<div class="space-y-4">
-				<div class="space-y-1">
-					<Label for="confirm-date" class="text-xs">Exam date</Label>
-					<Input id="confirm-date" type="date" bind:value={confirmDate} required />
-				</div>
-				<div class="space-y-1">
-					<Label class="text-xs">Your slot</Label>
-					<Select.Root type="single" bind:value={confirmSlot}>
-						<Select.Trigger class="w-full min-w-0">
-							<span class="truncate"
-								>{slots.find((s) => s.label === confirmSlot)?.label ?? 'Pick a slot'}</span
-							>
-						</Select.Trigger>
-						<Select.Content>
-							{#each slots as s (s.label)}
-								<Select.Item
-									value={s.label}
-									label={`${s.label} (${formatClock(s.start)}–${formatClock(s.end)})`}
-								/>
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-				<div class="flex justify-end gap-2">
-					<Button type="button" variant="ghost" onclick={() => (confirmPlan = null)}>Cancel</Button>
-					<Button
-						type="button"
-						disabled={busy || !confirmDate || !confirmSlot}
-						onclick={confirmExam}
-					>
-						{busy ? 'Confirming…' : 'Confirm'}
-					</Button>
-				</div>
+<!-- Confirm-slot modal: lock practice to the real sitting time. An input surface
+     — a date and a slot — so it gets the platform-aware shell, not a bare
+     Dialog (AI.md). -->
+<ResponsiveModal
+	open={confirmPlan !== null}
+	onOpenChange={(v) => !v && (confirmPlan = null)}
+	title={confirmTitle}
+	description="Practice re-pins to your actual sitting time from here on."
+	class="sm:max-w-md"
+>
+	{#if confirmShown}
+		{@const slots = confirmShown.config?.slots ?? []}
+		<div class="space-y-4">
+			<div class="space-y-1">
+				<Label for="confirm-date" class="text-xs">Exam date</Label>
+				<Input id="confirm-date" type="date" bind:value={confirmDate} required />
 			</div>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+			<div class="space-y-1">
+				<Label class="text-xs">Your slot</Label>
+				<Select.Root type="single" bind:value={confirmSlot}>
+					<Select.Trigger class="w-full min-w-0">
+						<span class="truncate"
+							>{slots.find((s) => s.label === confirmSlot)?.label ?? 'Pick a slot'}</span
+						>
+					</Select.Trigger>
+					<Select.Content>
+						{#each slots as s (s.label)}
+							<Select.Item
+								value={s.label}
+								label={`${s.label} (${formatClock(s.start)}–${formatClock(s.end)})`}
+							/>
+						{/each}
+					</Select.Content>
+				</Select.Root>
+			</div>
+			<div class="flex justify-end gap-2">
+				<Button type="button" variant="ghost" onclick={() => (confirmPlan = null)}>Cancel</Button>
+				<Button type="button" disabled={busy || !confirmDate || !confirmSlot} onclick={confirmExam}>
+					{busy ? 'Confirming…' : 'Confirm'}
+				</Button>
+			</div>
+		</div>
+	{/if}
+</ResponsiveModal>
 
 <!-- Remove dialog: an exam is removable, and removing it cleans up everything
      it created — the obligation pursuit and its standing practice/coaching
