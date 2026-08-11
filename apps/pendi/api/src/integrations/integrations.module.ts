@@ -13,9 +13,11 @@ import { ServiceAuthGuard } from './service-auth.guard';
  * RealtimeModule; AuthModule supplies the Better Auth instance, which mints the
  * sessions and is also what revokes them when a link is disconnected.
  *
- * The service controller is listed FIRST so its `integrations/service/*` paths
- * are matched before the user controller's `:id`, whatever an id happens to
- * look like.
+ * The two controllers cannot shadow each other: a `:id` param never matches
+ * across a `/`, so `integrations/service/link` is unreachable from
+ * `integrations/:id` regardless of declaration order. The ordering that DOES
+ * matter is within the user controller, where the static routes are declared
+ * above its `:id` — the note lives there, beside the routes it constrains.
  */
 @Module({
   imports: [AuthModule],

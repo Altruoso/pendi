@@ -264,19 +264,57 @@ export class IntegrationsService {
     userId: string,
     platform: ChatPlatformKind,
   ): Promise<void> {
+    // Telling them is not enough on its own. Their link row is gone, so no
+    // FURTHER session can be minted for them — but any session minted in the
+    // last fifteen minutes is still live, and the bot's cache is keyed by
+    // PLATFORM IDENTITY rather than by user (`linkStatus` never returns a user
+    // id, so the bot has none to invalidate against). A cached token would
+    // therefore write the new owner's commands into this account. Same
+    // revocation as an explicit disconnect, for the same reason.
+    await this.revokePlatformSessions(userId, platform);
     const label = PLATFORM_LABELS[platform];
     try {
       await this.notifications?.append({
         user: userId,
         type: 'integrationDisplaced',
         title: `Your ${label} connection moved`,
-        body: `That ${label} account is now connected to a different Pendi account, so it can't act here any more. If that wasn't you, reconnect it from Settings.`,
+        // Points at the door that can actually start a link. Settings approves
+        // and disconnects; a link BEGINS in the chat platform, so "reconnect
+        // from Settings" would send them somewhere with no button to press.
+        body: `That ${label} account is now connected to a different Pendi account, so it can't act here any more. If that wasn't you, ask the bot on ${label} to connect it again.`,
         createdAt: new Date().toISOString(),
       });
     } catch {
       /* best-effort: the link itself is already written */
     }
     this.changed(userId);
+  }
+
+  /**
+   * Drop every live session a given platform minted for this user.
+   *
+   * Shared by the two ways a link can stop being theirs — disconnecting it
+   * themselves, and having it taken by somebody re-approving the same platform
+   * account. Both leave the row gone and a token possibly still warm, and only
+   * one of them used to clean up.
+   *
+   * Scoped to the platform on purpose: a person's own browser session carries no
+   * marker and must survive, and another platform's link is untouched.
+   */
+  private async revokePlatformSessions(
+    userId: string,
+    platform: ChatPlatformKind,
+  ): Promise<void> {
+    const ctx = await this.auth.$context;
+    const sessions = await ctx.internalAdapter.listSessions(userId);
+    for (const session of sessions) {
+      const marker = (session as unknown as Record<string, unknown>)[
+        INTEGRATION_SESSION_FIELD
+      ];
+      if (marker === platform) {
+        await ctx.internalAdapter.deleteSession(session.token);
+      }
+    }
   }
 
   /**
@@ -299,16 +337,7 @@ export class IntegrationsService {
     );
     if (!link) return;
     await this.links.deleteById(userId, id);
-    const ctx = await this.auth.$context;
-    const sessions = await ctx.internalAdapter.listSessions(userId);
-    for (const session of sessions) {
-      const marker = (session as unknown as Record<string, unknown>)[
-        INTEGRATION_SESSION_FIELD
-      ];
-      if (marker === link.platform) {
-        await ctx.internalAdapter.deleteSession(session.token);
-      }
-    }
+    await this.revokePlatformSessions(userId, link.platform);
     this.changed(userId);
   }
 

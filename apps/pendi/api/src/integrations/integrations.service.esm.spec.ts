@@ -236,6 +236,34 @@ describe('approving', () => {
     await w.svc.approve('u1', { code: 'CODE' });
     expect(w.append).not.toHaveBeenCalled();
   });
+
+  it('revokes the displaced owner’s live sessions, not just their link', async () => {
+    // The bot caches by platform identity and is never handed a user id, so a
+    // token minted moments ago would keep writing the NEW owner's commands into
+    // the OLD owner's account for the rest of its fifteen minutes.
+    const w = build({
+      request: pending(future()),
+      displacedUserId: 'u9',
+      sessions: [
+        { token: 'displaced-bot', integration: 'discord' },
+        { token: 'displaced-browser' },
+      ],
+    });
+    await w.svc.approve('u1', { code: 'CODE' });
+    expect(w.listSessions).toHaveBeenCalledWith('u9');
+    expect(w.deleteSession).toHaveBeenCalledWith('displaced-bot');
+    // Losing a link is not being signed out of your own browser.
+    expect(w.deleteSession).not.toHaveBeenCalledWith('displaced-browser');
+  });
+
+  it('points the displaced owner at the door that can actually re-link', async () => {
+    const w = build({ request: pending(future()), displacedUserId: 'u9' });
+    await w.svc.approve('u1', { code: 'CODE' });
+    const row = w.append.mock.calls[0]?.[0] as { body: string };
+    // Settings approves and disconnects; a link BEGINS in the chat platform.
+    expect(row.body).not.toMatch(/from Settings/i);
+    expect(row.body).toMatch(/ask the bot/i);
+  });
 });
 
 describe('minting a session', () => {
