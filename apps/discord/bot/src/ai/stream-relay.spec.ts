@@ -1,0 +1,243 @@
+import { MemoryPendingActionStore } from '@pendi/bot-core';
+import { capabilitiesFor, type DiscordMessage } from '../render/renderer';
+import {
+  EDIT_INTERVAL_MS,
+  ROLLOVER_LIMIT,
+  StreamRelay,
+  type RelayTarget,
+} from './stream-relay.service';
+
+class RecordingTarget implements RelayTarget {
+  readonly calls: {
+    verb: 'edit' | 'continueWith' | 'send';
+    message: DiscordMessage;
+  }[] = [];
+
+  async edit(message: DiscordMessage): Promise<void> {
+    this.calls.push({ verb: 'edit', message });
+  }
+  async continueWith(message: DiscordMessage): Promise<void> {
+    this.calls.push({ verb: 'continueWith', message });
+  }
+  async send(message: DiscordMessage): Promise<void> {
+    this.calls.push({ verb: 'send', message });
+  }
+
+  contents(verb?: 'edit' | 'continueWith' | 'send'): string[] {
+    return this.calls
+      .filter((c) => !verb || c.verb === verb)
+      .map((c) => c.message.content);
+  }
+}
+
+function build(target: RecordingTarget, clock: { ms: number }) {
+  return new StreamRelay({
+    target,
+    caps: capabilitiesFor(true),
+    store: new MemoryPendingActionStore(),
+    now: () => clock.ms,
+  });
+}
+
+describe('StreamRelay — the rate guard', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('sends the first frame straight away', async () => {
+    const target = new RecordingTarget();
+    const clock = { ms: 0 };
+    const relay = build(target, clock);
+
+    await relay.update({ text: 'Thinking…' });
+    await relay.finish({ text: 'Thinking…' });
+
+    expect(target.contents('edit')[0]).toBe('Thinking…');
+  });
+
+  it('coalesces frames inside the interval rather than queueing them', async () => {
+    const target = new RecordingTarget();
+    const clock = { ms: 0 };
+    const relay = build(target, clock);
+
+    await relay.update({ text: 'one' }); // t=0 → goes now
+    clock.ms = 200;
+    await relay.update({ text: 'two' }); // held
+    clock.ms = 400;
+    await relay.update({ text: 'three' }); // supersedes "two"
+    clock.ms = 600;
+    await relay.finish({ text: 'final' });
+
+    // "two" and "three" were never sent: each frame is a complete rendering, so
+    // a superseded one is not a loss.
+    expect(target.contents('edit')).toEqual(['one', 'final']);
+  });
+
+  it('flushes a held frame when the interval elapses', async () => {
+    const target = new RecordingTarget();
+    const clock = { ms: 0 };
+    const relay = build(target, clock);
+
+    await relay.update({ text: 'one' });
+    clock.ms = 400;
+    await relay.update({ text: 'two' });
+
+    clock.ms = EDIT_INTERVAL_MS;
+    await jest.advanceTimersByTimeAsync(EDIT_INTERVAL_MS);
+
+    expect(target.contents('edit')).toEqual(['one', 'two']);
+  });
+
+  it('never delays finish, and never sends after it', async () => {
+    const target = new RecordingTarget();
+    const clock = { ms: 0 };
+    const relay = build(target, clock);
+
+    await relay.update({ text: 'one' });
+    clock.ms = 100;
+    await relay.update({ text: 'held' });
+    await relay.finish({ text: 'the answer' });
+
+    expect(target.contents('edit')).toEqual(['one', 'the answer']);
+
+    // A late update after the terminal frame is dropped, and a second finish is
+    // a no-op — the last thing passed is the answer, and it stays the answer.
+    await relay.update({ text: 'too late' });
+    await relay.finish({ text: 'also too late' });
+    await jest.advanceTimersByTimeAsync(EDIT_INTERVAL_MS * 2);
+    expect(target.contents('edit')).toEqual(['one', 'the answer']);
+  });
+});
+
+describe('StreamRelay — rollover', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const sentence = 'The quick brown fox jumps over the lazy dog. ';
+
+  it('seals the full message and continues in a new one', async () => {
+    const target = new RecordingTarget();
+    const clock = { ms: 0 };
+    const relay = build(target, clock);
+
+    const long = sentence.repeat(60).trim(); // comfortably past the limit
+    expect(long.length).toBeGreaterThan(ROLLOVER_LIMIT);
+    await relay.finish({ text: long });
+
+    const [first, ...rest] = target.calls;
+    expect(first?.verb).toBe('edit');
+    expect(rest.every((c) => c.verb === 'continueWith')).toBe(true);
+    for (const call of target.calls) {
+      expect(call.message.content.length).toBeLessThanOrEqual(ROLLOVER_LIMIT);
+    }
+  });
+
+  it('cuts at a sentence, never mid-word', async () => {
+    const target = new RecordingTarget();
+    const relay = build(target, { ms: 0 });
+    await relay.finish({ text: sentence.repeat(60).trim() });
+    expect(target.calls[0]?.message.content.endsWith('lazy dog.')).toBe(true);
+  });
+
+  it('loses nothing: the messages reassemble the answer', async () => {
+    const target = new RecordingTarget();
+    const relay = build(target, { ms: 0 });
+    const long = sentence.repeat(60).trim();
+    await relay.finish({ text: long });
+
+    const strip = (s: string) => s.replace(/\s+/g, '');
+    expect(strip(target.contents().join(''))).toBe(strip(long));
+  });
+
+  it('edits only the tail once an answer has rolled over', async () => {
+    const target = new RecordingTarget();
+    const clock = { ms: 0 };
+    const relay = build(target, clock);
+
+    const sealed = sentence.repeat(45); // > ROLLOVER_LIMIT
+    await relay.update({ text: sealed });
+    clock.ms = EDIT_INTERVAL_MS;
+    await relay.update({ text: `${sealed}And then a little more.` });
+    clock.ms = EDIT_INTERVAL_MS * 2;
+    await relay.finish({ text: `${sealed}And then a little more. Done.` });
+
+    // Everything after the first rollover addresses the continued message, and
+    // carries only what has not been sealed.
+    const last = target.calls[target.calls.length - 1];
+    expect(last?.message.content).toContain('And then a little more. Done.');
+    expect(last?.message.content.length).toBeLessThan(200);
+  });
+
+  it('hangs the card and buttons on the message the answer ends in', async () => {
+    const target = new RecordingTarget();
+    const relay = build(target, { ms: 0 });
+    await relay.finish({
+      text: sentence.repeat(60).trim(),
+      card: { title: 'A preview', fields: [{ label: 'When', value: 'Today' }] },
+      actions: [
+        {
+          label: 'Confirm',
+          style: 'primary',
+          action: { kind: 'ai.commit', nonce: 'n1' },
+          textFallback: 'Confirm',
+        },
+      ],
+    });
+
+    const last = target.calls[target.calls.length - 1];
+    expect(last?.message.embeds).toHaveLength(1);
+    expect(last?.message.components).toHaveLength(1);
+    // …and nowhere else. Buttons three messages back belong to nothing.
+    for (const call of target.calls.slice(0, -1)) {
+      expect(call.message.embeds).toEqual([]);
+      expect(call.message.components).toEqual([]);
+    }
+  });
+
+  it('sends the reply follow-ups after the answer, and only on finish', async () => {
+    const target = new RecordingTarget();
+    const relay = build(target, { ms: 0 });
+    await relay.finish({
+      text: 'Here you go:',
+      followUps: [{ text: '…and more:' }],
+    });
+    expect(target.calls.map((c) => c.verb)).toEqual(['edit', 'send']);
+    expect(target.contents('send')).toEqual(['…and more:']);
+  });
+});
+
+describe('StreamRelay — modals', () => {
+  it('stays silent when the caller will open the modal instead', async () => {
+    const target = new RecordingTarget();
+    const relay = new StreamRelay({
+      target,
+      caps: capabilitiesFor(true),
+      store: new MemoryPendingActionStore(),
+      modalId: 'the-action-id',
+    });
+    await relay.finish({
+      text: 'How much?',
+      form: {
+        title: 'Log progress',
+        fields: [{ key: 'n', label: 'How much', kind: 'number' }],
+      },
+    });
+    expect(target.calls).toEqual([]);
+  });
+
+  it('sends the words when it cannot open one', async () => {
+    const target = new RecordingTarget();
+    const relay = new StreamRelay({
+      target,
+      caps: capabilitiesFor(true),
+      store: new MemoryPendingActionStore(),
+    });
+    await relay.finish({
+      text: 'How much?',
+      form: {
+        title: 'Log progress',
+        fields: [{ key: 'n', label: 'How much', kind: 'number' }],
+      },
+    });
+    expect(target.contents('edit')).toEqual(['How much?']);
+  });
+});
