@@ -15,13 +15,19 @@ import { IntegrationLinkRepository } from "./integration-link.repository";
  * would have to choose between — and the displaced account is reported, because
  * somebody has just silently lost a door into their own data.
  *
- * **The SurrealQL was verified against the pinned engine
- * (surrealdb/surrealdb:v3.1.3), not just asserted here.** Confirmed on a real
- * database: `DELETE … RETURN BEFORE` returns the row to the first caller and
- * nothing to the second; the delete-then-create pair satisfies the UNIQUE
- * identity index inside one transaction and reports the displaced owner; and a
- * transaction's results arrive one per statement with BEGIN answering first,
- * which is the offset the index arithmetic uses.
+ * **These fakes answer in the shape the SDK really answers in.** `db.query()`
+ * rejects with only the FIRST statement's error, so a transaction's real
+ * failure — including the COMMIT conflict that says "can be retried" — is
+ * reachable only through the per-statement responses. Faking a plain array hid
+ * exactly that class of bug elsewhere in this package.
+ *
+ * **Verified against the pinned engine (surrealdb/surrealdb:v3.1.3) with the
+ * pinned SDK (2.0.3).** Confirmed on a real database: `DELETE … RETURN BEFORE`
+ * returns the row to the first caller and nothing to the second; the
+ * delete-then-create pair satisfies the UNIQUE identity index inside one
+ * transaction and reports the displaced owner; and a `RETURN { … }` closing a
+ * transaction carries both halves out as one value, so nothing depends on
+ * counting statements.
  */
 
 interface Call {
@@ -29,15 +35,18 @@ interface Call {
   params: Record<string, unknown>;
 }
 
-function repo(script: unknown[]) {
+/** One statement's answer, in the shape `.responses()` really returns. */
+const ok = (result?: unknown) => ({ success: true, result });
+
+/** `script[i]` is the per-statement response list for the i-th query call. */
+function repo(...script: unknown[][]) {
   const calls: Call[] = [];
   let i = 0;
   const db = {
-    query: async (sql: string, params: Record<string, unknown> = {}) => {
+    query: (sql: string, params: Record<string, unknown> = {}) => {
       calls.push({ sql, params });
-      const next = script[i++];
-      if (next instanceof Error) throw next;
-      return next ?? [[]];
+      const responses = script[i++] ?? [ok([])];
+      return { responses: async () => responses };
     },
   };
   return {
@@ -46,23 +55,21 @@ function repo(script: unknown[]) {
   };
 }
 
-/** The engine's transaction answer: one result per statement, BEGIN first. */
-const tx = (...perStatement: unknown[]) => [null, ...perStatement, null];
+/** A transaction's answer: BEGIN, the closing RETURN's value, COMMIT. */
+const tx = (payload: unknown) => [ok(), ok(payload), ok()];
 
 describe("IntegrationLinkRepository.consumeRequest — single use", () => {
   it("reads and burns the code in one statement", async () => {
     const { r, calls } = repo([
-      [
-        [
-          {
-            codeHash: "h1",
-            platform: "discord",
-            platformUserId: "99",
-            expiresAt: "2026-08-11T09:10:00.000Z",
-            createdAt: "2026-08-11T09:00:00.000Z",
-          },
-        ],
-      ],
+      ok([
+        {
+          codeHash: "h1",
+          platform: "discord",
+          platformUserId: "99",
+          expiresAt: "2026-08-11T09:10:00.000Z",
+          createdAt: "2026-08-11T09:00:00.000Z",
+        },
+      ]),
     ]);
     const out = await r.consumeRequest("h1");
     expect(calls).toHaveLength(1);
@@ -75,13 +82,13 @@ describe("IntegrationLinkRepository.consumeRequest — single use", () => {
     // A code past its window is still CONSUMED by the attempt — that is what
     // single-use means. Filtering here would leave a burnt code sitting in the
     // table looking valid until the sweep.
-    const { r, calls } = repo([[[]]]);
+    const { r, calls } = repo([ok([])]);
     await r.consumeRequest("h1");
     expect(calls[0]?.sql).not.toContain("expiresAt");
   });
 
   it("answers null for a code nobody issued", async () => {
-    const { r } = repo([[[]]]);
+    const { r } = repo([ok([])]);
     expect(await r.consumeRequest("nope")).toBeNull();
   });
 });
@@ -91,7 +98,7 @@ describe("IntegrationLinkRepository.createRequest — bounded by design", () => 
     // Opportunistic rather than a cron: these rows are single-use and ten
     // minutes old at most, so the one write that creates them can also be the
     // thing that keeps the table bounded.
-    const { r, calls } = repo([tx([], [])]);
+    const { r, calls } = repo([ok(), ok(), ok(), ok()]);
     await r.createRequest({
       codeHash: "h1",
       platform: "discord",
@@ -105,7 +112,7 @@ describe("IntegrationLinkRepository.createRequest — bounded by design", () => 
   });
 
   it("stores the hash and never the code", async () => {
-    const { r, calls } = repo([tx([], [])]);
+    const { r, calls } = repo([ok(), ok(), ok(), ok()]);
     await r.createRequest({
       codeHash: "hashed",
       platform: "discord",
@@ -136,7 +143,7 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
   ];
 
   it("displaces and creates in ONE transaction", async () => {
-    const { r, calls } = repo([tx(displaced, created)]);
+    const { r, calls } = repo(tx({ displaced, made: created }));
     await r.upsertLink("bob", { platform: "discord", platformUserId: "99" });
     const sql = calls[0]?.sql ?? "";
     expect(calls).toHaveLength(1);
@@ -144,12 +151,15 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
     // Interrupted between the two, the platform account would be linked to
     // NOBODY — and no later write repairs that, because the link it would have
     // replaced is already gone.
-    expect(sql).toContain("DELETE integration_link WHERE platform =");
+    expect(sql).toContain("DELETE integration_link");
     expect(sql).toContain("CREATE type::record('integration_link', $lid)");
+    // Both halves ride out on the closing RETURN, so nothing here counts
+    // statements to find them.
+    expect(sql).toContain("RETURN { displaced: $displaced, made: $made }");
   });
 
   it("reports the account that just lost the link", async () => {
-    const { r, calls } = repo([tx(displaced, created)]);
+    const { r, calls } = repo(tx({ displaced, made: created }));
     const out = await r.upsertLink("bob", {
       platform: "discord",
       platformUserId: "99",
@@ -164,12 +174,14 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
   it("does not call a person their own displacement", async () => {
     // Re-approving your OWN link is a refresh, not a takeover; nobody is owed
     // a notification for it.
-    const { r } = repo([
-      tx(
-        [{ id: "l1", user: "bob", platform: "discord", platformUserId: "99" }],
-        created,
-      ),
-    ]);
+    const { r } = repo(
+      tx({
+        displaced: [
+          { id: "l1", user: "bob", platform: "discord", platformUserId: "99" },
+        ],
+        made: created,
+      }),
+    );
     const out = await r.upsertLink("bob", {
       platform: "discord",
       platformUserId: "99",
@@ -178,7 +190,7 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
   });
 
   it("carries the approval's timezone onto the link", async () => {
-    const { r, calls } = repo([tx([], created)]);
+    const { r, calls } = repo(tx({ displaced: [], made: created }));
     await r.upsertLink("bob", {
       platform: "discord",
       platformUserId: "99",
@@ -191,7 +203,7 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
   });
 
   it("leaves an uncaptured timezone ABSENT rather than storing a blank", async () => {
-    const { r, calls } = repo([tx([], created)]);
+    const { r, calls } = repo(tx({ displaced: [], made: created }));
     await r.upsertLink("bob", { platform: "discord", platformUserId: "99" });
     const row = calls[0]?.params.row as Record<string, unknown>;
     expect("timezone" in row).toBe(false);
@@ -205,17 +217,15 @@ describe("IntegrationLinkRepository — reads", () => {
     // lookup runs before anybody is authenticated, precisely to learn who that
     // owner is.
     const { r, calls } = repo([
-      [
-        [
-          {
-            id: "l2",
-            user: "bob",
-            platform: "discord",
-            platformUserId: "99",
-            createdAt: "2026-08-11T09:00:00.000Z",
-          },
-        ],
-      ],
+      ok([
+        {
+          id: "l2",
+          user: "bob",
+          platform: "discord",
+          platformUserId: "99",
+          createdAt: "2026-08-11T09:00:00.000Z",
+        },
+      ]),
     ]);
     const out = await r.findByIdentity("discord", "99");
     expect(out?.user).toBe("bob");
@@ -225,7 +235,7 @@ describe("IntegrationLinkRepository — reads", () => {
   });
 
   it("scopes a disconnect to its owner, so an id alone reaches nothing", async () => {
-    const { r, calls } = repo([[[]]]);
+    const { r, calls } = repo([ok([])]);
     await r.deleteById("bob", "l2");
     expect(calls[0]?.sql).toContain("user = $uid");
     expect(calls[0]?.params.uid).toBe("bob");
@@ -234,7 +244,7 @@ describe("IntegrationLinkRepository — reads", () => {
   it("stamps a use without re-asserting the owner", async () => {
     // The caller has just resolved this link BY identity and is about to act as
     // its owner; a `user` clause here would only restate the row it was handed.
-    const { r, calls } = repo([[[]]]);
+    const { r, calls } = repo([ok([])]);
     await r.touchLastUsed("l2");
     expect(calls[0]?.sql).toContain("lastUsedAt = $now");
     expect(calls[0]?.params.lid).toBe("l2");

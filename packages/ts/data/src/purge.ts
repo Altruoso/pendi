@@ -134,12 +134,22 @@ export const STATEMENTS: readonly string[] = [
   // bot asking "who is this?" afterwards resolves nobody.
   //
   // DELIBERATE EXCEPTION — `integration_link_request` is NOT here, and has no
-  // `user` column to purge by, because no user exists yet when the row is
-  // written: a pending approval names a PLATFORM account and nothing else, and
-  // only the approval that consumes it decides whose it was. Those rows are
-  // single-use (consumed on approve) and short-lived (swept opportunistically
-  // by the next start), so nothing of this user's survives in them; the one
-  // thing that could — an approval they never completed — names them nowhere.
+  // `user` column to purge by, because no Pendi user exists yet when the row is
+  // written: a pending approval names a PLATFORM account, and only the approval
+  // that consumes it decides whose it was.
+  //
+  // What that leaves behind, stated exactly rather than waved away: an approval
+  // this person STARTED and never completed keeps its `platform`,
+  // `platformUserId`, an optional display `label`, and a code hash. That is a
+  // third-party handle and a name they chose to show a bot — no Pendi identity,
+  // nothing that links it back to the deleted account, and nothing that can be
+  // approved onto it (approval requires a signed-in user, and there is no
+  // longer one). It is not zero data; it is data that no longer names anybody.
+  //
+  // And the sweep bound is a CALL, not a clock: expired rows go when the next
+  // `createRequest` runs, so a deployment where nobody starts another link
+  // keeps them indefinitely. Correct for the retention promise (they name no
+  // user), worth knowing before anyone cites this as a TTL.
   `DELETE integration_link WHERE ${USER_WHERE};`,
   `DELETE focus_state WHERE ${USER_WHERE};`,
 ];

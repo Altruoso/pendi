@@ -1,5 +1,6 @@
 import { type ChatPlatformKind, IntegrationLink } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import { resultCarrying, runQuery } from "../internal/query";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
@@ -97,7 +98,8 @@ export class IntegrationLinkRepository extends BaseRepository {
    */
   async createRequest(req: IntegrationLinkRequestInput): Promise<void> {
     const now = nowIso();
-    await this.db.query(
+    await runQuery(
+      this.db,
       atomically([
         `DELETE integration_link_request WHERE expiresAt < $now;`,
         `CREATE integration_link_request CONTENT $row;`,
@@ -132,11 +134,12 @@ export class IntegrationLinkRepository extends BaseRepository {
   async consumeRequest(
     codeHash: string,
   ): Promise<IntegrationLinkRequestRow | null> {
-    const [rows] = await this.db.query<[unknown[]]>(
+    const [rows] = await runQuery(
+      this.db,
       `DELETE integration_link_request WHERE codeHash = $hash RETURN BEFORE;`,
       { hash: codeHash },
     );
-    const row = this.plain(rows?.[0]);
+    const row = this.plain((rows as unknown[])?.[0]);
     if (
       !row ||
       typeof row.codeHash !== "string" ||
@@ -188,26 +191,30 @@ export class IntegrationLinkRepository extends BaseRepository {
       createdAt: nowIso(),
     };
     const stmts = [
-      `DELETE integration_link WHERE platform = $platform AND platformUserId = $pid RETURN BEFORE;`,
-      `CREATE type::record('integration_link', $lid) CONTENT $row;`,
+      `LET $displaced = (DELETE integration_link
+         WHERE platform = $platform AND platformUserId = $pid RETURN BEFORE);`,
+      `LET $made = (CREATE type::record('integration_link', $lid) CONTENT $row);`,
+      `RETURN { displaced: $displaced, made: $made };`,
     ];
-    const res = await this.db.query<unknown[]>(atomically(stmts), {
+    const results = await runQuery(this.db, atomically(stmts), {
       platform: input.platform,
       pid: input.platformUserId,
       lid: id,
       row,
     });
-    // BEGIN is a statement of its own and answers first, so statement `i`
-    // lands at `i + 1`.
-    const displaced = Array.isArray(res[1]) ? (res[1] as unknown[]) : [];
+    // Addressed by what it CARRIES, never by position: `BEGIN` and `COMMIT` each
+    // occupy a result slot, so an added statement would silently re-point an
+    // index and hand back the wrong half of this write.
+    const out = resultCarrying(results, "displaced");
+    const displaced = Array.isArray(out?.displaced)
+      ? (out.displaced as unknown[])
+      : [];
     const displacedUserId = displaced
       .map((r) => this.plain(r)?.user)
       .find((u): u is string => typeof u === "string" && u !== userId);
-    const created = Array.isArray(res[2])
-      ? this.toLink({
-          ...(this.plain((res[2] as unknown[])[0]) ?? {}),
-          id,
-        })
+    const madeRows = Array.isArray(out?.made) ? (out.made as unknown[]) : [];
+    const created = madeRows.length
+      ? this.toLink({ ...(this.plain(madeRows[0]) ?? {}), id })
       : null;
     return {
       // The row we just wrote, read back from what the write returned — and
@@ -226,25 +233,28 @@ export class IntegrationLinkRepository extends BaseRepository {
     platform: ChatPlatformKind,
     platformUserId: string,
   ): Promise<IntegrationLinkRow | null> {
-    const [rows] = await this.db.query<[unknown[]]>(
+    const [rows] = await runQuery(
+      this.db,
       `SELECT *, meta::id(id) AS id FROM integration_link
         WHERE platform = $platform AND platformUserId = $pid LIMIT 1;`,
       { platform, pid: platformUserId },
     );
-    const plain = this.plain(rows?.[0]);
-    const link = this.toLink(rows?.[0]);
+    const first = (rows as unknown[])?.[0];
+    const plain = this.plain(first);
+    const link = this.toLink(first);
     if (!link || typeof plain?.user !== "string") return null;
     return { ...link, user: plain.user };
   }
 
   /** Every platform account this person has connected — the Settings list. */
   async listForUser(userId: string): Promise<IntegrationLink[]> {
-    const [rows] = await this.db.query<[unknown[]]>(
+    const [rows] = await runQuery(
+      this.db,
       `SELECT *, meta::id(id) AS id FROM integration_link
         WHERE ${USER_WHERE} ORDER BY createdAt ASC;`,
       { uid: userId },
     );
-    return (rows ?? []).flatMap((r) => {
+    return ((rows as unknown[]) ?? []).flatMap((r) => {
       const link = this.toLink(r);
       return link ? [link] : [];
     });
@@ -252,7 +262,8 @@ export class IntegrationLinkRepository extends BaseRepository {
 
   /** Disconnect one link. User-scoped, so holding an id buys nothing. */
   async deleteById(userId: string, id: string): Promise<void> {
-    await this.db.query(
+    await runQuery(
+      this.db,
       `DELETE integration_link WHERE meta::id(id) = $lid AND ${USER_WHERE};`,
       { lid: id, uid: userId },
     );
@@ -269,7 +280,8 @@ export class IntegrationLinkRepository extends BaseRepository {
    * only re-assert what the row it was handed already says.
    */
   async touchLastUsed(id: string): Promise<void> {
-    await this.db.query(
+    await runQuery(
+      this.db,
       `UPDATE type::record('integration_link', $lid) SET lastUsedAt = $now;`,
       { lid: id, now: nowIso() },
     );

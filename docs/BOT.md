@@ -1,5 +1,10 @@
 # Pendi — Chat-platform bots (linking, sessions, and what a bot may do)
 
+> **Status: being built.** This describes the platform-bot subsystem under
+> construction on `feat/discord-bot`; the paths, routes, commands and tools
+> below land with it. The shared vocabulary it rests on (the link and live-timer
+> types, the repositories, the client methods) is already in place.
+
 A bot lets somebody act on their own Pendi day from wherever they already are:
 log a glass of water in a Discord DM, start a focus timer while the laptop is
 shut, ask what's left today without opening the app. That is the whole ambition.
@@ -37,7 +42,7 @@ signed in as themselves.
 
 ```
 1. person       →  /link                     (in the chat platform)
-2. bot          →  POST /api/integrations/service/start   { platform, platformUserId, label? }
+2. bot          →  POST /api/integrations/service/link   { platform, platformUserId, label? }
                 ←  { approveUrl, expiresAt }
 3. bot          →  hands the person approveUrl (ephemerally, DM-only)
 4. person       →  opens it, signed in, sees WHICH account is asking
@@ -71,9 +76,20 @@ immediate: the next mint finds no link and refuses.
 
 ## Service auth: the secret, and how little it buys
 
-The three service routes — `start`, `mint`, `lookup`, all under
-`/api/integrations/service/*` — are authed by a shared secret in
-`INTEGRATION_SERVICE_SECRET`, sent as the `x-integration-secret` header.
+The service surface is exactly three routes, all under
+`/api/integrations/service/*`, authed by a shared secret in
+`INTEGRATION_SERVICE_SECRET` and sent as the `x-integration-secret` header:
+
+| route                                | what it does                         |
+| ------------------------------------ | ------------------------------------ |
+| `POST /integrations/service/link`    | start a link; returns `approveUrl`   |
+| `GET  /integrations/service/link`    | has this identity been approved yet? |
+| `POST /integrations/service/session` | mint a short-lived session for it    |
+
+**That is the whole list, and it is deliberately short: nothing on it can
+enumerate identities or resolve a person.** Resolving a tagged user is a
+USER-authed route (below), not a service one — the secret must never be able to
+turn a platform handle into somebody's name.
 
 - **Unset ⇒ the routes 404.** Not 401, not 500: a deployment that has not
   configured a bot does not have these endpoints at all, and cannot be probed for
@@ -81,10 +97,11 @@ The three service routes — `start`, `mint`, `lookup`, all under
 - **The secret is never a session.** It buys the ability to ASK for a session on
   behalf of an identity that is **already linked**. It cannot link an account, it
   cannot enumerate users, and it cannot act on anyone who has not approved.
-- **`PendiClient` has no methods for these routes**, deliberately. The client is
+- **`PendiClient` has no methods for this trio**, deliberately. The client is
   user-session shaped and ships to browsers; giving it a secret-bearing method
   would put that secret one careless import away from a bundle. A bot raw-fetches
-  them.
+  these three. (It does have `lookupIntegrationUser`, which is user-authed —
+  see below.)
 
 **If the secret leaks**, the blast radius is: an attacker can mint sessions for
 accounts that are already linked to platform identities they know. That is real,
@@ -110,7 +127,7 @@ already inside", which is the difference between an incident and a catastrophe.
 ## Minting a session
 
 ```
-POST /api/integrations/service/mint   { platform, platformUserId }
+POST /api/integrations/service/session   { platform, platformUserId }
   ← { token, expiresAt, userId, timezone? }
 ```
 
@@ -122,9 +139,27 @@ POST /api/integrations/service/mint   { platform, platformUserId }
   you 4 minutes ago". An audit line is the minimum a person is owed for a thing
   that acts in their name while they are elsewhere.
 
-`GET /api/integrations/service/lookup?platform=…&platformUserId=…` answers the
-cheap question — is this person on Pendi, and what do I call them — and answers
-about OTHER people, so it says a name and nothing else.
+## Resolving somebody a person tagged
+
+`GET /api/integrations/lookup?platform=…&platformUserId=…` answers "the person I
+just tagged — is that someone I can plan with?", and it is **not** a service
+route. Two gates, and both are load-bearing:
+
+- **It is called with the INVOKER's own minted session.** The person asking is a
+  linked Pendi user acting as themselves, exactly as they would be in the app.
+- **It answers only when the target is linked AND has an accepted friendship
+  with the caller.** Otherwise it is a miss, and says nothing about whether the
+  account exists.
+
+The reason is what the route actually does: it maps a platform id to a person's
+real name. Behind the service secret, with no friendship gate, that is a
+people-search primitive built out of somebody's Discord handle — paste ids,
+collect names. Behind a user session and an existing friendship, it is the app
+telling you the name of someone you already know.
+
+This is why the service surface above is three routes and not four: a bot may
+ask for a session for an identity **that has already approved it**, and may not
+ask who anybody is.
 
 ## The live focus timer
 
@@ -141,6 +176,12 @@ clock is the argument. Nothing advances a phase on a schedule; a session left
 alone through three cycles is simply read forward when someone next asks. That is
 what lets four surfaces agree without a heartbeat, and why a dropped connection
 costs nothing.
+
+**No live timer is an empty 200, never a 404.** `GET /focus/live` answers `200`
+with an EMPTY BODY when nothing is running; the client's `json()` helper maps an
+empty body to `null`, which is what `getLiveFocus()` returns. A 404 there is an
+error, not "no timer" — it would make "nothing is running" indistinguishable
+from a bad path or a revoked session, and every caller would have to guess.
 
 **Compare-and-set on `version`.** Every mutation carries the version the caller
 rendered. A device that has had the timer on screen for ten minutes must not be
@@ -182,6 +223,36 @@ to log the same second, that race is ordinary rather than theoretical.
 - `date` absent means today, bucketed by the caller's `tz` offset — a tap at
   11pm belongs to the day the person is living in.
 
+**Mind the units: `tz` is not the timezone you were given.** A link stores an
+**IANA string** (`"Asia/Kolkata"`), because that is what a browser reports and
+the only thing that survives a DST change. `LogTrackerRequest.tz` is an **offset
+in minutes**, matching `Date.prototype.getTimezoneOffset()` and the series
+endpoints that already use it — and that offset is **positive WEST of UTC**
+(`Asia/Kolkata` is `-330`, not `+330`). A bot holding an IANA string must
+convert for the instant it is logging, and must not simply pass the zone name or
+flip the sign:
+
+```ts
+// Both sides are parsed with the SAME host offset, so it cancels. Subtracting
+// `now.getTime()` instead of the UTC wall clock silently adds the BOT HOST's
+// own offset to every answer — correct only on a UTC server, wrong everywhere
+// a developer runs it.
+function offsetMinutesFor(zone: string, at: Date): number {
+  const wall = new Date(at.toLocaleString("en-US", { timeZone: zone }));
+  const utc = new Date(at.toLocaleString("en-US", { timeZone: "UTC" }));
+  return -Math.round((wall.getTime() - utc.getTime()) / 60000);
+}
+
+const tz = offsetMinutesFor(link.timezone, new Date()); // Asia/Kolkata → -330
+```
+
+Verified across `Asia/Kolkata` (-330), `America/New_York` (+240),
+`Europe/London` (-60), `UTC` (0) and `Australia/Sydney` (-600), from hosts in
+two different zones.
+
+Passing `date` explicitly avoids the whole question, and is the better choice
+whenever the bot already knows which day it means.
+
 ## The command surface
 
 | command     | what it does                                            |
@@ -201,10 +272,11 @@ the app. That is not a coincidence; it is the rule (`AI.md`, "AI is a feature,
 never a gate"), and a bot command with no manual equivalent would be a bug in the
 app rather than a feature of the bot.
 
-### Why there is no `pause_focus` LLM tool
+### Why there will be no `pause_focus` LLM tool
 
-The agent can start a focus session and stop one. It cannot pause or resume, and
-that is deliberate.
+The agent's focus tools (start and stop) land with this subsystem; today none of
+them exist. What is being decided here is the SHAPE of that set: it will start a
+focus session and stop one, and it will not pause or resume.
 
 The rule is **every tool needs a manual door — not every manual action needs a
 tool.** Pause and resume are sub-second, unambiguous button presses on a timer
@@ -235,6 +307,7 @@ any other session — no shared secret, no privileged caller, nothing that acts 
 anyone who did not personally say yes.
 
 The full embedding guide — command scaffolding, the session cache, the platform
-adapter interface — lives in `packages/ts/bot-core`'s README, since `bot-core` is
-a publishable SDK and its readers will arrive from npm rather than from this
-repository.
+adapter interface — will live in `packages/ts/bot-core`'s README, which lands
+with the package itself: `bot-core` is a publishable SDK, and its readers arrive
+from npm rather than from this repository. Until then, this document is the
+contract.

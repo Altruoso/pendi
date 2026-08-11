@@ -25,8 +25,9 @@ export type ChatPlatformKind = z.infer<typeof ChatPlatformKind>;
  * duplicating it — the displaced account simply stops being reachable from that
  * platform (`IntegrationLinkRepository.upsertLink` reports who was displaced).
  *
- * Like {@link Todo} and the rest of the user-owned wire shapes, this carries NO
- * `user` field: ownership is the server's business and the stored row adds it.
+ * Like `Todo` (todos.ts) and the rest of the user-owned wire shapes, this
+ * carries NO `user` field: ownership is the server's business, and the stored
+ * row adds it.
  */
 export const IntegrationLink = z.object({
   id: z.string(),

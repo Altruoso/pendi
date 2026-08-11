@@ -3100,15 +3100,20 @@ export class PendiClient {
 
   // ── Chat-platform integrations ────────────────────────────────────────────
   //
-  // The USER's half of the handshake. A bot starts a link and then hands its
-  // owner a URL; everything below happens in that person's own browser, signed
-  // in as themselves.
+  // The USER-authed surface. A bot starts a link and then hands its owner a
+  // URL; the approval happens in that person's own browser, signed in as
+  // themselves.
   //
-  // The bot's half — starting a link, minting a session, resolving an identity
-  // — is authed by a service secret and is deliberately NOT here.
-  // `PendiClient` is user-session shaped: giving it methods that need a secret
-  // would put that secret one careless import away from a browser bundle. A bot
-  // raw-fetches `/integrations/service/*` with its own header (docs/BOT.md).
+  // The service trio — starting a link, checking its status, minting a session
+  // — is authed by a shared secret and is deliberately NOT here. `PendiClient`
+  // is user-session shaped: giving it methods that need a secret would put that
+  // secret one careless import away from a browser bundle. A bot raw-fetches
+  // `/integrations/service/*` with its own header (docs/BOT.md).
+  //
+  // `lookupIntegrationUser` is NOT part of that trio. Resolving a tagged person
+  // is done with the INVOKER's own minted session, and the API answers only for
+  // someone they are already friends with — so it stays here, where a user
+  // session belongs.
 
   /** Every platform account this person has connected. */
   async listIntegrations(): Promise<IntegrationLink[]> {
@@ -3131,9 +3136,17 @@ export class PendiClient {
     await this.del(`/integrations/${encodeURIComponent(id)}`);
   }
 
-  /** Who a platform id belongs to — "is this person on Pendi, and what do I
-   *  call them". Answers about OTHER people, so it says a name and nothing
-   *  else. */
+  /**
+   * Who a platform id belongs to — "the person I just tagged, is that someone I
+   * can plan with?".
+   *
+   * Called with the INVOKER's own session, never a service secret, and answered
+   * only when the target has linked that platform account AND has an accepted
+   * friendship with the caller. Both halves matter: a platform id maps to a
+   * person's real name, so an unauthenticated or ungated version of this would
+   * be a people-search primitive built out of somebody's Discord handle. It
+   * says a name and nothing else, for someone who already knows them.
+   */
   async lookupIntegrationUser(
     platform: ChatPlatformKind,
     platformUserId: string,

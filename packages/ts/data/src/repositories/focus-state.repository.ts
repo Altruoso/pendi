@@ -1,5 +1,6 @@
 import { FocusSession, LiveFocusSession } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import { resultCarrying, runQuery } from "../internal/query";
 
 /** The one clock this file reads — a stamp written onto a row IS a wall-clock
  *  read, the rule `todos.repository.ts` states in full. */
@@ -10,16 +11,18 @@ const atomically = (stmts: readonly string[]): string =>
   ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n");
 
 /**
- * The sentinel {@link FocusStateRepository.stopAndRecord} throws INSIDE the
- * transaction to abort it.
+ * The binding {@link FocusStateRepository.stopAndRecord} passes the finished
+ * session under.
  *
- * SurrealDB rolls a transaction back on a `THROW`, which is what makes "check
- * the version, then record, then delete" one indivisible act rather than three
- * hopeful ones. The string is ours, not the engine's, so matching on it is
- * exact — unlike matching on a vendor's phrasing, which changes between
- * versions.
+ * It is `$sess` and NOT `$session`, which is not a style choice: `session` is a
+ * PROTECTED variable name in SurrealDB (alongside `auth`, `token` and `access`),
+ * and binding it rejects the statement outright with
+ * `"'session' is a protected variable and cannot be set"`. An earlier revision
+ * used it, which meant every stop that had something to record failed — and
+ * failed invisibly, because the tests faked the engine's answer rather than
+ * asking it.
  */
-const VERSION_SKEW = "focus_version_skew";
+const SESSION_BINDING = "sess";
 
 /**
  * The fields a live-timer write may move, and the two shapes a value can take.
@@ -79,32 +82,32 @@ export class FocusStateRepository extends BaseRepository {
   protected tableName = "focus_state";
 
   /**
-   * Retry once on SurrealDB's optimistic-transaction conflict, the way
-   * `NotificationRepository.upsertToken` does.
+   * Every statement in this file goes through `runQuery`, which is where the
+   * conflict retry lives.
    *
-   * A conflict means "somebody else committed while we were writing", which is
-   * not an answer — and every write here is already guarded by `version`, so a
-   * retry either finds the version it expected or reports skew honestly. Only
-   * the engine's own conflict wording is retried; {@link VERSION_SKEW} and any
-   * real failure go straight up.
+   * An earlier revision had a local `once()` helper that tested `e.message`
+   * against the engine's conflict wording. That was inert for the transaction it
+   * existed to protect: `db.query()` rejects with only the FIRST statement's
+   * error, and for a `BEGIN … COMMIT` batch that is always the generic "failed
+   * transaction" line — while the retryable wording sits on the COMMIT, which
+   * the client never saw. `internal/query.ts` reads the per-statement responses
+   * instead, and carries the evidence.
    */
-  private async once<T>(run: () => Promise<T>): Promise<T> {
-    try {
-      return await run();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (!/can be retried|Transaction conflict/i.test(msg)) throw e;
-      await new Promise((r) => setTimeout(r, 25 + Math.random() * 50));
-      return run();
-    }
+  private run(
+    sql: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown[]> {
+    return runQuery(this.db, sql, params);
   }
 
   async get(userId: string): Promise<LiveFocusSession | null> {
-    const [rows] = await this.db.query<[unknown[]]>(
+    const [rows] = await this.run(
       `SELECT * FROM type::record('focus_state', $uid);`,
       { uid: userId },
     );
-    const parsed = LiveFocusSession.safeParse(this.plain(rows?.[0]));
+    const parsed = LiveFocusSession.safeParse(
+      this.plain((rows as unknown[])?.[0]),
+    );
     return parsed.success ? parsed.data : null;
   }
 
@@ -133,19 +136,17 @@ export class FocusStateRepository extends BaseRepository {
   ): Promise<LiveFocusSession | null> {
     const row = { ...session, user: userId };
     if (opts?.replace) {
-      await this.once(() =>
-        this.db.query(
-          `UPSERT type::record('focus_state', $uid) CONTENT $row;`,
-          { uid: userId, row },
-        ),
-      );
+      await this.run(`UPSERT type::record('focus_state', $uid) CONTENT $row;`, {
+        uid: userId,
+        row,
+      });
       return this.get(userId);
     }
     try {
-      await this.db.query(
-        `CREATE type::record('focus_state', $uid) CONTENT $row;`,
-        { uid: userId, row },
-      );
+      await this.run(`CREATE type::record('focus_state', $uid) CONTENT $row;`, {
+        uid: userId,
+        row,
+      });
     } catch (e) {
       if (await this.get(userId)) return null;
       throw e;
@@ -189,14 +190,14 @@ export class FocusStateRepository extends BaseRepository {
       assigns.push(`${key} = $f_${key}`);
     }
     assigns.push("version = version + 1", "updatedAt = $now");
-    const [rows] = await this.once(() =>
-      this.db.query<[unknown[]]>(
-        `UPDATE type::record('focus_state', $uid) SET ${assigns.join(", ")}
-          WHERE version = $expected RETURN AFTER;`,
-        params,
-      ),
+    const [rows] = await this.run(
+      `UPDATE type::record('focus_state', $uid) SET ${assigns.join(", ")}
+        WHERE version = $expected RETURN AFTER;`,
+      params,
     );
-    const parsed = LiveFocusSession.safeParse(this.plain(rows?.[0]));
+    const parsed = LiveFocusSession.safeParse(
+      this.plain((rows as unknown[])?.[0]),
+    );
     return parsed.success ? parsed.data : null;
   }
 
@@ -207,10 +208,17 @@ export class FocusStateRepository extends BaseRepository {
    * it produced THIS session, and it is now over. Split across statements that
    * each commit alone, a crash in the middle either records a session whose
    * timer is still running (so the next stop records it again) or deletes a
-   * timer whose session was never written. The version check aborts the whole
-   * transaction with {@link VERSION_SKEW} when it fails, so a double-stop — two
-   * devices, or a retried request — CANNOT double-record: the second one holds
-   * a version that no longer exists and writes nothing at all.
+   * timer whose session was never written. Both the record and the delete are
+   * gated on the SAME version check, so a double-stop — two devices, or a
+   * retried request — CANNOT double-record: the second one holds a version that
+   * no longer exists and writes nothing at all. Verified against the pinned
+   * engine: stopping twice leaves exactly one `focus_session` row.
+   *
+   * The skew is reported as a VALUE the transaction returns, not a thrown
+   * sentinel. An earlier revision threw one and matched it on the way out, which
+   * could never work: `db.query()` rejects with only the first statement's
+   * error, so the sentinel was invisible and every skew surfaced as an unrelated
+   * failure (see `internal/query.ts`).
    *
    * Pass `null` for `recorded` when there is nothing worth keeping (an abandon,
    * or a finish with no completed interval); then no `focus_session` statement
@@ -226,42 +234,44 @@ export class FocusStateRepository extends BaseRepository {
   ): Promise<{ recorded?: FocusSession } | null> {
     const stmts = [
       `LET $live = (SELECT version FROM type::record('focus_state', $uid) WHERE version = $expected);`,
-      `IF array::len($live) = 0 { THROW '${VERSION_SKEW}'; };`,
-      ...(recorded ? [`CREATE focus_session CONTENT $session;`] : []),
-      `DELETE type::record('focus_state', $uid);`,
+      `LET $ok = array::len($live) > 0;`,
+      // Both writes hang off `$ok`, in the LET-around-IF form — the only shape a
+      // conditional write is accepted in inside a transaction (verified on
+      // v3.1.3; a bare `IF { CREATE }` statement fails the batch).
+      ...(recorded
+        ? [
+            `LET $made = (IF $ok { CREATE focus_session CONTENT $${SESSION_BINDING} } ELSE { [] });`,
+          ]
+        : [`LET $made = [];`]),
+      `LET $gone = (IF $ok { DELETE type::record('focus_state', $uid) } ELSE { [] });`,
+      `RETURN { ok: $ok, recorded: $made };`,
     ];
-    // BEGIN answers first, so statement `i` lands at `i + 1`; the CREATE is
-    // second-to-last whenever it is there at all.
-    const createIdx = recorded ? stmts.length - 1 : -1;
-    try {
-      const res = await this.once(() =>
-        this.db.query<unknown[]>(atomically(stmts), {
-          uid: userId,
-          expected: expectedVersion,
-          ...(recorded ? { session: { ...recorded, user: userId } } : {}),
-        }),
-      );
-      if (!recorded) return {};
-      const rows = res[createIdx];
-      const parsed = FocusSession.safeParse(
-        this.plain(Array.isArray(rows) ? rows[0] : rows),
-      );
-      // A session the engine wrote but we could not parse is still WRITTEN; the
-      // stop succeeded, and reporting it as a failure would invite a retry that
-      // records a second copy.
-      return parsed.success ? { recorded: parsed.data } : {};
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes(VERSION_SKEW)) return null;
-      throw e;
+    const results = await this.run(atomically(stmts), {
+      uid: userId,
+      expected: expectedVersion,
+      ...(recorded ? { [SESSION_BINDING]: { ...recorded, user: userId } } : {}),
+    });
+    const out = resultCarrying(results, "ok");
+    if (!out) {
+      throw new Error("Focus stop returned an unrecognized result");
     }
+    if (out.ok !== true) return null;
+    if (!recorded) return {};
+    const made = out.recorded;
+    const parsed = FocusSession.safeParse(
+      this.plain(Array.isArray(made) ? made[0] : made),
+    );
+    // A session the engine wrote but we could not parse is still WRITTEN; the
+    // stop succeeded, and reporting it as a failure would invite a retry that
+    // records a second copy.
+    return parsed.success ? { recorded: parsed.data } : {};
   }
 
   /** Drop the live timer outright — the unguarded erase, for the paths that
    *  own the decision already (account deletion, an admin sweep). Ordinary
    *  stops go through {@link stopAndRecord} so nothing is lost silently. */
   async delete(userId: string): Promise<void> {
-    await this.db.query(`DELETE type::record('focus_state', $uid);`, {
+    await this.run(`DELETE type::record('focus_state', $uid);`, {
       uid: userId,
     });
   }

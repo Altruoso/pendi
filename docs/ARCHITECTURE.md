@@ -41,7 +41,7 @@ pendi/
 │   │   ├── api/       @pendi/admin-api — internal cross-user admin & analytics (allowlist-gated)
 │   │   └── web/       @pendi/admin-web — the admin dashboard SPA
 │   └── discord/
-│       └── bot/       @pendi/discord-bot — the Discord bot (connected mode only)
+│       └── bot/       @pendi/discord-bot — the Discord bot (connected mode only; lands with the bot)
 ├── packages/
 │   ├── ts/
 │   │   ├── types/            @pendi/types            — shared Zod schemas + inferred types (tsdown)
@@ -51,7 +51,7 @@ pendi/
 │   │   ├── data/             @pendi/data             — SurrealDB repositories (server + embedded wasm)
 │   │   ├── engine/           @pendi/engine           — the pure planning engine (energy, recommender)
 │   │   ├── agent/            @pendi/agent            — LLM tools, persona/context, the streaming tool loop
-│   │   ├── bot-core/         @pendi/bot-core         — platform-agnostic bot SDK (publishable; see BOT.md)
+│   │   ├── bot-core/         @pendi/bot-core         — platform-agnostic bot SDK (publishable; lands with the bot)
 │   │   ├── billing/          @pendi/billing          — provider-agnostic billing + entitlement core
 │   │   ├── events/           @pendi/events           — the RabbitMQ event bus and its contracts
 │   │   ├── presets/          @pendi/presets          — curated goal/amenity/feed catalogs (pure data)
@@ -74,6 +74,10 @@ pendi/
 ```
 
 ### The chat-platform bot
+
+**Being built on `feat/discord-bot`** — the two rows marked "lands with the bot"
+above do not exist yet; the shared types, repositories and client methods they
+build on do.
 
 `apps/discord/bot` is a **connected-mode-only** surface, and the clearest case of
 the "collaboration features gate to the connected modes" rule below: a bot exists

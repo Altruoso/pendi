@@ -258,40 +258,43 @@ describe("TrackerRepository.setSignal — the ambient spec's three branches", ()
  * phone widget, a browser tab and a chat bot can all log the same glass of
  * water while their owner is looking at none of them.
  *
- * `logDelta` therefore does the arithmetic where the data is, in one
- * transaction. These tests pin the parts that are decidable from the SQL: what
- * the statement does, which refusals are distinguished, and that the answer
- * comes from the engine rather than from a guess.
+ * **These fakes answer in the shape the SDK really answers in.** An earlier
+ * revision faked `new Error("An error occurred: tracker_not_found")`, which no
+ * engine has ever produced: `db.query()` rejects with only the FIRST statement's
+ * error, so a sentinel thrown inside a transaction arrives as the generic
+ * "failed transaction" line and the branch that matched it could never run. The
+ * fiction passed; the code did not work. Every response below is therefore the
+ * `{ success, result?, error? }` entry `.responses()` returns.
  *
- * **The SurrealQL itself was verified against the pinned engine
- * (surrealdb/surrealdb:v3.1.3), not just asserted here.** Run against a real
- * database, this statement was confirmed to: increment and decrement one day;
- * floor at zero and REMOVE the day key at zero; leave `notes` and every sibling
- * day untouched; refuse another user's tracker as not-found; refuse a `derived`
- * tracker as not-manual; and ACCEPT both the legacy `self` source and a row
- * with no `source` column at all. That last pair is the reason the predicate is
- * not the obvious `source = 'manual'`: `TrackerSource` maps `self` forward on
- * read, so the obvious version silently refuses every tracker made before that
- * rename. A transaction's results were also confirmed to arrive one per
- * statement with BEGIN first, which is the offset the index arithmetic uses.
+ * **Verified against the pinned engine (surrealdb/surrealdb:v3.1.3) with the
+ * pinned SDK (2.0.3).** Run against a real database, this statement was
+ * confirmed to: increment and decrement one day; floor at zero and REMOVE the
+ * day key there; leave `notes` and every sibling day untouched; answer
+ * `not-found` for a missing tracker AND for another user's; answer `not-manual`
+ * for a `derived` one; and ACCEPT both the legacy `self` source and a row with
+ * no `source` column. Twelve concurrent +1 taps landed a count of 3 without a
+ * retry and 12 of 12 with one (32 of 32 at 32-way).
  */
 describe("TrackerRepository.logDelta — the atomic tap", () => {
-  /** SurrealDB answers a transaction with one result per statement, BEGIN
-   *  included and answering first, so the closing RETURN lands at index
-   *  `statementCount`. */
-  const engineAnswer = (index: number, payload: unknown) => {
-    const res: unknown[] = Array(index + 2).fill(null);
-    res[index] = payload;
-    return res;
-  };
+  /** One statement's answer, in the shape `.responses()` really returns. */
+  const ok = (result?: unknown) => ({ success: true, result });
+  const err = (message: string) => ({ success: false, error: { message } });
+  /** The engine's real wording when another writer committed first. */
+  const CONFLICT = err(
+    "Cannot COMMIT: Transaction conflict: Resource busy. This transaction can be retried",
+  );
+  /** What every OTHER statement of a failed transaction reports. */
+  const GENERIC = err("The query was not executed due to a failed transaction");
 
-  function logRepo(answer: unknown) {
+  /** `script[i]` is the per-statement response list for the i-th query call. */
+  function logRepo(...script: unknown[][]) {
     const calls: Call[] = [];
+    let i = 0;
     const db = {
-      query: async (sql: string, params: Record<string, unknown> = {}) => {
+      query: (sql: string, params: Record<string, unknown> = {}) => {
         calls.push({ sql, params });
-        if (answer instanceof Error) throw answer;
-        return answer;
+        const responses = script[i++] ?? [];
+        return { responses: async () => responses };
       },
     };
     return {
@@ -300,16 +303,22 @@ describe("TrackerRepository.logDelta — the atomic tap", () => {
     };
   }
 
-  const OK = engineAnswer(9, { date: "2026-08-11", value: 7 });
+  const answered = (outcome: string, value = 7) => [
+    ok(),
+    ok({ outcome, date: "2026-08-11", value }),
+    ok(),
+  ];
 
   it("returns the day and value the engine computed, not a predicted one", async () => {
-    const { r } = logRepo(OK);
-    const out = await r.logDelta("u1", "t1", "2026-08-11", 5);
-    expect(out).toEqual({ date: "2026-08-11", value: 7 });
+    const { r } = logRepo(answered("ok"));
+    expect(await r.logDelta("u1", "t1", "2026-08-11", 5)).toEqual({
+      date: "2026-08-11",
+      value: 7,
+    });
   });
 
   it("does the arithmetic in ONE transaction, never a read then a write", async () => {
-    const { r, calls } = logRepo(OK);
+    const { r, calls } = logRepo(answered("ok"));
     await r.logDelta("u1", "t1", "2026-08-11", 5);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.sql.startsWith("BEGIN TRANSACTION;")).toBe(true);
@@ -321,8 +330,18 @@ describe("TrackerRepository.logDelta — the atomic tap", () => {
     expect(calls[0]?.sql).toContain("$counts[$date] ?? 0");
   });
 
+  it("decides by RETURNING an outcome, never by throwing a sentinel", async () => {
+    // The bug this replaced: a THROWn sentinel is invisible to the client, so
+    // the branch reading it was dead code that reported every refusal as a
+    // generic failure.
+    const { r, calls } = logRepo(answered("ok"));
+    await r.logDelta("u1", "t1", "2026-08-11", 1);
+    expect(calls[0]?.sql).not.toContain("THROW");
+    expect(calls[0]?.sql).toContain("RETURN { outcome: $outcome");
+  });
+
   it("writes ONE key of data.counts, leaving notes and other days alone", async () => {
-    const { r, calls } = logRepo(OK);
+    const { r, calls } = logRepo(answered("ok"));
     await r.logDelta("u1", "t1", "2026-08-11", 1);
     const sql = calls[0]?.sql ?? "";
     // `object::extend` folds in a one-key patch built by `from_entries` — the
@@ -335,9 +354,7 @@ describe("TrackerRepository.logDelta — the atomic tap", () => {
   });
 
   it("floors at zero and REMOVES the day key there", async () => {
-    const { r, calls } = logRepo(
-      engineAnswer(9, { date: "2026-08-11", value: 0 }),
-    );
+    const { r, calls } = logRepo(answered("ok", 0));
     const out = await r.logDelta("u1", "t1", "2026-08-11", -100);
     const sql = calls[0]?.sql ?? "";
     expect(sql).toContain("math::max([0,");
@@ -348,7 +365,7 @@ describe("TrackerRepository.logDelta — the atomic tap", () => {
   });
 
   it("scopes the read to the user, so an id alone reaches nothing", async () => {
-    const { r, calls } = logRepo(OK);
+    const { r, calls } = logRepo(answered("ok"));
     await r.logDelta("u1", "t1", "2026-08-11", 1);
     expect(calls[0]?.sql).toContain("user = $uid");
     expect(calls[0]?.params.uid).toBe("u1");
@@ -357,11 +374,11 @@ describe("TrackerRepository.logDelta — the atomic tap", () => {
   it("distinguishes a missing tracker from a non-manual one", async () => {
     // Both refusals come from the SAME read inside the transaction, so the API
     // can answer 404 vs 409 without a second query to tell them apart.
-    const missing = logRepo(new Error("An error occurred: tracker_not_found"));
+    const missing = logRepo(answered("not-found"));
     expect(await missing.r.logDelta("u1", "nope", "2026-08-11", 1)).toBe(
       "not-found",
     );
-    const derived = logRepo(new Error("An error occurred: tracker_not_manual"));
+    const derived = logRepo(answered("not-manual"));
     expect(await derived.r.logDelta("u1", "t9", "2026-08-11", 1)).toBe(
       "not-manual",
     );
@@ -371,17 +388,57 @@ describe("TrackerRepository.logDelta — the atomic tap", () => {
     // The trap a bare `source = 'manual'` predicate falls into: `TrackerSource`
     // maps `self` forward on read and defaults an absent column to manual, so
     // the obvious gate refuses trackers that have always been tappable.
-    const { r, calls } = logRepo(OK);
+    const { r, calls } = logRepo(answered("ok"));
     await r.logDelta("u1", "t1", "2026-08-11", 1);
     const sql = calls[0]?.sql ?? "";
     expect(sql).toContain("($t.source ?? 'manual')");
     expect(sql).toContain("$src != 'manual' AND $src != 'self'");
   });
 
-  it("lets a real database failure through instead of calling it a refusal", async () => {
-    const { r } = logRepo(new Error("Connection refused"));
+  it("RETRIES the tap another writer beat to the row", async () => {
+    // The measured failure: SurrealDB refuses the loser of a race rather than
+    // serialising it, so without this most concurrent taps are dropped, not
+    // merged. The retryable wording lives on the COMMIT and is reachable ONLY
+    // through the per-statement responses.
+    const { r, calls } = logRepo(
+      [ok(), GENERIC, CONFLICT],
+      [ok(), GENERIC, CONFLICT],
+      answered("ok"),
+    );
+    expect(await r.logDelta("u1", "t1", "2026-08-11", 1)).toEqual({
+      date: "2026-08-11",
+      value: 7,
+    });
+    expect(calls).toHaveLength(3);
+  });
+
+  it("gives up after a bounded number of conflicts", async () => {
+    const { r, calls } = logRepo(
+      ...Array.from({ length: 9 }, () => [ok(), CONFLICT]),
+    );
     await expect(r.logDelta("u1", "t1", "2026-08-11", 1)).rejects.toThrow(
-      "Connection refused",
+      /can be retried/,
+    );
+    // Bounded: a permanently hot row must not spin forever.
+    expect(calls.length).toBeLessThanOrEqual(6);
+  });
+
+  it("reports the statement that actually broke, not the batch's first line", async () => {
+    // Every sibling statement of a failed transaction carries the same useless
+    // placeholder; the real reason is on the one that failed.
+    const { r } = logRepo([ok(), GENERIC, err("Specific parse failure")]);
+    await expect(r.logDelta("u1", "t1", "2026-08-11", 1)).rejects.toThrow(
+      "Specific parse failure",
+    );
+  });
+
+  it("throws rather than inventing a reading it cannot recognise", async () => {
+    // The batch is past its COMMIT by the time anything is read, so the write
+    // may well have landed. Answering `{ value: 0 }` here would put a number on
+    // screen for a day that just changed.
+    const { r } = logRepo([ok(), ok({ unexpected: true }), ok()]);
+    await expect(r.logDelta("u1", "t1", "2026-08-11", 1)).rejects.toThrow(
+      /unrecognized result/,
     );
   });
 });

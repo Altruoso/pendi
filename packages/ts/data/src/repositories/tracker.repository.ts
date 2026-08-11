@@ -4,21 +4,21 @@ import {
   type TrackerSignalSpec,
 } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import { resultCarrying, runQuery } from "../internal/query";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /**
- * The two sentinels {@link TrackerRepository.logDelta} throws INSIDE its
- * transaction to abort it, and matches on the way out.
+ * The refusals {@link TrackerRepository.logDelta} can come back with.
  *
- * SurrealDB rolls a transaction back on `THROW`, which is what lets one query
- * both DECIDE and WRITE: the refusal reaches the caller having changed nothing.
- * The strings are ours rather than the engine's, so matching them is exact —
- * a vendor's phrasing changes between versions, and a mis-matched refusal here
- * would look like a successful log of zero.
+ * They travel as a VALUE the transaction returns, not as a thrown error. An
+ * earlier revision threw a sentinel and matched it on the way out, which was
+ * silently inert: `db.query()` rejects with only the first statement's error,
+ * so every refusal arrived as the generic "The query was not executed due to a
+ * failed transaction" and no branch could tell them apart (see
+ * `internal/query.ts`). A returned discriminant needs no error channel at all.
  */
-const NOT_FOUND = "tracker_not_found";
-const NOT_MANUAL = "tracker_not_manual";
+type LogOutcome = "ok" | "not-found" | "not-manual";
 
 /**
  * A tracker meta patch, plus the two META fields that must be able to say
@@ -193,6 +193,15 @@ export class TrackerRepository extends BaseRepository {
    * computed and the write applied inside ONE transaction, and the value that
    * comes back is what the row now holds rather than what the caller guessed.
    *
+   * **A transaction is necessary but not sufficient.** SurrealDB's optimistic
+   * engine refuses the loser of a race rather than serialising it, so under real
+   * contention most taps are REJECTED, not merged: twelve concurrent +1s on one
+   * row landed a count of THREE when this simply let the rejection propagate.
+   * (A single-statement version conflicts the same way — the transaction is not
+   * the cause.) `runQuery` retries the loser, which is safe precisely because a
+   * conflicted batch commits nothing; with it, twelve of twelve land, and
+   * thirty-two of thirty-two. Measured on the pinned engine, both ways.
+   *
    * Four decisions worth stating, because every door has to agree on them:
    *
    * - **The result floors at 0**, so undoing more than you logged is harmless.
@@ -223,51 +232,64 @@ export class TrackerRepository extends BaseRepository {
     const stmts = [
       `LET $rows = (SELECT * FROM tracker
          WHERE meta::id(id) = $tid AND ${USER_WHERE} LIMIT 1);`,
-      `IF array::len($rows) = 0 { THROW '${NOT_FOUND}'; };`,
       `LET $t = $rows[0];`,
       // The forward-mapped source set from `TrackerSource`'s preprocess: absent
       // is the schema's default, and `self` is what `manual` used to be called.
       `LET $src = ($t.source ?? 'manual');`,
-      `IF $src != 'manual' AND $src != 'self' { THROW '${NOT_MANUAL}'; };`,
+      // The whole decision, as a value. Nothing throws, so nothing depends on
+      // an error message the client is never shown.
+      `LET $outcome = IF array::len($rows) = 0 { 'not-found' }
+         ELSE IF ($src != 'manual' AND $src != 'self') { 'not-manual' }
+         ELSE { 'ok' };`,
       `LET $counts = ($t.data.counts ?? {});`,
       `LET $next = math::max([0, ($counts[$date] ?? 0) + $delta]);`,
+      // The write, gated on that decision. It is a LET around an IF rather than
+      // a bare `IF { UPDATE }` statement because only the expression form is
+      // accepted inside a transaction (verified on v3.1.3; the statement form
+      // fails the batch).
+      //
       // A dynamic KEY, without dynamic bracket assignment: `object::from_entries`
       // builds the one-key patch and `object::extend` folds it in, leaving every
-      // sibling day exactly as it was.
-      `UPDATE type::record('tracker', $tid) SET
-         data.counts = IF $next > 0 {
-           object::extend($counts, object::from_entries([[$date, $next]]))
-         } ELSE {
-           object::remove($counts, [$date])
-         },
-         updatedAt = $now;`,
-      `RETURN { date: $date, value: $next };`,
+      // sibling day — and `notes` — exactly as it was.
+      `LET $written = (IF $outcome = 'ok' {
+         UPDATE type::record('tracker', $tid) SET
+           data.counts = IF $next > 0 {
+             object::extend($counts, object::from_entries([[$date, $next]]))
+           } ELSE {
+             object::remove($counts, [$date])
+           },
+           updatedAt = $now
+       } ELSE { [] });`,
+      `RETURN { outcome: $outcome, date: $date, value: $next };`,
     ];
-    try {
-      const res = await this.db.query<unknown[]>(
-        ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n"),
-        {
-          tid: trackerId,
-          uid: userId,
-          date,
-          delta,
-          now: new Date().toISOString(),
-        },
+    const results = await runQuery(
+      this.db,
+      ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n"),
+      {
+        tid: trackerId,
+        uid: userId,
+        date,
+        delta,
+        now: new Date().toISOString(),
+      },
+    );
+    const out = resultCarrying(results, "outcome");
+    const outcome = out?.outcome as LogOutcome | undefined;
+    if (outcome === "not-found" || outcome === "not-manual") return outcome;
+    if (
+      outcome !== "ok" ||
+      typeof out?.value !== "number" ||
+      typeof out?.date !== "string"
+    ) {
+      // The write may well have COMMITTED — this batch is past its COMMIT by the
+      // time anything is read. Reporting a cheerful `{ value: 0 }` for a shape
+      // nobody recognises would invent a reading for a day that just changed,
+      // and the caller would render it. Fail loudly instead.
+      throw new Error(
+        `Tracker log returned an unrecognized result for ${trackerId}`,
       );
-      // BEGIN answers first, so the closing RETURN is the last statement's
-      // result: `stmts.length` once the offset is applied.
-      const out = res[stmts.length] as
-        | { date?: unknown; value?: unknown }
-        | undefined;
-      return typeof out?.value === "number" && typeof out?.date === "string"
-        ? { date: out.date, value: out.value }
-        : { date, value: 0 };
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes(NOT_FOUND)) return "not-found";
-      if (msg.includes(NOT_MANUAL)) return "not-manual";
-      throw e;
     }
+    return { date: out.date, value: out.value };
   }
 
   async remove(userId: string, id: string): Promise<void> {
