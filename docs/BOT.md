@@ -465,14 +465,18 @@ https://discord.com/oauth2/authorize
 - **`bot`** is what lets it be added to a server as a member.
 - **`permissions=19456`** is three permissions and no more:
 
-  | bit     | permission    | why                                                  |
-  | ------- | ------------- | ---------------------------------------------------- |
-  | `2048`  | Send Messages | a reply that overflows one message sends a follow-up |
-  | `16384` | Embed Links   | the cards — a focus timer, a preview                 |
-  | `1024`  | View Channel  | so a channel it was invited to is addressable at all |
+  | bit     | permission    | why                                                   |
+  | ------- | ------------- | ----------------------------------------------------- |
+  | `2048`  | Send Messages | a reply that overflows one message sends a follow-up  |
+  | `16384` | Embed Links   | the cards — a day, a focus timer, a list with posters |
+  | `1024`  | View Channel  | so a channel it was invited to is addressable at all  |
 
   It asks for no Manage, no Read Message History, no Mention Everyone. A person
   granting this is granting the ability to answer them, and nothing else.
+
+  **Not Attach Files.** A poster is a URL on the embed, which Discord fetches
+  itself; the bot uploads nothing. Adding that permission would widen the grant
+  for a capability nothing here uses.
 
 ### 5. Register the commands
 

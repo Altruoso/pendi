@@ -57,6 +57,18 @@ export const DISCORD_TEXT_LIMITS = {
   embedDescription: 4096,
   fieldName: 256,
   fieldValue: 1024,
+  /** An embed's footer — where "Page 2 of 5" goes, drawn small and grey. */
+  footerText: 2048,
+  /**
+   * Every character of every embed on ONE message, summed.
+   *
+   * The odd one out: a ceiling on the whole message rather than on any string
+   * in it, so no per-field clamp can enforce it and nothing noticed it while a
+   * message carried a single embed. Discord rejects the message outright when
+   * it is exceeded — the person sees nothing at all, which is the failure this
+   * file's header says never to trade a clipped string for.
+   */
+  embedTotal: 6000,
   /** Derived: the core folds a button's label to this, so drawing it any wider
    *  would clip a string the core already considered final. */
   buttonLabel: CORE_DISCORD_LIMITS.labelChars,
@@ -71,6 +83,20 @@ export const DISCORD_TEXT_LIMITS = {
 export const DISCORD_LAYOUT = {
   actionRows: 5,
   buttonsPerRow: 5,
+  /**
+   * How long a card row can be and still read as a column.
+   *
+   * Discord lays `inline` fields three to a line, so each one gets roughly a
+   * third of the embed's width; past about this many characters the value wraps
+   * and the three columns stop lining up. Not a ceiling Discord enforces — it
+   * is the point where side-by-side stops being an improvement, which is a
+   * layout fact about the same vendor and belongs beside the rest of them.
+   *
+   * Safe to tune for layout: an instant is recognised by identity rather than
+   * by length (see `toField`), so moving this number cannot silently decide
+   * anything about timestamps.
+   */
+  inlineFieldChars: 24,
   /** Arguments one slash command (or one of its subcommands) may declare, and
    *  choices one argument may offer. Registration, never rendering. */
   commandOptions: 25,

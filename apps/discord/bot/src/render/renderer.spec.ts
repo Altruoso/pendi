@@ -1,4 +1,9 @@
-import { ButtonStyle, ComponentType, TextInputStyle } from 'discord.js';
+import {
+  ButtonStyle,
+  ComponentType,
+  TextInputStyle,
+  type APIEmbed,
+} from 'discord.js';
 import {
   buttonBudget,
   capLimit,
@@ -6,6 +11,7 @@ import {
   decodeAction,
   DISCORD_LIMITS,
   MemoryPendingActionStore,
+  PAGE_CONTROL_SLOTS,
   type BotButton,
   type Reply,
 } from '@pendi/bot-core';
@@ -31,6 +37,18 @@ const button = (
   action: { kind: 'pomodoro.ctl', op: 'stop' },
   textFallback: `/focus stop`,
 });
+
+/** What Discord counts against ONE message's 6000-character embed budget. */
+const size = (embeds: APIEmbed[]): number =>
+  embeds.reduce(
+    (n, e) =>
+      n +
+      (e.title?.length ?? 0) +
+      (e.description?.length ?? 0) +
+      (e.footer?.text.length ?? 0) +
+      (e.fields ?? []).reduce((k, f) => k + f.name.length + f.value.length, 0),
+    0,
+  );
 
 describe('capabilitiesFor', () => {
   it('is ephemeral in a guild and not in a DM', () => {
@@ -104,7 +122,7 @@ describe('renderReply — text', () => {
 });
 
 describe('renderReply — cards', () => {
-  it('draws a card as one clementine embed', async () => {
+  it('draws a card as one clementine embed, and says the answer once', async () => {
     const reply: Reply = {
       text: 'Focusing — 12 min left',
       card: {
@@ -117,10 +135,13 @@ describe('renderReply — cards', () => {
       },
     };
     const rendered = await renderReply(reply, caps, store());
+    // The text is IN the embed, not beside it — and the subtitle, which the
+    // text already contains word for word, is not repeated under it.
+    expect(rendered.primary.content).toBe('');
     expect(rendered.primary.embeds).toEqual([
       {
         title: 'Focusing',
-        description: '12 min left',
+        description: 'Focusing — 12 min left',
         color: CLEMENTINE,
         fields: [
           { name: 'Phase', value: 'Focusing', inline: true },
@@ -179,6 +200,653 @@ describe('renderReply — cards', () => {
       store(),
     );
     expect(rendered.primary.embeds[0]?.fields?.[0]?.value).toBe('—');
+  });
+});
+
+describe('renderReply — the fold', () => {
+  // What `/day` actually sends: the text carries the WHOLE answer, heading
+  // included, because the poorest surface gets `text` and nothing else. The
+  // card then re-says the heading as its title. Drawn beside each other those
+  // were two boxes saying one thing; folded naively they stack into a title
+  // with the identical line directly under it, which is the same duplication
+  // one row further down.
+  const day: Reply = {
+    text: 'Monday 11 August\n09:00 Deep work\n11:00 Walk\n13:00 Lunch with Sam',
+    card: {
+      title: 'Monday 11 August',
+      subtitle: 'A calm one — three things and space between them.',
+    },
+  };
+
+  it('folds the text into the card and says the heading once', async () => {
+    const rendered = await renderReply(day, caps, store());
+    expect(rendered.primary.content).toBe('');
+    expect(rendered.primary.embeds).toHaveLength(1);
+    expect(rendered.primary.embeds[0]).toEqual({
+      title: 'Monday 11 August',
+      description:
+        'A calm one — three things and space between them.\n\n09:00 Deep work\n11:00 Walk\n13:00 Lunch with Sam',
+      color: CLEMENTINE,
+    });
+    expect(rendered.followUps).toEqual([]);
+  });
+
+  it('drops a first line only when it is EXACTLY the title', async () => {
+    // Partial overlap has to survive: the body carries a number the title does
+    // not, and dropping it would lose the answer rather than a repeat.
+    const rendered = await renderReply(
+      {
+        text: 'Focusing — 12 min left',
+        card: { title: 'Focusing' },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.description).toBe(
+      'Focusing — 12 min left',
+    );
+  });
+
+  it('keeps the repeated line when the title is too long to survive whole', async () => {
+    // The strip is lossless only while the title is drawn intact. Past 256 the
+    // title is clamped, so dropping the body line that said the whole thing
+    // would take the missing tail with it — those characters would be nowhere.
+    const heading = 'z'.repeat(300);
+    const rendered = await renderReply(
+      {
+        text: `${heading}\n09:00 Deep work`,
+        card: { title: heading },
+      },
+      caps,
+      store(),
+    );
+    const embed = rendered.primary.embeds[0];
+    expect(embed?.title).toHaveLength(256);
+    expect(embed?.description).toContain(heading);
+    expect(embed?.description).toContain('09:00 Deep work');
+  });
+
+  it('keeps the card when the text was nothing but the heading', async () => {
+    const rendered = await renderReply(
+      { text: 'Nothing planned', card: { title: 'Nothing planned' } },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe('');
+    expect(rendered.primary.embeds[0]?.title).toBe('Nothing planned');
+    expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+
+  it('leaves a reply with no card exactly as it was', async () => {
+    const rendered = await renderReply({ text: 'All done ✓' }, caps, store());
+    expect(rendered.primary.content).toBe('All done ✓');
+    expect(rendered.primary.embeds).toEqual([]);
+  });
+
+  it('links the title where the card points, and nowhere else', async () => {
+    const rendered = await renderReply(
+      { text: 'Tracking it.', card: { title: 'The Bear', url: 'https://x/1' } },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.url).toBe('https://x/1');
+  });
+
+  it('spends the description, then continues in messages', async () => {
+    // A description holds 4096 and a message holds 2000, so the ceilings the
+    // two cuts answer to are different numbers. The alternative — refusing to
+    // fold anything over 4096 — would give the fullest days the bare-text
+    // layout this change exists to remove.
+    const text = 'word '.repeat(1400).trim();
+    const rendered = await renderReply(
+      { text, card: { title: 'A long one' } },
+      caps,
+      store(),
+    );
+    const description = rendered.primary.embeds[0]?.description ?? '';
+    expect(description.length).toBeGreaterThan(2000);
+    expect(description.length).toBeLessThanOrEqual(4096);
+    expect(rendered.followUps.length).toBeGreaterThan(0);
+    for (const message of rendered.followUps) {
+      expect(message.content.length).toBeLessThanOrEqual(2000);
+      expect(message.embeds).toEqual([]);
+    }
+    // Nothing but whitespace is dropped across the seam.
+    const drawn = [description, ...rendered.followUps.map((m) => m.content)];
+    expect(drawn.join('').replace(/\s+/g, '')).toBe(text.replace(/\s+/g, ''));
+  });
+
+  it('repairs a code fence the description cut in half', async () => {
+    // Without this the embed ends on an unterminated fence and the message
+    // after it renders the rest of the block as prose — the same answer, shown
+    // two different ways, for no reason the reader can see.
+    const text = `${'a '.repeat(2020)}\`\`\`\n${'code line\n'.repeat(60)}\`\`\``;
+    const rendered = await renderReply(
+      { text, card: { title: 'Fenced' } },
+      caps,
+      store(),
+    );
+    const description = rendered.primary.embeds[0]?.description ?? '';
+    expect(description.endsWith('```')).toBe(true);
+    expect(rendered.followUps[0]?.content.startsWith('```')).toBe(true);
+  });
+
+  it('keeps the text as a heading when there is more than one card', async () => {
+    // With several cards the text is the sentence over the LIST, not any one
+    // row's body; folding it into row one would caption a single title with the
+    // whole list's summary.
+    const rendered = await renderReply(
+      {
+        text: "Two things you're watching",
+        card: { title: 'The Bear' },
+        cards: [{ title: 'Andor' }],
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe("Two things you're watching");
+    expect(rendered.primary.embeds).toHaveLength(2);
+    expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+
+  it('never lets a CONTINUATION absorb its own lead-in, image or not', async () => {
+    // `degrade` builds card overflow as `{ text: "…and more:", card }`, so any
+    // tail of exactly one card lands in the fold — and an imageless card is the
+    // majority case, where `prominence` has no opinion to offer. Folded in, the
+    // lead-in becomes the last line INSIDE the final embed of the answer,
+    // promising rows that are not coming.
+    const titles = Array.from({ length: 11 }, (_, i) => `t${i}`);
+    const rendered = await renderReply(
+      {
+        text: '11 things',
+        card: { title: titles[0] },
+        cards: titles.slice(1).map((title) => ({ title })),
+      },
+      caps,
+      store(),
+    );
+    const tail = rendered.followUps.at(-1);
+    expect(tail?.embeds).toHaveLength(1);
+    expect(tail?.content).toBe('…and more:');
+    expect(tail?.embeds[0]?.description).toBeUndefined();
+  });
+
+  it('does not let a lone list ROW swallow the message it arrived in', async () => {
+    // The eleventh tracked title, pushed to a follow-up by itself. `inset` says
+    // "I am a row", and a row is a row whether or not it has siblings — so
+    // "…and more:" stays a message rather than becoming that title's blurb.
+    const rendered = await renderReply(
+      {
+        text: '…and more:',
+        card: {
+          title: 'Andor',
+          image: { url: 'https://img/andor.jpg', prominence: 'inset' },
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe('…and more:');
+    expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+});
+
+describe('renderReply — lists and pictures', () => {
+  const row = (title: string): NonNullable<Reply['cards']>[number] => ({
+    title,
+    subtitle: 'Season 2 · 4 of 10',
+    url: `https://pendi.io/m/${title}`,
+    image: { url: `https://img/${title}.jpg`, prominence: 'inset', alt: title },
+  });
+
+  it('draws a list as one embed per row, each with its own poster', async () => {
+    const titles = ['The Bear', 'Andor', 'Severance'];
+    const rendered = await renderReply(
+      {
+        text: "Three things you're watching",
+        card: row(titles[0]),
+        cards: titles.slice(1).map(row),
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds).toHaveLength(3);
+    expect(rendered.primary.embeds.map((e) => e.title)).toEqual(titles);
+    for (const embed of rendered.primary.embeds) {
+      // Small and right-aligned, so three rows still read as three rows.
+      expect(embed.thumbnail?.url).toBe(`https://img/${embed.title}.jpg`);
+      expect(embed.image).toBeUndefined();
+      expect(embed.color).toBe(CLEMENTINE);
+    }
+  });
+
+  it('draws a hero as the full-width image, not a thumbnail', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'Tracking it.',
+        card: {
+          title: 'The Bear',
+          image: { url: 'https://img/poster.jpg', prominence: 'hero' },
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.image?.url).toBe(
+      'https://img/poster.jpg',
+    );
+    expect(rendered.primary.embeds[0]?.thumbnail).toBeUndefined();
+  });
+
+  it('draws every row a platform admits to, and loses none of the rest', async () => {
+    const titles = Array.from({ length: 14 }, (_, i) => `t${i}`);
+    const rendered = await renderReply(
+      {
+        text: '14 things',
+        card: row(titles[0]),
+        cards: titles.slice(1).map(row),
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds).toHaveLength(DISCORD_LIMITS.cards);
+    const drawn = [
+      ...rendered.primary.embeds,
+      ...rendered.followUps.flatMap((m) => m.embeds),
+    ];
+    expect(drawn.map((e) => e.title)).toEqual(titles);
+  });
+
+  it('keeps every message under the aggregate embed budget', async () => {
+    // Discord sums every character of every embed on a message and refuses the
+    // whole message over 6000 — the person sees NOTHING, which is the one
+    // failure mode this adapter trades clipped strings to avoid. Ten rows of
+    // four hundred characters is fine; ten of six hundred is over.
+    const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    const wordy = (title: string) => ({ title, subtitle: 'x'.repeat(600) });
+    const rendered = await renderReply(
+      {
+        text: 'Ten wordy things',
+        card: wordy(titles[0]),
+        cards: titles.slice(1).map(wordy),
+      },
+      caps,
+      store(),
+    );
+    const messages = [rendered.primary, ...rendered.followUps];
+    for (const message of messages) {
+      expect(size(message.embeds)).toBeLessThanOrEqual(6000);
+    }
+    // Spilled, never dropped — the seventh row is not less real than the sixth.
+    expect(rendered.primary.embeds.length).toBeLessThan(10);
+    expect(messages.flatMap((m) => m.embeds).map((e) => e.title)).toEqual(
+      titles,
+    );
+  });
+
+  it('clips a card that would be refused even alone on a message', async () => {
+    // Reachable only through rows: twenty-five of them, each clamped to
+    // Discord's own 1024, is 25000 before anything unusual has happened.
+    const rendered = await renderReply(
+      {
+        text: 'x',
+        card: {
+          title: 'x',
+          fields: Array.from({ length: 25 }, (_, i) => ({
+            label: `f${i}`,
+            value: 'v'.repeat(1024),
+          })),
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(size(rendered.primary.embeds)).toBeLessThanOrEqual(6000);
+    const fields = rendered.primary.embeds[0]?.fields ?? [];
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.length).toBeLessThan(25);
+    expect(rendered.primary.embeds[0]?.title).toBe('x');
+    // And the clip is VISIBLE. Every other cut in this file is marked, and a
+    // row is more load-bearing than a character: a reader who cannot see that
+    // rows went is a reader who thinks this is the whole card.
+    expect(fields.at(-1)?.value.endsWith('…')).toBe(true);
+    expect(fields.slice(0, -1).every((f) => !f.value.endsWith('…'))).toBe(true);
+  });
+
+  it('puts a short row beside its neighbours and a long one on its own line', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'x',
+        card: {
+          title: 'x',
+          fields: [
+            { label: 'Phase', value: 'Focusing' },
+            {
+              label: 'Why',
+              value: 'Because the afternoon is where this one always slips',
+            },
+          ],
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.fields?.map((f) => f.inline)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('keeps an instant inline however it was spelled', async () => {
+    // Same instant, three spellings, one rendered width. Keying off LENGTH made
+    // the 24-character Z form inline by a zero-margin coincidence and dropped
+    // the 29-character offset form full width, for markup Discord draws
+    // identically.
+    const rendered = await renderReply(
+      {
+        text: 'x',
+        card: {
+          title: 'x',
+          fields: [
+            { label: 'Ends', value: '2026-08-11T14:32:00.000Z' },
+            { label: 'Also', value: '2026-08-11T20:02:00.000+05:30' },
+            { label: 'Then', value: '2026-08-11T14:32:00Z' },
+          ],
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.fields?.map((f) => f.inline)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+  });
+});
+
+describe('renderReply — page controls', () => {
+  const paged = (page: number, pageCount: number): Reply => ({
+    text: 'Your playlist',
+    card: { title: `Page ${page}` },
+    paging: { page, pageCount, cursor: 'c1', textFallback: '/playlist list' },
+  });
+
+  const labels = (rendered: { primary: { components: unknown[] } }) =>
+    (
+      rendered.primary.components as {
+        components: { label?: string; custom_id?: string }[];
+      }[]
+    ).flatMap((r) => r.components.map((c) => c.label));
+
+  const idFor = (
+    rendered: { primary: { components: unknown[] } },
+    label: string,
+  ) =>
+    (
+      rendered.primary.components as {
+        components: { label?: string; custom_id?: string }[];
+      }[]
+    )
+      .flatMap((r) => r.components)
+      .find((c) => c.label === label)?.custom_id ?? '';
+
+  it('offers only Next on the first page', async () => {
+    const rendered = await renderReply(paged(1, 5), caps, store());
+    expect(labels(rendered)).toEqual(['Next']);
+    // Unbounded `page - 1` here would encode page 0, which `decodeAction`
+    // refuses — a freshly drawn button answering "that button is from an older
+    // Pendi".
+    expect(decodeAction(idFor(rendered, 'Next'))).toEqual({
+      kind: 'page.turn',
+      cursor: 'c1',
+      page: 2,
+    });
+  });
+
+  it('offers only Previous on the last page', async () => {
+    const rendered = await renderReply(paged(5, 5), caps, store());
+    expect(labels(rendered)).toEqual(['Previous']);
+    expect(decodeAction(idFor(rendered, 'Previous'))).toEqual({
+      kind: 'page.turn',
+      cursor: 'c1',
+      page: 4,
+    });
+  });
+
+  it('offers both in the middle', async () => {
+    const rendered = await renderReply(paged(3, 5), caps, store());
+    expect(labels(rendered)).toEqual(['Previous', 'Next']);
+    expect(decodeAction(idFor(rendered, 'Previous'))).toMatchObject({
+      page: 2,
+    });
+    expect(decodeAction(idFor(rendered, 'Next'))).toMatchObject({ page: 4 });
+  });
+
+  it('draws no controls at all for a list that fits on one page', async () => {
+    // `degrade` drops the affordance at a pageCount of 1, so no dead button is
+    // ever drawn — the same rule the bounds above apply one step in.
+    const rendered = await renderReply(paged(1, 1), caps, store());
+    expect(rendered.primary.components).toEqual([]);
+    expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
+  });
+
+  it('draws no navigation for a reply that cannot describe its own list', async () => {
+    // An empty cursor encodes to an id `decodeAction` refuses, so the buttons
+    // would be dead the moment they were drawn — the same failure the bounds
+    // prevent, arriving by a different door. `degrade` sanitises page and
+    // pageCount but cannot judge a cursor, since only the command that minted
+    // it knows what it says.
+    const rendered = await renderReply(
+      {
+        text: 'Your playlist',
+        paging: { page: 2, pageCount: 5, cursor: '', textFallback: '/x' },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.components).toEqual([]);
+  });
+
+  it('says where you are in the footer, under the last row', async () => {
+    const rendered = await renderReply(
+      { ...paged(3, 5), cards: [{ title: 'second' }] },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
+    expect(rendered.primary.embeds[1]?.footer).toEqual({ text: 'Page 3 of 5' });
+  });
+
+  it('keeps the position on the message holding the buttons when rows pack', async () => {
+    // Attached before the deal, the footer travelled with the LAST row of the
+    // whole answer — so the first message carried Previous and Next with no
+    // idea where they led, and a trailing message ended "Page 2 of 4" with
+    // nothing to act on. The earlier footer spec used two small cards that
+    // never packed, so it could not see this.
+    const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    const wordy = (title: string) => ({ title, subtitle: 'x'.repeat(600) });
+    const rendered = await renderReply(
+      {
+        text: 'Ten wordy things',
+        card: wordy(titles[0]),
+        cards: titles.slice(1).map(wordy),
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/playlist list',
+        },
+      },
+      caps,
+      store(),
+    );
+
+    // It packed, or this proves nothing — and nothing was lost doing it.
+    const spilled = rendered.followUps.filter((m) => m.embeds.length > 0);
+    expect(spilled.length).toBeGreaterThan(0);
+    expect(
+      [rendered.primary, ...spilled]
+        .flatMap((m) => m.embeds)
+        .map((e) => e.title),
+    ).toEqual(titles);
+
+    // The position sits on the primary — the only message with components.
+    const primaryEmbeds = rendered.primary.embeds;
+    expect(primaryEmbeds.at(-1)?.footer).toEqual({ text: 'Page 2 of 4' });
+    expect(labels(rendered)).toEqual(['Previous', 'Next']);
+    for (const message of spilled) {
+      for (const embed of message.embeds) expect(embed.footer).toBeUndefined();
+      expect(message.components).toEqual([]);
+    }
+    // Said once, and the footer's characters were paid for by the packer.
+    const footers = [rendered.primary, ...rendered.followUps]
+      .flatMap((m) => m.embeds)
+      .filter((e) => e.footer);
+    expect(footers).toHaveLength(1);
+    for (const message of [rendered.primary, ...rendered.followUps]) {
+      expect(size(message.embeds)).toBeLessThanOrEqual(6000);
+    }
+  });
+
+  it('pays for the footer out of the budget it is attached after', async () => {
+    // The footer is attached AFTER packing, so its characters have to be held
+    // back during. Ten rows of exactly 600 is exactly 6000 — the packer would
+    // otherwise keep all ten, and the eleven characters of "Page 2 of 4" would
+    // push the finished message to 6011 and be refused whole.
+    const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    const exact = (title: string) => ({ title, subtitle: 'x'.repeat(598) });
+    const rendered = await renderReply(
+      {
+        text: 'Exactly six thousand',
+        card: exact(titles[0]),
+        cards: titles.slice(1).map(exact),
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/playlist list',
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(size(rendered.primary.embeds)).toBeLessThanOrEqual(6000);
+    expect(rendered.primary.embeds).toHaveLength(9);
+    expect(rendered.primary.embeds.at(-1)?.footer).toEqual({
+      text: 'Page 2 of 4',
+    });
+  });
+
+  it('withholds the position too when it cannot offer the turn', async () => {
+    // Half the affordance is not a kindness: core names "page 2 of 5 for
+    // somebody with no way to reach page 3" as its own failure mode.
+    const rendered = await renderReply(
+      {
+        text: 'Your playlist',
+        card: { title: 'Row' },
+        paging: { page: 2, pageCount: 5, cursor: '   ', textFallback: '/x' },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.components).toEqual([]);
+    expect(rendered.primary.embeds[0]?.footer).toBeUndefined();
+    expect(rendered.primary.content).not.toContain('Page 2 of 5');
+  });
+
+  it('says where you are in subtext when there is no embed to hold it', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'Your to-dos',
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/todo list',
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds).toEqual([]);
+    expect(rendered.primary.content).toBe('Your to-dos\n-# Page 2 of 4');
+  });
+
+  it('leaves room for that line rather than overflowing the message', async () => {
+    const rendered = await renderReply(
+      {
+        text: 'word '.repeat(600).trim(),
+        paging: {
+          page: 2,
+          pageCount: 4,
+          cursor: 'c1',
+          textFallback: '/todo list',
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content.length).toBeLessThanOrEqual(2000);
+    expect(rendered.primary.content.endsWith('\n-# Page 2 of 4')).toBe(true);
+  });
+
+  it('survives row packing beside a select and a full set of buttons', async () => {
+    // `degrade` holds PAGE_CONTROL_SLOTS back out of maxButtons when paging
+    // survives, so eighteen actions plus two controls is twenty — four rows,
+    // which is what a select leaves.
+    const rendered = await renderReply(
+      {
+        ...paged(3, 5),
+        actions: Array.from({ length: MAX_BUTTONS }, (_, i) => button(`b${i}`)),
+        choices: {
+          placeholder: 'Pick a to-do',
+          options: [
+            {
+              label: 'Buy milk',
+              action: { kind: 'todo.done', todoId: 'todo:1' },
+              textFallback: '/todo done buy milk',
+            },
+          ],
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.components).toHaveLength(DISCORD_LAYOUT.actionRows);
+    for (const row of rendered.primary.components) {
+      expect(row.components.length).toBeLessThanOrEqual(
+        DISCORD_LAYOUT.buttonsPerRow,
+      );
+    }
+    const drawn = labels(rendered);
+    expect(drawn).toContain('Previous');
+    expect(drawn).toContain('Next');
+    // Eighteen of the reply's own buttons, plus the two controls.
+    expect(drawn.filter((l) => l?.startsWith('b'))).toHaveLength(
+      MAX_BUTTONS - PAGE_CONTROL_SLOTS,
+    );
+  });
+
+  it('drops a verb rather than the navigation when the budget is overspent', async () => {
+    // A guard, not a policy: with caps composed correctly this cannot happen.
+    // If it does, a missing verb is an inconvenience and a missing "next" is a
+    // list you cannot reach the end of.
+    const roomy = { ...caps, maxButtons: 60 };
+    const rendered = await renderReply(
+      {
+        ...paged(3, 5),
+        actions: Array.from({ length: 58 }, (_, i) => button(`b${i}`)),
+      },
+      roomy,
+      store(),
+    );
+    expect(rendered.primary.components).toHaveLength(DISCORD_LAYOUT.actionRows);
+    const drawn = labels(rendered);
+    expect(drawn.slice(-2)).toEqual(['Previous', 'Next']);
+    expect(drawn).toHaveLength(
+      DISCORD_LAYOUT.actionRows * DISCORD_LAYOUT.buttonsPerRow,
+    );
   });
 });
 

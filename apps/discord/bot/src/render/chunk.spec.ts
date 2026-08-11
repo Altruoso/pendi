@@ -1,4 +1,4 @@
-import { chunkText, cutAtBoundary } from './chunk';
+import { chunkText, chunkWithHead, cutAtBoundary } from './chunk';
 
 /** Every non-whitespace character survives, once, in order. This is the
  *  property that actually matters: a chunker that eats the last word of every
@@ -95,5 +95,44 @@ describe('cutAtBoundary', () => {
   it('always consumes at least one character', () => {
     const cut = cutAtBoundary('xxxx', 1);
     expect(cut?.consumed).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('chunkWithHead', () => {
+  it('cuts the head at its own budget and the rest at the other', () => {
+    // The whole point: an embed description and a message answer to different
+    // ceilings, so one call cannot be `chunkText` with a single limit.
+    const text = 'word '.repeat(400).trim();
+    const { head, rest } = chunkWithHead(text, 1000, 200);
+    expect(head.length).toBeGreaterThan(200);
+    expect(head.length).toBeLessThanOrEqual(1000);
+    for (const piece of rest) expect(piece.length).toBeLessThanOrEqual(200);
+    expect([head, ...rest].join('').replace(/\s+/g, '')).toBe(
+      text.replace(/\s+/g, ''),
+    );
+  });
+
+  it('keeps the whole text as the head when it fits', () => {
+    expect(chunkWithHead('short', 1000)).toEqual({ head: 'short', rest: [] });
+  });
+
+  it('is nothing at all for text with nothing in it', () => {
+    expect(chunkWithHead('   ', 1000)).toEqual({ head: '', rest: [] });
+  });
+
+  it('repairs a fence across the seam, leaving every piece balanced', () => {
+    const text = `${'a '.repeat(100)}\`\`\`\n${'code\n'.repeat(40)}\`\`\``;
+    const { head, rest } = chunkWithHead(text, 220, 100);
+    expect(head.endsWith('```')).toBe(true);
+    expect(rest[0]?.startsWith('```')).toBe(true);
+    // An odd count is a fence left hanging — the failure this guards against.
+    for (const piece of [head, ...rest]) {
+      expect((piece.split('```').length - 1) % 2).toBe(0);
+    }
+  });
+
+  it('refuses a limit that cannot make progress', () => {
+    expect(() => chunkWithHead('x', 0)).toThrow(RangeError);
+    expect(() => chunkWithHead('x', 10, 0)).toThrow(RangeError);
   });
 });
