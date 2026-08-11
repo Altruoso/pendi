@@ -177,6 +177,42 @@ describe("the aired / coming split", () => {
     }
   });
 
+  it("never lets the arithmetic show through a one-day bound", async () => {
+    // "the last 1 day" is the shape this file's own comments call the
+    // arithmetic showing through the sentence, and "the last 7 days and the
+    // next 1" is the same defect on the other side — the elided unit made
+    // "the last 1 day and the next 14" read as fourteen day.
+    const finished = [media({ completedAt: "2026-08-01T00:00:00.000Z" })];
+    for (const [back, ahead] of [
+      [1, 14],
+      [7, 1],
+      [1, 1],
+      [1, 0],
+      [0, 1],
+    ]) {
+      const reply = await run([release()], finished, { back, ahead });
+      expect(reply.text, `back:${back} ahead:${ahead}`).not.toMatch(
+        /\b1 days?\b/,
+      );
+    }
+  });
+
+  it("names a one-day lookback the same way in both sentences", async () => {
+    // The header and the caught-up claim describe the same stretch three lines
+    // apart. Saying "the last 1 day" in one and "since yesterday" in the other
+    // is one window named two ways.
+    const reply = await run(
+      [release()],
+      [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
+      { back: 1 },
+    );
+    const lines = reply.text.split("\n");
+    expect(lines[0]).toContain("since yesterday");
+    expect(lines.find((l) => l.includes("caught up"))).toContain(
+      "since yesterday",
+    );
+  });
+
   it("says nothing about a side of the split that is empty", async () => {
     const reply = await run([release()], [media()]);
     expect(reply.text).toContain("1 out now");

@@ -800,15 +800,30 @@ const pursue = defineSubcommand({
       return { text: copy.playlist.notInPlaylist(a.title) };
     }
     if (hit.kind === "many") {
-      // No button here, and none is possible: promoting carries no action of
-      // its own, so a picker would be a menu whose rows do nothing. Every
-      // candidate becomes a line somebody can retype instead — which is the
-      // same door, spelled out.
+      // A picker, because promoting DOES have an action of its own.
+      //
+      // This branch used to say the opposite — "promoting carries no action of
+      // its own, so a picker would be a menu whose rows do nothing" — and the
+      // same file disproved it forty lines up: `itemVerb` draws a "Start
+      // counting" button carrying exactly `{ kind: "playlist.pursue", mediaId }`
+      // with exactly the `textFallback` this branch was printing as a line to
+      // retype. One verb per row, and an action that carries the whole payload,
+      // is the shape a select is for.
       return {
-        text: copy.playlist.pursueAmbiguous(
-          a.title,
-          hit.items.map((m) => `/playlist pursue ${m.title}`),
-        ),
+        text: copy.playlist.ambiguous(a.title),
+        choices: {
+          placeholder: copy.playlist.pursuePlaceholder,
+          options: hit.items.map(
+            (m): BotChoiceOption => ({
+              label: elideMiddle(m.title, capLimit(ctx.caps, "labelChars")),
+              // The kind is what tells two same-named rows apart, and it is
+              // what the title alone could not say.
+              description: copy.playlist.kindWord(m.kind),
+              action: { kind: "playlist.pursue", mediaId: m.id },
+              textFallback: `/playlist pursue ${m.title}`,
+            }),
+          ),
+        },
       };
     }
 

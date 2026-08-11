@@ -766,6 +766,32 @@ const DOOR_CASES: DoorCase[] = [
     },
   },
   {
+    name: "/playlist pursue — ambiguous, a select that promotes",
+    command: "playlist",
+    subcommand: "pursue",
+    args: { title: "read" },
+    api: {
+      getTrackedMedia: async () => [
+        MEDIA_ROW({ id: "media:1", kind: "game", title: "Read Rust Book" }),
+        MEDIA_ROW({ id: "media:2", kind: "game", title: "Reading Rainbow" }),
+      ],
+      getPursuits: async () => [],
+    },
+  },
+  {
+    name: "/hangout rsvp — ambiguous plan, a select carrying the answer",
+    command: "hangout",
+    subcommand: "rsvp",
+    args: { what: "board", going: true },
+    api: {
+      getCircles: async () => [CIRCLE()],
+      getHangouts: async () => [
+        HANGOUT({ id: "hangout:1", title: "Board games" }),
+        HANGOUT({ id: "hangout:2", title: "Board games night" }),
+      ],
+    },
+  },
+  {
     name: "/playlist ep — ambiguous, a select",
     command: "playlist",
     subcommand: "ep",
@@ -1197,6 +1223,7 @@ describe("every affordance has a typed door behind it", () => {
       "remind list",
       "remind clear",
       "hangout list",
+      "hangout rsvp",
       "day",
       "focus status",
       "focus start",

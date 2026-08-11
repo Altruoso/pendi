@@ -45,7 +45,7 @@ import type { Circle, CircleAvailability, Hangout } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
 import { matchByName } from "../match";
-import { subjectLabel } from "./labels";
+import { elideMiddle, subjectLabel } from "./labels";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
 import { PAGE_CONTROL_SLOTS, buttonBudget, capLimit } from "../replies";
@@ -53,6 +53,7 @@ import type {
   BotButton,
   BotCard,
   BotCardField,
+  BotChoiceOption,
   Reply,
   ReplyCapabilities,
 } from "../replies";
@@ -298,23 +299,39 @@ const rsvp = defineSubcommand({
     const hit = matchByName(hangouts, a.what, (h) => h.title);
     if (hit.kind === "one") return respond(ctx, hit.item.id, a.going);
     if (hit.kind === "many") {
-      // Every candidate is a line somebody can retype. A picker is no use here:
-      // one select row carries one action, and the answer has two values — so a
-      // menu could only ever offer half of it.
+      // A picker, because only the PLAN is ambiguous — the answer is not.
       //
-      // `circle:` rides along even where it was not typed. Without it, somebody
-      // in two or more circles retypes a suggestion and lands back on "which
-      // circle?" — a line that cannot reproduce the resolution that produced
-      // it is a dead end, not a door. The buttons' own fallbacks already carry
-      // it, so leaving it off here made the two disagree.
+      // This branch used to say "the answer has two values, so a menu could
+      // only ever offer half of it". That was never true here: `going` is a
+      // required argument, so the person has already given the second value,
+      // and `{ kind: "hangout.rsvp", hangoutId, going }` carries the whole
+      // thing — the identical payload the board's own "I'm in" / "Can't make
+      // it" buttons draw. Circle resolved, verb known, one field ambiguous is
+      // exactly the shape a select settles in one tap.
+      //
+      // The typed fallback still carries `circle:` even where it was not typed.
+      // Without it, somebody in two or more circles retypes a suggestion and
+      // lands back on "which circle?" — a line that cannot reproduce the
+      // resolution that produced it is a dead end, not a door.
       return {
-        text: copy.hangout.rsvpAmbiguous(
-          a.what,
-          hit.items.map(
-            (h) =>
-              `/hangout rsvp what:${h.title} circle:${found.circle.name} going:${a.going}`,
+        text: copy.hangout.rsvpAmbiguous(a.what),
+        choices: {
+          placeholder: copy.hangout.rsvpPlaceholder(a.going),
+          options: hit.items.map(
+            (h): BotChoiceOption => ({
+              label: elideMiddle(h.title, capLimit(ctx.caps, "labelChars")),
+              // When it happens — the thing that tells two plans of the same
+              // name apart, and the thing somebody needs in order to choose.
+              description: whenWords(h),
+              action: {
+                kind: "hangout.rsvp",
+                hangoutId: h.id,
+                going: a.going,
+              },
+              textFallback: `/hangout rsvp what:${h.title} circle:${found.circle.name} going:${a.going}`,
+            }),
           ),
-        ),
+        },
       };
     }
     return { text: copy.hangout.gone() };

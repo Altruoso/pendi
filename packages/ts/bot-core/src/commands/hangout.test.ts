@@ -550,11 +550,11 @@ describe("answering", () => {
     expect(reply.text).toContain("isn't there any more");
   });
 
-  it("suggests lines that can reproduce the circle they came from", async () => {
-    // Someone in two circles who typed `circle:Sunday crew` and hit an
-    // ambiguous title used to get lines without it — retype one and you land
-    // back on "which circle?". A suggestion that cannot reproduce its own
-    // resolution is a dead end, not a door.
+  it("settles an ambiguous plan in one tap, carrying the answer already given", async () => {
+    // `going` is a REQUIRED argument, so only the PLAN was ever ambiguous. This
+    // branch used to print lines to retype, justified by "the answer has two
+    // values, so a menu could only ever offer half of it" — but the second
+    // value was in hand, and the row's action carries the whole thing.
     const reply = await run(
       "rsvp",
       { what: "board", going: true, circle: "sunday" },
@@ -569,8 +569,59 @@ describe("answering", () => {
         ],
       },
     );
-    expect(reply.text).toContain("circle:Sunday crew");
-    // And the buttons' own fallbacks say the same thing, so the two agree.
+    expect(reply.choices?.options.map((o) => o.action)).toEqual([
+      { kind: "hangout.rsvp", hangoutId: "hangout:1", going: true },
+      { kind: "hangout.rsvp", hangoutId: "hangout:2", going: true },
+    ]);
+    // The placeholder names the answer, because the rows write it.
+    expect(reply.choices?.placeholder).toBe("Pick the one you're in for");
+  });
+
+  it("carries the answer's other value through the picker just as exactly", async () => {
+    const reply = await run(
+      "rsvp",
+      { what: "board", going: false, circle: "sunday" },
+      {
+        getCircles: async () => [
+          circle({ id: "circle:1", name: "Sunday crew" }),
+        ],
+        getHangouts: async () => [
+          hangout({ id: "hangout:1", title: "Board games" }),
+          hangout({ id: "hangout:2", title: "Board games night" }),
+        ],
+      },
+    );
+    expect(reply.choices?.options[0].action).toEqual({
+      kind: "hangout.rsvp",
+      hangoutId: "hangout:1",
+      going: false,
+    });
+    expect(reply.choices?.placeholder).toBe("Pick the one you can't make");
+  });
+
+  it("keeps every typed door able to reproduce the circle it came from", async () => {
+    // Someone in two circles who typed `circle:Sunday crew` and hit an
+    // ambiguous title needs `circle:` back in the fallback — retype one without
+    // it and you land on "which circle?". A door that cannot reproduce its own
+    // resolution is a dead end.
+    const reply = await run(
+      "rsvp",
+      { what: "board", going: true, circle: "sunday" },
+      {
+        getCircles: async () => [
+          circle({ id: "circle:1", name: "Sunday crew" }),
+          circle({ id: "circle:2", name: "Book club" }),
+        ],
+        getHangouts: async () => [
+          hangout({ id: "hangout:1", title: "Board games" }),
+          hangout({ id: "hangout:2", title: "Board games night" }),
+        ],
+      },
+    );
+    for (const o of reply.choices?.options ?? []) {
+      expect(o.textFallback).toContain("circle:Sunday crew");
+    }
+    // And the board's buttons say the same thing, so the two agree.
     const board = await run(
       "list",
       { circle: "sunday" },

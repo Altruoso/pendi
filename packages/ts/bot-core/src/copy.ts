@@ -500,14 +500,16 @@ export const copy = {
     pursuitProgressSoFar: (current: number, unit: string) =>
       `${amount(current)} ${punit(unit, current)} so far`,
     /**
-     * Several playlist titles match what `/playlist pursue` was given.
+     * The placeholder over the picker `/playlist pursue` opens when several
+     * titles match.
      *
-     * Every candidate is a line somebody can retype, not a description of one.
-     * Promotion carries no button of its own, so this text IS the picker — and
-     * a picker whose rows are prose is a picker nobody can use.
+     * Names the verb, the way every writing picker in this package does. An
+     * earlier revision drew no picker at all here and justified it with
+     * "promotion carries no button of its own" — which was false in the same
+     * file: `itemVerb` has always drawn "Start counting" on exactly this
+     * action. The rows tap through to the identical write.
      */
-    pursueAmbiguous: (query: string, commands: string[]) =>
-      `A few things match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
+    pursuePlaceholder: "Pick one to start counting",
     /** `/playlist pursue` against a name that isn't in the playlist. */
     notInPlaylist: (query: string) =>
       `I don't see "${short(query, 40)}" in your playlist. /playlist list shows what's there, and /playlist add puts something new in it.`,
@@ -772,13 +774,19 @@ export const copy = {
      * 0" is a sentence no template avoids producing.
      */
     header: (back: number, ahead: number) => {
-      const past = `the last ${back} ${back === 1 ? "day" : "days"}`;
-      const future = `the next ${ahead}`;
+      // Each side says its own unit rather than eliding onto the other's. The
+      // elided form ("the last 7 days and the next 14") is tidy while both are
+      // plural and breaks the moment either is not: "the last 1 day and the
+      // next 14" reads as fourteen day, and "the last 7 days and the next 1" is
+      // the arithmetic showing through the sentence. A day either side has a
+      // word people actually use, and using it also makes this line agree with
+      // {@link allCaughtUp}, which says "since yesterday" for the same window.
+      const past = back === 1 ? "since yesterday" : `the last ${back} days`;
+      const future = ahead === 1 ? "tomorrow" : `the next ${ahead} days`;
       if (back > 0 && ahead > 0)
         return `Your playlist — ${past} and ${future}.`;
       if (back > 0) return `Your playlist — ${past}.`;
-      if (ahead > 0)
-        return `Your playlist — the next ${ahead} ${ahead === 1 ? "day" : "days"}.`;
+      if (ahead > 0) return `Your playlist — ${future}.`;
       return "Your playlist — today.";
     },
     /**
@@ -1050,17 +1058,20 @@ export const copy = {
     listEmpty: (name: string) =>
       `Nothing planned in ${short(name, 40)} yet. /hangout plan puts something on the board.`,
     /**
-     * Several plans match, and the answer has two values — so a picker cannot
-     * carry it and every candidate is a line to retype instead.
+     * Several plans match the name given, and one tap settles it.
      *
-     * Newline-joined, like `stepAmbiguous` and `pursueAmbiguous`. It used to go
-     * through `usageOptions`, which joins with ", " — and these commands
-     * contain spaces, so a row of them on one line separated by commas is a
-     * sentence nobody can pick a command out of. Three ambiguity surfaces in
-     * this package, one shape.
+     * An earlier revision printed lines to retype here, justified by "the
+     * answer has two values, so a menu could only ever offer half of it". The
+     * answer's second value is a REQUIRED argument, so it was already in hand
+     * — only the plan was ever ambiguous.
      */
-    rsvpAmbiguous: (query: string, commands: string[]) =>
-      `A few plans match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
+    rsvpAmbiguous: (query: string) =>
+      `A few plans match "${short(query, 40)}" — which one?`,
+    /** The placeholder over that picker. Names the answer being given, because
+     *  the rows write it: a select's placeholder is the most prominent string
+     *  on the control, and "which one?" alone would not say what the tap does. */
+    rsvpPlaceholder: (going: boolean) =>
+      going ? "Pick the one you're in for" : "Pick the one you can't make",
     listHeader: (name: string, n: number) =>
       `Planned in ${short(name, 40)} — ${n} ${n === 1 ? "thing" : "things"}:`,
     whenLabel: "When",
