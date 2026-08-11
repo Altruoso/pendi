@@ -275,7 +275,8 @@
 	});
 
 	// The focus-timer dialog the to-dos widget reaches for via ctx (the widgets
-	// package stays pure — the app owns the Pomodoro + its api recording).
+	// package stays pure — the app owns the Pomodoro and the live-timer store it
+	// draws; the server records the finished run).
 	let pomoOpen = $state(false);
 	let pomoTodo = $state<Todo | null>(null);
 
