@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PendiAiError, PendiApiError } from "@pendi/client";
 import type { ChatStreamEvent } from "@pendi/types";
+import type { Reply } from "../replies";
 import {
   RecordingReplyPort,
   fakeClient,
@@ -60,6 +61,22 @@ describe("runAiTurn", () => {
     ]);
     await runAiTurn(ctx, "x");
     expect(port.finishes).toHaveLength(1);
+  });
+
+  it("never shows an internal tool identifier to a person", async () => {
+    // De-underscoring is a thin disguise: "set understanding narrative" is
+    // still the backend leaking into the UI.
+    const { ctx, port } = ctxWithStream([
+      { type: "tool_start", name: "set_understanding_narrative" },
+      { type: "done" },
+    ]);
+    await runAiTurn(ctx, "x");
+    const shown = [...port.updates, port.final]
+      .map((r) => r?.text ?? "")
+      .join("\n");
+    expect(shown).not.toContain("understanding");
+    expect(shown).not.toContain("_");
+    expect(shown).toContain("Working on that");
   });
 
   it("clears the activity line once its tool finishes", async () => {
@@ -157,6 +174,48 @@ describe("runAiTurn", () => {
     expect(titles).toEqual(["One", "Two", "Three"]);
   });
 
+  it("does not let a commit-less card steal the slot from a real offer", async () => {
+    // The bug: a legacy card with no commit occupied the inline slot while
+    // leaving `final.actions` undefined, so the NEXT preview — seeing no
+    // actions — took the slot again and overwrote it. Two changes offered, one
+    // shown, and the one that vanished was the actionable one.
+    const legacy: ChatStreamEvent = {
+      type: "tool_result",
+      name: "x",
+      summary: "s",
+      card: {
+        kind: "preview",
+        anchor: "block",
+        action: "create",
+        title: "Legacy, no commit",
+        fields: [],
+      },
+    };
+    const real: ChatStreamEvent = {
+      type: "tool_result",
+      name: "add_event",
+      summary: "proposed",
+      card: {
+        kind: "preview",
+        anchor: "block",
+        action: "create",
+        title: "Real offer",
+        fields: [],
+        commit: { tool: "add_event", input: { a: 1 } },
+      },
+    };
+
+    const { ctx, port } = ctxWithStream([legacy, real, { type: "done" }]);
+    await runAiTurn(ctx, "x");
+
+    // The actionable one takes the inline slot, buttons and all.
+    expect(port.final?.card?.title).toBe("Real offer");
+    expect(port.final?.actions).toHaveLength(2);
+    // And the legacy card is still shown, not silently dropped.
+    const titles = (port.final?.followUps ?? []).map((f) => f.card?.title);
+    expect(titles).toContain("Legacy, no commit");
+  });
+
   it("draws a preview with no commit payload as a statement, not a dead button", async () => {
     const { ctx, port } = ctxWithStream([
       {
@@ -175,6 +234,66 @@ describe("runAiTurn", () => {
     ]);
     await runAiTurn(ctx, "x");
     expect(port.final?.actions ?? []).toHaveLength(0);
+  });
+
+  it("gives every AI affordance a runnable fallback, not a description", async () => {
+    // The commands' own guard (commands.test.ts) defers these three to here,
+    // because a nonce cannot be typed: the honest door for a preview on a
+    // button-less surface is the conversational one, and /pendi is a real
+    // command that carries it.
+    const { ctx, port } = ctxWithStream([
+      {
+        type: "tool_result",
+        name: "add_event",
+        summary: "proposed",
+        card: {
+          kind: "preview",
+          anchor: "block",
+          action: "create",
+          title: "Gym at 18:00",
+          fields: [],
+          commit: { tool: "add_event", input: { title: "Gym" } },
+        },
+      },
+      {
+        type: "tool_result",
+        name: "search_media",
+        summary: "2 hits",
+        card: {
+          kind: "media_picker",
+          items: [
+            {
+              title: "Frieren",
+              mediaKind: "anime",
+              commit: { tool: "track_media", input: { id: "1" } },
+            },
+          ],
+        },
+      },
+      { type: "done" },
+    ]);
+    await runAiTurn(ctx, "x");
+
+    const collect = (r: Reply | undefined): string[] => {
+      if (!r) return [];
+      return [
+        ...(r.actions ?? []).map((a) => a.textFallback),
+        ...(r.choices?.options ?? []).map((o) => o.textFallback ?? ""),
+        ...(r.followUps ?? []).flatMap(collect),
+      ];
+    };
+
+    const lines = collect(port.final);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      // A typed command, never "Confirm: …" or a raw nonce.
+      expect(line, line).toMatch(/^\/(pendi|playlist) \S/);
+      expect(line).not.toMatch(/^(Confirm|Skip|Add):/);
+    }
+    // And specifically the doors we intend.
+    expect(lines).toContain("/pendi yes — Gym at 18:00");
+    expect(lines).toContain("/pendi not that one");
+    expect(lines).toContain("/playlist add Frieren");
   });
 
   it("turns a media picker into a select, one commit per tile", async () => {
@@ -268,9 +387,26 @@ describe("runAiTurn — the gates", () => {
     expect(reply?.text.toLowerCase()).not.toContain("subscription");
   });
 
-  it("says a turn is already in flight on 409", async () => {
+  it("says a turn is already in flight on 409 — as the client ACTUALLY throws it", async () => {
+    // `chatStream` does not build a PendiApiError for anything but 402/429: it
+    // throws a plain Error with this exact message. A branch written against
+    // `instanceof PendiApiError` never fired, and this reply was dead code.
+    const reply = await turnThatThrows(
+      new Error("Pendi API 409 Conflict for /chat"),
+    );
+    expect(reply?.text).toContain("mid-thought");
+  });
+
+  it("still handles a typed 409, for when the client is fixed", async () => {
     const reply = await turnThatThrows(new PendiApiError(409, "busy"));
     expect(reply?.text).toContain("mid-thought");
+  });
+
+  it("does not read a 500 as a 409", async () => {
+    const reply = await turnThatThrows(
+      new Error("Pendi API 500 Internal Server Error for /chat"),
+    );
+    expect(reply?.text).toContain("lost my thread");
   });
 
   it("apologises and invites a retry on anything else", async () => {
@@ -301,14 +437,19 @@ describe("commitStored / dismissStored", () => {
     expect(commitToolCard).toHaveBeenCalledOnce();
   });
 
-  it("mentions the plan moving when the commit moved it", async () => {
+  it("mentions the plan moving without claiming to know WHICH day", async () => {
+    // `ChatCommitResult.planUpdated` is a bare boolean. Naming today was a
+    // guess, and wrong for every commit that shifted tomorrow.
     const ctx = fakeCtx({
       api: fakeClient({
         commitToolCard: async () => ({ summary: "Done", planUpdated: true }),
       } as never),
     });
     const nonce = await ctx.store.put({ tool: "t", input: {} });
-    expect((await commitStored(ctx, nonce)).text).toContain("/day");
+    const reply = await commitStored(ctx, nonce);
+    expect(reply.text).toContain("/day");
+    expect(reply.text).not.toContain("2026-08-11");
+    expect(reply.text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
   it("settles a dismissal durably and only once", async () => {

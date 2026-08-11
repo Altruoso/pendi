@@ -23,7 +23,8 @@ export const REFRESH_MARGIN_MS = 60_000;
 interface CacheEntry {
   token: string;
   expiresAtMs: number;
-  pendiUserId: string;
+  /** Absent when the broker could not report one — see LinkResolution. */
+  pendiUserId?: string;
   timezone?: string;
   /** Whether we've already mentioned falling back to UTC for this identity.
    *  Once is informative; every command is nagging. */
@@ -98,7 +99,7 @@ export class SessionCache {
       return {
         linked: true,
         token: hit.token,
-        pendiUserId: hit.pendiUserId,
+        ...(hit.pendiUserId ? { pendiUserId: hit.pendiUserId } : {}),
         expiresAt: new Date(hit.expiresAtMs).toISOString(),
         ...(hit.timezone ? { timezone: hit.timezone } : {}),
       };
@@ -116,7 +117,7 @@ export class SessionCache {
           // An unparseable expiry is treated as "expires now", so the next
           // command re-mints rather than holding a token of unknown age.
           expiresAtMs: Number.isFinite(expiresAtMs) ? expiresAtMs : this.now(),
-          pendiUserId: res.pendiUserId,
+          ...(res.pendiUserId ? { pendiUserId: res.pendiUserId } : {}),
           ...(res.timezone ? { timezone: res.timezone } : {}),
           mentionedZoneGuess: hit?.mentionedZoneGuess ?? false,
         });
@@ -139,10 +140,21 @@ export class SessionCache {
     return this.entries.get(key(platform, platformUserId))?.token;
   }
 
-  /** Forget this identity's session — called on a 401, so the next command
-   *  mints fresh instead of re-presenting a token the server has rejected. */
+  /**
+   * Forget this identity's session — called on a 401, so the next command mints
+   * fresh instead of re-presenting a token the server has rejected.
+   *
+   * Tells the BROKER too. Clearing only this cache is enough for a broker that
+   * mints per burst, and useless for one that caches a credential of its own:
+   * the device-authorization broker would hand the same dead grant straight
+   * back, and the person would get "we got signed out for a second" on every
+   * command until the grant's own clock ran out — days later.
+   */
   invalidate(platform: ChatPlatformKind, platformUserId: string): void {
     this.entries.delete(key(platform, platformUserId));
+    // Fire-and-forget: the caller is mid-apology and has nothing useful to do
+    // with a rejection from the eviction itself.
+    void this.broker.invalidate?.(platform, platformUserId)?.catch(() => {});
   }
 
   /** True the first time only; flips the flag so the zone note is said once. */

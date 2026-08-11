@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUTTON_CAPS, RICH_CAPS, TEXT_CAPS } from "./testing/fakes";
-import { degrade, type Reply } from "./replies";
+import { degrade, type Reply, type ReplyCapabilities } from "./replies";
+import { CONSERVATIVE_LIMITS, DISCORD_LIMITS } from "./limits";
 
 /** A reply using every enrichment at once, so each tier's folding is exercised
  *  against the same input. */
@@ -154,17 +155,185 @@ describe("degrade", () => {
     expect(twice).toEqual(once);
   });
 
-  it("clamps a card past the field cap instead of letting a platform reject it", () => {
+  it("clamps a card to the ADAPTER's field cap, not to a number we invented", () => {
     const wide: Reply = {
       text: "x",
       card: {
         title: "t",
-        fields: Array.from({ length: 20 }, (_, i) => ({
+        fields: Array.from({ length: 40 }, (_, i) => ({
           label: `l${i}`,
           value: `v${i}`,
         })),
       },
     };
-    expect(degrade(wide, RICH_CAPS).card?.fields).toHaveLength(12);
+    // Discord's real embed cap.
+    expect(
+      degrade(wide, { ...RICH_CAPS, limits: DISCORD_LIMITS }).card?.fields,
+    ).toHaveLength(25);
+    // A platform that says four gets four — the core has no opinion.
+    expect(
+      degrade(wide, { ...RICH_CAPS, limits: { cardFields: 4 } }).card?.fields,
+    ).toHaveLength(4);
+  });
+
+  it("clamps buttons to maxButtons — where an adapter's composition sums live", () => {
+    // Every PlatformLimits value is the RAW platform maximum for that one thing
+    // alone; the core composes nothing. "A select occupies one of Discord's
+    // five rows, so twenty buttons fit beside it" is the adapter's subtraction,
+    // and `maxButtons` is where the answer goes.
+    const many: Reply = {
+      text: "x",
+      actions: Array.from({ length: 22 }, (_, i) => ({
+        label: `b${i}`,
+        style: "secondary" as const,
+        action: { kind: "todo.done" as const, todoId: `t:${i}` },
+        textFallback: `/todo done ${i}`,
+      })),
+    };
+    const out = degrade(many, {
+      ...RICH_CAPS,
+      maxButtons: 20,
+      limits: DISCORD_LIMITS,
+    });
+    expect(out.actions).toHaveLength(20);
+    // The other two ride along rather than being dropped.
+    expect((out.followUps ?? []).flatMap((r) => r.actions ?? [])).toHaveLength(
+      2,
+    );
+  });
+
+  it("falls back to the platform's own button ceiling before the conservative one", () => {
+    // Omitting maxButtons while supplying limits used to reach straight past
+    // them to CONSERVATIVE, which made PlatformLimits.buttons dead.
+    const many: Reply = {
+      text: "x",
+      actions: Array.from({ length: 30 }, (_, i) => ({
+        label: `b${i}`,
+        style: "secondary" as const,
+        action: { kind: "todo.done" as const, todoId: `t:${i}` },
+        textFallback: `/todo done ${i}`,
+      })),
+    };
+    // `maxButtons` is optional, so this is just a legal caps object now — no
+    // cast needed, which is the point: the fallback is type-REACHABLE.
+    const caps: ReplyCapabilities = {
+      tier: "rich",
+      ephemeral: true,
+      edits: true,
+      limits: DISCORD_LIMITS,
+    };
+    expect(degrade(many, caps).actions).toHaveLength(DISCORD_LIMITS.buttons);
+  });
+
+  it("falls back to the conservative limits when an adapter supplies none", () => {
+    const wide: Reply = {
+      text: "x",
+      card: {
+        title: "t",
+        fields: Array.from({ length: 40 }, (_, i) => ({
+          label: `l${i}`,
+          value: `v${i}`,
+        })),
+      },
+    };
+    expect(degrade(wide, RICH_CAPS).card?.fields).toHaveLength(
+      CONSERVATIVE_LIMITS.cardFields,
+    );
+  });
+
+  it("clamps labels and descriptions to the platform's own budgets", () => {
+    const long: Reply = {
+      text: "x",
+      actions: [
+        {
+          label: "L".repeat(200),
+          style: "secondary",
+          action: { kind: "todo.done", todoId: "t:1" },
+          textFallback: "/todo done x",
+        },
+      ],
+      choices: {
+        placeholder: "p",
+        options: [
+          {
+            label: "O".repeat(200),
+            description: "D".repeat(300),
+            action: { kind: "todo.done", todoId: "t:2" },
+          },
+        ],
+      },
+    };
+    const out = degrade(long, { ...RICH_CAPS, limits: DISCORD_LIMITS });
+    expect(out.actions?.[0].label.length).toBeLessThanOrEqual(
+      DISCORD_LIMITS.labelChars,
+    );
+    expect(out.choices?.options[0].label.length).toBeLessThanOrEqual(
+      DISCORD_LIMITS.labelChars,
+    );
+    expect(out.choices?.options[0].description?.length).toBeLessThanOrEqual(
+      DISCORD_LIMITS.descriptionChars,
+    );
+  });
+
+  describe("nonsensical caps cannot hang or crash it", () => {
+    const withButtons: Reply = {
+      text: "x",
+      actions: Array.from({ length: 4 }, (_, i) => ({
+        label: `b${i}`,
+        style: "secondary" as const,
+        action: { kind: "todo.done" as const, todoId: `t:${i}` },
+        textFallback: `/todo done ${i}`,
+      })),
+    };
+
+    // Every one of these used to be an infinite loop or a silent drop. The
+    // zero case exhausted a 4GB heap in six seconds, from a value the README
+    // itself handed an author.
+    for (const maxButtons of [0, -1, 0.5, Number.NaN, undefined]) {
+      it(`survives maxButtons: ${String(maxButtons)}`, () => {
+        const out = degrade(withButtons, {
+          ...BUTTON_CAPS,
+          maxButtons: maxButtons as number,
+        });
+        // Nothing is lost: buttons it cannot draw become typed commands.
+        if (!out.actions) {
+          for (const b of withButtons.actions ?? []) {
+            expect(out.text).toContain(b.textFallback);
+          }
+        }
+      });
+    }
+
+    it("survives a zero or negative limit on every other cap", () => {
+      const everything: Reply = {
+        text: "x",
+        card: { title: "t", fields: [{ label: "a", value: "1" }] },
+        choices: {
+          placeholder: "p",
+          options: [
+            {
+              label: "o",
+              action: { kind: "todo.done", todoId: "t:1" },
+            },
+          ],
+        },
+        form: {
+          title: "f",
+          fields: [{ key: "k", label: "l", kind: "text" }],
+        },
+      };
+      expect(() =>
+        degrade(everything, {
+          ...RICH_CAPS,
+          limits: {
+            cardFields: 0,
+            choiceOptions: -3,
+            formFields: Number.NaN,
+            labelChars: 0,
+            descriptionChars: -1,
+          },
+        }),
+      ).not.toThrow();
+    });
   });
 });

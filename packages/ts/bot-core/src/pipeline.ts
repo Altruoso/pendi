@@ -99,9 +99,9 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     platform: ChatPlatformKind,
     platformUserId: string,
     linkZone: string | undefined,
-    profileZone: () => string | undefined,
+    profileZone: string | undefined,
   ): ZoneContext {
-    const { timezone, guessed } = resolveZone(linkZone, profileZone());
+    const { timezone, guessed } = resolveZone(linkZone, profileZone);
     return {
       timezone: guessed ? undefined : timezone,
       today: () => today(guessed ? undefined : timezone),
@@ -121,6 +121,40 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     run: (ctx: BotCtx) => Promise<Reply>,
   ): Promise<Reply> {
     const guarded = once(port);
+    try {
+      return await withResolvedCtx(
+        guarded,
+        platform,
+        caps,
+        signal,
+        requiresLink,
+        run,
+      );
+    } catch {
+      // **Every failure reaches the person.** Resolving the link happens before
+      // the handler's own try, and a broker that throws there — the API down,
+      // the service secret unset, DNS gone — used to escape past a caller that
+      // had already deferred a reply, leaving a command silently unanswered
+      // forever. An adapter can add its own catch, and the README shows one,
+      // but the apology is the core's to make: it is the only layer that knows
+      // a ReplyPort is waiting.
+      const reply: Reply = {
+        text: copy.general.failed(),
+        audience: "private",
+      };
+      await guarded.finish(reply).catch(() => {});
+      return reply;
+    }
+  }
+
+  async function withResolvedCtx(
+    guarded: ReplyPort,
+    platform: PlatformContext,
+    caps: ReplyCapabilities,
+    signal: AbortSignal | undefined,
+    requiresLink: boolean,
+    run: (ctx: BotCtx) => Promise<Reply>,
+  ): Promise<Reply> {
     const resolution = await sessions.resolve(platform.kind, platform.userId);
 
     if (!resolution.linked && requiresLink) {
@@ -154,14 +188,12 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     });
 
     // The profile is only fetched if the link carried no zone — one request
-    // saved on the common path, and none at all for an unlinked caller.
-    let profileZoneChecked = false;
+    // saved on the common path, and none at all for an unlinked caller. It is
+    // fetched eagerly right here rather than behind a getter: the zone is read
+    // by nearly every handler, and a "lazy" wrapper that the very next lines
+    // always trigger is a thunk pretending to be an optimisation.
     let profileZone: string | undefined;
     const linkZone = resolution.linked ? resolution.timezone : undefined;
-    const lazyProfileZone = () => {
-      if (!profileZoneChecked) profileZoneChecked = true;
-      return profileZone;
-    };
     if (!linkZone && resolution.linked) {
       try {
         const profile = await api.getProfile();
@@ -177,12 +209,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
       link: resolution,
       api,
       caps,
-      zone: buildZone(
-        platform.kind,
-        platform.userId,
-        linkZone,
-        lazyProfileZone,
-      ),
+      zone: buildZone(platform.kind, platform.userId, linkZone, profileZone),
       reply: guarded,
       store,
       links: opts.links,

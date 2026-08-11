@@ -187,10 +187,19 @@ describe("renderFocus", () => {
     expect(reply.actions?.map((a) => a.label)).toEqual(["Resume", "Stop"]);
   });
 
-  it("computes an end time, since the derivation reports only a remainder", () => {
-    const reply = renderFocus(session(), undefined, now);
-    const ends = reply.card?.fields?.find((f) => f.label === "Ends");
-    expect(ends?.value).toBe("2026-08-11T09:25:00.000Z");
+  it("computes an end time and shows it on the person's own clock", () => {
+    // `deriveFocusNow` gives a remainder, not an end time. A raw ISO string is
+    // a machine timestamp in a sentence about when somebody gets a break — and
+    // in the wrong zone for everyone outside UTC.
+    const utc = renderFocus(session(), undefined, now, "UTC");
+    expect(utc.card?.fields?.find((f) => f.label === "Ends")?.value).toBe(
+      "09:25",
+    );
+
+    const kolkata = renderFocus(session(), undefined, now, "Asia/Kolkata");
+    expect(kolkata.card?.fields?.find((f) => f.label === "Ends")?.value).toBe(
+      "14:55",
+    );
   });
 
   it("gives a held timer no end time, because it has none", () => {

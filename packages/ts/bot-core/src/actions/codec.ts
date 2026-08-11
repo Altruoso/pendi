@@ -14,6 +14,7 @@
 // something surprising" into "a stale button said it was stale". `decodeAction`
 // returns null and the pipeline answers warmly; it never half-parses.
 
+import { CONSERVATIVE_LIMITS, limit } from "../limits";
 import type { BotAction, BotActionKind, ProgressPickSubject } from "./types";
 
 /** Wire-format version. Bump when a kind's FIELDS change meaning; adding a new
@@ -21,26 +22,38 @@ import type { BotAction, BotActionKind, ProgressPickSubject } from "./types";
 const VERSION = "1";
 
 /**
- * The id budget, in characters.
+ * The default id budget, in characters.
  *
- * Discord's `custom_id` maximum is 100; 96 leaves a little room for an adapter
- * that needs to prefix its own routing. An encoding over budget is not
- * truncated — truncation would produce a *valid-looking* id that decodes to the
- * wrong row — it goes through the pending store instead (see
- * {@link encodeActionRef}).
+ * Deliberately the CONSERVATIVE figure rather than Discord's, because this is
+ * what a caller gets when it passes no platform of its own: an id that fits
+ * here fits everywhere. An adapter should pass `caps.limits.actionIdChars`
+ * (`DISCORD_LIMITS.actionIdChars` is 96 — Discord's true 100, less four
+ * characters of room for an adapter's own routing prefix).
+ *
+ * An encoding over budget is never truncated: truncation produces a
+ * *valid-looking* id that decodes to the wrong row. It goes through the pending
+ * store instead — see {@link encodeActionRef}.
  */
-export const ACTION_ID_BUDGET = 96;
+export const ACTION_ID_BUDGET = CONSERVATIVE_LIMITS.actionIdChars;
 
 /** Thrown by {@link encodeAction} when a payload can't fit. Callers holding a
  *  store should use {@link encodeActionRef}, which handles this for them. */
 export class ActionTooLargeError extends Error {
   readonly encoded: string;
-  constructor(encoded: string) {
+  /** Which action overflowed — without it the message names a length and a
+   *  budget but not the button, and every `progress.pick` looks alike. */
+  readonly kind: BotActionKind;
+  readonly budget: number;
+  constructor(encoded: string, kind: BotActionKind, budget: number) {
     super(
-      `Encoded action is ${encoded.length} chars, over the ${ACTION_ID_BUDGET} budget`,
+      `Encoded "${kind}" action is ${encoded.length} chars, over the ${budget}-char id budget. ` +
+        `Build this button with encodeActionRef(action, store, budget), which parks the ` +
+        `payload in the PendingActionStore and draws a small reference instead.`,
     );
     this.name = "ActionTooLargeError";
     this.encoded = encoded;
+    this.kind = kind;
+    this.budget = budget;
   }
 }
 
@@ -105,11 +118,17 @@ function fieldsOf(a: BotAction): string[] {
  * user-sized data should call {@link encodeActionRef} instead, which falls back
  * to a stored nonce.
  */
-export function encodeAction(action: BotAction): string {
+export function encodeAction(
+  action: BotAction,
+  maxIdChars: number = ACTION_ID_BUDGET,
+): string {
+  const budget = limit(maxIdChars, ACTION_ID_BUDGET, 8);
   const encoded = [VERSION, action.kind, ...fieldsOf(action).map(esc)].join(
     "|",
   );
-  if (encoded.length > ACTION_ID_BUDGET) throw new ActionTooLargeError(encoded);
+  if (encoded.length > budget) {
+    throw new ActionTooLargeError(encoded, action.kind, budget);
+  }
   return encoded;
 }
 
@@ -135,13 +154,14 @@ interface PutOnly {
 export async function encodeActionRef(
   action: BotAction,
   store: PutOnly,
+  maxIdChars: number = ACTION_ID_BUDGET,
 ): Promise<string> {
   try {
-    return encodeAction(action);
+    return encodeAction(action, maxIdChars);
   } catch (err) {
     if (!(err instanceof ActionTooLargeError)) throw err;
     const nonce = await store.put(action);
-    return encodeAction({ kind: "ref", of: action.kind, nonce });
+    return encodeAction({ kind: "ref", of: action.kind, nonce }, maxIdChars);
   }
 }
 
@@ -183,8 +203,14 @@ export function decodeAction(raw: string): BotAction | null {
     case "todo.done":
       return fields[0] ? { kind: "todo.done", todoId: fields[0] } : null;
     case "tracker.log": {
+      // `Number("")` is 0, not NaN — so a truncated id ("1|tracker.log|abc|")
+      // would decode as a delta of ZERO, and a zero result REMOVES the day's
+      // key entirely (docs/BOT.md § "Logging a tracker"). A malformed button
+      // must never be able to erase a day; check for the empty field before
+      // the number, exactly as this file's docstring promises.
+      if (!fields[0] || !fields[1]?.trim()) return null;
       const delta = Number(fields[1]);
-      if (!fields[0] || !Number.isFinite(delta)) return null;
+      if (!Number.isFinite(delta)) return null;
       return { kind: "tracker.log", trackerId: fields[0], delta };
     }
     case "media.track":

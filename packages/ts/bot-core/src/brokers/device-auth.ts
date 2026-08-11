@@ -17,15 +17,19 @@
 import type { ChatPlatformKind } from "@pendi/types";
 import type { LinkResolution, TokenBroker } from "../ports";
 
-/** How long to treat a granted session as good before re-checking.
+/**
+ * The fallback lifetime for a grant whose response did not say.
  *
- *  Better Auth's device grant returns a normal user session, which outlives
- *  anything we could sensibly guess, and the token endpoint does not always say
- *  when. So we hold it optimistically and let a 401 be the real signal: the
- *  pipeline invalidates on one, and the next command starts a fresh device
- *  code. Guessing SHORT would be worse than guessing long — it would restart
- *  the flow on a session that is perfectly alive. */
-const ASSUMED_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+ * Better Auth's token endpoint DOES return `expires_in`, and it reflects the
+ * deployment's configured session length — so it is used whenever present. This
+ * constant is only for a server that omits it.
+ *
+ * Substituting a flat thirty days for the real value was a bug worth naming: on
+ * a self-host with seven-day sessions the store kept serving a token that died
+ * on day seven for another twenty-three, and every command in that window
+ * failed on a session the broker still believed in.
+ */
+const FALLBACK_SESSION_MS = 24 * 60 * 60 * 1000;
 
 /** RFC 8628's default, used when the server does not send one. */
 const DEFAULT_INTERVAL_SEC = 5;
@@ -184,13 +188,20 @@ export function createDeviceAuthTokenBroker(
         });
         const body = (await res.json().catch(() => null)) as {
           access_token?: string;
+          expires_in?: number;
           error?: string;
         } | null;
 
         if (body?.access_token) {
+          // Use the lifetime the server actually stated. It knows its own
+          // session length; we do not.
+          const ttlMs =
+            typeof body.expires_in === "number" && body.expires_in > 0
+              ? body.expires_in * 1000
+              : FALLBACK_SESSION_MS;
           await store.set(k, {
             token: body.access_token,
-            expiresAtMs: Date.now() + ASSUMED_SESSION_MS,
+            expiresAtMs: Date.now() + ttlMs,
           });
           break;
         }
@@ -211,15 +222,17 @@ export function createDeviceAuthTokenBroker(
       const k = key(platform, platformUserId);
       const grant = await store.get(k);
       if (grant && grant.expiresAtMs > Date.now()) {
+        // No `pendiUserId`: a device grant is a plain user session with no link
+        // row behind it, so this broker genuinely does not know the Pendi id.
+        // It used to report `"discord:123"` — a synthetic string that reads
+        // like an id and is not one, which is worse than absent because it
+        // would key a cache or a log line under something no other surface
+        // agrees with. Likewise no `timezone`: the pipeline falls through to
+        // `profile.location.timezone`, which is the right source here anyway.
         return {
           linked: true,
           token: grant.token,
           expiresAt: new Date(grant.expiresAtMs).toISOString(),
-          // The device grant is a plain user session: it carries no link row,
-          // so there is no platform identity or approval-time zone to report.
-          // The pipeline falls through to `profile.location.timezone` (see
-          // time.ts's chain), which is the right source here anyway.
-          pendiUserId: `${platform}:${platformUserId}`,
         };
       }
 
@@ -235,6 +248,16 @@ export function createDeviceAuthTokenBroker(
         linkUrl: flow.verificationUri,
         userCode: flow.userCode,
       };
+    },
+
+    /** The grant we were holding is dead — drop it so the next command starts
+     *  a fresh device code instead of re-presenting a token the server has
+     *  already refused. Deliberately NOT a sign-out: the person did not ask to
+     *  disconnect, and their session may have died for reasons of its own. */
+    async invalidate(platform, platformUserId): Promise<void> {
+      const k = key(platform, platformUserId);
+      await store.delete(k);
+      pending.delete(k);
     },
 
     async unlink(platform, platformUserId): Promise<void> {

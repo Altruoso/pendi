@@ -12,15 +12,12 @@ import { copy } from "../copy";
 import { matchByName } from "../match";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
+import { buttonBudget } from "../replies";
 import type { BotButton, BotChoiceOption, Reply } from "../replies";
 import type { BotCtx } from "../ctx";
 
 /** How many open to-dos a list message shows before deferring to the app. */
 const LIST_CAP = 10;
-/** Past this many, buttons stop being a row and start being a wall — the
- *  remainder goes into a select instead. */
-const BUTTON_CAP = 5;
-
 const addArgs = z.object({
   title: arg.string({ desc: "What needs doing", min: 1, max: 200 }),
   deadline: arg.date({ desc: "Due date (YYYY-MM-DD)" }).optional(),
@@ -83,7 +80,7 @@ const list = defineSubcommand({
 
     // A handful gets a button each; more than that gets one select, because a
     // dozen buttons is worse to read than a list plus a picker.
-    if (shown.length <= BUTTON_CAP) {
+    if (shown.length <= buttonBudget(ctx.caps)) {
       reply.actions = shown.map(doneButton);
     } else {
       reply.choices = {
@@ -118,7 +115,7 @@ const done = defineSubcommand({
         text: copy.todo.ambiguous(args.title),
         choices: {
           placeholder: copy.todo.pickPlaceholder,
-          options: hit.items.slice(0, 25).map(doneOption),
+          options: hit.items.map(doneOption),
         },
       };
     }
@@ -192,7 +189,7 @@ function doneButton(t: Todo): BotButton {
 
 function doneOption(t: Todo): BotChoiceOption {
   return {
-    label: t.title.slice(0, 100),
+    label: t.title,
     ...(t.deadline ? { description: `Due ${t.deadline}` } : {}),
     action: { kind: "todo.done", todoId: t.id },
     textFallback: `/todo done ${t.title}`,

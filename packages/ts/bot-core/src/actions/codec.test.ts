@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DISCORD_LIMITS } from "../limits";
 import { MemoryPendingActionStore } from "../ports";
 import {
   ACTION_ID_BUDGET,
@@ -85,6 +86,51 @@ describe("action codec", () => {
     expect(decodeAction("1|link.unlink|maybe")).toBeNull();
     expect(decodeAction("")).toBeNull();
     expect(decodeAction("garbage")).toBeNull();
+  });
+
+  it("refuses a truncated tracker.log rather than reading it as a zero delta", () => {
+    // `Number("")` is 0, not NaN. A delta of zero is not a no-op: a zero result
+    // REMOVES the day's key (docs/BOT.md), so this decoding would let a
+    // truncated button erase a day of somebody's tracker.
+    expect(decodeAction("1|tracker.log|tracker:abc|")).toBeNull();
+    expect(decodeAction("1|tracker.log|tracker:abc|   ")).toBeNull();
+    expect(decodeAction("1|tracker.log||1")).toBeNull();
+    // An EXPLICIT zero still decodes: it is well-formed, and the distinction
+    // being drawn is between "somebody wrote 0" and "the field fell off".
+    expect(decodeAction("1|tracker.log|tracker:abc|0")).toEqual({
+      kind: "tracker.log",
+      trackerId: "tracker:abc",
+      delta: 0,
+    });
+  });
+
+  it("names the offending action when a payload will not fit", () => {
+    // A message that gives a length and a budget but not the button leaves a
+    // developer grepping; every progress.pick looks alike.
+    try {
+      encodeAction({
+        kind: "progress.pick",
+        subject: "pursuit",
+        id: "x".repeat(400),
+      });
+      throw new Error("should have thrown");
+    } catch (err) {
+      expect(err).toBeInstanceOf(ActionTooLargeError);
+      const e = err as ActionTooLargeError;
+      expect(e.kind).toBe("progress.pick");
+      expect(e.message).toContain("progress.pick");
+      expect(e.message).toContain("encodeActionRef");
+    }
+  });
+
+  it("honours a platform's own id budget", () => {
+    const action: BotAction = { kind: "todo.done", todoId: "todo:abcdefghij" };
+    // Fits comfortably at Discord's budget…
+    expect(() =>
+      encodeAction(action, DISCORD_LIMITS.actionIdChars),
+    ).not.toThrow();
+    // …and not on a platform with a tiny one.
+    expect(() => encodeAction(action, 12)).toThrow(ActionTooLargeError);
   });
 
   it("refuses a ref that points at another ref", () => {

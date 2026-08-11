@@ -47,11 +47,24 @@ interface Target {
   unitHint: string;
 }
 
+/**
+ * The widest amount any of the three doors can mean.
+ *
+ * Generous for hours or minutes, and a hard stop for episodes — where the
+ * number becomes the LENGTH of an array we build and POST. Unbounded, `/progress
+ * Frieren 5000000` allocated a five-million-element array and a forty-megabyte
+ * request body before the server ever saw it. Bounds on the argument are the
+ * cheap half of that fix; the episode branch clamps again against the row.
+ */
+const MAX_AMOUNT = 100_000;
+
 const args = z.object({
   target: arg
     .string({ desc: "What moved — part of the name is enough" })
     .optional(),
-  amount: arg.number({ desc: "How much" }).optional(),
+  amount: arg
+    .number({ desc: "How much", min: -MAX_AMOUNT, max: MAX_AMOUNT })
+    .optional(),
   note: arg.string({ desc: "Anything worth remembering", max: 200 }).optional(),
 });
 
@@ -66,7 +79,7 @@ async function handler(ctx: BotCtx, a: z.infer<typeof args>): Promise<Reply> {
       text: copy.progress.pickPlaceholder,
       choices: {
         placeholder: copy.progress.pickPlaceholder,
-        options: targets.slice(0, 25).map(toOption),
+        options: targets.map(toOption),
       },
     };
   }
@@ -77,7 +90,7 @@ async function handler(ctx: BotCtx, a: z.infer<typeof args>): Promise<Reply> {
       text: `I couldn't find "${a.target}" among your pursuits, projects or playlist.`,
       choices: {
         placeholder: copy.progress.pickPlaceholder,
-        options: targets.slice(0, 25).map(toOption),
+        options: targets.map(toOption),
       },
     };
   }
@@ -86,7 +99,7 @@ async function handler(ctx: BotCtx, a: z.infer<typeof args>): Promise<Reply> {
       text: `A few things match "${a.target}" — which one?`,
       choices: {
         placeholder: copy.progress.pickPlaceholder,
-        options: hit.items.slice(0, 25).map(toOption),
+        options: hit.items.map(toOption),
       },
     };
   }
@@ -160,11 +173,27 @@ export async function applyProgress(
           (m) => m.id === target.id,
         );
         if (!current) return { text: copy.playlist.expired() };
-        const add = Math.max(1, Math.round(amount));
+        // Clamp against what the title actually HAS, the way markNextEpisode
+        // does. A series of twelve cannot absorb "50": without this the loop
+        // happily invents episodes 13 to 50 and posts them.
+        const total = current.meta?.episodes ?? undefined;
+        const remaining =
+          total != null
+            ? Math.max(0, total - current.watchedEpisodes.length)
+            : MAX_AMOUNT;
+        if (remaining === 0) {
+          return { text: copy.playlist.allWatched(current.title) };
+        }
+        const add = Math.min(
+          remaining,
+          Math.max(1, Math.round(Math.min(amount, MAX_AMOUNT))),
+        );
         const marked = new Set(current.watchedEpisodes);
         const next: number[] = [];
         let n = 1;
-        while (next.length < add) {
+        // The upper guard is belt to `add`'s braces: a row whose watched list
+        // is longer than its episode count would otherwise never fill `next`.
+        while (next.length < add && n <= (total ?? MAX_AMOUNT) + add) {
           if (!marked.has(n)) next.push(n);
           n++;
         }
@@ -261,7 +290,7 @@ async function collectTargets(ctx: BotCtx): Promise<Target[]> {
 
 function toOption(t: Target): BotChoiceOption {
   return {
-    label: t.label.slice(0, 100),
+    label: t.label,
     description: `${t.group} · ${t.unitHint}`,
     action: {
       kind: "progress.pick",
@@ -276,7 +305,9 @@ function toOption(t: Target): BotChoiceOption {
 /** Exposed for the action spec, which validates a form submission with the
  *  same rules the command's arguments use. */
 export const progressFormValues = z.object({
-  amount: z.coerce.number().finite(),
+  // Same bounds as the argument schema. A modal is a second door onto the same
+  // write, and a bound enforced on only one of two doors is not a bound.
+  amount: z.coerce.number().finite().min(-MAX_AMOUNT).max(MAX_AMOUNT),
   note: z.string().max(200).optional(),
 });
 

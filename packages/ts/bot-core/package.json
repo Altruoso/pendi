@@ -18,9 +18,17 @@
   },
   "files": [
     "dist",
-    "src"
+    "src/**/*.ts",
+    "!src/**/*.test.ts",
+    "!src/testing/**"
   ],
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Altruoso/pendi.git",
@@ -36,11 +44,13 @@
     "sdk"
   ],
   "scripts": {
+    "prepack": "tsdown",
     "build": "tsdown",
     "dev": "tsdown --watch",
     "check": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
+    "check:readme": "node scripts/check-readme-examples.mjs",
     "format": "biome format --write .",
     "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
     "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."

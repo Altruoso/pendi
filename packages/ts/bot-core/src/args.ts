@@ -10,6 +10,14 @@
 // these constructors and nothing else. Nesting has no representation in a slash
 // command, so a nested object would parse fine here and be unregisterable
 // there — the flatness is the contract, not a simplification.
+//
+// **`userRef` is the one sanctioned exception, and it is not really one.** Its
+// value is an object (`{ platformUserId, display? }`), so the flat rule is bent
+// exactly once — but a platform still registers it as a SINGLE user-typed
+// option, and the adapter expands whatever the platform hands back (a Discord
+// user object, an `@handle`) into that shape before dispatch. One option in,
+// one option out; the object is an adapter-side convenience, not a nested
+// argument. Nothing else in this file may follow it.
 
 import { z } from "zod";
 

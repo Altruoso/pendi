@@ -2,8 +2,11 @@
 // in — plus the registry invariants that keep registration honest.
 
 import { describe, expect, it } from "vitest";
+import { PendiApiError } from "@pendi/client";
 import { walkArgs } from "../args";
-import { RICH_CAPS, fakeCtx } from "../testing/fakes";
+import type { BotCtx } from "../ctx";
+import type { Reply } from "../replies";
+import { fakeClient, fakeCtx } from "../testing/fakes";
 import { describeCommand } from "../spec";
 import {
   BOT_COMMANDS,
@@ -40,7 +43,9 @@ describe("the registry", () => {
     }
   });
 
-  it("keeps every description inside the 100-character platform limit", () => {
+  it("keeps every description inside the registry-wide 100-character ceiling", () => {
+    // Not a per-platform clamp — see SubcommandSpec's doc. One static registry
+    // serves every adapter at once, so the tightest ceiling is held for all.
     for (const d of BOT_COMMAND_DESCRIPTORS) {
       expect(d.description.length, d.name).toBeLessThanOrEqual(100);
       for (const s of d.subcommands ?? []) {
@@ -256,9 +261,43 @@ describe("dispatchCommand", () => {
     expect(reply.text).toContain("120");
   });
 
-  it("answers an unknown subcommand as a stale invocation", async () => {
+  it("answers an unknown subcommand with what it could have been", async () => {
+    // Not "that button is from an older Pendi" — nobody pressed anything, and
+    // the useful answer is the branches that DO exist.
     const reply = await dispatchCommand(fakeCtx(), "todo", "delete", {});
-    expect(reply.text).toContain("older Pendi");
+    expect(reply.text).toContain("/todo add");
+    expect(reply.text).toContain("/todo done");
+    expect(reply.text).not.toContain("older Pendi");
+  });
+
+  it("answers an unknown command with the list of real ones", async () => {
+    const reply = await dispatchCommand(fakeCtx(), "nonsense", undefined, {});
+    expect(reply.text).toContain("/day");
+    expect(reply.text).toContain("/pendi");
+    expect(reply.text).not.toContain("older Pendi");
+  });
+
+  it("lets a bare group fall through to its default branch", async () => {
+    // `/link` predates `/link unlink` existing, and is how every doc refers to
+    // it. Turning it into a group must not make the documented form an error.
+    const found = resolveLeaf("link", undefined);
+    expect(found?.leaf.name).toBe("status");
+  });
+
+  it("keeps every default branch reachable as a NAMED subcommand too", () => {
+    // `defaultSubcommand` is a bare-invocation convenience, never the only door.
+    // Discord will not let anybody type a group without picking a branch, so a
+    // default that existed ONLY as the default would be unreachable there — a
+    // command that works on IRC and silently does not exist on Discord.
+    // Requiring it to also be a named branch is what makes registration from
+    // BOT_COMMAND_DESCRIPTORS surface it everywhere, with no adapter guesswork.
+    for (const spec of BOT_COMMANDS) {
+      if (!spec.subcommands || !spec.defaultSubcommand) continue;
+      expect(
+        spec.subcommands.map((s) => s.name),
+        `/${spec.name} defaults to "${spec.defaultSubcommand}"`,
+      ).toContain(spec.defaultSubcommand);
+    }
   });
 
   it("passes the parsed value, defaults and all, to the handler", async () => {
@@ -281,8 +320,530 @@ describe("dispatchCommand", () => {
   });
 });
 
-describe("caps", () => {
-  it("exposes a maxButtons every command's button rows respect", () => {
-    expect(RICH_CAPS.maxButtons).toBeGreaterThan(0);
+// ── Every affordance has a typed door behind it ─────────────────────────────
+//
+// A text-only surface has no buttons and no select menus, so an action
+// reachable ONLY by tapping is a feature that silently does not exist there.
+// `textFallback` is the promise that it does; this block is what makes the
+// promise checkable rather than aspirational.
+//
+// The guard is driven by a TABLE, not by two hand-picked replies. Every leaf
+// that can draw a button or a select appears below with a fixture that makes it
+// do so, and the assertion runs over the union of every fallback in the whole
+// reply tree — follow-ups included, since overflow rows carry buttons too.
+
+/** One fixture: an invocation, and the stubs that make it draw something. */
+interface DoorCase {
+  name: string;
+  command: string;
+  subcommand?: string;
+  args?: Record<string, unknown>;
+  api?: Record<string, unknown>;
+  ctx?: Partial<BotCtx>;
+  /** Fixtures that legitimately draw only URL buttons (a link, the app). */
+  urlOnly?: boolean;
+}
+
+const TODO = (over: Record<string, unknown> = {}) => ({
+  id: "todo:1",
+  title: "Buy oat milk",
+  status: "open",
+  createdAt: "2026-08-01T00:00:00.000Z",
+  ...over,
+});
+
+const TRACKER = (over: Record<string, unknown> = {}) => ({
+  id: "tracker:1",
+  name: "Water",
+  unit: "glasses",
+  source: "manual",
+  createdAt: "2026-08-01T00:00:00.000Z",
+  data: { counts: {} },
+  ...over,
+});
+
+const MEDIA_ROW = (over: Record<string, unknown> = {}) => ({
+  id: "media:1",
+  kind: "anime",
+  provider: "p",
+  externalId: "e",
+  title: "Frieren",
+  watchedEpisodes: [1],
+  addedAt: "2026-08-01T00:00:00.000Z",
+  ...over,
+});
+
+const LIVE_FOCUS = {
+  startedAt: "2026-08-11T09:00:00.000Z",
+  workMin: 25,
+  breakMin: 5,
+  phase: "work",
+  phaseStartedAt: "2026-08-11T09:00:00.000Z",
+  phaseEndsAt: "2026-08-11T09:25:00.000Z",
+  completedIntervals: 0,
+  version: 3,
+  updatedAt: "2026-08-11T09:00:00.000Z",
+};
+
+/**
+ * Every leaf that can draw an affordance, with a fixture that makes it.
+ *
+ * Both branches of each "few → buttons, many → select" fork are covered, since
+ * they build their fallbacks in different functions and only one of them was
+ * ever exercised before.
+ */
+const DOOR_CASES: DoorCase[] = [
+  {
+    name: "/todo add — the Done button on a fresh to-do",
+    command: "todo",
+    subcommand: "add",
+    args: { title: "Buy oat milk" },
+    api: { createTodo: async () => TODO() },
+  },
+  {
+    name: "/todo list — a handful, one button each",
+    command: "todo",
+    subcommand: "list",
+    api: {
+      getTodos: async () => [TODO({ id: "todo:1" }), TODO({ id: "todo:2" })],
+    },
+  },
+  {
+    name: "/todo list — past the button budget, one select",
+    command: "todo",
+    subcommand: "list",
+    api: {
+      getTodos: async () =>
+        Array.from({ length: 9 }, (_, i) =>
+          TODO({ id: `todo:${i}`, title: `Task ${i}` }),
+        ),
+    },
+  },
+  {
+    name: "/todo done — ambiguous, a select to disambiguate",
+    command: "todo",
+    subcommand: "done",
+    args: { title: "buy" },
+    api: {
+      getTodos: async () => [
+        TODO({ id: "todo:1", title: "Buy oat milk" }),
+        TODO({ id: "todo:2", title: "Buy oat biscuits" }),
+      ],
+    },
+  },
+  {
+    name: "/track log — the +1 button after logging",
+    command: "track",
+    subcommand: "log",
+    args: { name: "water" },
+    api: {
+      listTrackers: async () => [TRACKER()],
+      logTracker: async () => ({ date: "2026-08-11", value: 4 }),
+    },
+  },
+  {
+    name: "/track log — ambiguous, a select",
+    command: "track",
+    subcommand: "log",
+    args: { name: "wa" },
+    api: {
+      listTrackers: async () => [
+        TRACKER({ id: "tracker:1", name: "Water" }),
+        TRACKER({ id: "tracker:2", name: "Walking" }),
+      ],
+    },
+  },
+  {
+    name: "/track list — a handful, one +1 each",
+    command: "track",
+    subcommand: "list",
+    api: { listTrackers: async () => [TRACKER()] },
+  },
+  {
+    name: "/track list — past the budget, one select",
+    command: "track",
+    subcommand: "list",
+    api: {
+      listTrackers: async () =>
+        Array.from({ length: 9 }, (_, i) =>
+          TRACKER({ id: `tracker:${i}`, name: `Metric ${i}` }),
+        ),
+    },
+  },
+  {
+    name: "/track list — empty, the app link",
+    command: "track",
+    subcommand: "list",
+    api: { listTrackers: async () => [] },
+    urlOnly: true,
+  },
+  {
+    name: "/playlist add — one hit, the Add button",
+    command: "playlist",
+    subcommand: "add",
+    args: { query: "frieren" },
+    api: {
+      searchMedia: async () => ({
+        results: [
+          { provider: "p", externalId: "e", kind: "anime", title: "Frieren" },
+        ],
+        providers: [],
+      }),
+    },
+  },
+  {
+    name: "/playlist add — several hits, a select",
+    command: "playlist",
+    subcommand: "add",
+    args: { query: "frieren" },
+    api: {
+      searchMedia: async () => ({
+        results: [
+          { provider: "p", externalId: "1", kind: "anime", title: "Frieren" },
+          {
+            provider: "p",
+            externalId: "2",
+            kind: "anime",
+            title: "Frieren OVA",
+          },
+        ],
+        providers: [],
+      }),
+    },
+  },
+  {
+    name: "/playlist list — the +1 ep buttons",
+    command: "playlist",
+    subcommand: "list",
+    api: { getTrackedMedia: async () => [MEDIA_ROW()] },
+  },
+  {
+    name: "/playlist list — past the budget, one select",
+    command: "playlist",
+    subcommand: "list",
+    api: {
+      getTrackedMedia: async () =>
+        Array.from({ length: 9 }, (_, i) =>
+          MEDIA_ROW({ id: `media:${i}`, title: `Show ${i}` }),
+        ),
+    },
+  },
+  {
+    name: "/playlist ep — ambiguous, a select",
+    command: "playlist",
+    subcommand: "ep",
+    args: { title: "show" },
+    api: {
+      getTrackedMedia: async () => [
+        MEDIA_ROW({ id: "media:1", title: "Show One" }),
+        MEDIA_ROW({ id: "media:2", title: "Show Two" }),
+      ],
+    },
+  },
+  {
+    name: "/progress — no target named, the picker",
+    command: "progress",
+    args: {},
+    api: {
+      getPursuits: async () => [
+        {
+          id: "pursuit:1",
+          title: "Learn Rust",
+          status: "active",
+          progress: { unit: "hours", current: 3 },
+        },
+      ],
+      getProjects: async () => [],
+      getTrackedMedia: async () => [],
+    },
+  },
+  {
+    name: "/progress — ambiguous target, the picker",
+    command: "progress",
+    args: { target: "read" },
+    api: {
+      getPursuits: async () => [
+        {
+          id: "p:1",
+          title: "Read more",
+          status: "active",
+          progress: { unit: "books", current: 1 },
+        },
+        {
+          id: "p:2",
+          title: "Read Rust book",
+          status: "active",
+          progress: { unit: "pages", current: 1 },
+        },
+      ],
+      getProjects: async () => [],
+      getTrackedMedia: async () => [],
+    },
+  },
+  {
+    name: "/day — no profile, the setup link",
+    command: "day",
+    args: {},
+    api: { getProfile: async () => null },
+    urlOnly: true,
+  },
+  {
+    name: "/focus status — the timer controls",
+    command: "focus",
+    subcommand: "status",
+    api: { getLiveFocus: async () => LIVE_FOCUS },
+  },
+  {
+    name: "/focus start — the timer controls",
+    command: "focus",
+    subcommand: "start",
+    args: {},
+    api: { startFocus: async () => LIVE_FOCUS },
+  },
+  {
+    name: "/focus pause — the timer controls",
+    command: "focus",
+    subcommand: "pause",
+    api: {
+      getLiveFocus: async () => LIVE_FOCUS,
+      pauseFocus: async () => ({ ...LIVE_FOCUS, phase: "paused", version: 4 }),
+    },
+  },
+  {
+    name: "/focus resume — the timer controls",
+    command: "focus",
+    subcommand: "resume",
+    api: {
+      getLiveFocus: async () => ({
+        ...LIVE_FOCUS,
+        phase: "paused",
+        phaseEndsAt: undefined,
+        pausedFrom: "work",
+        pausedRemainingSec: 600,
+      }),
+      resumeFocus: async () => LIVE_FOCUS,
+    },
+  },
+  {
+    name: "/focus stop — lost the race, the timer as it actually is",
+    // `stop` normally answers with words alone; it only draws buttons on the
+    // conflict path, which is exactly why that path needed its own fixture.
+    command: "focus",
+    subcommand: "stop",
+    api: {
+      getLiveFocus: (() => {
+        let n = 0;
+        return async () =>
+          n++ === 0
+            ? LIVE_FOCUS
+            : {
+                ...LIVE_FOCUS,
+                // A different session took the slot, so we re-render rather
+                // than stopping a run somebody just started.
+                startedAt: "2026-08-11T12:00:00.000Z",
+                version: 1,
+              };
+      })(),
+      stopFocus: async () => {
+        throw new PendiApiError(409, "conflict", {
+          code: "FOCUS_VERSION_CONFLICT",
+        });
+      },
+    },
+  },
+  {
+    name: "/link unlink — asks first, with the confirm button",
+    command: "link",
+    subcommand: "unlink",
+    args: {},
+    ctx: {
+      link: {
+        linked: true,
+        pendiUserId: "user:1",
+        token: "t",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      },
+    },
+  },
+  {
+    name: "/link status — connected, the disconnect button",
+    command: "link",
+    subcommand: "status",
+    ctx: {
+      link: {
+        linked: true,
+        pendiUserId: "user:1",
+        token: "t",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      },
+    },
+  },
+  {
+    name: "/link status — not connected, the connect link",
+    command: "link",
+    subcommand: "status",
+    ctx: { link: { linked: false, linkUrl: "https://pendi.test/approve" } },
+    urlOnly: true,
+  },
+];
+
+/** Every fallback in a reply tree, follow-ups included. */
+function allFallbacks(reply: Reply): string[] {
+  const out: string[] = [];
+  for (const a of reply.actions ?? []) out.push(a.textFallback);
+  for (const o of reply.choices?.options ?? []) {
+    if (o.textFallback) out.push(o.textFallback);
+  }
+  // Overflow rows carry real buttons and were never walked before.
+  for (const f of reply.followUps ?? []) out.push(...allFallbacks(f));
+  return out;
+}
+
+/** Every affordance in a reply tree, whether or not it declared a fallback. */
+function affordanceCount(reply: Reply): number {
+  let n = (reply.actions ?? []).length + (reply.choices?.options ?? []).length;
+  for (const f of reply.followUps ?? []) n += affordanceCount(f);
+  return n;
+}
+
+/**
+ * Does this line name a command somebody could actually type?
+ *
+ * Stricter than "starts with a slash and a known name". A leaf with required
+ * arguments must be given something to work on, which is what stops `/pendi`
+ * from being a blanket escape hatch: a bare `/pendi` names a real command and
+ * is still useless, because its `query` is required.
+ */
+function typedDoor(line: string): { ok: boolean; why: string } {
+  if (!line.startsWith("/")) return { ok: false, why: "does not start with /" };
+  const parts = line.slice(1).trim().split(/\s+/);
+  const [name, ...rest] = parts;
+  const spec = BOT_COMMANDS.find((c) => c.name === name);
+  if (!spec) return { ok: false, why: `no command named /${name}` };
+
+  let leafArgs = spec.args;
+  let tail = rest;
+  if (spec.subcommands) {
+    const named = spec.subcommands.find((s) => s.name === rest[0]);
+    const chosen =
+      named ?? spec.subcommands.find((s) => s.name === spec.defaultSubcommand);
+    if (!chosen) {
+      return {
+        ok: false,
+        why: `/${name} needs a subcommand and has no default`,
+      };
+    }
+    leafArgs = chosen.args;
+    tail = named ? rest.slice(1) : rest;
+  }
+
+  const required = walkArgs(leafArgs as never).filter((a) => a.required);
+  if (required.length > 0 && tail.join(" ").trim() === "") {
+    return {
+      ok: false,
+      why: `needs ${required.map((r) => r.name).join(", ")} and was given nothing`,
+    };
+  }
+  return { ok: true, why: "" };
+}
+
+describe("every affordance has a typed door behind it", () => {
+  it("exposes /link unlink, so disconnecting is not button-only", () => {
+    const link = BOT_COMMAND_DESCRIPTORS.find((d) => d.name === "link");
+    expect(link?.subcommands?.map((s) => s.name)).toContain("unlink");
+  });
+
+  it("exposes /playlist ep, so marking an episode is not button-only", () => {
+    const playlist = BOT_COMMAND_DESCRIPTORS.find((d) => d.name === "playlist");
+    expect(playlist?.subcommands?.map((s) => s.name)).toContain("ep");
+  });
+
+  it("covers every leaf that can draw one", () => {
+    // The table IS the guard, so a leaf missing from it is a hole in the guard.
+    const drawing = new Set(
+      DOOR_CASES.map((c) =>
+        c.subcommand ? `${c.command} ${c.subcommand}` : c.command,
+      ),
+    );
+    for (const leaf of [
+      "todo add",
+      "todo list",
+      "todo done",
+      "track log",
+      "track list",
+      "playlist add",
+      "playlist list",
+      "playlist ep",
+      "progress",
+      "day",
+      "focus status",
+      "focus start",
+      "focus pause",
+      "focus resume",
+      "focus stop",
+      "link status",
+      "link unlink",
+    ]) {
+      expect(drawing, `no fixture draws ${leaf}`).toContain(leaf);
+    }
+  });
+
+  for (const c of DOOR_CASES) {
+    it(`${c.name} — every fallback is runnable`, async () => {
+      const reply = await dispatchCommand(
+        fakeCtx({
+          ...(c.api ? { api: fakeClient(c.api as never) } : {}),
+          ...c.ctx,
+        }),
+        c.command,
+        c.subcommand,
+        c.args ?? {},
+      );
+
+      // The fixture has to actually produce an affordance, or the assertion
+      // below is vacuously true — which is exactly how the old guard passed.
+      expect(affordanceCount(reply), `${c.name} drew nothing`).toBeGreaterThan(
+        0,
+      );
+
+      const lines = allFallbacks(reply);
+      if (c.urlOnly) {
+        // A URL button's fallback is a URL: its own kind of door, and the only
+        // sanctioned non-command fallback.
+        expect(lines.length).toBeGreaterThan(0);
+        for (const line of lines) {
+          expect(line, `${c.name}: ${line}`).toMatch(/https?:\/\//);
+        }
+        return;
+      }
+
+      // Every affordance declared a fallback — a missing one is a silent hole.
+      expect(lines.length, `${c.name}: an affordance has no fallback`).toBe(
+        affordanceCount(reply),
+      );
+      for (const line of lines) {
+        const verdict = typedDoor(line);
+        expect(verdict.ok, `${c.name}: "${line}" ${verdict.why}`).toBe(true);
+      }
+    });
+  }
+
+  it("does not let /pendi be a blanket escape hatch", () => {
+    // A command fallback naming /pendi would mean "ask the model to do it",
+    // which is not a typed door — it is the absence of one. The AI bridge's own
+    // fallbacks legitimately use /pendi and are asserted in bridge.test.ts.
+    expect(typedDoor("/pendi").ok).toBe(false);
+    expect(typedDoor("/pendi   ").ok).toBe(false);
+    // With something to say, it is a real invocation.
+    expect(typedDoor("/pendi yes — Gym at 18:00").ok).toBe(true);
+  });
+
+  it("rejects the shapes the old guard waved through", () => {
+    // Regression cover for the guard itself: each of these used to pass.
+    expect(typedDoor("Run /link again to disconnect").ok).toBe(false);
+    expect(typedDoor("1|link.unlink|1").ok).toBe(false);
+    expect(typedDoor("/todo done").ok).toBe(false);
+    expect(typedDoor("/playlist ep").ok).toBe(false);
+    expect(typedDoor("/nonsense whatever").ok).toBe(false);
   });
 });

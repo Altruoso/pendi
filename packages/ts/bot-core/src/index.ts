@@ -20,6 +20,7 @@ export {
   dispatchCommand,
   findCommand,
   resolveLeaf,
+  unknownCommandReply,
   usageLine,
 } from "./commands";
 export {
@@ -58,13 +59,13 @@ export type {
 } from "./actions/types";
 
 // ── Replies and rendering ──────────────────────────────────────────────────
-export {
-  cardToLines,
-  degrade,
-  MAX_CARD_FIELDS,
-  MAX_CHOICE_OPTIONS,
-  MAX_FORM_FIELDS,
-} from "./replies";
+export { buttonBudget, capLimit, cardToLines, degrade } from "./replies";
+
+// ── Platform limits ────────────────────────────────────────────────────────
+// The numbers that belong to a vendor rather than to us. An adapter passes its
+// own on `ReplyCapabilities.limits`; the Discord adapter passes DISCORD_LIMITS.
+export { CONSERVATIVE_LIMITS, DISCORD_LIMITS, limit } from "./limits";
+export type { PlatformLimits } from "./limits";
 export type {
   BotButton,
   BotCard,

@@ -58,7 +58,11 @@ export function resolveLeaf(
   const spec = byName.get(command);
   if (!spec) return undefined;
   if (!spec.subcommands) return { spec, leaf: spec };
-  const leaf = spec.subcommands.find((s) => s.name === subcommand);
+  // A bare group falls back to its default branch where it declares one, so
+  // `/link` keeps meaning what it has always meant now that `/link unlink`
+  // exists beside it.
+  const wanted = subcommand ?? spec.defaultSubcommand;
+  const leaf = spec.subcommands.find((s) => s.name === wanted);
   return leaf ? { spec, leaf } : undefined;
 }
 
@@ -76,17 +80,41 @@ export async function dispatchCommand(
   raw: unknown,
 ): Promise<Reply> {
   const found = resolveLeaf(command, subcommand);
-  if (!found) return { text: copy.general.staleButton() };
+  // Not a stale BUTTON — nobody pressed anything. Somebody typed a command that
+  // does not exist, or a group without its subcommand, and the useful answer is
+  // what they could have typed instead. Built from the registry, so it cannot
+  // list a command this build does not have.
+  if (!found) return { text: unknownCommandReply(command) };
 
   const { leaf } = found;
   const schema = leaf.args;
-  if (!schema || !leaf.handler) return { text: copy.general.staleButton() };
+  if (!schema || !leaf.handler) return { text: unknownCommandReply(command) };
 
   const parsed = schema.safeParse(raw ?? {});
   if (!parsed.success) {
     return { text: copy.general.usage(usageLine(parsed.error)) };
   }
   return leaf.handler(ctx, parsed.data as Record<string, unknown>);
+}
+
+/**
+ * What to say when a typed command does not resolve.
+ *
+ * A known group missing its subcommand gets that group's branches; anything
+ * else gets the top-level list. Both are read off the registry rather than
+ * written out, so a command added tomorrow appears here without anyone
+ * remembering to add it.
+ */
+export function unknownCommandReply(command: string): string {
+  const group = byName.get(command);
+  if (group?.subcommands) {
+    const names = group.subcommands.map((s) => `/${command} ${s.name}`);
+    return copy.general.usageOptions(`/${command} needs one of`, names);
+  }
+  return copy.general.usageOptions(
+    "I don't know that one. Here's what I can do",
+    BOT_COMMANDS.map((c) => `/${c.name}`),
+  );
 }
 
 /**

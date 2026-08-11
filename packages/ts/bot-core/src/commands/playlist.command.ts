@@ -21,8 +21,10 @@ import {
 } from "@pendi/types";
 import { arg } from "../args";
 import { copy } from "../copy";
+import { matchByName } from "../match";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
+import { buttonBudget, capLimit } from "../replies";
 import type { BotButton, BotChoiceOption, Reply } from "../replies";
 import type { BotCtx } from "../ctx";
 
@@ -79,11 +81,14 @@ const add = defineSubcommand({
 
     // Several matches: one nonce each, so whichever the person picks is the
     // exact hit they were shown rather than a re-run of the search.
+    // Bounded before the loop, not by `degrade` after it: every hit offered
+    // costs a pending-store entry, and parking two hundred of them to show
+    // twenty-five would be work done purely to be thrown away.
     const options: BotChoiceOption[] = [];
-    for (const hit of results.slice(0, 25)) {
+    for (const hit of results.slice(0, capLimit(ctx.caps, "choiceOptions"))) {
       const nonce = await ctx.store.put(hit);
       options.push({
-        label: hit.title.slice(0, 100),
+        label: hit.title,
         description: describeShort(hit),
         action: { kind: "media.track", nonce },
         textFallback: `/playlist add ${hit.title}`,
@@ -130,20 +135,55 @@ const list = defineSubcommand({
       (m) => EPISODIC.has(m.kind) && !m.completedAt,
     );
     const reply: Reply = { text: lines.join("\n") };
-    if (episodic.length > 0 && episodic.length <= 5) {
+    if (episodic.length > 0 && episodic.length <= buttonBudget(ctx.caps)) {
       reply.actions = episodic.map(episodeButton);
-    } else if (episodic.length > 5) {
+    } else if (episodic.length > 0) {
       reply.choices = {
         placeholder: "Mark an episode",
-        options: episodic.slice(0, 25).map((m) => ({
-          label: m.title.slice(0, 100),
-          description: `Next: ${nextEpisode(m)}`,
-          action: { kind: "playlist.ep" as const, mediaId: m.id },
-          textFallback: `/playlist list`,
-        })),
+        options: episodic.map((m) => episodeOption(m)),
       };
     }
     return reply;
+  },
+});
+
+const epArgs = z.object({
+  title: arg.string({
+    desc: "Which title — part of the name is enough",
+    min: 1,
+  }),
+});
+
+/**
+ * The typed door onto the `+1 ep` button.
+ *
+ * Every button in this package needs one: a text-only surface has no buttons,
+ * so an affordance reachable only by tapping is a feature that silently does
+ * not exist there. This runs the same `markNextEpisode` the button does, so the
+ * two can never mean different things.
+ */
+const ep = defineSubcommand({
+  name: "ep",
+  description: "Mark the next episode of something you're watching",
+  args: epArgs,
+  async handler(ctx, a): Promise<Reply> {
+    const watching = (await ctx.api.getTrackedMedia()).filter(
+      (m) => EPISODIC.has(m.kind) && !m.completedAt,
+    );
+    if (watching.length === 0) return { text: copy.playlist.nothingEpisodic() };
+
+    const hit = matchByName(watching, a.title, (m) => m.title);
+    if (hit.kind === "one") return markNextEpisode(ctx, hit.item.id);
+    if (hit.kind === "many") {
+      return {
+        text: copy.playlist.ambiguous(a.title),
+        choices: {
+          placeholder: "Mark an episode",
+          options: hit.items.map((m) => episodeOption(m)),
+        },
+      };
+    }
+    return { text: copy.playlist.notWatching(a.title) };
   },
 });
 
@@ -206,7 +246,16 @@ function episodeButton(m: TrackedMedia): BotButton {
     label: copy.playlist.episodeButton,
     style: "secondary",
     action: { kind: "playlist.ep", mediaId: m.id },
-    textFallback: `/playlist list`,
+    textFallback: `/playlist ep ${m.title}`,
+  };
+}
+
+function episodeOption(m: TrackedMedia): BotChoiceOption {
+  return {
+    label: m.title,
+    description: `Next: ${nextEpisode(m)}`,
+    action: { kind: "playlist.ep", mediaId: m.id },
+    textFallback: `/playlist ep ${m.title}`,
   };
 }
 
@@ -218,12 +267,11 @@ function describe(hit: MediaSearchResult): string {
 function describeShort(hit: MediaSearchResult): string {
   return [hit.kind, hit.year ? String(hit.year) : null]
     .filter(Boolean)
-    .join(" · ")
-    .slice(0, 100);
+    .join(" · ");
 }
 
 export const playlistCommand: CommandSpec = {
   name: "playlist",
   description: "Queue and browse the things you're watching and reading",
-  subcommands: [add, list],
+  subcommands: [add, list, ep],
 };

@@ -31,9 +31,16 @@ export type ParsedArgs = Record<string, unknown>;
  * One leaf command — either a whole command (`/day`) or one branch of a group
  * (`/todo add`).
  *
- * `description` is capped at 100 characters because that is Discord's limit and
- * a good discipline anywhere: a command whose purpose needs a paragraph is
- * probably two commands.
+ * `description` is held to 100 characters. Unlike every other cap in this
+ * package that number is NOT on {@link ReplyCapabilities}, and deliberately
+ * cannot be: a description is registration-time text on a STATIC registry, and
+ * one `BOT_COMMANDS` serves every adapter in the process at once. There is no
+ * per-adapter answer available — the same string is handed to a chat platform
+ * and a text bridge simultaneously — so it is held to the tightest ceiling
+ * among the surfaces we target rather than clamped per render.
+ *
+ * It is a good discipline regardless: a command whose purpose needs a paragraph
+ * is probably two commands.
  */
 export interface SubcommandSpec {
   name: string;
@@ -65,7 +72,22 @@ export type CommandSpec = {
       handler(ctx: BotCtx, args: ParsedArgs): Promise<Reply>;
       subcommands?: undefined;
     }
-  | { args?: undefined; handler?: undefined; subcommands: SubcommandSpec[] }
+  | {
+      args?: undefined;
+      handler?: undefined;
+      subcommands: SubcommandSpec[];
+      /**
+       * Which branch a bare invocation means.
+       *
+       * Discord will not let anybody type a group without a subcommand, so on
+       * that platform this never fires. Everywhere else it does: a text bridge,
+       * an IRC relay or a help listing can all say `/link`, and answering "that
+       * needs one of: /link status, /link unlink" to somebody who typed the
+       * command exactly as it is documented would be the bot being pedantic
+       * about its own internal shape.
+       */
+      defaultSubcommand?: string;
+    }
 );
 
 /**

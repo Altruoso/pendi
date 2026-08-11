@@ -340,6 +340,91 @@ describe("createDeviceAuthTokenBroker", () => {
     expect(res).toMatchObject({ linked: false, userCode: "NEW-CODE" });
   });
 
+  it("uses the lifetime the server states, not a guess of its own", async () => {
+    // Substituting a flat 30 days meant a self-host with 7-day sessions served
+    // a dead token for another 23 — every command failing on a session the
+    // broker still believed in.
+    const store = new Map<string, { token: string; expiresAtMs: number }>();
+    const sevenDays = 7 * 24 * 60 * 60;
+    const { impl } = fakeFetch({
+      "POST /api/auth/device/code": () =>
+        json({
+          device_code: "d",
+          user_code: "C",
+          verification_uri: "https://pendi.test/device",
+          interval: 0.001,
+          expires_in: 600,
+        }),
+      "POST /api/auth/device/token": () =>
+        json({ access_token: "granted", expires_in: sevenDays }),
+    });
+    const broker = createDeviceAuthTokenBroker({
+      apiBaseUrl: "https://pendi.test/api",
+      fetch: impl,
+      store: {
+        get: async (k) => store.get(k) ?? null,
+        set: async (k, v) => void store.set(k, v),
+        delete: async (k) => void store.delete(k),
+      },
+    });
+
+    await broker.resolve("discord", "123");
+    // Let the background poll pick the grant up.
+    await new Promise((r) => setTimeout(r, 40));
+
+    const grant = store.get("discord:123");
+    expect(grant?.token).toBe("granted");
+    const lifetimeMs = (grant?.expiresAtMs ?? 0) - Date.now();
+    expect(lifetimeMs).toBeGreaterThan((sevenDays - 60) * 1000);
+    expect(lifetimeMs).toBeLessThan((sevenDays + 60) * 1000);
+  });
+
+  it("drops a dead grant on invalidate, without disconnecting the person", async () => {
+    // The session cache clearing its own copy is not enough: this broker CACHES
+    // a credential, so the next resolve would hand the same dead grant straight
+    // back — forever, or until its own clock ran out days later.
+    const store = new Map<string, { token: string; expiresAtMs: number }>([
+      ["discord:123", { token: "dead", expiresAtMs: Date.now() + 9e8 }],
+    ]);
+    const { impl, calls } = fakeFetch({});
+    const broker = createDeviceAuthTokenBroker({
+      apiBaseUrl: "https://pendi.test/api",
+      fetch: impl,
+      store: {
+        get: async (k) => store.get(k) ?? null,
+        set: async (k, v) => void store.set(k, v),
+        delete: async (k) => void store.delete(k),
+      },
+    });
+
+    await broker.invalidate?.("discord", "123");
+    expect(store.has("discord:123")).toBe(false);
+    // NOT a sign-out: the person never asked to disconnect.
+    expect(calls.some((c) => c.url.endsWith("/auth/sign-out"))).toBe(false);
+  });
+
+  it("reports no pendiUserId, rather than inventing one", async () => {
+    // A device grant has no link row behind it. `"discord:123"` reads like an
+    // id and is not one, which is worse than absent the moment anything keys a
+    // cache or a log line by it.
+    const store = new Map([
+      ["discord:123", { token: "granted", expiresAtMs: Date.now() + 60_000 }],
+    ]);
+    const { impl } = fakeFetch({});
+    const broker = createDeviceAuthTokenBroker({
+      apiBaseUrl: "https://pendi.test/api",
+      fetch: impl,
+      store: {
+        get: async (k) => store.get(k) ?? null,
+        set: async (k, v) => void store.set(k, v),
+        delete: async (k) => void store.delete(k),
+      },
+    });
+    const res = await broker.resolve("discord", "123");
+    expect(res.linked).toBe(true);
+    expect((res as { pendiUserId?: string }).pendiUserId).toBeUndefined();
+  });
+
   it("drops the grant on unlink and signs the session out", async () => {
     const store = new Map<string, { token: string; expiresAtMs: number }>([
       ["discord:123", { token: "granted", expiresAtMs: Date.now() + 60_000 }],

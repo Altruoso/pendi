@@ -32,6 +32,7 @@ import { z } from "zod";
 import { PendiApiError } from "@pendi/client";
 import { deriveFocusNow, type LiveFocusSession } from "@pendi/types";
 import { arg } from "../args";
+import { clockAt } from "../time";
 import { copy } from "../copy";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
@@ -63,7 +64,12 @@ const start = defineSubcommand({
         breakMin,
         replace: false,
       });
-      return renderFocus(session, copy.focus.started(workMin, breakMin));
+      return renderFocus(
+        session,
+        copy.focus.started(workMin, breakMin),
+        Date.now(),
+        ctx.zone.timezone,
+      );
     } catch (err) {
       // A timer is already running. We do NOT send `replace: true` on the
       // person's behalf: replacing discards a run in progress, and nobody
@@ -71,7 +77,12 @@ const start = defineSubcommand({
       if (err instanceof PendiApiError && err.code === ALREADY_ACTIVE) {
         const live = await ctx.api.getLiveFocus();
         return live
-          ? renderFocus(live, copy.focus.alreadyRunning())
+          ? renderFocus(
+              live,
+              copy.focus.alreadyRunning(),
+              Date.now(),
+              ctx.zone.timezone,
+            )
           : { text: copy.focus.alreadyRunning() };
       }
       throw err;
@@ -116,7 +127,12 @@ const stop = defineSubcommand({
       // A different session now holds the slot — stopping it would end a run
       // the person only just started.
       if (fresh.startedAt !== live.startedAt) {
-        return renderFocus(fresh, copy.focus.raceLost());
+        return renderFocus(
+          fresh,
+          copy.focus.raceLost(),
+          Date.now(),
+          ctx.zone.timezone,
+        );
       }
       try {
         await ctx.api.stopFocus({ version: fresh.version, outcome: "finish" });
@@ -129,7 +145,12 @@ const stop = defineSubcommand({
         if (!isConflict(retryErr)) throw retryErr;
         const latest = await ctx.api.getLiveFocus();
         return latest
-          ? renderFocus(latest, copy.focus.raceLost())
+          ? renderFocus(
+              latest,
+              copy.focus.raceLost(),
+              Date.now(),
+              ctx.zone.timezone,
+            )
           : { text: copy.focus.stopped(derived.completedIntervals) };
       }
     }
@@ -144,7 +165,9 @@ const status = defineSubcommand({
     const live = await ctx.api.getLiveFocus();
     // An empty 200 means "nothing running" — never a 404, so this branch is
     // genuinely "no timer" rather than a swallowed error (docs/BOT.md).
-    return live ? renderFocus(live) : { text: copy.focus.none() };
+    return live
+      ? renderFocus(live, undefined, Date.now(), ctx.zone.timezone)
+      : { text: copy.focus.none() };
   },
 });
 
@@ -164,24 +187,44 @@ async function mutate(
   if (!live) return { text: copy.focus.none() };
 
   try {
-    return renderFocus(await apply(live.version), successText);
+    return renderFocus(
+      await apply(live.version),
+      successText,
+      Date.now(),
+      ctx.zone.timezone,
+    );
   } catch (err) {
     if (!isConflict(err)) throw err;
 
     const fresh = await ctx.api.getLiveFocus();
     if (!fresh) return { text: copy.focus.none() };
     if (fresh.startedAt !== live.startedAt) {
-      return renderFocus(fresh, copy.focus.raceLost());
+      return renderFocus(
+        fresh,
+        copy.focus.raceLost(),
+        Date.now(),
+        ctx.zone.timezone,
+      );
     }
     try {
-      return renderFocus(await apply(fresh.version), successText);
+      return renderFocus(
+        await apply(fresh.version),
+        successText,
+        Date.now(),
+        ctx.zone.timezone,
+      );
     } catch (retryErr) {
       if (!isConflict(retryErr)) throw retryErr;
       // Twice in a row means something else is actively driving this timer.
       // Show the truth; don't keep fighting for it.
       const latest = await ctx.api.getLiveFocus();
       return latest
-        ? renderFocus(latest, copy.focus.raceLost())
+        ? renderFocus(
+            latest,
+            copy.focus.raceLost(),
+            Date.now(),
+            ctx.zone.timezone,
+          )
         : { text: copy.focus.none() };
     }
   }
@@ -206,6 +249,7 @@ export function renderFocus(
   session: LiveFocusSession,
   lead?: string,
   nowMs: number = Date.now(),
+  timezone?: string,
 ): Reply {
   const d = deriveFocusNow(session, nowMs);
   const phaseLabel =
@@ -224,11 +268,17 @@ export function renderFocus(
     { label: "Intervals", value: String(d.completedIntervals) },
   ];
   // `deriveFocusNow` reports remaining seconds, not an end time, so the wall
-  // clock is computed here rather than read off the row.
+  // clock is computed here rather than read off the row — and rendered in the
+  // PERSON's zone. A raw ISO string ("2026-08-11T09:25:00.000Z") is a machine
+  // timestamp in a sentence meant for somebody who wants to know when they get
+  // a break, and it is in the wrong zone for everyone outside UTC.
   if (d.phase !== "paused") {
     fields.push({
       label: "Ends",
-      value: new Date(nowMs + d.remainingSec * 1000).toISOString(),
+      value: clockAt(
+        new Date(nowMs + d.remainingSec * 1000).toISOString(),
+        timezone,
+      ),
     });
   }
 
