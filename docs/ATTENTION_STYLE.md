@@ -7,7 +7,8 @@ opt-in, never a diagnosis, never named back to the user. This document is the
 science of record; the engine implements it 1:1 across
 `packages/ts/engine/src/{day-structure,schedule,resolve-day,pursuits,energy-model,fulfillment}.ts`
 with constants in `catalog.ts` `FOCUS_TUNING`, the data model in
-`packages/ts/types/src/index.ts` (`FocusStyle`), and vendored sources in
+`packages/ts/types/src/time-slices.ts` (`FocusStyle`, `FocusWindow`) and
+`packages/ts/types/src/core.ts` (`TaskAppeal`), and vendored sources in
 [`docs/research/`](research/README.md#attention-style-attention_stylemd) with
 per-number extractions in
 [`research/EXTRACTED_PARAMETERS.md`](research/EXTRACTED_PARAMETERS.md).

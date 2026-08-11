@@ -222,6 +222,7 @@ See [WELLBEING_EVIDENCE.md](WELLBEING_EVIDENCE.md) §2.
   (d 0.43 vs 0.29); telling someone roughly triples the private effect — the
   weekly review chat moment (`quotas.weekAnchor`, default Monday — a fresh-start
   landmark, Dai 2014) makes Pendi the recipient.
+
 ### One ledger, and which store is authoritative
 
 `progress_event` is the single shape behind what used to be `PursuitLogEntry`
@@ -238,7 +239,7 @@ only in `progress_event` moves no goal distance, no quota, no pace line, and
 the person is told zero for work they did.
 
 > **There is no achievement record.** An `Achievement` entity once sat beside
-> `ProgressEvent` here — what a practice *produced*, as opposed to how long it
+> `ProgressEvent` here — what a practice _produced_, as opposed to how long it
 > ran — with its own table, routes, client methods and on-device mirror. It was
 > removed along with the surface that read it: nothing displayed it, no tool
 > wrote it, and a record with no door is debt every later reader pays. The
@@ -322,8 +323,8 @@ defines a _free day_ — `obligated.loaded: false` — never the calendar, which
 means nothing to a retail worker's Saturday or a cram student's Sunday).
 
 - **Sleep**: default = the age-banded `sleepNeedMin()` already in
-  `engine/health.ts` (NSF bands: adults 7–9 h). A soft target with a 30-min
-  slack before any note appears — never an alarm.
+  `engine/health.ts` (NSF bands: adults 7–9 h — Hirshkowitz et al. 2015). A soft
+  target with a 30-min slack before any note appears — never an alarm.
 - **You-time**: SOLO discretionary time — social is its own category, never
   folded in. Floor 120 min, ceiling 300 min, default target 210 min (Sharif
   2021's 2–5 h band and 3.5 h midpoint). Under the floor, the day note is
@@ -362,6 +363,35 @@ means nothing to a retail worker's Saturday or a cram student's Sunday).
   sort for a bio that blurs the work-life line (retired, self-employed,
   caregiving, sabbatical). Keyless deployments get a deterministic state
   line; the sparkle marks AI-written words.
+
+### The container ceiling (`Commitment.headspaceMin`)
+
+Everything above is a per-cycle budget. A commitment carries a ceiling of a
+different kind: how many of its own minutes are actually **penetrable** — the
+part that is not meetings, teaching, or being on a shop floor. That is the
+ceiling for everything placed INSIDE it: paired `during` project work, time
+slices, focused work of any kind.
+
+It is a property of the container that its slices cannot express. Without it the
+only available clamp is the commitment's whole span, which says an eight-hour
+job can absorb eight hours of side-project work and that every meeting in it
+vanishes.
+
+- **Unset means unknown, not zero.** The engine falls back to the span it always
+  used, so no existing commitment changes behaviour by gaining the field.
+- **Zero is legal and means something: nothing may be placed inside.** A shift
+  with no penetrable minutes is a real answer, not a missing one — and the
+  engine must SHORT-CIRCUIT on it rather than clamp to it. Feeding 0 into the
+  budget makes `capacityFill`'s remaining total stop decreasing (it spins to the
+  10,000-day guard), and `remaining / budget` becomes `0/0`, which sorts as NaN.
+  Treat it as "this container hosts no work", place nothing `during` it, and
+  never divide by it.
+
+Where a time slice and a project's own daily budget describe the same minutes on
+the same container, the slice is the finer statement and wins for the days it
+covers, while the project's budget governs every other day. They are
+alternatives, never summed, and both are clamped by this ceiling — so the
+surfaces show one control, not two.
 
 ### The social-battery modifier (`profile.personality`)
 
