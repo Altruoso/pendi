@@ -340,7 +340,10 @@ any other session — no shared secret, no privileged caller, nothing that acts 
 anyone who did not personally say yes.
 
 The full embedding guide — command scaffolding, the session cache, the platform
-adapter interface — will live in `packages/ts/bot-core`'s README, which lands
-with the package itself: `bot-core` is a publishable SDK, and its readers arrive
-from npm rather than from this repository. Until then, this document is the
-contract.
+adapter interface — lives in
+[`packages/ts/bot-core/README.md`](../packages/ts/bot-core/README.md):
+`bot-core` is built as a publishable SDK, and its readers will arrive from npm
+rather than from this repository. **That README is the contract for embedding;
+this document is the contract for the linking handshake, the service-auth
+posture and the live timer** — the things the API guarantees, which no adapter
+may assume differently.

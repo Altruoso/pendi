@@ -14,26 +14,46 @@ The bot is a **client**, not a second source of truth. It stores no user data,
 runs no scheduling engine, and reaches the same HTTP API every other Pendi
 client does.
 
+> **Status: not yet published to npm.** It is built as a publishable SDK and
+> documented as one, but today it lives inside the Pendi repository and its only
+> consumer is the first-party Discord bot. **A license will be chosen at first
+> publish; until then this is source-available within the Pendi repository
+> only** — there is no grant to use it elsewhere yet. Everything below
+> describing third-party embedding is written for that future, not a promise
+> you can act on today.
+
 ## Contents
 
 - [Install](#install)
 - [Quickstart: a discord.js bot in one file](#quickstart-a-discordjs-bot-in-one-file)
 - [Choosing a token broker](#choosing-a-token-broker)
-- [Capability tiers and `degrade`](#capability-tiers-and-degrade)
+- [Capability tiers, limits and `degrade`](#capability-tiers-limits-and-degrade)
 - [Replies, buttons and forms](#replies-buttons-and-forms)
 - [Writing a custom platform adapter](#writing-a-custom-platform-adapter)
 - [The live focus timer](#the-live-focus-timer)
 - [Rules the core enforces for you](#rules-the-core-enforces-for-you)
-- [Public API and semver](#public-api-and-semver)
+- [Public API and stability](#public-api-and-stability)
 
 ## Install
+
+Once published, this will be:
 
 ```sh
 npm install @pendi/bot-core
 ```
 
-`@pendi/client` and `@pendi/types` come along as dependencies. Node 18+ (it uses
-the global `fetch`).
+Inside this repository it is a workspace dependency (`"@pendi/bot-core":
+"workspace:*"`).
+
+The quickstart below also needs discord.js:
+
+```sh
+npm install discord.js
+```
+
+`@pendi/client` and `@pendi/types` come along as dependencies. **Node 18+** (it
+uses the global `fetch`), and the Discord examples target **discord.js 14.16+**,
+including 14.25 and later — see the note on reading modal values below.
 
 ## Quickstart: a discord.js bot in one file
 
@@ -48,16 +68,19 @@ import {
   Client,
   EmbedBuilder,
   GatewayIntentBits,
+  MessageFlags,
   REST,
   Routes,
   SlashCommandBuilder,
+  type ButtonInteraction,
   type ChatInputCommandInteraction,
+  type ModalSubmitInteraction,
 } from "discord.js";
 import {
   BOT_COMMAND_DESCRIPTORS,
+  DISCORD_LIMITS,
   createBotRuntime,
   createDeviceAuthTokenBroker,
-  decodeAction,
   degrade,
   encodeAction,
   type Reply,
@@ -73,12 +96,15 @@ const runtime = createBotRuntime({
   links: { upgradeUrl: "https://pendi.io/plans", appUrl: "https://pendi.io/app" },
 });
 
-// What Discord can draw. Everything the core builds is folded to fit this.
+// What Discord can draw. Everything the core builds is folded to fit this —
+// including the numeric limits, which are the ADAPTER's to supply. The core
+// hard-codes none of them; `DISCORD_LIMITS` is the exported set of Discord's.
 const CAPS: ReplyCapabilities = {
   tier: "rich",
   ephemeral: true,
   edits: true,
-  maxButtons: 5,
+  maxButtons: DISCORD_LIMITS.buttons,
+  limits: DISCORD_LIMITS,
 };
 
 // ── Registering commands ───────────────────────────────────────────────────
@@ -140,47 +166,59 @@ function render(reply: Reply) {
       ]
     : [];
 
-  return {
-    content: r.text,
-    embeds,
-    components,
-    // `audience` is private unless a handler said otherwise. Honour it.
-    ephemeral: r.audience !== "channel",
-  };
+  // NOTE: no `ephemeral` here. `editReply` cannot change the visibility of an
+  // interaction that was already deferred — passing it is silently ignored, and
+  // a reply you believed was private is posted to the channel. Visibility is
+  // decided at `deferReply` time; see `respond` below.
+  return { content: r.text, embeds, components };
 }
 
 // ── Wiring the two entry points ────────────────────────────────────────────
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
+/**
+ * One editable response that honours `audience`.
+ *
+ * Discord makes you defer within three seconds — before any handler has run, so
+ * before anything knows whether the answer is private. We therefore defer
+ * EPHEMERAL always, which is the fail-safe direction, and post a public
+ * follow-up in the rare case a handler asked for `channel`. Deferring public
+ * and hoping would leak somebody's day into a room on every private reply.
+ */
+function respond(i: ChatInputCommandInteraction | ButtonInteraction) {
+  const send = async (r: Reply) => {
+    await i.editReply(render(r));
+    if (r.audience === "channel") {
+      await i.followUp({ ...render(r), flags: undefined });
+    }
+  };
+  return { update: send, finish: send };
+}
+
 client.on("interactionCreate", async (i) => {
   if (i.isChatInputCommand()) {
-    await i.deferReply({ ephemeral: true });
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
     await runtime.handleCommand({
       platform: { kind: "discord", userId: i.user.id, channelId: i.channelId },
       command: i.commandName,
       subcommand: i.options.getSubcommand(false) ?? undefined,
       args: argsFrom(i),
       caps: CAPS,
-      reply: {
-        update: async (r) => void (await i.editReply(render(r))),
-        finish: async (r) => void (await i.editReply(render(r))),
-      },
+      reply: respond(i),
     });
     return;
   }
 
   if (i.isButton()) {
-    await i.deferReply({ ephemeral: true });
-    // `decodeAction` returning null is handled INSIDE handleAction — it answers
-    // "that button is from an older Pendi" for you.
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    // An id this build cannot decode is handled INSIDE handleAction — it
+    // answers "that button is from an older Pendi" for you, so there is no
+    // decoding to do here.
     await runtime.handleAction({
       platform: { kind: "discord", userId: i.user.id, channelId: i.channelId },
       actionId: i.customId,
       caps: CAPS,
-      reply: {
-        update: async (r) => void (await i.editReply(render(r))),
-        finish: async (r) => void (await i.editReply(render(r))),
-      },
+      reply: respond(i),
     });
   }
 });
@@ -210,10 +248,12 @@ Two things that look optional and are not:
 A broker turns a platform id into permission to act as that person. Which one
 you want depends entirely on whose Pendi instance you are talking to.
 
-### `createDeviceAuthTokenBroker` — use this one
+### `createDeviceAuthTokenBroker` — the one to reach for
 
-For anyone building against **hosted Pendi**, or against somebody else's
-self-hosted instance. It needs no secret and no cooperation from the operator.
+Once this package is published, this will be the broker for anyone building
+against **hosted Pendi**, or against somebody else's self-hosted instance: it
+needs no secret and no cooperation from the operator. It is also what the
+first-party bot uses against any instance it does not itself operate.
 
 ```ts
 const broker = createDeviceAuthTokenBroker({
@@ -223,13 +263,18 @@ const broker = createDeviceAuthTokenBroker({
 });
 ```
 
-Each person authorises your bot **themselves**, in their own browser, per
+Each person authorises the bot **themselves**, in their own browser, per
 account — and revokes it like any other session. `resolve` never blocks: it
 answers immediately with a verification URL and a short code while a poll runs
 in the background and picks the grant up when they finish.
 
-The default grant store is in memory, so every user re-authorises when your bot
-restarts. Supply a `DeviceGrantStore` backed by real storage if that matters.
+The grant is held for exactly as long as the server said it would live
+(`expires_in`), and dropped the moment a request comes back 401 — so a session
+revoked from Settings stops being used on the very next command rather than
+lingering until a guessed expiry.
+
+The default `DeviceGrantStore` is in memory, so every user re-authorises when
+the bot restarts. Supply one backed by real storage if that matters.
 
 ### `createHttpTokenBroker` — only for your own instance
 
@@ -253,7 +298,7 @@ Firewall `/api/integrations/service/*` to the host the bot runs on.
 
 Both implement `TokenBroker`, so everything downstream is identical.
 
-## Capability tiers and `degrade`
+## Capability tiers, limits and `degrade`
 
 `ReplyCapabilities.tier` describes what your platform can draw. The tiers are
 cumulative, poorest first:
@@ -264,6 +309,28 @@ cumulative, poorest first:
 | `buttons` | cards and buttons; no selects, no modals | simple bridges |
 | `rich`    | cards, buttons, select menus, modals     | Discord, Slack |
 
+**The numbers are yours, not ours.** How long an id may be, how many options fit
+in a select, how many rows on a card — those are facts about one vendor, so the
+core hard-codes none of them. Supply them on `limits`:
+
+```ts
+import { DISCORD_LIMITS, type PlatformLimits } from "@pendi/bot-core";
+
+const MY_LIMITS: PlatformLimits = {
+  actionIdChars: 96, // characters in a button's opaque id
+  buttons: 5, // buttons on one message
+  choiceOptions: 25, // options in one select
+  cardFields: 25, // rows on one card
+  formFields: 5, // inputs in one form
+  labelChars: 80, // characters in a button/option label
+  descriptionChars: 100, // characters in an option's second line
+};
+```
+
+`DISCORD_LIMITS` is that set, already filled in. Omit `limits` and the core
+falls back to `CONSERVATIVE_LIMITS` — the smallest of everything we know, so the
+result fits anywhere and looks cramped on a platform that could have shown more.
+
 `degrade(reply, caps)` folds a reply to fit, and it is **the adapter's job, not
 the runtime's** — the same runtime process can serve a rich guild and a
 text-only bridge, so the fold happens where the capabilities are actually known.
@@ -272,7 +339,11 @@ It is idempotent, so calling it twice is harmless.
 What folding preserves is always the **instruction**, never a description of the
 control that could not be drawn. A select becomes a numbered list plus the
 command that picks each row; every button contributes its `textFallback` line.
-Buttons past `maxButtons` move into `followUps` rather than being dropped.
+Buttons past `maxButtons` move into `followUps` rather than being dropped, and
+labels past `labelChars` are trimmed rather than rejected by the platform.
+
+A `maxButtons` below 1 means "this platform draws no buttons": they fold to
+their text fallbacks, exactly as at the `text` tier.
 
 ```ts
 const forIrc = degrade(reply, {
@@ -305,34 +376,73 @@ passing it to your port, so a port that sees a `form` can decline to send a
 message and let the caller open a modal instead:
 
 ```ts
+import {
+  ActionRowBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  type BotForm,
+} from "discord.js";
+
+/** A Reply's `form`, as a Discord modal carrying the action id as its own. */
+function buildModal(actionId: string, form: BotForm) {
+  return new ModalBuilder()
+    .setCustomId(actionId)
+    .setTitle(form.title)
+    .addComponents(
+      form.fields.map((f) =>
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder()
+            .setCustomId(f.key)
+            .setLabel(f.label)
+            .setStyle(TextInputStyle.Short)
+            .setRequired(f.required ?? false),
+        ),
+      ),
+    );
+}
+
+// A button whose answer is a form: show the modal instead of a message.
 if (i.isButton()) {
   const reply = await runtime.handleAction({
-    ...ctx,
+    platform: { kind: "discord", userId: i.user.id, channelId: i.channelId },
     actionId: i.customId,
-    // A form is not a message — skip sending, and open the modal below.
+    caps: CAPS,
+    // `reply` is REQUIRED on every invocation. A form is not a message, so this
+    // port sends nothing for one and lets the modal below carry the answer.
     reply: {
       update: async () => {},
       finish: async (r) => {
-        if (!r.form) await i.editReply(render(r));
+        if (!r.form) await i.reply({ ...render(r), flags: MessageFlags.Ephemeral });
       },
     },
   });
+  // Note: no deferReply on this path — Discord refuses showModal on a deferred
+  // interaction, so a form-bearing button must answer within the three seconds.
   if (reply.form) await i.showModal(buildModal(i.customId, reply.form));
 }
 
+// The submission comes back with the SAME id, so it routes itself.
 if (i.isModalSubmit()) {
+  await i.deferReply({ flags: MessageFlags.Ephemeral });
   await runtime.handleAction({
-    ...ctx,
-    actionId: i.customId, // the same string
+    platform: { kind: "discord", userId: i.user.id, channelId: i.channelId },
+    actionId: i.customId,
+    caps: CAPS,
     values: Object.fromEntries(
-      i.fields.fields.map((f) => [f.customId, f.value]),
+      // `getTextInputValue`, not `fields.fields` — the internal collection's
+      // shape changed in discord.js 14.25.1 and `f.value` breaks on it.
+      form.fields.map((f) => [f.key, i.fields.getTextInputValue(f.key)]),
     ),
+    reply: respond(i),
   });
 }
 ```
 
 A form is an action mid-conversation, which is why it needs no routing of its
-own.
+own. (`form` above is the same `BotForm` you built the modal from — keep it in
+whatever per-interaction state your bot already has, or re-derive it by
+dispatching the decoded action again.)
 
 ## Writing a custom platform adapter
 
@@ -417,16 +527,34 @@ payload-less; which stream it arrived on is what identifies the person), and
 only while at least one card is on screen.
 
 ```ts
-const watcher = new FocusWatcher((pendiUserId) => clientFor(pendiUserId));
+// `clientFor` is yours: an authenticated PendiClient for that Pendi user —
+// in practice the same construction the pipeline does, over the same session.
+const watcher = new FocusWatcher(clientFor);
 
 const stop = watcher.register(pendiUserId, message.id, async () => {
-  const live = await api.getLiveFocus();
-  await message.edit(render(live ? renderFocus(live) : { text: "No timer." }));
+  const live = await clientFor(pendiUserId).getLiveFocus();
+  await message.edit(
+    render(
+      live
+        ? renderFocus(live, undefined, Date.now(), timezone)
+        : { text: "No timer running." },
+    ),
+  );
 });
 // …call stop() when the card goes away.
 ```
 
 The watcher never renders — only your adapter knows which message to edit.
+
+**`pendiUserId` is not always available.** The service-secret broker reports it
+on every resolve; the device-authorization broker cannot (a device grant has no
+link row behind it), so `LinkResolution.pendiUserId` is optional and absent
+there. A bot on that broker keys its watcher by whatever stable per-person
+handle it already has, or fetches the id once and remembers it.
+
+Pass the person's timezone to `renderFocus` — without it the "Ends" row is
+rendered in UTC, which is the right moment shown as the wrong number for
+everyone else.
 
 ## Rules the core enforces for you
 
@@ -449,33 +577,73 @@ Worth knowing, because they explain behaviour you might otherwise "fix":
   the same answer**, deliberately: distinguishing them would turn the bot into a
   way to discover who has a Pendi account from a platform handle.
 
-## Public API and semver
+## Public API and stability
 
-Everything exported from the package root is public and follows semver: a
-breaking change to any of it is a major version.
+Everything exported from the package root is the public surface;
+`src/index.ts` is the authoritative list. Anything reached by a deep import
+(`@pendi/bot-core/dist/…`) is not public and will move.
 
-`createBotRuntime`, `BOT_COMMANDS`, `BOT_COMMAND_DESCRIPTORS`, `BOT_ACTIONS`,
-`arg`, `walkArgs`, `encodeAction`, `encodeActionRef`, `decodeAction`, `degrade`,
-`MemoryPendingActionStore`, `createHttpTokenBroker`,
-`createDeviceAuthTokenBroker`, `FocusWatcher`, `renderFocus`, `runAiTurn`,
-`copy`, the time helpers — plus the types `CommandSpec`, `SubcommandSpec`,
-`ArgDescriptor`, `Reply`, `BotButton`, `BotCard`, `ReplyCapabilities`,
-`ReplyPort`, `BotCtx`, `BotAction`, `TokenBroker`, `LinkResolution`,
-`PendingActionStore`, `BotRuntime`, and `ChatPlatformKind`.
+**The API is unstable until 1.0.** At `0.x` a minor bump may break it. Pin an
+exact version if you depend on it, and read the changelog before moving.
 
-Anything reached by a deep import (`@pendi/bot-core/dist/...`) is not public and
-will move.
+The surface includes, among others:
+
+- **Runtime** — `createBotRuntime`, and the types `BotRuntime`, `BotCtx`,
+  `CommandInvocation`, `ActionInvocation`, `RuntimeLinks`.
+- **Commands** — `BOT_COMMANDS`, `BOT_COMMAND_DESCRIPTORS`, `dispatchCommand`,
+  `resolveLeaf`, `usageLine`, `unknownCommandReply`, `defineCommand`,
+  `defineSubcommand`, `describeCommand`, and the types `CommandSpec`,
+  `SubcommandSpec`, `CommandDescriptor`.
+- **Arguments** — `arg`, `walkArgs`, `UserRef`, and the type `ArgDescriptor`.
+- **Actions** — `BOT_ACTIONS`, `dispatchAction`, `encodeAction`,
+  `encodeActionRef`, `decodeAction`, `ActionTooLargeError`, and the types
+  `BotAction`, `ActionSpec`.
+- **Rendering** — `degrade`, `cardToLines`, `capLimit`, `DISCORD_LIMITS`,
+  `CONSERVATIVE_LIMITS`, and the types `Reply`, `BotButton`, `BotCard`,
+  `BotChoices`, `BotChoiceOption`, `BotForm`, `BotFormField`,
+  `ReplyCapabilities`, `PlatformLimits`, `ReplyAudience`.
+- **Ports and brokers** — `MemoryPendingActionStore`, `createHttpTokenBroker`,
+  `createDeviceAuthTokenBroker`, `MemoryDeviceGrantStore`, and the types
+  `TokenBroker`, `LinkResolution`, `PendingActionStore`, `ReplyPort`,
+  `DeviceGrantStore`.
+- **The timer and the turn** — `FocusWatcher`, `renderFocus`, `runAiTurn`,
+  `commitStored`, `dismissStored`, `UpdateThrottle`.
+- **Odds and ends** — `copy` (every string the bot can say), `matchByName`, the
+  time helpers (`today`, `offsetMinutesFor`, `clockAt`, `addDays`, …), and
+  `SessionCache`.
+
+`ChatPlatformKind` is re-exported as a **value** — it is a zod schema, so
+`ChatPlatformKind.options` lists the platforms this build knows — and as the
+type of one of them.
 
 **The button wire format is versioned separately.** `encodeAction` stamps a
 version, and `decodeAction` returns `null` for anything it does not recognise —
 so a button drawn by an older deploy answers "that button is from an older
-Pendi" instead of doing something surprising. Buttons do not survive a major
-bump of the format; people press them anyway, which is why the answer is warm.
+Pendi" instead of doing something surprising. Buttons do not survive a bump of
+the format; people press them anyway, which is why the answer is warm.
 
 ## The canonical adapter
 
 `apps/discord/bot` in the Pendi repository is the reference implementation and
 the largest example of everything above _(lands with the bot)_.
 
-For the linking handshake, the service-auth posture and the live timer's design,
-see [`docs/BOT.md`](https://github.com/Altruoso/pendi/blob/main/docs/BOT.md).
+### What the design rests on
+
+The linking handshake and the security posture behind it are specified in the
+Pendi repository's `docs/BOT.md`, which is not public. The parts that constrain
+anything you write here are summarised above and in the source comments; the
+short version:
+
+- **A bot never asserts an identity.** It starts a link; the PERSON approves it
+  in their own browser, signed in as themselves. The one-time code is stored
+  only as a hash, is single-use, and lapses in ten minutes.
+- **The service secret buys one thing** — a short-lived session for an identity
+  that has already approved. It cannot link an account, enumerate users,
+  resolve a handle to a name, or act for anyone who has not said yes. Sessions
+  last minutes, not days.
+- **The live timer is a server-held row, never a countdown.** Every surface
+  derives what to draw from the row plus its own clock, and every mutation is a
+  compare-and-set on `version`; the loser of a race is told, not applied.
+- **A tracker tap is a signed delta applied server-side**, never a rewrite of
+  the series — which is what stops a widget, a browser tab and a bot logging the
+  same second from losing one of the three.
