@@ -15,11 +15,13 @@ import {
   CreateTrackerGroupRequest,
   CreateTrackerRequest,
   IngestTrackerRequest,
+  LogTrackerRequest,
   MARKABLE_SYSTEMS,
   MarkActivityRequest,
   TrackerSystem,
   UpdateTrackerGroupRequest,
   UpdateTrackerRequest,
+  type LogTrackerResponse,
   type Tracker,
   type TrackerGroup,
   type TrackerSignalDef,
@@ -185,6 +187,25 @@ export class TrackerController {
     if (!from || !to) throw new BadRequestException('from and to are required');
     const tzOffsetMin = Number.isFinite(Number(tz)) ? Number(tz) : 0;
     return this.trackers.series(userId, id, from, to, tzOffsetMin);
+  }
+
+  /**
+   * Move one day by a signed amount — the tap (docs/BOT.md § "Logging a
+   * tracker"). Use this and not `PATCH :id` for anything a person presses:
+   * that one replaces the whole series and loses concurrent taps.
+   *
+   * Declared above `:id` with the other multi-segment routes, per the note at
+   * the top of this file.
+   */
+  @Post(':id/log')
+  log(
+    @Body() body: unknown,
+    @CurrentUserId() userId: string,
+    @Param('id') id: string,
+  ): Promise<LogTrackerResponse> {
+    const parsed = LogTrackerRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.trackers.log(userId, id, parsed.data);
   }
 
   @Get(':id')
