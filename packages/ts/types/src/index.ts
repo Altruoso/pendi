@@ -110,3 +110,7 @@ export * from "./calendar.js";
 
 // One metric watched side by side: members, band, and the DTOs.
 export * from "./comparisons.js";
+
+// One TITLE watched together: the same consent vocabulary as above (it imports
+// those enums rather than restating them), over a shared playlist item.
+export * from "./media-comparisons.js";

@@ -58,6 +58,10 @@ import {
   ComparisonMemberRepository,
   TrackerComparisonRepository,
 } from "./repositories/tracker-comparison.repository";
+import {
+  MediaComparisonMemberRepository,
+  MediaComparisonRepository,
+} from "./repositories/media-comparison.repository";
 import { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
@@ -134,6 +138,11 @@ export interface PendiRepositories {
    *  per participant recording which of their own trackers feeds it. */
   trackerComparisons: TrackerComparisonRepository;
   comparisonMembers: ComparisonMemberRepository;
+  /** One TITLE watched together, plus the row per member recording which of
+   *  their own playlist rows is bound to it. Same consent machinery as the
+   *  tracker comparison above; different subject. */
+  mediaComparisons: MediaComparisonRepository;
+  mediaComparisonMembers: MediaComparisonMemberRepository;
   activityCounters: ActivityCounterRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
@@ -235,6 +244,8 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     trackerGroups: new TrackerGroupRepository(handle),
     trackerComparisons: new TrackerComparisonRepository(handle),
     comparisonMembers: new ComparisonMemberRepository(handle),
+    mediaComparisons: new MediaComparisonRepository(handle),
+    mediaComparisonMembers: new MediaComparisonMemberRepository(handle),
     activityCounters: new ActivityCounterRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),

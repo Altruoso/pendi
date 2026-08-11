@@ -215,6 +215,26 @@ export class MediaController {
     ) {
       await this.trackedRepo.setImage(userId, id, parsed.data.imageUrl);
     }
+    // The manual door onto `TrackedMedia.openToCompany` — being findable on this
+    // title by a friend who is watching it too, and the only door there is
+    // (nothing infers it, and no AI tool owns it). Written BEFORE the progress
+    // patch so the re-read below carries it, exactly as the cover adoption
+    // above is.
+    //
+    // It needs its own call and cannot ride the patch: `resolveWatchedPatch` is
+    // the shared watched-state rule three doors go through, and it returns
+    // `{ watchedEpisodes, completedAt }` and nothing else — so a new field on
+    // `UpdateTrackedRequest` is NOT silently applied by passing the body through
+    // it, and would sit in the request being quietly ignored. `false` is stored
+    // rather than unset, so withdrawing consent never depends on a second
+    // statement landing.
+    if (parsed.data.openToCompany !== undefined) {
+      await this.trackedRepo.setOpenToCompany(
+        userId,
+        id,
+        parsed.data.openToCompany,
+      );
+    }
     const updated = await this.trackedRepo.updateProgress(
       userId,
       id,
