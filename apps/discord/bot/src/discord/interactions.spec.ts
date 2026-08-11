@@ -472,6 +472,161 @@ describe('buttons', () => {
   });
 });
 
+// ── Page controls ──────────────────────────────────────────────────────────
+//
+// The carousel, proved end to end rather than assumed. A page turn is an
+// ordinary action — nothing in this service names `page.turn` — so what makes
+// Previous and Next edit the message they sit on is the button path itself:
+// `deferUpdate` acknowledges without opening a response, and the relay's first
+// delivery then goes out as `editReply`, which targets the message the
+// component was attached to.
+//
+// Two things would break that, and both are asserted against by name. `reply`
+// means nothing had acknowledged, so Discord opens a SECOND message under the
+// card. `followUp` means the render produced more than one message, and every
+// turn would leave another one behind it. The tests below run the real
+// StreamRelay and the real InteractionRelayTarget, so those are the actual
+// calls the adapter would make to Discord.
+
+describe('page controls edit the message they are drawn on', () => {
+  const turn = (page: number) =>
+    encodeAction({ kind: 'page.turn', cursor: 'c1', page });
+
+  /** One page of `/playlist list`, the shape a carousel sends. */
+  const pageReply = (page: number): Reply => ({
+    text: 'In your playlist:',
+    card: { title: `Title ${page}`, role: 'entry' },
+    paging: {
+      page,
+      pageCount: 12,
+      cursor: 'c1',
+      textFallback: `/playlist list page:${page}`,
+    },
+  });
+
+  it('answers a page turn by EDITING, never by posting', async () => {
+    const { run, dispatched } = build(pageReply(4));
+    const interaction = new FakeButton(InteractionContextType.Guild, turn(4));
+    await run(interaction);
+
+    // The whole requirement, in one assertion: acknowledge the press, then
+    // edit. Nothing else was called, so nothing else was sent.
+    expect(interaction.calls).toEqual(['deferUpdate', 'editReply']);
+    expect(interaction.calls).not.toContain('followUp');
+    expect(interaction.calls).not.toContain('reply');
+    expect(dispatched[0]?.actionId).toBe(turn(4));
+  });
+
+  it('replaces the card in place, so the same message now shows page 4', async () => {
+    const { run } = build(pageReply(4));
+    const interaction = new FakeButton(InteractionContextType.Guild, turn(4));
+    await run(interaction);
+
+    const body = interaction.editedWith as {
+      content: string;
+      embeds: { title?: string; footer?: { text: string } }[];
+      components: { components: { label?: string }[] }[];
+    };
+    expect(body.content).toBe('In your playlist:');
+    expect(body.embeds).toHaveLength(1);
+    expect(body.embeds[0]?.title).toBe('Title 4');
+    expect(body.embeds[0]?.footer).toEqual({ text: 'Page 4 of 12' });
+    // And the edited message carries the controls to keep going with.
+    expect(
+      body.components.flatMap((r) => r.components.map((c) => c.label)),
+    ).toEqual(['Previous', 'Next']);
+  });
+
+  it('leaves nothing behind however many pages are turned', async () => {
+    // Each press is its own interaction on the same message, so the check that
+    // matters is that NO press ever posts. Ten turns, ten edits, no residue.
+    for (let page = 2; page <= 11; page += 1) {
+      const { run } = build(pageReply(page));
+      const interaction = new FakeButton(
+        InteractionContextType.Guild,
+        turn(page),
+      );
+      await run(interaction);
+      expect(interaction.calls).toEqual(['deferUpdate', 'editReply']);
+    }
+  });
+
+  it('edits in place in a DM too, where the message is real', async () => {
+    // The privacy question changes what the message IS, not how it is reached:
+    // an edit is an edit in both contexts, and neither may grow a sibling.
+    const { run, dispatched } = build(pageReply(4));
+    const interaction = new FakeButton(InteractionContextType.BotDM, turn(4));
+    await run(interaction);
+    expect(interaction.calls).toEqual(['deferUpdate', 'editReply']);
+    expect(dispatched[0]?.ephemeral).toBe(false);
+  });
+
+  it('keeps an ephemeral page ephemeral without re-declaring it', async () => {
+    // An edit inherits the flags of the message it edits, and re-sending them
+    // is not how that works — `editReply` takes no privacy flag. The guard is
+    // that the reply stays on the ephemeral path and never becomes a follow-up,
+    // which is the one send that DOES have to ask for privacy again.
+    const { run, dispatched } = build(pageReply(4));
+    const interaction = new FakeButton(InteractionContextType.Guild, turn(4));
+    await run(interaction);
+    expect(dispatched[0]?.ephemeral).toBe(true);
+    expect(interaction.calls).not.toContain('followUp');
+    expect(interaction.editedWith).not.toMatchObject({
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it('is not treated as a form-drawing action, so it always defers', async () => {
+    // `page.turn` must never join FORM_DRAWING_ACTIONS: skipping the defer is
+    // what would leave the relay with no response to edit, and the first
+    // delivery would open a new message instead of replacing the card.
+    const { run } = build(pageReply(4));
+    const interaction = new FakeButton(InteractionContextType.Guild, turn(4));
+    await run(interaction);
+    expect(interaction.calls[0]).toBe('deferUpdate');
+    expect(interaction.calls).not.toContain('showModal');
+  });
+
+  it('WOULD post a second message if a page ever rendered as two', async () => {
+    // The negative assertions above are only worth something if `followUp` is
+    // reachable from this harness at all — so here it is, reached. A reply that
+    // renders to more than one message sends the extra as a NEW message, and on
+    // a carousel that is a fresh sibling under the card after every single
+    // turn. This is the contract a page has to keep, written as the failure it
+    // avoids: one entry, one message, nothing trailing.
+    const { run } = build({
+      ...pageReply(4),
+      followUps: [{ text: 'and another thing' }],
+    });
+    const interaction = new FakeButton(InteractionContextType.Guild, turn(4));
+    await run(interaction);
+    expect(interaction.calls).toEqual(['deferUpdate', 'editReply', 'followUp']);
+  });
+
+  it('degrades a stale page press warmly, and in place', async () => {
+    // A cursor too big to ride inside a custom id spills to the pending store,
+    // where a TTL eventually collects it — so a page button left alone long
+    // enough comes back pointing at nothing. The core owns what that says; the
+    // adapter's job is to route the id untouched and put the answer where the
+    // dead button is, rather than dropping the press silently or posting the
+    // apology as a new message underneath the stale card.
+    const { run, dispatched } = build({
+      text: 'That button is from an older Pendi.',
+    });
+    const interaction = new FakeButton(
+      InteractionContextType.Guild,
+      'r|gone-nonce',
+    );
+    await run(interaction);
+
+    expect(dispatched[0]?.actionId).toBe('r|gone-nonce');
+    expect(interaction.calls).toEqual(['deferUpdate', 'editReply']);
+    expect(interaction.editedWith).toMatchObject({
+      content: 'That button is from an older Pendi.',
+    });
+  });
+});
+
 // ── Select menus ───────────────────────────────────────────────────────────
 
 describe('select menus', () => {

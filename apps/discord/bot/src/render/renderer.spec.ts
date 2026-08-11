@@ -372,7 +372,7 @@ describe('renderReply — the fold', () => {
   });
 
   it('does not let a lone list ROW swallow the message it arrived in', async () => {
-    // The eleventh tracked title, pushed to a follow-up by itself. `inset` says
+    // The eleventh tracked title, pushed to a follow-up by itself. `entry` says
     // "I am a row", and a row is a row whether or not it has siblings — so
     // "…and more:" stays a message rather than becoming that title's blurb.
     const rendered = await renderReply(
@@ -380,6 +380,7 @@ describe('renderReply — the fold', () => {
         text: '…and more:',
         card: {
           title: 'Andor',
+          role: 'entry',
           image: { url: 'https://img/andor.jpg', prominence: 'inset' },
         },
       },
@@ -388,6 +389,43 @@ describe('renderReply — the fold', () => {
     );
     expect(rendered.primary.content).toBe('…and more:');
     expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+
+  it('keeps the heading off a row that has no picture to be recognised by', async () => {
+    // The case the old `inset` proxy could not see, and the case a carousel
+    // makes ordinary: one entry, no poster. Inferring the role from the image
+    // captioned this title with the whole list's heading — the reader was told
+    // that Andor is called "In your playlist:".
+    const rendered = await renderReply(
+      { text: 'In your playlist:', card: { title: 'Andor', role: 'entry' } },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe('In your playlist:');
+    expect(rendered.primary.embeds[0]?.description).toBeUndefined();
+  });
+
+  it('still folds an ANSWER that happens to carry a small picture', async () => {
+    // The other half of dropping the proxy, and the reason it was worth
+    // dropping: `inset` is a fact about how much room a picture claims, not
+    // about what the card IS. A one-card answer with a thumbnail keeps its own
+    // words inside it.
+    const rendered = await renderReply(
+      {
+        text: 'Tracking it.',
+        card: {
+          title: 'The Bear',
+          image: { url: 'https://img/bear.jpg', prominence: 'inset' },
+        },
+      },
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content).toBe('');
+    expect(rendered.primary.embeds[0]?.description).toBe('Tracking it.');
+    expect(rendered.primary.embeds[0]?.thumbnail?.url).toBe(
+      'https://img/bear.jpg',
+    );
   });
 });
 
@@ -847,6 +885,267 @@ describe('renderReply — page controls', () => {
     expect(drawn).toHaveLength(
       DISCORD_LAYOUT.actionRows * DISCORD_LAYOUT.buttonsPerRow,
     );
+  });
+});
+
+// ── The carousel ───────────────────────────────────────────────────────────
+//
+// One card in view, and Previous/Next moving through the list. A different
+// SHAPE flowing through this renderer rather than a different renderer: the
+// fold rules, the packer and the footer all still apply, and what follows is
+// what they compose into when a reply carries exactly one entry.
+
+describe('renderReply — a carousel page', () => {
+  const rowActions = ['+1 ep', 'Finished', 'Drop'].map((l) => button(l));
+
+  /** One page of `/playlist list`: the heading, the entry, where it sits. */
+  const page = (over: Partial<Reply> = {}): Reply => ({
+    text: 'In your playlist:',
+    card: {
+      title: 'Frieren: Beyond Journey’s End',
+      role: 'entry',
+      subtitle: 'Season 1 · 12 of 28',
+      url: 'https://pendi.io/m/frieren',
+      image: { url: 'https://img/frieren.jpg', prominence: 'hero' },
+      fields: [
+        { label: 'Next up', value: 'Episode 13' },
+        { label: 'Runtime', value: '24 min' },
+      ],
+    },
+    paging: {
+      page: 3,
+      pageCount: 12,
+      cursor: 'c1',
+      textFallback: '/playlist list page:3',
+    },
+    ...over,
+  });
+
+  const labels = (rendered: { primary: { components: unknown[] } }) =>
+    (
+      rendered.primary.components as { components: { label?: string }[] }[]
+    ).flatMap((r) => r.components.map((c) => c.label));
+
+  const rowsOf = (rendered: { primary: { components: unknown[] } }) =>
+    (rendered.primary.components as { components: { label?: string }[] }[]).map(
+      (r) => r.components.map((c) => c.label),
+    );
+
+  it('draws the whole page as ONE message with ONE card', async () => {
+    // The developer's complaint, restated as a test: eight stacked embeds
+    // become one. It also protects the mechanism underneath — a follow-up is
+    // sent through the relay's `send`, which posts a NEW message, so a page
+    // that rendered any follow-up would leave a trail of them behind every
+    // turn. A carousel page has to render to exactly one message or paging in
+    // place is impossible however the relay behaves.
+    const rendered = await renderReply(page(), caps, store());
+    expect(rendered.primary.embeds).toHaveLength(1);
+    expect(rendered.followUps).toEqual([]);
+  });
+
+  it('keeps the list heading above the entry instead of inside it', async () => {
+    // The proxy flip, seen from the carousel. `role: "entry"` is what stops
+    // "In your playlist:" becoming this title's blurb — and the page carries a
+    // hero, so no image-shaped guess could have got here.
+    const rendered = await renderReply(page(), caps, store());
+    expect(rendered.primary.content).toBe('In your playlist:');
+    expect(rendered.primary.embeds[0]?.description).toBe('Season 1 · 12 of 28');
+  });
+
+  it('gives the poster the full width, and links the title out', async () => {
+    const embed = (await renderReply(page(), caps, store())).primary.embeds[0];
+    expect(embed?.image?.url).toBe('https://img/frieren.jpg');
+    expect(embed?.thumbnail).toBeUndefined();
+    expect(embed?.url).toBe('https://pendi.io/m/frieren');
+    expect(embed?.color).toBe(CLEMENTINE);
+  });
+
+  it('draws an inset page as a thumbnail, so both prominences stay honest', async () => {
+    // `role` and `prominence` are independent axes and the renderer must not
+    // conflate them again: an entry can ask for either amount of room, and a
+    // carousel that assumed `hero` would draw a list's own thumbnails wrong.
+    const rendered = await renderReply(
+      page({
+        card: {
+          title: 'Frieren',
+          role: 'entry',
+          image: { url: 'https://img/frieren.jpg', prominence: 'inset' },
+        },
+      }),
+      caps,
+      store(),
+    );
+    const embed = rendered.primary.embeds[0];
+    expect(embed?.thumbnail?.url).toBe('https://img/frieren.jpg');
+    expect(embed?.image).toBeUndefined();
+    expect(rendered.primary.content).toBe('In your playlist:');
+  });
+
+  it('reads its fields as a compact row', async () => {
+    const embed = (await renderReply(page(), caps, store())).primary.embeds[0];
+    expect(embed?.fields?.map((f) => f.inline)).toEqual([true, true]);
+    expect(embed?.fields?.map((f) => f.name)).toEqual(['Next up', 'Runtime']);
+  });
+
+  it('says where you are in the footer, right above the controls', async () => {
+    // One card, so the footer sits on it — the position and the buttons it
+    // describes end up on the same message, which is the whole point of
+    // attaching it to the message that carries components.
+    const rendered = await renderReply(page(), caps, store());
+    expect(rendered.primary.embeds[0]?.footer).toEqual({
+      text: 'Page 3 of 12',
+    });
+    expect(labels(rendered)).toEqual(['Previous', 'Next']);
+  });
+
+  it('stays bounded at both ends of the list', async () => {
+    const first = await renderReply(
+      page({ paging: { ...page().paging!, page: 1 } }),
+      caps,
+      store(),
+    );
+    const last = await renderReply(
+      page({ paging: { ...page().paging!, page: 12 } }),
+      caps,
+      store(),
+    );
+    expect(labels(first)).toEqual(['Next']);
+    expect(labels(last)).toEqual(['Previous']);
+    expect(
+      decodeAction(
+        (
+          first.primary.components as { components: { custom_id?: string }[] }[]
+        ).flatMap((r) => r.components)[0]?.custom_id ?? '',
+      ),
+    ).toMatchObject({ kind: 'page.turn', page: 2 });
+  });
+
+  it('keeps Previous and Next on ONE row beside the entry own actions', async () => {
+    // Three per-item actions and two controls is five — one row, controls last.
+    const rendered = await renderReply(
+      page({ actions: rowActions }),
+      caps,
+      store(),
+    );
+    expect(rowsOf(rendered)).toEqual([
+      ['+1 ep', 'Finished', 'Drop', 'Previous', 'Next'],
+    ]);
+  });
+
+  it('moves the pair to a fresh row rather than splitting it', async () => {
+    // Four actions plus two controls is six, and Discord breaks every five. Cut
+    // straight, that strands Previous at the end of row one and leaves Next
+    // alone underneath — one control drawn as two unrelated buttons, on the one
+    // surface where navigation is the entire interface.
+    const rendered = await renderReply(
+      page({ actions: [...rowActions, button('Open')] }),
+      caps,
+      store(),
+    );
+    expect(rowsOf(rendered)).toEqual([
+      ['+1 ep', 'Finished', 'Drop', 'Open'],
+      ['Previous', 'Next'],
+    ]);
+  });
+
+  it('never spends a row it does not have to keep them together', async () => {
+    // The jump must not cost capacity, or it would drop a verb to tidy a row.
+    // Eighteen actions is the fullest a paged reply can be (degrade holds the
+    // two control slots back), and that still lands in four rows beside a
+    // select — with the controls sharing the last one rather than opening a
+    // sixth that Discord would refuse.
+    const rendered = await renderReply(
+      page({
+        actions: Array.from(
+          { length: MAX_BUTTONS - PAGE_CONTROL_SLOTS },
+          (_, i) => button(`b${i}`),
+        ),
+        choices: {
+          placeholder: 'Pick an episode',
+          options: [
+            {
+              label: 'Episode 13',
+              action: { kind: 'todo.done', todoId: 'todo:1' },
+              textFallback: '/todo done ep13',
+            },
+          ],
+        },
+      }),
+      caps,
+      store(),
+    );
+    const rows = rowsOf(rendered);
+    expect(rows).toHaveLength(DISCORD_LAYOUT.actionRows);
+    for (const row of rows) {
+      expect(row.length).toBeLessThanOrEqual(DISCORD_LAYOUT.buttonsPerRow);
+    }
+    expect(rows.at(-1)?.slice(-2)).toEqual(['Previous', 'Next']);
+    expect(labels(rendered).filter((l) => l?.startsWith('b'))).toHaveLength(
+      MAX_BUTTONS - PAGE_CONTROL_SLOTS,
+    );
+  });
+
+  it('drops a per-item verb before it drops the navigation', async () => {
+    // A guard rather than a policy, as one row up: a missing "+1 ep" is an
+    // inconvenience, a missing "Next" is a list you cannot reach the end of.
+    const roomy = { ...caps, maxButtons: 60 };
+    const rendered = await renderReply(
+      page({ actions: Array.from({ length: 58 }, (_, i) => button(`b${i}`)) }),
+      roomy,
+      store(),
+    );
+    expect(rowsOf(rendered)).toHaveLength(DISCORD_LAYOUT.actionRows);
+    expect(labels(rendered).slice(-2)).toEqual(['Previous', 'Next']);
+  });
+
+  it.each([
+    ['with a select taking a row', true],
+    ['with the whole message to itself', false],
+  ])('packs every action count without ever splitting or dropping a control (%s)', async (_name, withSelect) => {
+    // The strong form of the claim the packer's docstring makes, rather than
+    // the two counts that happen to be interesting. Moving the controls to a
+    // fresh row must never cost a row Discord will not accept, and must never
+    // push an action out that the flat deal would have kept — so every count
+    // the budget permits is checked, not a sample of them.
+    const budget = withSelect ? MAX_BUTTONS : DISCORD_LAYOUT.actionRows * 5;
+    for (let count = 0; count <= budget - PAGE_CONTROL_SLOTS; count += 1) {
+      const rendered = await renderReply(
+        page({
+          actions: Array.from({ length: count }, (_, i) => button(`b${i}`)),
+          ...(withSelect
+            ? {
+                choices: {
+                  placeholder: 'Pick an episode',
+                  options: [
+                    {
+                      label: 'Episode 13',
+                      action: { kind: 'todo.done', todoId: 'todo:1' },
+                      textFallback: '/todo done ep13',
+                    },
+                  ],
+                },
+              }
+            : {}),
+        }),
+        { ...caps, maxButtons: budget },
+        store(),
+      );
+
+      const rows = rowsOf(rendered);
+      expect(rows.length).toBeLessThanOrEqual(DISCORD_LAYOUT.actionRows);
+      for (const row of rows) {
+        expect(row.length).toBeLessThanOrEqual(DISCORD_LAYOUT.buttonsPerRow);
+      }
+      // Both controls survive, on one row, adjacent and in reading order.
+      const controlRow = rows.find((r) => r.includes('Previous'));
+      expect(controlRow).toBeDefined();
+      const at = controlRow?.indexOf('Previous') ?? -1;
+      expect(controlRow?.slice(at, at + 2)).toEqual(['Previous', 'Next']);
+      // And nothing the budget paid for was dropped to achieve that.
+      expect(labels(rendered).filter((l) => l?.startsWith('b'))).toHaveLength(
+        count,
+      );
+    }
   });
 });
 
