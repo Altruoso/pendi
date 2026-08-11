@@ -9,7 +9,7 @@ import {
 	trackerUpdatePayload,
 	type TrackerFormData
 } from './tracker-form.js';
-import type { TrackerSignalSpec } from '@pendi/types';
+import { CreateTrackerRequest, UpdateTrackerRequest, type TrackerSignalSpec } from '@pendi/types';
 
 const SIGNAL: TrackerSignalSpec = { system: 'plan', metric: 'personalMin', aggregate: 'sum' };
 
@@ -143,6 +143,12 @@ describe('the ambient signal', () => {
 });
 
 // ── The unit ────────────────────────────────────────────────────────────────
+//
+// Not a caption. `sameUnit` matches a comparison's members by it, so a word left
+// standing after somebody emptied the box changes who is measured against whose
+// goal: a tracker that explicitly names a DIFFERENT unit from the comparison's
+// gets no shared default (`memberCriterion` rule 3), while one that names
+// nothing is compatible with everybody.
 describe('the unit', () => {
 	it('is the typed one for a self-logged tracker, trimmed, and absent when blank', () => {
 		expect(trackerCreatePayload(form({ source: 'manual', unit: '  cups ' })).unit).toBe('cups');
@@ -155,5 +161,60 @@ describe('the unit', () => {
 		// A fold that changes what the number means passes no unit, and the form
 		// must not fall back to the one typed for some other surface.
 		expect(trackerCreatePayload(data, '').unit).toBeUndefined();
+	});
+
+	it('survives an untouched form: opening the editor does not remove a unit', () => {
+		const untouched = trackerFormDefaults({ name: 'Water', source: 'manual', unit: 'cups' }).data;
+		expect(untouched.unit).toBe('cups');
+		expect(trackerUpdatePayload(untouched).unit).toBe('cups');
+	});
+
+	it('is REMOVED when the box is emptied — not left standing as unchanged', () => {
+		// The headline: `undefined` means "unchanged" under the update's merge
+		// semantics, so the old word used to survive every attempt to delete it.
+		expect(trackerUpdatePayload(form({ source: 'manual', unit: '' })).unit).toBeNull();
+		expect(trackerUpdatePayload(form({ source: 'manual', unit: '   ' })).unit).toBeNull();
+	});
+
+	it('is REMOVED when the tracker switches to a signal that has no unit of its own', () => {
+		// Same statement, different gesture: the numbers stop being counted in the
+		// thing the old word named, so the word has to go with them.
+		const data = form({ source: 'derived', signal: SIGNAL, unit: 'cups' });
+		expect(trackerUpdatePayload(data).unit).toBeNull();
+		expect(trackerUpdatePayload(data, '').unit).toBeNull();
+	});
+
+	it('replaces it with a typed one, and with the signal’s own', () => {
+		expect(trackerUpdatePayload(form({ source: 'manual', unit: ' litres ' })).unit).toBe('litres');
+		expect(
+			trackerUpdatePayload(form({ source: 'derived', signal: SIGNAL, unit: 'cups' }), 'min').unit
+		).toBe('min');
+	});
+
+	it('stays merely ABSENT on a create, where there is nothing to remove', () => {
+		// A null on the create door is a caller confused about which door they are
+		// at — `CreateTrackerRequest.unit` is not nullable.
+		expect(trackerCreatePayload(form({ source: 'manual', unit: '' })).unit).toBeUndefined();
+		expect(CreateTrackerRequest.safeParse({ name: 'Water', unit: null }).success).toBe(false);
+	});
+
+	it('sends a clear the request type carries, all the way to the wire shape', () => {
+		// `null` is only a removal if the DTO admits it. This is also the contract
+		// the optimistic cache reads on the other side of the request
+		// (`applyTrackerPatch` in @pendi/app-core deletes the key on a null).
+		const parsed = UpdateTrackerRequest.parse(
+			trackerUpdatePayload(form({ source: 'manual', unit: '' }))
+		);
+		expect(parsed.unit).toBeNull();
+		expect('unit' in parsed).toBe(true);
+	});
+
+	it('clears the goal and the unit together when both are emptied', () => {
+		// The two nullable fields of one form, and they travel as a pair: a unit
+		// and a goal only mean anything together (12 is not a goal, 12 cups is).
+		const patch = trackerUpdatePayload(form({ source: 'manual', unit: '', target: null }));
+		expect(patch.unit).toBeNull();
+		expect(patch.target).toBeNull();
+		expect(UpdateTrackerRequest.safeParse(patch).success).toBe(true);
 	});
 });

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 // Parsed with the real request schemas, not eyeballed: the point of these
@@ -9,6 +10,8 @@ import {
 	coachingCreate,
 	coachingUpdate,
 	DurationMinField,
+	examDateCreate,
+	examDateUpdate,
 	ExamLabelField,
 	windowLabel,
 	windowsPayload,
@@ -180,6 +183,91 @@ describe('coachingUpdate', () => {
 			...(drop !== undefined ? { coaching: drop } : {})
 		};
 		expect(UpdateExamPlanRequest.parse(patch).coaching).toBeNull();
+	});
+});
+
+/**
+ * The exam's own date — a field whose form schema says out loud that `""` is a
+ * real answer ("Optional, so `''` is a real answer"), while the dialog sent
+ * `d.examDate || undefined` and folded that answer into silence.
+ *
+ * `UpdateExamPlanRequest` is a MERGE, so an absent key leaves the stored date
+ * alone: clearing a date entered by mistake reached the server as "I didn't
+ * touch this", the plan kept pacing to the wrong day, and reopening the dialog
+ * showed the date still in the box. The gesture existed and could not travel.
+ */
+describe('examDateUpdate', () => {
+	it('leaves the stored date alone by restating it, when nobody touched the box', () => {
+		// The box is seeded from the plan (`plan.examDate ?? ''`), so an untouched
+		// field carries the stored date and sending it back changes nothing.
+		expect(examDateUpdate('2026-11-29')).toBe('2026-11-29');
+	});
+
+	it('REMOVES the date with an explicit null when the box is emptied', () => {
+		const out = examDateUpdate('');
+		expect(out).toBeNull();
+		// `undefined` is the bug this replaced, and it is not merely "not null":
+		// it is the value that would be dropped by `JSON.stringify` on the way out.
+		expect(out).not.toBeUndefined();
+	});
+
+	it('replaces the date with a new one', () => {
+		expect(examDateUpdate('2027-01-15')).toBe('2027-01-15');
+	});
+
+	/**
+	 * The end-to-end shape of the same claim, through the schema that has to
+	 * accept it: a `null` here is a stored date deleted on the server, and a patch
+	 * the API refuses would be no clear at all.
+	 */
+	it('assembles into a patch UpdateExamPlanRequest reads as a clear', () => {
+		const parsed = UpdateExamPlanRequest.parse({
+			label: 'CAT',
+			examDate: examDateUpdate('')
+		});
+		expect(parsed.examDate).toBeNull();
+		expect(
+			UpdateExamPlanRequest.parse({ label: 'CAT', examDate: examDateUpdate('2026-11-29') })
+		).toHaveProperty('examDate', '2026-11-29');
+	});
+});
+
+describe('examDateCreate', () => {
+	it('says nothing when the date is not known yet', () => {
+		// A plan being made has nothing to remove, and `CreateExamPlanRequest`
+		// would refuse a `null` anyway — the create shapes stay non-nullable.
+		expect(examDateCreate('')).toBeUndefined();
+		expect(CreateExamPlanRequest.safeParse({ label: 'CAT', examDate: null }).success).toBe(false);
+	});
+
+	it('carries the date when it is', () => {
+		expect(examDateCreate('2026-11-29')).toBe('2026-11-29');
+		expect(
+			CreateExamPlanRequest.safeParse({ label: 'CAT', examDate: examDateCreate('2026-11-29') })
+				.success
+		).toBe(true);
+	});
+});
+
+/**
+ * The wiring, scanned rather than mounted — the `plate-section-unlink` idiom.
+ * This package has no component harness, the call lives in an `onUpdate` inside
+ * a `.svelte` file, and the way it regresses is somebody typing `|| undefined`
+ * back in.
+ */
+describe('the dialog sends the date through these', () => {
+	const src = () => readFileSync('src/lib/components/goals/exam-plan-dialog.svelte', 'utf8');
+
+	it('uses the three-branch builder on the edit path', () => {
+		expect(src()).toContain('examDate: examDateUpdate(d.examDate)');
+	});
+
+	it('uses the create builder on the create path', () => {
+		expect(src()).toContain('examDate: examDateCreate(d.examDate)');
+	});
+
+	it('leaves no `|| undefined` folding the clear back into silence', () => {
+		expect(src()).not.toMatch(/examDate:\s*d\.examDate\s*\|\|\s*undefined/);
 	});
 });
 

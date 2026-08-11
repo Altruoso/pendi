@@ -143,3 +143,40 @@ export function coachingUpdate(c: CoachingDraft): ExamCoaching | null | undefine
 	if (c.days.length === 0) return undefined;
 	return { days: [...c.days], start: c.start, end: c.end };
 }
+
+/**
+ * What to send for `examDate` when CREATING a plan.
+ *
+ * The form's `examDate` is a plain `z.string()` whose own refinement calls `''`
+ * a real answer ("or a date like 2026-05-14"), because the date genuinely may
+ * not be known yet. A plan being made has nothing to remove, so not knowing is
+ * simply absence.
+ */
+export function examDateCreate(examDate: string): string | undefined {
+	return examDate === '' ? undefined : examDate;
+}
+
+/**
+ * What to send for `examDate` when UPDATING a plan — where an emptied box is a
+ * STATEMENT, not silence.
+ *
+ * `UpdateExamPlanRequest` is a MERGE, so the three answers are the same three
+ * {@link coachingUpdate} spells: absent leaves the stored date, `null` REMOVES
+ * it, a date replaces it. The dialog used to send `d.examDate || undefined`,
+ * which folded the first two into one — so clearing a date entered by mistake
+ * went out as "I didn't touch this", the plan kept pacing to a day that was
+ * wrong, and reopening the dialog showed the date still in the box.
+ *
+ * Only two of those three are REACHABLE here, and that is deliberate rather than
+ * an omission: the box is always seeded from the plan (`plan.examDate ?? ''`),
+ * so it is empty only because somebody emptied it — there is no state in which
+ * this field has nothing to say. It is the same reasoning `trackerUpdatePayload`
+ * gives for a daily goal, and the reason `null` is safe on a plan that never had
+ * a date: clearing what is not there removes nothing.
+ *
+ * A non-empty value that is not a date cannot arrive: the form refuses it out
+ * loud under the field, and `onUpdate` returns before this on `!f.valid`.
+ */
+export function examDateUpdate(examDate: string): string | null {
+	return examDate === '' ? null : examDate;
+}

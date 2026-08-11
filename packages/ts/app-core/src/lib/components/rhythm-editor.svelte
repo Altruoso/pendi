@@ -11,6 +11,7 @@
 	import Stepper from '@pendi/ui/stepper';
 	import ChipSelect from '@pendi/ui/chip-select';
 	import DateField from '@pendi/ui/date-field';
+	import { rhythmCreatePayload, rhythmFormSeed, rhythmUpdatePayload } from './rhythm-payload.js';
 	import { api } from '$lib/api.js';
 
 	// Track / edit a rhythm — something you like coming back to, by when you last
@@ -41,16 +42,11 @@
 		{ v: 'other', l: 'Other' }
 	];
 
-	const seed = (): CreateRhythmRequest => ({
-		label: rhythm?.label ?? prefill?.label ?? '',
-		category: rhythm?.category ?? prefill?.category ?? 'other',
-		lastDoneAt: rhythm?.lastDoneAt ?? prefill?.lastDoneAt,
-		cadenceDays: rhythm?.cadenceDays ?? prefill?.cadenceDays,
-		tags: rhythm?.tags ?? prefill?.tags ?? [],
-		amenityLabel: rhythm?.amenityLabel ?? prefill?.amenityLabel,
-		notes: rhythm?.notes ?? prefill?.notes,
-		archived: rhythm?.archived ?? false
-	});
+	// The seed and both payloads live in `rhythm-payload.ts`, where they can be
+	// tested without mounting a modal — including the part that only an EDIT can
+	// say: an emptied last-done date, ideal gap or notes travel as `null`,
+	// because absent means "unchanged" on a merge.
+	const seed = () => rhythmFormSeed(rhythm, prefill);
 
 	const form = superForm(defaults(seed(), zod4(CreateRhythmRequest)), {
 		SPA: true,
@@ -61,8 +57,8 @@
 			if (!f.valid) return;
 			try {
 				const saved = rhythm
-					? await api.updateRhythm(rhythm.id, f.data)
-					: await api.createRhythm(f.data);
+					? await api.updateRhythm(rhythm.id, rhythmUpdatePayload(f.data))
+					: await api.createRhythm(rhythmCreatePayload(f.data));
 				open = false;
 				onSaved(saved);
 				toast.success(rhythm ? 'Saved.' : `Now tracking "${saved.label}".`);
