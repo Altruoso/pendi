@@ -24,7 +24,7 @@ import { copy } from "../copy";
 import { matchByName } from "../match";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
-import { capLimit } from "../replies";
+import { buttonBudget, capLimit } from "../replies";
 import type { BotButton, BotChoiceOption, Reply } from "../replies";
 import type { BotCtx } from "../ctx";
 
@@ -135,7 +135,7 @@ const list = defineSubcommand({
       (m) => EPISODIC.has(m.kind) && !m.completedAt,
     );
     const reply: Reply = { text: lines.join("\n") };
-    if (episodic.length > 0 && episodic.length <= ctx.caps.maxButtons) {
+    if (episodic.length > 0 && episodic.length <= buttonBudget(ctx.caps)) {
       reply.actions = episodic.map(episodeButton);
     } else if (episodic.length > 0) {
       reply.choices = {

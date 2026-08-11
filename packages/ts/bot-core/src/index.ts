@@ -59,7 +59,7 @@ export type {
 } from "./actions/types";
 
 // ── Replies and rendering ──────────────────────────────────────────────────
-export { capLimit, cardToLines, degrade } from "./replies";
+export { buttonBudget, capLimit, cardToLines, degrade } from "./replies";
 
 // ── Platform limits ────────────────────────────────────────────────────────
 // The numbers that belong to a vendor rather than to us. An adapter passes its

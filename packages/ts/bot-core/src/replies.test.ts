@@ -214,14 +214,14 @@ describe("degrade", () => {
         textFallback: `/todo done ${i}`,
       })),
     };
-    // Built without `maxButtons` rather than by deleting it, so the absence is
-    // the shape an adapter would really hand in.
-    const caps = {
+    // `maxButtons` is optional, so this is just a legal caps object now — no
+    // cast needed, which is the point: the fallback is type-REACHABLE.
+    const caps: ReplyCapabilities = {
       tier: "rich",
       ephemeral: true,
       edits: true,
       limits: DISCORD_LIMITS,
-    } as unknown as ReplyCapabilities;
+    };
     expect(degrade(many, caps).actions).toHaveLength(DISCORD_LIMITS.buttons);
   });
 

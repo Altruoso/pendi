@@ -158,10 +158,21 @@ export interface ReplyCapabilities {
   /** Whether one logical response can be edited after it is sent — what lets
    *  the AI turn stream into a message instead of spraying new ones. */
   edits: boolean;
-  /** How many buttons fit on one message. Overflow moves to `followUps`.
-   *  A value below 1 means this platform cannot draw buttons at all, and
-   *  `degrade` folds them to text rather than trying to fit zero per row. */
-  maxButtons: number;
+  /**
+   * How many buttons fit on one message. Overflow moves to `followUps`.
+   *
+   * This is where an adapter's own composition reasoning goes — on Discord, "a
+   * select menu occupies one of the five rows, so twenty rather than
+   * twenty-five". A value below 1 means the platform cannot draw buttons at
+   * all, and `degrade` folds them to their text fallbacks.
+   *
+   * **Optional, and absent is a real state**: it falls back to
+   * `limits.buttons`, then to {@link CONSERVATIVE_LIMITS}. Nothing may read
+   * this field raw — an absent value read as a number is `undefined`, and
+   * `n <= undefined` is false, which silently means "no buttons fit" where the
+   * fallback would have allowed twenty-five. Go through {@link buttonBudget}.
+   */
+  maxButtons?: number;
   /**
    * How much of everything else this platform accepts.
    *
@@ -189,6 +200,23 @@ export function capLimit(
   floor = 1,
 ): number {
   return limit(caps.limits?.[key], CONSERVATIVE_LIMITS[key], floor);
+}
+
+/**
+ * How many buttons this platform will take on one message.
+ *
+ * **The only sanctioned way to ask.** `caps.maxButtons` is optional, so reading
+ * it raw yields `undefined`, and every comparison against `undefined` is false
+ * — which reads as "no buttons fit" precisely where the fallback would have
+ * allowed twenty-five. Three handlers had that bug, silently, by writing
+ * `list.length <= ctx.caps.maxButtons`.
+ *
+ * The chain is `maxButtons` → `limits.buttons` → conservative default. Floor 0,
+ * because a platform genuinely reporting "no buttons" is an answer callers
+ * handle rather than an error.
+ */
+export function buttonBudget(caps: ReplyCapabilities): number {
+  return limit(caps.maxButtons, capLimit(caps, "buttons"), 0);
 }
 
 /** Render a card as plain lines — the shape `text` takes when no card can be
@@ -275,7 +303,7 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   // Floor 0 here, because "this platform draws no buttons" is a real answer we
   // handle below — unlike the caps above, where 0 would mean a list sliced into
   // empty pieces forever.
-  const maxButtons = limit(caps.maxButtons, capLimit(caps, "buttons"), 0);
+  const maxButtons = buttonBudget(caps);
 
   // ── Card ────────────────────────────────────────────────────────────────
   if (out.card) {

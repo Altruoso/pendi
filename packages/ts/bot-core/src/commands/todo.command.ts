@@ -12,6 +12,7 @@ import { copy } from "../copy";
 import { matchByName } from "../match";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
+import { buttonBudget } from "../replies";
 import type { BotButton, BotChoiceOption, Reply } from "../replies";
 import type { BotCtx } from "../ctx";
 
@@ -79,7 +80,7 @@ const list = defineSubcommand({
 
     // A handful gets a button each; more than that gets one select, because a
     // dozen buttons is worse to read than a list plus a picker.
-    if (shown.length <= ctx.caps.maxButtons) {
+    if (shown.length <= buttonBudget(ctx.caps)) {
       reply.actions = shown.map(doneButton);
     } else {
       reply.choices = {

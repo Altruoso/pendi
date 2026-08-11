@@ -21,6 +21,7 @@ import { matchByName } from "../match";
 import { offsetMinutesFor } from "../time";
 import { defineSubcommand } from "../spec";
 import type { CommandSpec } from "../spec";
+import { buttonBudget } from "../replies";
 import type { BotButton, BotChoiceOption, Reply } from "../replies";
 import type { BotCtx } from "../ctx";
 
@@ -95,7 +96,7 @@ const list = defineSubcommand({
     const reply: Reply = {
       text: [copy.track.listHeader(), ...lines].join("\n"),
     };
-    if (manual.length <= ctx.caps.maxButtons) {
+    if (manual.length <= buttonBudget(ctx.caps)) {
       reply.actions = manual.map((t) => plusOneButton(t));
     } else {
       reply.choices = {
