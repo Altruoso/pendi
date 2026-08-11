@@ -33,7 +33,10 @@ import { ReleaseSyncService } from '../media/release-sync.service';
 import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
 import { ExamsService } from '../todos/exams.service';
+import { FocusService } from '../todos/focus.service';
 import { ProjectsService } from '../projects/projects.service';
+import { TrackerService } from '../tracker/tracker.service';
+import { SocialService } from '../social/social.service';
 import { EntitlementService } from '@pendi/billing';
 import { ModelHubService } from '../llm/model-hub.service';
 
@@ -97,9 +100,14 @@ export class ChatService {
     private readonly rhythms: RhythmRepository,
     private readonly projectsSvc: ProjectsService,
     private readonly media: MediaService,
+    private readonly trackersSvc: TrackerService,
+    private readonly focusSvc: FocusService,
     // Optional so unit/local constructions without the billing module still work;
     // when present it powers the mid-turn token-budget stop in `streamTurn`.
     @Optional() private readonly entitlement?: EntitlementService,
+    // Optional for the same reason, and because `social` is the one port that
+    // is genuinely allowed to be absent (see `ToolCtx.social`).
+    @Optional() private readonly socialSvc?: SocialService,
   ) {
     this.webSearchEnabled =
       (config.get<string>('PENDI_CHAT_WEB_SEARCH') ?? 'on')
@@ -158,6 +166,29 @@ export class ChatService {
       exams: this.exams,
       projects: this.projectsSvc,
       mediaSearch: this.media,
+      trackers: this.trackersSvc,
+      focus: this.focusSvc,
+      // Adapted rather than passed straight through: SocialService answers the
+      // app's shapes (a friend EDGE carries sharing flags and a status), and the
+      // port wants the two facts a tool actually needs. Only ACCEPTED friends
+      // are resolvable by name — a pending request is not somebody you can plan
+      // with, and letting a half-formed edge answer would leak that a name was
+      // recognised.
+      ...(this.socialSvc
+        ? {
+            social: {
+              listFriends: async (uid: string) =>
+                (await this.socialSvc!.friends(uid))
+                  .filter((edge) => edge.status === 'accepted')
+                  .map((edge) => ({ id: edge.user.id, name: edge.user.name })),
+              mutualAvailability: (
+                uid: string,
+                otherId: string,
+                days?: number,
+              ) => this.socialSvc!.availability(uid, otherId, days),
+            },
+          }
+        : {}),
     };
   }
 
