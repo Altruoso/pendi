@@ -80,8 +80,20 @@ export class MediaComparisonsController {
     );
   }
 
-  /** Where each participant has got to, plus who is in it. No window and no
-   *  `tz`: a position is not a series. */
+  /**
+   * Where each participant has got to, plus who is in it. No window and no
+   * `tz`: a position is not a series.
+   *
+   * **Two rules travel with this response that its shape cannot enforce, and a
+   * consumer owes both.** The array is ordered by `joinedAt` and NEVER by
+   * position — re-sorting it by `furthest` or `watched` builds the leaderboard
+   * the server declined. And a member's position PAST THE VIEWER'S OWN is
+   * revealed on ask, not at rest: the honest numbers are sent to everyone who
+   * consented, and the client decides when to say them out loud. `completedAt`'s
+   * mere presence discloses that the story HAS an ending, and `total` can
+   * publish a run length the viewer's own row never carried. See
+   * `MediaComparisonsService.progress` and docs/WATCHING-TOGETHER.md.
+   */
   @Get(':id/progress')
   progress(
     @CurrentUserId() userId: string,

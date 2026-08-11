@@ -1577,6 +1577,13 @@ describe('MediaComparisonsService', () => {
     // TRACKER comparison's route. Until a media value exists, shipping the id
     // would deep-link every invitation into a lookup against the wrong table —
     // so it is omitted and both routers fall back to `/social`.
+    //
+    // This pins a KNOWN BROKEN TAP rather than a preference, and the assertion
+    // should be deleted the moment a `mediaComparison` kind exists: the view
+    // lives at `/social/watch/<comparisonId>` and is not surfaced on the
+    // `/social` root at all, so the fallback lands on the people-only tab with
+    // the invitation nowhere in sight. The push is still sent — an invitation
+    // nobody hears about is worse than one that takes two taps.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();

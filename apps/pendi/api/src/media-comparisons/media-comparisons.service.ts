@@ -554,6 +554,36 @@ export class MediaComparisonsService {
    * where `memberCriterion` refuses to convert between members' units — so
    * nothing in the data stops a leaderboard except this line and the refusal
    * `MediaComparisonMemberProgress` publishes to every client.
+   *
+   * **AND THE SECOND REFUSAL, WHICH THIS METHOD CANNOT ENFORCE EITHER: a
+   * member's position PAST THE VIEWER'S OWN IS REVEALED ON ASK, NOT AT REST.**
+   * This is the only place `furthest`, `completedAt` and `total` cross the wire,
+   * so it is the right place to say what a consumer must not do with them. The
+   * server deliberately sends the honest numbers to everyone who consented —
+   * withholding them per-viewer would gut the feature, and the whole point is
+   * that two people can find out where the other is. What it cannot do is decide
+   * WHEN to say them out loud, which is a rendering question, so
+   * docs/WATCHING-TOGETHER.md assigns it to the client precisely because the
+   * wire shape cannot carry it. A viewer on episode 3 should see that their
+   * companion is further along without being shown the number, with the number
+   * one deliberate tap away — the courtesy a person extends in conversation. At
+   * or behind the viewer's own point there is nothing to protect and everything
+   * shows.
+   *
+   * Two of these fields leak along that axis in a way their names hide, and both
+   * are sent anyway because neither can be withheld without destroying it:
+   *
+   *  - **`completedAt` discloses more than "they finished".** Completion is
+   *    gated on the run being closed (`meta.releaseStatus`), so its mere
+   *    PRESENCE tells a viewer three episodes in that this story is over and HAS
+   *    an ending — a structural spoiler nobody typed.
+   *  - **`total` publishes a run length the viewer's own row may not carry**,
+   *    arriving from somebody else's snapshot. Learning that the thing you are
+   *    four chapters into runs to exactly twelve is a real, if mild, disclosure
+   *    about its shape.
+   *
+   * A surface that prints every number at rest is complete, passes every test in
+   * this file, and is wrong.
    */
   async progress(
     userId: string,
@@ -760,12 +790,31 @@ export class MediaComparisonsService {
    *
    * **Read from the VIEWER's own memberships, not from
    * {@link MediaComparisonRepository.listByTitle}.** The two compute the same
-   * intersection, and `listByTitle` is the documented route to it, but it
-   * returns every comparison about the title across the whole deployment — for a
-   * popular one that is a large read whose only purpose is to be thrown away
-   * down to the handful the viewer is in. Starting from `listByUser` is bounded
-   * by the viewer's own comparisons, uses the index that leads with `user`, and
-   * never loads a row about people they have nothing to do with.
+   * intersection — same set, and both underlying reads order by `createdAt ASC`,
+   * so even the older-wins tie-break below is identical — and `listByTitle` is
+   * the route docs/WATCHING-TOGETHER.md names for it. But it returns every
+   * comparison about the title across the whole deployment: for a popular one
+   * that is a large read whose only purpose is to be thrown away down to the
+   * handful the viewer is in. Starting from `listByUser` is bounded by the
+   * viewer's own comparisons, uses the index that leads with `user`, and never
+   * loads a row about people they have nothing to do with.
+   *
+   * **The consequence, stated because it is invisible from here and costs
+   * something real:** this was `listByTitle`'s only intended production caller,
+   * so the method now has none, and `media_comparison_title` (schema.ts) is an
+   * index maintained on every write to serve a read nobody performs. That is the
+   * exact cost WATCHING-TOGETHER.md refuses one bullet later, when it declines a
+   * narrow `media_comparison_member_user` for indexing a prefix of a composite
+   * "and being maintained on every write for nothing".
+   *
+   * Two statements in that document are therefore now false — §Storage's
+   * justification of the index, and "Dedupe is the service's job, through
+   * `listByTitle` intersected with the caller's own membership". Both the doc and
+   * the schema are foundation territory, so this track did not edit either; it is
+   * raised in the hand-off. Whoever reconciles it should decide between dropping
+   * the index and the method, or keeping them for a future read that genuinely
+   * starts from a title — not leave the doc describing a path the code stopped
+   * taking.
    *
    * The viewer's own row must be ACCEPTED. A comparison they were invited to and
    * have not answered is deliberately absent, which is what `MediaCompanion`
@@ -1138,15 +1187,27 @@ export class MediaComparisonsService {
    * Best-effort by contract: a push that cannot be sent never fails the
    * invitation that prompted it.
    *
-   * **`entityId` is deliberately NOT sent, and this is a gap rather than a
-   * design.** `PushNotificationData.kind` is a closed enum in `@pendi/types`
-   * whose `comparison` value has a written tap contract — open
-   * `/social/compare/<entityId>`, which is the TRACKER comparison's route. A
-   * media comparison id there would deep-link every invitation into a lookup
-   * against the wrong table. Omitting the id makes both routers fall back to
-   * `/social`, which is a worse tap and not a wrong one. The fix is a new enum
-   * value (see the hand-off), and it is a shared-types change this track did not
-   * own.
+   * **`entityId` is deliberately NOT sent, and this is a KNOWN BROKEN TAP —
+   * not a design, and not a minor degradation.** `PushNotificationData.kind` is
+   * a closed enum in `@pendi/types` whose `comparison` value carries a written
+   * tap contract: open `/social/compare/<entityId>`, which is the TRACKER
+   * comparison's route. A media comparison id sent there would deep-link every
+   * invitation into a lookup against the wrong table, so the id is withheld and
+   * both routers fall back to `/social`.
+   *
+   * Be exact about what that fallback costs, because the comfortable version of
+   * this sentence is false: watching-together is NOT surfaced on the `/social`
+   * root. Its view lives at `/social/watch/<comparisonId>`, so somebody tapping
+   * "Sam would like to watch Dune with you" lands on the people-only tab with
+   * the invitation nowhere in sight, and has to already know to open that
+   * friend's info page. That is close to a dead end.
+   *
+   * **The push is still sent, deliberately.** An invitation nobody hears about
+   * is worse than one that takes two taps, and the friend who sent it does at
+   * least appear on the tab the tap lands on. The actual fix is a
+   * `mediaComparison` enum value plus the `entityId`, which is a `@pendi/types`
+   * change this track did not own and is a priority item in the hand-off — not a
+   * nicety, on the strength of exactly this paragraph.
    *
    * `invitedAs` is what everybody on this list was offered — one kind per
    * invitation, so one body. It has to be read: telling somebody invited to

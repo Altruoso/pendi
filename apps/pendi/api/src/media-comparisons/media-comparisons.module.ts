@@ -12,15 +12,34 @@ import { MediaComparisonsService } from './media-comparisons.service';
  * are honoured by the one place that knows about them.
  *
  * **No fan-out module, unlike the tracker comparison's**, and the absence is
- * deliberate rather than an omission. The two reasons that one exists do not
- * apply yet: its `liveIds`/`visibleIds` are free functions in
- * `comparison-audience.ts` which this service calls directly, and its realtime
- * cue rides a `comparison.changed` `RealtimeEvent` whose id addresses the
- * TRACKER comparison table. A media comparison needs a variant of its own, which
- * is a `@pendi/types` change this track did not own — see the hand-off. When it
- * lands, the natural shape is this module gaining a fan-out sibling, because the
- * second caller is the same one the tracker has: the write path that marks an
- * episode (`MediaController.updateTracked` → `listByMedia`).
+ * deliberate rather than an omission — but not for the reason the shape
+ * suggests. `ComparisonFanoutModule` does not exist because fan-out is big; it
+ * exists so BOTH sides can import it, since `TrackerComparisonsModule` already
+ * imports `TrackerModule` (to read a derived member's series) and importing the
+ * comparisons module back from the tracker module would close that loop into a
+ * dependency cycle. Read that module's own doc before changing anything here.
+ *
+ * Nothing needs the split yet: `liveIds`/`visibleIds` are free functions in
+ * `comparison-audience.ts` that this service calls directly, and there is no
+ * realtime cue to fan out, because `comparison.changed`'s id addresses the
+ * TRACKER comparison table and a media comparison needs a variant of its own —
+ * a `@pendi/types` change this track did not own (see the hand-off).
+ *
+ * **When that variant lands, the second caller is the episode-marking write
+ * path (`MediaController.updateTracked` → `listByMedia`), and the cycle
+ * question becomes live.** Today it is not, and only because of one fact worth
+ * stating rather than leaving for someone to rediscover: this module reaches
+ * `TrackedMediaRepository` through the GLOBAL `DbModule`, not through
+ * `MediaModule`. So the standing condition is:
+ *
+ *   **`MediaModule` may import this module, but this module must never import
+ *   `MediaModule`.**
+ *
+ * Wire `MediaModule` in here for any convenience at all and the loop closes —
+ * which is precisely the cycle `ComparisonFanoutModule` was carved out to avoid,
+ * arrived at from the other direction. If this module ever genuinely needs
+ * something only `MediaModule` provides, the answer is a fan-out sibling both
+ * sides import, not an edge back.
  */
 @Module({
   imports: [NotificationsModule],
