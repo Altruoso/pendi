@@ -259,6 +259,34 @@ describe("opening a project", () => {
     expect(reply.text).toContain("No projects yet");
   });
 
+  it("counts its own shelf in English", async () => {
+    // A single ternary inside the sentence renders "Your projects — 1 one",
+    // and one project is the commonest shelf there is.
+    const one = await run(
+      "list",
+      {},
+      { getProjects: async () => [listItem()] },
+    );
+    expect(one.text).toContain("just the one:");
+    const two = await run(
+      "list",
+      {},
+      {
+        getProjects: async () => [
+          listItem(),
+          listItem({
+            project: {
+              ...listItem().project,
+              id: "project:2",
+              title: "Garden",
+            },
+          }),
+        ],
+      },
+    );
+    expect(two.text).toContain("2 of them:");
+  });
+
   it("reports steps done rather than a verdict on the week", async () => {
     // Pendi computes a `health` ("at-risk", "behind") and this deliberately
     // does not print it — a count is a fact, "behind" is a judgement.

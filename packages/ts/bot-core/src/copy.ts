@@ -813,8 +813,13 @@ export const copy = {
   project: {
     listEmpty: () =>
       "No projects yet. They're set up in the Pendi app, and they'll show up here once you have one.",
+    /** The lead over the shelf. Singular is its own sentence rather than a
+     *  ternary inside one — "1 one" is what a shared template produces here,
+     *  and a count of one is the commonest shelf a new project makes. */
     listHeader: (n: number) =>
-      `Your projects — ${n} ${n === 1 ? "one" : "of them"}:`,
+      n === 1
+        ? "Your projects — just the one:"
+        : `Your projects — ${n} of them:`,
     /**
      * How far along, in the plainest terms there are.
      *
