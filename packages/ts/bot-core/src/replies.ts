@@ -13,6 +13,7 @@
 // the text isn't carrying its own weight yet.
 
 import type { BotAction } from "./actions/types";
+import { CONSERVATIVE_LIMITS, limit, type PlatformLimits } from "./limits";
 
 /**
  * Who sees this reply.
@@ -36,7 +37,8 @@ export interface BotCardField {
  * The structured summary a rich platform draws as an embed.
  *
  * A card never says anything `text` didn't — it re-says it in a shape that
- * scans. See {@link MAX_CARD_FIELDS} for why the row count is capped.
+ * scans. The row count is clamped at render time to the platform's own
+ * `cardFields` limit (see limits.ts), never to a number this file invents.
  */
 export interface BotCard {
   title: string;
@@ -156,26 +158,47 @@ export interface ReplyCapabilities {
   /** Whether one logical response can be edited after it is sent — what lets
    *  the AI turn stream into a message instead of spraying new ones. */
   edits: boolean;
-  /** How many buttons fit on one message. Overflow moves to `followUps`. */
+  /** How many buttons fit on one message. Overflow moves to `followUps`.
+   *  A value below 1 means this platform cannot draw buttons at all, and
+   *  `degrade` folds them to text rather than trying to fit zero per row. */
   maxButtons: number;
+  /**
+   * How much of everything else this platform accepts.
+   *
+   * Supplied by the adapter — these are facts about a vendor, and the core has
+   * no business guessing them (see limits.ts). Absent falls back to
+   * {@link CONSERVATIVE_LIMITS}, which fits everywhere; the Discord adapter
+   * passes {@link DISCORD_LIMITS}.
+   */
+  limits?: Partial<PlatformLimits>;
 }
 
-/** Discord's embed field cap, and a sane ceiling anywhere: past a dozen rows a
- *  card has stopped summarising and started being a table. */
-export const MAX_CARD_FIELDS = 12;
-/** Discord's select-menu cap. Longer lists get filtered, not scrolled. */
-export const MAX_CHOICE_OPTIONS = 25;
-/** Discord's modal cap, and a good one: a bot form that needs six answers is a
- *  form that belongs in the app. */
-export const MAX_FORM_FIELDS = 5;
+/**
+ * Read one clamp off the caps, defended against a missing or nonsensical value.
+ *
+ * Exported because `degrade` is not the only place that needs one: a handler
+ * that does real WORK per option — `/playlist add` parks a store entry for every
+ * search hit it offers — has to bound the loop before it runs, not after. For
+ * anything that is purely presentational, leave it to `degrade`.
+ *
+ * See {@link limit} for why every read goes through here.
+ */
+export function capLimit(
+  caps: ReplyCapabilities,
+  key: keyof PlatformLimits,
+  floor = 1,
+): number {
+  return limit(caps.limits?.[key], CONSERVATIVE_LIMITS[key], floor);
+}
 
 /** Render a card as plain lines — the shape `text` takes when no card can be
  *  drawn. Exported because an adapter with a half-tier (a card but no fields)
  *  may want the same folding for part of it. */
-export function cardToLines(card: BotCard): string[] {
+export function cardToLines(card: BotCard, maxFields?: number): string[] {
   const lines = [card.title];
   if (card.subtitle) lines.push(card.subtitle);
-  for (const f of (card.fields ?? []).slice(0, MAX_CARD_FIELDS)) {
+  const cap = limit(maxFields, Number.MAX_SAFE_INTEGER);
+  for (const f of (card.fields ?? []).slice(0, cap)) {
     lines.push(`${f.label}: ${f.value}`);
   }
   return lines;
@@ -184,6 +207,38 @@ export function cardToLines(card: BotCard): string[] {
 function appendLines(text: string, lines: string[]): string {
   if (lines.length === 0) return text;
   return text ? `${text}\n${lines.join("\n")}` : lines.join("\n");
+}
+
+/** Trim a label to what the platform accepts. Labels are the one string a
+ *  platform rejects the whole message over, so the clamp is unconditional. */
+function clampLabel(label: string, max: number): string {
+  return label.length > max
+    ? `${label.slice(0, Math.max(1, max - 1))}…`
+    : label;
+}
+
+function clampButton(button: BotButton, max: number): BotButton {
+  return button.label.length > max
+    ? { ...button, label: clampLabel(button.label, max) }
+    : button;
+}
+
+function clampOption(
+  option: BotChoiceOption,
+  maxLabel: number,
+  maxDescription: number,
+): BotChoiceOption {
+  const label = clampLabel(option.label, maxLabel);
+  const description = option.description
+    ? clampLabel(option.description, maxDescription)
+    : undefined;
+  if (label === option.label && description === option.description)
+    return option;
+  return {
+    ...option,
+    label,
+    ...(description ? { description } : {}),
+  };
 }
 
 /**
@@ -204,14 +259,26 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   const out: Reply = { ...reply };
   let text = out.text;
 
+  const maxCardFields = capLimit(caps, "cardFields");
+  const maxFormFields = capLimit(caps, "formFields");
+  const maxChoices = capLimit(caps, "choiceOptions");
+  const maxLabel = capLimit(caps, "labelChars");
+  const maxDescription = capLimit(caps, "descriptionChars");
+  // Floor 0 here, because "this platform draws no buttons" is a real answer we
+  // handle below — unlike the caps above, where 0 would mean a list sliced into
+  // empty pieces forever.
+  const maxButtons = limit(caps.maxButtons, CONSERVATIVE_LIMITS.buttons, 0);
+
   // ── Card ────────────────────────────────────────────────────────────────
   if (out.card) {
     if (caps.tier === "text") {
-      text = appendLines(text, cardToLines(out.card));
+      text = appendLines(text, cardToLines(out.card, maxCardFields));
       out.card = undefined;
-    } else if (out.card.fields && out.card.fields.length > MAX_CARD_FIELDS) {
-      const kept = out.card.fields.slice(0, MAX_CARD_FIELDS);
-      out.card = { ...out.card, fields: kept };
+    } else if (out.card.fields && out.card.fields.length > maxCardFields) {
+      out.card = {
+        ...out.card,
+        fields: out.card.fields.slice(0, maxCardFields),
+      };
     }
   }
 
@@ -221,16 +288,16 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   if (out.form) {
     if (caps.tier !== "rich") {
       const asks = out.form.fields
-        .slice(0, MAX_FORM_FIELDS)
+        .slice(0, maxFormFields)
         .map((f) => `${f.label}${f.required === false ? " (optional)" : ""}`);
       text = appendLines(text, [
         `${out.form.title} — tell me: ${asks.join(", ")}`,
       ]);
       out.form = undefined;
-    } else if (out.form.fields.length > MAX_FORM_FIELDS) {
+    } else if (out.form.fields.length > maxFormFields) {
       out.form = {
         ...out.form,
-        fields: out.form.fields.slice(0, MAX_FORM_FIELDS),
+        fields: out.form.fields.slice(0, maxFormFields),
       };
     }
   }
@@ -241,17 +308,19 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   if (out.choices) {
     if (caps.tier !== "rich") {
       const lines = [out.choices.placeholder];
-      out.choices.options.slice(0, MAX_CHOICE_OPTIONS).forEach((o, i) => {
+      out.choices.options.slice(0, maxChoices).forEach((o, i) => {
         const desc = o.description ? ` — ${o.description}` : "";
         const how = o.textFallback ? `  → ${o.textFallback}` : "";
         lines.push(`${i + 1}. ${o.label}${desc}${how}`);
       });
       text = appendLines(text, lines);
       out.choices = undefined;
-    } else if (out.choices.options.length > MAX_CHOICE_OPTIONS) {
+    } else {
       out.choices = {
         ...out.choices,
-        options: out.choices.options.slice(0, MAX_CHOICE_OPTIONS),
+        options: out.choices.options
+          .slice(0, maxChoices)
+          .map((o) => clampOption(o, maxLabel, maxDescription)),
       };
     }
   }
@@ -259,15 +328,20 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   // ── Actions ─────────────────────────────────────────────────────────────
   let overflow: BotButton[] = [];
   if (out.actions && out.actions.length > 0) {
-    if (caps.tier === "text") {
+    // A platform that draws no buttons is a text platform as far as buttons are
+    // concerned. Folding here rather than trying to fit them is what stops a
+    // `maxButtons` of 0 from chunking a list into empty slices forever — which
+    // it did, exhausting the heap in seconds.
+    if (caps.tier === "text" || maxButtons < 1) {
       text = appendLines(
         text,
         out.actions.map((b) => `→ ${b.textFallback}`),
       );
       out.actions = undefined;
-    } else if (out.actions.length > caps.maxButtons) {
-      overflow = out.actions.slice(caps.maxButtons);
-      out.actions = out.actions.slice(0, caps.maxButtons);
+    } else {
+      const clamped = out.actions.map((b) => clampButton(b, maxLabel));
+      overflow = clamped.slice(maxButtons);
+      out.actions = clamped.slice(0, maxButtons);
     }
   }
 
@@ -276,10 +350,11 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   // Overflow buttons become follow-up replies rather than being dropped: the
   // eleventh to-do is not less real than the tenth. Each carries the same
   // audience, and is degraded in turn so its own overflow keeps chaining.
+  // `maxButtons` is ≥ 1 to reach here, so this always makes progress.
   const tail: Reply[] = [];
   while (overflow.length > 0) {
-    const chunk = overflow.slice(0, caps.maxButtons);
-    overflow = overflow.slice(caps.maxButtons);
+    const chunk = overflow.slice(0, maxButtons);
+    overflow = overflow.slice(maxButtons);
     tail.push({ text: "…and more:", actions: chunk, audience: out.audience });
   }
 
