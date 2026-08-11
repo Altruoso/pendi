@@ -255,9 +255,10 @@ nobody observed.
 (Unrelated to "AI Is a Feature, Never a Gate" above — that rule is about never
 locking a capability behind the LLM. This is about sequencing a merge.)
 
-Some files are touched by every track — `packages/ts/types/src/index.ts`, the schema
-string in `packages/ts/data/src/schema.ts`, the purge lists, `docs/`. If tracks fork
-before those settle, every branch edits the same lines and the merge is exactly the
+Some files are touched by every track — the `packages/ts/types/src/` barrel plus
+whichever domain file beside it a new shape belongs in, the schema string in
+`packages/ts/data/src/schema.ts`, the purge lists, `docs/`. If tracks fork before
+those settle, every branch edits the same lines and the merge is exactly the
 conflict the territory split was meant to avoid.
 
 So when work needs shared vocabulary, run a **foundation wave first**: one

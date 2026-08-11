@@ -16,7 +16,6 @@ import {
   PursuitUnit,
   TimeSlice,
   cadenceWindowOk,
-  NatureTag,
   precisionFor,
   precisionForBlock,
   progressMinutes,

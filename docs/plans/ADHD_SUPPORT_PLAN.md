@@ -26,8 +26,8 @@ four axes the user named:
    fixed 5-9 events / max-3-focus budget fits neither well.
 3. **Starting an unengaging task is disproportionately hard.** Activation energy —
    task initiation — is the central executive-function cost, and the engine has no
-   representation of it. It models *energy required to sustain* a task, never *the
-   cost to begin* it.
+   representation of it. It models _energy required to sustain_ a task, never _the
+   cost to begin_ it.
 4. **Leaving an engaging task is hard.** Hyperfocus. The current model assumes
    focus depletes energy and that people disengage on schedule; it has no notion of
    a block the person cannot stop, and no protection for the meals, movement, and
@@ -38,7 +38,7 @@ four axes the user named:
 **We do not ask "Do you have ADHD?" and we never store or display a diagnosis.**
 Instead we mirror the exact pattern Pendi already ships for social energy
 (`profile.personality`, documented in [`GOALS.md`](GOALS.md#L243-262)): a small set
-of **functional, self-described dials** that act as engine *modifiers*, are
+of **functional, self-described dials** that act as engine _modifiers_, are
 **opt-in**, default to today's behavior, and are **never named back to the user**.
 
 This framing is doing three jobs at once:
@@ -47,13 +47,13 @@ This framing is doing three jobs at once:
   to start" gets the same scaffolding). No one is forced into a label, and people
   who do not want to disclose anything are never asked to.
 - **Product safety.** No medical claims, no diagnosis, no App Store health-category
-  risk. We describe *how someone tends to work*, not *what they have*.
+  risk. We describe _how someone tends to work_, not _what they have_.
 - **Doctrinal fit.** It slots beside `personality`, `quotas`, and the per-goal
   window/cadence overrides that already personalize planning.
 
 The one place we knowingly go beyond the `personality` precedent: GOALS.md says
-`personality` "changes no target and no band." For attention style, changing *what
-counts as restorative* and *how the day is shaped* is the entire point — the
+`personality` "changes no target and no band." For attention style, changing _what
+counts as restorative_ and _how the day is shaped_ is the entire point — the
 neurotypical default is the thing being corrected. So these dials **are allowed to
 change placement and what-counts-as-recovery, but never to add pressure** (no new
 targets to miss, no streaks, no red states). See the open decision in §11.
@@ -69,31 +69,32 @@ polish here, they are load-bearing.
 
 So the implementer knows exactly what to touch. All engine code is pure and lives
 in `packages/ts/engine/src/`; the data model is Zod in
-`packages/ts/types/src/index.ts`.
+`packages/ts/types/src/`, one file per domain (the profile in `time-slices.ts`,
+the day in `plans.ts`).
 
 - **Energy curve** — `energy-model.ts::predictEnergy` builds a two-process circadian
   baseline (`baselineEnergy`, `healthAdjustedBaseline`) and perturbs it with
   activity/workout/nap kernels (`applyActivityEffects`, `workoutBoosts`,
   `napBoosts`). Chronotype is derived from mid-sleep (`midSleep`, `phaseShift`).
   There is no representation of a stimulant/coffee "focus window," and focus is
-  modeled as *depleting* (`ACTIVITY_META` focus: requirement 0.8, delta -0.08 in
+  modeled as _depleting_ (`ACTIVITY_META` focus: requirement 0.8, delta -0.08 in
   `catalog.ts`).
 - **Placement** — `schedule.ts::buildBaseSchedule` + `expandSchedule`. Goals are
   placed most-constrained-first and scored by
   `inWindow*3 + energyScore + centerCloseness + adjacency + eveningBonus - dipPenalty`.
   `energyScore` demand-matches the goal's `energyBias` (via `goal-config.ts`
-  `GOAL_CONFIG`). There is no *activation cost*, no *stickiness / transition
-  buffer*, and no interest-pairing of hard tasks with engaging anchors.
+  `GOAL_CONFIG`). There is no _activation cost_, no _stickiness / transition
+  buffer_, and no interest-pairing of hard tasks with engaging anchors.
 - **Load budget** — `day-structure.ts::eventBudget` → `{ target, min: 5, max: 9,
-  maxFocus: 3, minBlockMin: 30 }`. Fixed for everyone.
+maxFocus: 3, minBlockMin: 30 }`. Fixed for everyone.
 - **Satisfaction / recovery** — `pursuits.ts::quotaReportFor`, `youTimeTargetFor`
   (210 min), `socialTargetFor` (60 min), `lensOf` (leisure/movement), surfaced by
   `fulfillment.ts::composeFulfillment` and `cycle-donut.ts::cycleDonutModel`.
-  Recovery is counted in *minutes of quiet you-time*, not in *affordance quality*.
+  Recovery is counted in _minutes of quiet you-time_, not in _affordance quality_.
   The `RecoveryAffordance` enum (`detachment | relaxation | mastery | control`,
   Sonnentag & Fritz) already exists on amenities but does not weight the quota.
 - **Task urgency** — `urgency.ts::urgencyScore` = `priorityMultiplier(P0-P3) ×
-  deadlineUrgency`. Purely importance-and-deadline; no interest/novelty term, no
+deadlineUrgency`. Purely importance-and-deadline; no interest/novelty term, no
   activation term.
 - **Conflict repair** — `resolve-day.ts::resolveDayConflicts` already relocates
   goals/meals/wind-down when obligations run late, and folds run-over workouts.
@@ -105,45 +106,51 @@ in `packages/ts/engine/src/`; the data model is Zod in
 
 ## 4. The four dynamics → the levers that address them
 
-| Dynamic (user's words) | Engine lever(s) |
-| --- | --- |
-| Recharge/satisfaction differ | Reweight `quotaReportFor` / `lensOf` / `cycleDonutModel` by `RecoveryAffordance` quality, not just quiet minutes; stimulating mastery activity can satisfy you-time. |
-| Task parallelism differs | Make `eventBudget` attention-style-aware: `shorter-varied` raises event count, lowers `minBlockMin`, encourages interleaving; `fewer-longer` does the inverse. |
-| Starting is hard | New **activation** model: tiny first step, if-then implementation intention (see §6.3), interest-pairing hard tasks next to engaging anchors, body-doubling nudge. New placement term rewards putting hard-to-start work adjacent to an anchor or just after a peak. |
-| Leaving is hard | New **stickiness** handling: transition buffers after high-interest blocks, soft "surfacing" cue instead of a hard stop, and stronger downstream protection of meals/movement/sleep in `resolve-day.ts`. Optional focus-window kernel so hyperfocus lands *in* the productive window and the crash is protected. |
+| Dynamic (user's words)       | Engine lever(s)                                                                                                                                                                                                                                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Recharge/satisfaction differ | Reweight `quotaReportFor` / `lensOf` / `cycleDonutModel` by `RecoveryAffordance` quality, not just quiet minutes; stimulating mastery activity can satisfy you-time.                                                                                                                                             |
+| Task parallelism differs     | Make `eventBudget` attention-style-aware: `shorter-varied` raises event count, lowers `minBlockMin`, encourages interleaving; `fewer-longer` does the inverse.                                                                                                                                                   |
+| Starting is hard             | New **activation** model: tiny first step, if-then implementation intention (see §6.3), interest-pairing hard tasks next to engaging anchors, body-doubling nudge. New placement term rewards putting hard-to-start work adjacent to an anchor or just after a peak.                                             |
+| Leaving is hard              | New **stickiness** handling: transition buffers after high-interest blocks, soft "surfacing" cue instead of a hard stop, and stronger downstream protection of meals/movement/sleep in `resolve-day.ts`. Optional focus-window kernel so hyperfocus lands _in_ the productive window and the crash is protected. |
 
 ## 5. Proposed data model: `profile.focusStyle`
 
-Add one optional block to `OnboardingProfile` in `packages/ts/types/src/index.ts`
-(beside `personality` ~L380 and `quotas` ~L362). All fields optional; **absent =
-exactly today's behavior**, so every existing profile is untouched and back-compat
-is automatic. Proposed starting shape (validate/rename during research):
+Add one optional block to `OnboardingProfile` in
+`packages/ts/types/src/time-slices.ts` (beside `personality` and `quotas`). All
+fields optional; **absent = exactly today's behavior**, so every existing profile
+is untouched and back-compat is automatic. Proposed starting shape
+(validate/rename during research):
 
 ```ts
 // Attention style. A modifier, never a diagnosis; never named back to the user.
-export const FocusStyle = z.object({
-  // Task initiation cost. 'hard' turns on activation scaffolding.
-  activation: z.enum(['easy', 'hard']).optional(),
-  // Disengagement. 'sticky' turns on transition buffers + downstream protection.
-  disengagement: z.enum(['easy', 'sticky']).optional(),
-  // What restores. 'engaged' reweights recovery toward mastery/stimulation.
-  recharge: z.enum(['quiet', 'engaged']).optional(),
-  // Day shape. Drives eventBudget.
-  loadShape: z.enum(['fewer-longer', 'shorter-varied']).optional(),
-  // Time blindness. 'optimistic' pads durations + adds transition buffers.
-  timeSense: z.enum(['reliable', 'optimistic']).optional(),
-  // Optional, generically framed peak-focus window (meds, coffee, or just "mornings").
-  // NOT medical. Feeds an energy-curve kernel. See §6.4.
-  focusWindow: z
-    .object({ start: ClockTime, durationMin: z.number().int().min(30).max(600) })
-    .optional(),
-}).optional();
+export const FocusStyle = z
+  .object({
+    // Task initiation cost. 'hard' turns on activation scaffolding.
+    activation: z.enum(["easy", "hard"]).optional(),
+    // Disengagement. 'sticky' turns on transition buffers + downstream protection.
+    disengagement: z.enum(["easy", "sticky"]).optional(),
+    // What restores. 'engaged' reweights recovery toward mastery/stimulation.
+    recharge: z.enum(["quiet", "engaged"]).optional(),
+    // Day shape. Drives eventBudget.
+    loadShape: z.enum(["fewer-longer", "shorter-varied"]).optional(),
+    // Time blindness. 'optimistic' pads durations + adds transition buffers.
+    timeSense: z.enum(["reliable", "optimistic"]).optional(),
+    // Optional, generically framed peak-focus window (meds, coffee, or just "mornings").
+    // NOT medical. Feeds an energy-curve kernel. See §6.4.
+    focusWindow: z
+      .object({
+        start: ClockTime,
+        durationMin: z.number().int().min(30).max(600),
+      })
+      .optional(),
+  })
+  .optional();
 ```
 
 - Persisted through `ProfileRepository.save` (`packages/ts/data/.../profile.repository.ts`)
   and the `POST /profile` upsert like every other profile field. Works identically
   on-device (embedded SurrealDB) and hosted.
-- Client-only *appearance/interaction* toggles that do not affect the engine (e.g. a
+- Client-only _appearance/interaction_ toggles that do not affect the engine (e.g. a
   "reduce animation on transitions" nudge, if any) belong in `pendi_prefs`
   (`prefs.svelte.ts`), not on the profile. Note `pendi_prefs` already ships the
   accessibility-relevant `appFont` (`opendyslexic | atkinson`) and `bionic` reading;
@@ -157,9 +164,11 @@ zero AI keys. Document the science 1:1 in the docs (see §10), matching how
 `ENERGY_MODEL.md` and `GOALS.md` are written today.
 
 ### 6.1 Load shape — `day-structure.ts::eventBudget`
+
 Make the budget read `profile.focusStyle?.loadShape`:
+
 - `shorter-varied` → raise `target`/`max`, lower `minBlockMin` (e.g. 20-25), allow
-  more transitions, and *interleave categories* rather than batching (novelty
+  more transitions, and _interleave categories_ rather than batching (novelty
   sustains attention). Consider raising `maxFocus` cautiously and inserting
   micro-breaks between focus blocks.
 - `fewer-longer` → lower `target`/`max`, raise `minBlockMin`, prefer consolidated
@@ -167,13 +176,14 @@ Make the budget read `profile.focusStyle?.loadShape`:
 - Absent → today's `{ target, min: 5, max: 9, maxFocus: 3, minBlockMin: 30 }`.
 
 ### 6.2 Activation cost — new field + placement term
+
 - Add an optional `activationCost?: number [0,1]` to `PlanBlock` / `RecurringBlock`
   (derive a default from `interest`/`category`: low-interest obligated work = high
   activation). Consider a parallel derivation on `Todo` for the fulfillment path.
 - In `schedule.ts` scoring, when `focusStyle.activation === 'hard'`, add an
   **interest-pairing / anchoring** term: reward placing a high-activation block
-  *immediately after* a high-interest or high-energy anchor (temptation bundling /
-  behavioral momentum), and *just after* an energy peak rather than in a dip. This
+  _immediately after_ a high-interest or high-energy anchor (temptation bundling /
+  behavioral momentum), and _just after_ an energy peak rather than in a dip. This
   is a new additive term alongside `adjacency`, not a rewrite of the scorer.
 - Emit an **activation scaffold** on such blocks (new optional
   `activation?: { firstStep?: string; ifThen?: string }` on `PlanBlock`): a tiny
@@ -183,15 +193,17 @@ Make the budget read `profile.focusStyle?.loadShape`:
   ("Start with the smallest step").
 
 ### 6.3 Implementation intentions (if-then) — highest-evidence lever
+
 If-then plans are the single most evidence-backed activation technique, and the
 repo already cites the mechanism: `docs/research/gollwitzer-sheeran-nci-implementation-intentions-summary.md`
 notes implementation intentions modulate the P300 in children with ADHD. Make an
 if-then a first-class, optional string on blocks/todos ("When I finish lunch, I
 will open the file and write one line"). Manual path = a two-field template form
-("When ___, I will ___"); AI path = generate it from the task. Surface it on the
+("When **_, I will _**"); AI path = generate it from the task. Surface it on the
 block card and in reminders. Pairs directly with `notBefore`/`remindAt` on `Todo`.
 
 ### 6.4 Stickiness / hyperfocus — `resolve-day.ts` + optional curve kernel
+
 - When `focusStyle.disengagement === 'sticky'`, pad a **transition buffer** after
   high-interest blocks and strengthen `resolveDayConflicts` so downstream anchors
   (meals, movement, wind-down, sleep, and the focus-window taper) are protected more
@@ -203,24 +215,26 @@ block card and in reminders. Pairs directly with `notBefore`/`remindAt` on `Todo
 - **Optional focus-window kernel** in `energy-model.ts`: when `focusStyle.focusWindow`
   is set, add a bounded boost-then-taper to the energy curve over that window,
   modeled exactly like `workoutBoosts`/`napBoosts` (a new `focusWindowBoosts`
-  composed in `predictEnergy`). This routes high-activation work *into* the window
+  composed in `predictEnergy`). This routes high-activation work _into_ the window
   and lets the scheduler protect the post-window taper (the "crash"). Frame it
   generically as a peak-focus window; make **no** medical claim and never assume a
   medication. If a person leaves it unset, nothing changes.
 
 ### 6.5 Recharge / satisfaction — `pursuits.ts` + `cycle-donut.ts`
+
 When `focusStyle.recharge === 'engaged'`, reweight recovery accounting so that
 activity carrying `mastery`/`control` `RecoveryAffordance` tags counts toward
 you-time restoration, not only quiet `relax` minutes. Adjust `lensOf` /
 `quotaReportFor` / `cycleDonutModel.needRows` so a day full of engaging mastery
-does not read as "no downtime." Keep the *targets* the same where possible; change
-*what satisfies* them (this is the honest reading of "their recharges are
+does not read as "no downtime." Keep the _targets_ the same where possible; change
+_what satisfies_ them (this is the honest reading of "their recharges are
 different"). Never introduce a red/deficit state for it (comfort cues, not alarms).
 
 ### 6.6 Interest term in urgency — `urgency.ts` (lighter touch, validate)
-Consider an optional interest/novelty factor so the recommender can *sequence*
+
+Consider an optional interest/novelty factor so the recommender can _sequence_
 around the interest-based nervous system (pair a dull high-urgency task with an
-engaging next step) without ever *demoting* an important task. This is the riskiest
+engaging next step) without ever _demoting_ an important task. This is the riskiest
 change to the ordering doctrine; treat as a stretch item and gate it behind
 research. Do not let interest override deadlines.
 
@@ -262,7 +276,7 @@ with identical fields, and exactly one `*.llm.tool.ts` (in
   editor. Manual default: the user types subtasks / a first step. AI proposes a tiny
   first step + subtasks, prefilled and editable.
 - `set-implementation-intention.llm.tool.ts` (or fold into task breakdown) ↔ the
-  "When ___, I will ___" template form from §6.3. Manual default: fill the template.
+  "When **_, I will _**" template form from §6.3. Manual default: fill the template.
   AI drafts it from the task.
 
 Deterministic scaffolding (activation first-steps from templates, if-then
@@ -287,7 +301,7 @@ language to these structured fields; it never owns a capability.
   on-device and offline. No mode-specific code.
 - **Profile fields optional** → back-compat; existing users see no change.
 - **AI tools optional** → keyless works via forms + deterministic scaffolds.
-- **Body doubling** (if pursued) is a *connected-mode* social affordance and must be
+- **Body doubling** (if pursued) is a _connected-mode_ social affordance and must be
   absent-but-graceful in standalone/on-device (a solo "start a focus session" nudge),
   per the collaboration-degradation rule in ARCHITECTURE.md.
 - **Docs to write** (match the existing style): a new `docs/ATTENTION_STYLE.md` (or a
@@ -316,7 +330,7 @@ already curates primary sources this way). Validate:
 - **What restores an ADHD nervous system** (active vs passive recovery) → §6.5
   reweight.
 
-Deliverable from research: a short recommendation on each dial's *default magnitude*
+Deliverable from research: a short recommendation on each dial's _default magnitude_
 (how much to pad, boost, reshape) and a go/no-go on the two riskiest doctrine
 changes (interest in urgency §6.6; changing what-counts-as-recovery §6.5).
 
@@ -362,4 +376,7 @@ changes (interest in urgency §6.6; changing what-counts-as-recovery §6.5).
   keeps parity.
 - **Keyless run**: verify the deterministic path with zero AI keys does everything
   except copy refinement.
+
+```
+
 ```
