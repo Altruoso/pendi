@@ -270,11 +270,19 @@ export const remindCommand: CommandSpec = {
   name: "remind",
   description: "Ask Pendi to nudge you about something later",
   subcommands: [set, list, clear],
-  // So `/remind buy milk tomorrow 9am` still means something on a surface that
-  // has no notion of subcommands. Discord will not let anybody type a group
-  // without one, so there it never fires — but a text bridge, an IRC relay or a
-  // help listing can all say `/remind`, and answering "that needs one of…" to
-  // the most natural phrasing there is would be the bot being pedantic about
-  // its own internal shape.
-  defaultSubcommand: "set",
+  // **No `defaultSubcommand`, and that is the considered choice.**
+  //
+  // Every other default in the registry points at a leaf whose arguments are
+  // all optional, so a bare invocation is a complete one. `set` is the opposite:
+  // it needs two strings, so defaulting to it turned a bare `/remind` into a
+  // failed parse, and the failed parse into "Not quite — what should be a
+  // string, and when should be a string" — zod's vocabulary, on a surface
+  // copy.ts's own header forbids it on.
+  //
+  // Without the default, `unknownCommandReply` answers "/remind needs one of:
+  // /remind set, /remind list, /remind clear", which is what that function is
+  // for. An earlier revision justified the default by `/remind buy milk
+  // tomorrow 9am`, which cannot work on any surface: `dispatchCommand` takes
+  // structured arguments and nothing in this package splits free text into
+  // `{what, when}`.
 };

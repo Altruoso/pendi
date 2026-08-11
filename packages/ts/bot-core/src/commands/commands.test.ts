@@ -56,25 +56,16 @@ describe("the registry", () => {
     }
   });
 
-  it("declares required arguments before optional ones", () => {
-    // Not a style rule. Discord rejects a command payload whose optional
-    // options precede a required one, and it rejects it at REGISTRATION — so
-    // the failure lands on a deploy rather than in a test run, which is the
-    // worst place for a rule nothing else checks. The registry is the only
-    // place that knows the order, so the guard belongs here.
-    for (const d of BOT_COMMAND_DESCRIPTORS) {
-      const leaves = d.subcommands ?? [{ name: d.name, args: d.args ?? [] }];
-      for (const leaf of leaves) {
-        const flags = leaf.args.map((a) => a.required);
-        const firstOptional = flags.indexOf(false);
-        if (firstOptional === -1) continue;
-        expect(
-          flags.slice(firstOptional).some((r) => r),
-          `${d.name} ${leaf.name}: a required argument follows an optional one`,
-        ).toBe(false);
-      }
-    }
-  });
+  // NOTE: there is deliberately no "required arguments come first" assertion
+  // here, and a previous revision was wrong to add one. Discord's rule is real,
+  // but it is not the core's to keep: the adapter's `mapArgs` sorts
+  // `[...required, ...optional]` before building the payload, and its docstring
+  // says outright that core schemas are written "in the order that reads well
+  // rather than in the order Discord demands". `spec-mapper.spec.ts` already
+  // asserts the invariant against the real mapped payload, recursing into
+  // subcommands. Asserting it here would fail an author who wrote a leaf in the
+  // order that reads best — which the adapter explicitly permits — over a
+  // constraint that never reaches this package.
 
   it("requires a link for everything but /link", () => {
     for (const d of BOT_COMMAND_DESCRIPTORS) {
@@ -336,6 +327,30 @@ describe("dispatchCommand", () => {
         spec.subcommands.map((s) => s.name),
         `/${spec.name} defaults to "${spec.defaultSubcommand}"`,
       ).toContain(spec.defaultSubcommand);
+    }
+  });
+
+  it("only defaults to a branch a bare invocation can actually run", () => {
+    // A `defaultSubcommand` exists so `/link` and `/project` still mean
+    // something typed bare. That only works where the branch needs no
+    // arguments: point it at one with a required field and the bare form
+    // resolves a leaf, fails its parse, and answers with `usageLine` — zod's
+    // vocabulary ("what should be a string, and when should be a string"),
+    // which copy.ts's header rules out of the bot's mouth entirely.
+    //
+    // `/remind` did exactly that, defaulting to `set`. Without the default it
+    // reaches `unknownCommandReply` and names its three branches, which is what
+    // that function is for.
+    for (const spec of BOT_COMMANDS) {
+      if (!spec.subcommands || !spec.defaultSubcommand) continue;
+      const leaf = spec.subcommands.find(
+        (s) => s.name === spec.defaultSubcommand,
+      );
+      const required = walkArgs(leaf!.args as never).filter((a) => a.required);
+      expect(
+        required.map((r) => r.name),
+        `/${spec.name} defaults to "${spec.defaultSubcommand}", which cannot run bare`,
+      ).toEqual([]);
     }
   });
 
@@ -990,16 +1005,19 @@ const DOOR_CASES: DoorCase[] = [
     },
   },
   {
-    name: "/project log — ambiguous step, a select",
+    name: "/project log — done, and the way back from it",
     command: "project",
     subcommand: "log",
-    args: { project: "kitchen", step: "the", minutes: 25 },
+    args: { project: "kitchen", step: "tile", done: true },
     api: {
       getProjects: async () => [PROJECT_ROW()],
-      getProject: async () =>
+      getProject: async () => PROJECT_DETAIL([PROJECT_STEP()]),
+      logProjectStep: async () =>
         PROJECT_DETAIL([
-          PROJECT_STEP({ id: "step:1", title: "Tile the floor" }),
-          PROJECT_STEP({ id: "step:2", title: "Paint the walls" }),
+          PROJECT_STEP({
+            status: "done",
+            completedAt: "2026-08-11T10:00:00.000Z",
+          }),
         ]),
     },
   },

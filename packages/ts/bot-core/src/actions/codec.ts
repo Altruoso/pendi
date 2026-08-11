@@ -304,7 +304,7 @@ export function decodeAction(raw: string): BotAction | null {
       // don't — both are "not a button we can act on", which is what null says.
       const op = fields[2];
       if (!fields[0] || !fields[1]) return null;
-      if (op !== "log" && op !== "done") return null;
+      if (op !== "log" && op !== "done" && op !== "reopen") return null;
       return {
         kind: "project.step",
         projectId: fields[0],

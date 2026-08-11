@@ -86,9 +86,11 @@ const MAX_PAGE = 9999;
 /**
  * The cursor prefix that says "this page belongs to `/hangout list`".
  *
- * Grammar: `hg:<circleId>`, and the id is taken WHOLE — a SurrealDB id contains
- * a colon of its own, and commands/paging.ts splits only on the first one for
- * exactly this reason.
+ * Grammar: `hg:<circleId>`, and the id is taken WHOLE rather than split again —
+ * see {@link PROJECT_STEPS_CURSOR} in project.command.ts for what that does and
+ * does not guard. In short: ids reaching this package are bare keys with no
+ * table prefix, so there is no colon in one today; taking the tail whole is the
+ * property that keeps it true if that ever changes.
  */
 export const HANGOUT_LIST_CURSOR = "hg";
 
@@ -299,11 +301,18 @@ const rsvp = defineSubcommand({
       // Every candidate is a line somebody can retype. A picker is no use here:
       // one select row carries one action, and the answer has two values — so a
       // menu could only ever offer half of it.
+      //
+      // `circle:` rides along even where it was not typed. Without it, somebody
+      // in two or more circles retypes a suggestion and lands back on "which
+      // circle?" — a line that cannot reproduce the resolution that produced
+      // it is a dead end, not a door. The buttons' own fallbacks already carry
+      // it, so leaving it off here made the two disagree.
       return {
         text: copy.general.usageOptions(
           copy.hangout.listHeader(found.circle.name, hit.items.length),
           hit.items.map(
-            (h) => `/hangout rsvp what:${h.title} going:${a.going}`,
+            (h) =>
+              `/hangout rsvp what:${h.title} circle:${found.circle.name} going:${a.going}`,
           ),
         ),
       };
@@ -373,16 +382,31 @@ export async function renderHangoutPage(
   // happens between a message and a tap, not an error to dress up.
   if (!circle) return { text: copy.hangout.notAMember() };
 
-  const hangouts = await ctx.api.getHangouts(circleId);
-  if (hangouts.length === 0) {
+  // The board is what is STILL AHEAD, ordered the way the app orders it.
+  //
+  // `listByCircle` answers newest-CREATED first with no date filter at all, so
+  // paging it raw put a Tuesday that has already happened on page one and
+  // offered "I'm in" for it. The app owns this rule already — it archives
+  // elapsed one-offs, treats a weekly ritual as permanently upcoming, and sorts
+  // rituals before one-offs then soonest-first — and BOT.md's own opening says
+  // the bot is not a second source of truth. So the rule is borrowed rather
+  // than invented, and the day it turns on is `ctx.zone.today()`, the person's
+  // own, never the host's.
+  const upcoming = (await ctx.api.getHangouts(circleId))
+    .filter((h) => !hasElapsed(h, ctx.zone.today()))
+    .sort(byWhen);
+  if (upcoming.length === 0) {
     return { text: copy.hangout.listEmpty(circle.name) };
   }
 
-  const pageCount = Math.max(1, Math.ceil(hangouts.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(upcoming.length / PAGE_SIZE));
   const current = Math.min(Math.max(1, Math.floor(page)), pageCount);
-  const hangout = hangouts[(current - 1) * PAGE_SIZE];
+  const hangout = upcoming[(current - 1) * PAGE_SIZE];
 
-  const lines = [copy.hangout.listHeader(circle.name, hangouts.length)];
+  // Counts what it SHOWS. Counting the raw list would report history as
+  // planned, and a header that disagrees with the pages under it is worse than
+  // no header.
+  const lines = [copy.hangout.listHeader(circle.name, upcoming.length)];
 
   const paging =
     pageCount > 1
@@ -513,6 +537,37 @@ function hangoutCard(h: Hangout, circle: Circle): BotCard {
     // plan with the whole board's name and count.
     role: "entry",
   };
+}
+
+/**
+ * Has this plan's night already gone?
+ *
+ * Purely date-derived, and only a one-off can answer yes: a weekly ritual
+ * recurs, so it is always ahead of you. Nothing is deleted by this — the row
+ * stays exactly where it is and simply stops being offered as something to
+ * turn up to. `today` is the person's own day.
+ */
+function hasElapsed(h: Hangout, today: string): boolean {
+  return h.recurrence.kind === "once" && h.recurrence.date < today;
+}
+
+/** The date a one-off falls on; empty for a ritual, which sorts ahead of all of
+ *  them anyway. */
+function onceDate(h: Hangout): string {
+  return h.recurrence.kind === "once" ? h.recurrence.date : "";
+}
+
+/** Rituals first, then one-offs soonest-first — the app's own order, so the
+ *  same circle reads the same way in both places. Total and deterministic, so
+ *  page two holds the same plan on two consecutive reads. */
+function byWhen(a: Hangout, b: Hangout): number {
+  const aWeekly = a.recurrence.kind === "weekly";
+  const bWeekly = b.recurrence.kind === "weekly";
+  if (aWeekly !== bWeekly) return aWeekly ? -1 : 1;
+  const d = onceDate(a).localeCompare(onceDate(b));
+  // Two rituals, or two plans on one night: fall back to the title so the order
+  // cannot wobble between reads.
+  return d !== 0 ? d : a.title.localeCompare(b.title);
 }
 
 /** When a plan happens, in words — one-off or repeating. */

@@ -716,9 +716,15 @@ export const copy = {
      */
     unclear: (input: string) =>
       `I couldn't tell when "${short(input, 40)}" is. These all work: "in 20 minutes", "tomorrow 9am", "friday", "18:30", "20 aug", "2026-08-20".`,
-    /** A slash-or-dot date. Refused rather than guessed — see when.ts. */
+    /**
+     * A slash-or-dot date. Refused rather than guessed — see when.ts.
+     *
+     * Names both punctuations, because `AMBIGUOUS_DATE` matches both: a person
+     * who typed `20.8` and read a sentence about slashes would reasonably
+     * conclude the bot was answering somebody else's mistake.
+     */
     ambiguousDate: () =>
-      'A date written with slashes could be day-then-month or month-then-day, and the two are months apart — so I\'d rather not guess. Try "20 aug" or "2026-08-20".',
+      'A date written with slashes or dots could be day-then-month or month-then-day, and the two are months apart — so I\'d rather not guess. Try "20 aug" or "2026-08-20".',
     /** A specific moment already behind us. No scolding: they typed a real
      *  time, it simply happened to be yesterday's. */
     past: () =>
@@ -735,8 +741,10 @@ export const copy = {
      *  the half worth checking. */
     set: (message: string, moment: string) =>
       `I'll nudge you about "${short(message, 80)}" — ${moment}.`,
+    /** Names the LEAF, not the group: `/remind` on its own is a group with no
+     *  default, so it lists its branches rather than setting anything. */
     listEmpty: () =>
-      "Nothing waiting. /remind sets one up whenever you want — say what, and when.",
+      "Nothing waiting. /remind set puts one in whenever you want — say what, and when.",
     listHeader: (shown: number, total: number) =>
       total > shown
         ? `Waiting for you (showing ${shown} of ${total}):`
@@ -773,19 +781,43 @@ export const copy = {
         return `Your playlist — the next ${ahead} ${ahead === 1 ? "day" : "days"}.`;
       return "Your playlist — today.";
     },
-    airedLabel: "Out now",
-    comingLabel: "Coming up",
-    /** An episode that has landed. `label` is the provider's own words ("Ep
-     *  5"), passed through rather than reformatted — they know their own
-     *  numbering better than a regex here would. */
-    airedLine: (title: string, label: string, when: string) =>
-      `• ${short(title, 60)} — ${short(label, 30)} · ${when}`,
-    comingLine: (title: string, label: string, when: string) =>
-      `• ${short(title, 60)} — ${short(label, 30)} · ${when}`,
-    /** Nothing in the window. Not a disappointment — a quiet fortnight is a
-     *  fine thing to be told about plainly. */
-    none: () =>
-      "Nothing out of your playlist landed in that stretch, and nothing's due just yet.",
+    /**
+     * How the page splits — "3 out now · 2 coming up".
+     *
+     * The whole heading, in one line, because the ROWS are the cards below it.
+     * An earlier draft printed every release here AND drew a card for each one,
+     * which said everything twice on any surface that draws both and three
+     * times at the text tier, where `degrade` folds the cards back into these
+     * same words. `role: "entry"` means `text` is the heading OVER the list, so
+     * a heading is all this may be.
+     *
+     * Either side is dropped when it is empty rather than reading "0 coming
+     * up", which is a count of nothing presented as news.
+     */
+    split: (aired: number, coming: number) =>
+      [
+        aired > 0 ? `${aired} out now` : null,
+        coming > 0 ? `${coming} coming up` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    /**
+     * Nothing in the window. Not a disappointment — a quiet fortnight is a fine
+     * thing to be told about plainly.
+     *
+     * Branches on the window for the same reason {@link header} does, and needs
+     * it more: this line is the WHOLE reply, so the header's care never reaches
+     * the person. Asserting "nothing's due just yet" to somebody who asked for
+     * `ahead:0` reports on a future they did not ask about.
+     */
+    none: (back: number, ahead: number) => {
+      if (back > 0 && ahead > 0)
+        return "Nothing out of your playlist landed in that stretch, and nothing's due just yet.";
+      if (back > 0)
+        return "Nothing out of your playlist landed in that stretch.";
+      if (ahead > 0) return "Nothing out of your playlist is due just yet.";
+      return "Nothing out of your playlist today.";
+    },
     /** Nothing tracked at all, which is a different sentence: there is nowhere
      *  for a release to come FROM yet. */
     notTracking: () =>
@@ -804,8 +836,16 @@ export const copy = {
     /** The card over one release. */
     airedField: "Out",
     comingField: "Due",
-    /** Said when everything that aired is already marked off — the good case,
-     *  and worth saying rather than showing an empty group. */
+    /**
+     * Said when everything that aired is already marked off.
+     *
+     * **The caller may only draw this where it is literally true**, which is a
+     * narrower condition than "no doors on this page" — a film or a game that
+     * landed yesterday and was never opened also produces no door, and this
+     * sentence would then grade somebody on a thing they had not done. That is
+     * the one claim releases.command.ts spends a paragraph refusing to make,
+     * and it would be making it in words. See `everyAiredRowIsFinished` there.
+     */
     allCaughtUp: () => "You're caught up on everything that's landed.",
   },
 
@@ -869,12 +909,32 @@ export const copy = {
     alreadyDone: (step: string) => `"${short(step, 60)}" is already done ✓`,
     stepNotFound: (query: string, project: string) =>
       `I don't see a step called "${short(query, 40)}" in ${short(project, 40)}.`,
-    stepAmbiguous: (query: string) =>
-      `A few steps match "${short(query, 40)}" — which one?`,
-    /** `/project log` with neither minutes nor done. The server says the same
-     *  thing; saying it here saves a round trip and a rejection. */
+    /**
+     * Several steps match. Every candidate is a line somebody can retype,
+     * carrying their own arguments back.
+     *
+     * Not a picker, and none is possible: a select row carries one action, an
+     * action carries a verb but no amount, so a menu here could only ever offer
+     * the default log — doing something nobody asked for to somebody who typed
+     * `done:true`. Prose rows would be a picker nobody can use; runnable ones
+     * are the same door spelled out. `pursueAmbiguous` is the same shape for
+     * the same reason.
+     */
+    stepAmbiguous: (query: string, commands: string[]) =>
+      `A few steps match "${short(query, 40)}" — say which:\n${commands.join("\n")}`,
+    /** `/project log` with nothing to say. The server says the same thing; saying
+     *  it here saves a round trip and a rejection. Names `done:false` too,
+     *  because re-opening a step is a first-class act the endpoint supports and
+     *  an option nobody would guess at from a line that only offers `true`. */
     needsSomething: () =>
-      "Tell me how long, or that it's finished — minutes:25, or done:true. Both is fine too.",
+      "Tell me how long, or whether it's finished — minutes:25, done:true, or done:false to re-open one. Any mix is fine.",
+    /** A step put back on the go. Plain and unbothered: changing your mind about
+     *  what is finished is ordinary, not a correction to be noted. */
+    reopened: (step: string) => `"${short(step, 60)}" is back on the go.`,
+    /** The way back, offered on the reply that marked something done. A one-tap
+     *  primary button whose effect is invisible on this surface — the carousel
+     *  filters finished steps out — needs its undo said out loud. */
+    undoButton: "Not done after all",
     /** The step is gone, or the project is. Same event to the person. */
     stepGone: () =>
       "That step isn't there any more — /project list shows what is.",

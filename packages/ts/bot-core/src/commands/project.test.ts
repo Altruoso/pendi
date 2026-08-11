@@ -7,6 +7,7 @@
 // would let a button drawn last week write a figure nobody was shown.
 
 import { describe, expect, it, vi } from "vitest";
+import { PendiApiError } from "@pendi/client";
 import type { ProjectDetail, ProjectListItem, ProjectStep } from "@pendi/types";
 import { dispatchAction } from "../actions";
 import { decodeAction, encodeAction, pageCursorBudget } from "../actions/codec";
@@ -32,6 +33,13 @@ const CARD_CAPS: ReplyCapabilities = {
   maxButtons: DISCORD_LIMITS.buttons,
   limits: DISCORD_LIMITS,
 };
+
+/** Record ids the size this codebase really mints: bare keys, no table prefix
+ *  (every repository read projects `meta::id(id) AS id`). Budget assertions are
+ *  only worth anything against realistic lengths — an invented longer one makes
+ *  a passing test look like more headroom than it measured. */
+const REAL_ID = "8x2k9qw4r7t1y6u3i0op";
+const OTHER_ID = "3f5g7h9j1k4l6z8x0c2v";
 
 function listItem(over: Record<string, unknown> = {}): ProjectListItem {
   return {
@@ -361,6 +369,161 @@ describe("logging", () => {
     expect(reply.text).toContain("isn't there any more");
   });
 
+  it("passes done through as given, and accepts false on its own", async () => {
+    // `done` is a TRI-STATE. Read as "true or nothing", `done:false` alone was
+    // rejected outright — while the endpoint takes it and unsets the completion
+    // stamp, treating re-opening a step as a first-class act.
+    const logProjectStep = vi.fn(async () => detail([step()]));
+    await run(
+      "log",
+      { project: "kitchen", step: "tile", done: false },
+      {
+        getProjects: async () => [listItem()],
+        getProject: async () =>
+          detail([
+            step({ status: "done", completedAt: "2026-08-10T00:00:00.000Z" }),
+          ]),
+        logProjectStep,
+      },
+    );
+    expect(logProjectStep).toHaveBeenCalledWith("project:1", "step:1", {
+      done: false,
+    });
+  });
+
+  it("never drops a correction that arrived beside an amount", async () => {
+    // The worse half of the same bug: `minutes:10 done:false` logged the ten
+    // minutes and silently discarded the correction, so the person was told
+    // something happened and the thing they came to fix did not.
+    const logProjectStep = vi.fn(async () => detail([step()]));
+    await run(
+      "log",
+      { project: "kitchen", step: "tile", minutes: 10, done: false },
+      {
+        getProjects: async () => [listItem()],
+        getProject: async () =>
+          detail([
+            step({ status: "done", completedAt: "2026-08-10T00:00:00.000Z" }),
+          ]),
+        logProjectStep,
+      },
+    );
+    expect(logProjectStep).toHaveBeenCalledWith("project:1", "step:1", {
+      deltaMin: 10,
+      done: false,
+    });
+  });
+
+  it("offers the way back from a step it just finished", async () => {
+    // "Mark done" is one press, has no confirm, and its effect is invisible the
+    // moment it lands — the carousel filters finished steps out. A reply with
+    // no affordance at all made that terminal.
+    const reply = await dispatchAction(
+      fakeCtx({
+        api: fakeClient({
+          getProject: async () => detail([step()]),
+          logProjectStep: async () =>
+            detail([
+              step({ status: "done", completedAt: "2026-08-11T10:00:00.000Z" }),
+            ]),
+        } as never),
+      }),
+      {
+        kind: "project.step",
+        projectId: "project:1",
+        stepId: "step:1",
+        op: "done",
+      },
+    );
+    expect(reply.actions?.[0].action).toEqual({
+      kind: "project.step",
+      projectId: "project:1",
+      stepId: "step:1",
+      op: "reopen",
+    });
+    expect(reply.actions?.[0].textFallback).toContain("done:false");
+  });
+
+  it("re-opens through the same door the button uses", async () => {
+    const logProjectStep = vi.fn(async () => detail([step()]));
+    const reply = await dispatchAction(
+      fakeCtx({
+        api: fakeClient({
+          getProject: async () =>
+            detail([
+              step({ status: "done", completedAt: "2026-08-10T00:00:00.000Z" }),
+            ]),
+          logProjectStep,
+        } as never),
+      }),
+      {
+        kind: "project.step",
+        projectId: "project:1",
+        stepId: "step:1",
+        op: "reopen",
+      },
+    );
+    expect(logProjectStep).toHaveBeenCalledWith("project:1", "step:1", {
+      done: false,
+    });
+    expect(reply.text).toContain("back on the go");
+  });
+
+  it("carries the verb and the amount into an ambiguous step's retype lines", async () => {
+    // Lines, not a picker: a select row carries one action and an action
+    // carries no amount, so a menu here could only ever offer the default log —
+    // logging 25 minutes to somebody who typed `done:true`.
+    const done = await run(
+      "log",
+      { project: "kitchen", step: "the", done: true },
+      {
+        getProjects: async () => [listItem()],
+        getProject: async () =>
+          detail([
+            step({ id: "step:1", title: "Tile the floor" }),
+            step({ id: "step:2", title: "Paint the walls" }),
+          ]),
+      },
+    );
+    expect(done.choices).toBeUndefined();
+    expect(done.text).toContain("step:Tile the floor done:true");
+    expect(done.text).toContain("step:Paint the walls done:true");
+    expect(done.text).not.toContain("minutes:25");
+
+    const ninety = await run(
+      "log",
+      { project: "kitchen", step: "the", minutes: 90 },
+      {
+        getProjects: async () => [listItem()],
+        getProject: async () =>
+          detail([
+            step({ id: "step:1", title: "Tile the floor" }),
+            step({ id: "step:2", title: "Paint the walls" }),
+          ]),
+      },
+    );
+    // The 90 survives. It used to be replaced by the button's own 25.
+    expect(ninety.text).toContain("minutes:90");
+    expect(ninety.text).not.toContain("minutes:25");
+  });
+
+  it("answers a deleted project instead of throwing out of the button path", async () => {
+    // The select row that opens a project, and every page control, land here.
+    // An uncaught 404 leaves the pipeline to rethrow and the adapter to log,
+    // so the person sees Discord's own "This interaction failed" and no words.
+    const reply = await dispatchAction(
+      fakeCtx({
+        api: fakeClient({
+          getProject: async () => {
+            throw new PendiApiError(404, "no such project", {});
+          },
+        } as never),
+      }),
+      { kind: "page.turn", cursor: "pj:project:1", page: 1 },
+    );
+    expect(reply.text).toContain("isn't there any more");
+  });
+
   it("refuses a typed log that says neither how long nor that it is finished", async () => {
     const logProjectStep = vi.fn(async () => detail([step()]));
     const reply = await run(
@@ -410,22 +573,22 @@ describe("logging", () => {
 });
 
 describe("the cursor", () => {
-  it("keeps a record id whole, colon and all", () => {
-    // commands/paging.ts splits on the FIRST colon only; this parser must not
-    // undo that by splitting again, or every project id loses its table.
-    expect(parseProjectCursor("project:01hqzz9k3m4n5p6q7r8s9t0v")).toBe(
-      "project:01hqzz9k3m4n5p6q7r8s9t0v",
-    );
+  it("takes its tail whole, whatever the id turns out to look like", () => {
+    // Ids reaching this package are BARE keys — repositories project
+    // `meta::id(id) AS id` — so there is no colon in one today. The property is
+    // asserted against both shapes anyway: paging.ts splits on the FIRST colon
+    // only, and a parser that split again would be what broke a prefixed id.
+    expect(parseProjectCursor(REAL_ID)).toBe(REAL_ID);
+    expect(parseProjectCursor(`project:${REAL_ID}`)).toBe(`project:${REAL_ID}`);
     expect(parseProjectCursor("")).toBeNull();
     expect(parseProjectCursor("   ")).toBeNull();
   });
 
-  it("fits inline at a real record id's length", async () => {
-    // Measured off the generator with an id the size SurrealDB actually mints,
-    // so a page button encodes inline and keeps working rather than spilling
-    // into the pending store to expire on a TTL.
-    const longest = cursorFor("project:01hqzz9k3m4n5p6q7r8s9t0v");
-    expect(longest.length).toBeLessThanOrEqual(
+  it("fits inline at a real key's length", async () => {
+    // Measured off the generator rather than re-spelled, so a page button
+    // encodes inline and keeps working rather than spilling into the pending
+    // store to expire on a TTL.
+    expect(cursorFor(REAL_ID).length).toBeLessThanOrEqual(
       pageCursorBudget(CONSERVATIVE_LIMITS.actionIdChars),
     );
   });
@@ -444,15 +607,19 @@ describe("the cursor", () => {
 });
 
 describe("the button id", () => {
-  it("round-trips both verbs through a platform id", () => {
-    for (const op of ["log", "done"] as const) {
+  it("round-trips every verb inside even the conservative budget", () => {
+    // Two real keys and a verb. An earlier revision used invented `table:<ulid>`
+    // fixtures and had to reach for Discord's 96 to fit; at the length ids are
+    // really minted this encodes inside the 64 a caller with no platform in
+    // hand gets, so these buttons work anywhere.
+    for (const op of ["log", "done", "reopen"] as const) {
       const action = {
         kind: "project.step" as const,
-        projectId: "project:01hqzz9k3m4n5p6q7r8s9t0v",
-        stepId: "project_step:01hqzz9k3m4n5p6q7r8s9t0w",
+        projectId: REAL_ID,
+        stepId: OTHER_ID,
         op,
       };
-      const id = encodeAction(action, DISCORD_LIMITS.actionIdChars);
+      const id = encodeAction(action, CONSERVATIVE_LIMITS.actionIdChars);
       expect(decodeAction(id)).toEqual(action);
     }
   });

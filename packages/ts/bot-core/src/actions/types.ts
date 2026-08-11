@@ -30,12 +30,20 @@ export type PomodoroOp = "start" | "pause" | "resume" | "stop";
 /**
  * What a project step's button does.
  *
- * Two verbs on one kind rather than two kinds, because they act on the same
+ * Three verbs on one kind rather than three kinds, because they act on the same
  * pair of ids and differ only in what they say to the same endpoint — a step is
- * addressed by `(projectId, stepId)` either way, and splitting them would mean
- * two payloads carrying identical fields and two specs re-reading the same row.
+ * addressed by `(projectId, stepId)` in every case, and splitting them would
+ * mean three payloads carrying identical fields and three specs re-reading the
+ * same row.
+ *
+ * `reopen` is the way back from `done`, and it exists because marking a step
+ * finished is otherwise terminal on this surface: the carousel filters finished
+ * steps out, so a one-press button with no confirm would have no card left to
+ * correct. The endpoint treats it as a first-class act rather than an
+ * exception — `LogProjectStepRequest` takes `done: false` and the service
+ * unsets the completion stamp for it.
  */
-export type ProjectStepOp = "log" | "done";
+export type ProjectStepOp = "log" | "done" | "reopen";
 
 export type BotAction =
   /** Complete a to-do. The handler re-reads it first — an already-done to-do

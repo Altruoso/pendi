@@ -53,6 +53,37 @@ describe("relative durations", () => {
     expect(at("in 2 hours 30 minutes")).toBe("2026-08-11 12:30");
   });
 
+  it("reads 'and' as a connector, not as a day", () => {
+    // The regression this file exists for. Written with one amount branch,
+    // `an?` takes the "an" of "and" and the unit alternation takes the trailing
+    // "d" as `days` — so this used to answer 1530 minutes, a full day late, and
+    // confidently. The gap check could not see it because "and" was an ATOM.
+    expect(at("in 1 hour and 30 minutes")).toBe("2026-08-11 11:30");
+    expect(at("in 2 days and 3 hours")).toBe("2026-08-13 13:00");
+    expect(at("in 1 hour & 30 minutes")).toBe("2026-08-11 11:30");
+  });
+
+  it("refuses a connector with nothing in front of it", () => {
+    // Allowed only BETWEEN atoms. Otherwise a fragment invents a duration.
+    expect(at("and 5 minutes")).toBe("refused:unclear");
+  });
+
+  it("still refuses a bare 'and' and words that merely start like units", () => {
+    expect(at("and")).toBe("refused:unclear");
+    // `d` must not be read out of the front of a longer word.
+    expect(at("in 5 dogs")).toBe("refused:unclear");
+    expect(at("in 3 mondays")).toBe("refused:unclear");
+  });
+
+  it("refuses a duration that rounds away to nothing", () => {
+    // Checked AFTER rounding: testing the raw value lets this through to store
+    // an instant equal to now — due in the past by the time it is written.
+    expect(at("in 0.4 minutes")).toBe("refused:unclear");
+    expect(at("in 0 minutes")).toBe("refused:unclear");
+    // Half a minute still rounds up to a real one.
+    expect(at("in 0.6 minutes")).toBe("2026-08-11 10:01");
+  });
+
   it("reads 'a'/'an' as one", () => {
     expect(at("in an hour")).toBe("2026-08-11 11:00");
     expect(at("in a week")).toBe("2026-08-18 10:00");
@@ -275,11 +306,145 @@ describe("the person's zone, not the host's", () => {
     }
   });
 
+  it("refuses a wall clock that has already gone in a repeated hour", () => {
+    // 01:30 EST on the autumn fall-back night, during the SECOND pass of the
+    // repeated hour. "at 1:45" names a wall clock that is 45 minutes BEHIND —
+    // the first 01:45 has already happened — and a wall-clock comparison calls
+    // it ahead. Comparing instants is what closes it.
+    const inTheRepeat = {
+      date: "2027-11-07",
+      minutes: 90,
+      epochMs: Date.parse("2027-11-07T06:30:00.000Z"),
+      zone: "America/New_York",
+    };
+    const r = parseWhen("at 1:45", inTheRepeat);
+    expect(r.ok && Date.parse(r.instant) > inTheRepeat.epochMs).toBe(true);
+  });
+
+  it("echoes the moment it stored, even where the clock asked for never happens", () => {
+    // 02:30 on the spring-forward morning is an hour that does not exist. The
+    // conversion lands on 01:30, so echoing the REQUEST would promise a time
+    // nothing fires at. The echo is read back off the instant instead.
+    const beforeTheJump = {
+      date: "2027-03-14",
+      minutes: 0,
+      epochMs: Date.parse("2027-03-14T05:00:00.000Z"),
+      zone: "America/New_York",
+    };
+    const r = parseWhen("at 2:30", beforeTheJump);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // Whatever it says, it is what the stored instant reads back as.
+    expect(localOf(r.instant, "America/New_York")).toEqual({
+      date: r.date,
+      minutes: r.minutes,
+    });
+  });
+
   it("counts a duration in real time, not in wall-clock arithmetic", () => {
     // Twenty minutes is twenty minutes whatever the local clock does in
     // between, so the instant is derived first and the local reading from it.
     const r = parseWhen("in 20 minutes", NOW);
     expect(r.ok && Date.parse(r.instant) - NOW.epochMs).toBe(20 * 60_000);
+  });
+});
+
+describe("the two invariants every accepted parse must hold", () => {
+  // Stated once, over a corpus, rather than re-asserted case by case. Both of
+  // the bugs this file has caught were violations of one of these — a duration
+  // that read a connector as a day broke the second, and a wall-clock past
+  // check broke the first — so asserting them universally is what stops the
+  // next variation from needing its own hand-written case.
+  const INPUTS = [
+    "in 20 minutes",
+    "in 1 hour and 30 minutes",
+    "in 1h30m",
+    "in an hour",
+    "in 3 days",
+    "in 2 weeks",
+    "tomorrow",
+    "tonight",
+    "tomorrow 9am",
+    "friday",
+    "friday at 18:30",
+    "monday noon",
+    "9am",
+    "18:00",
+    "at 15",
+    "midnight",
+    "2027-03-14",
+    "aug 20",
+    "20 august 18:30",
+  ];
+  const ZONES = [
+    undefined,
+    "UTC",
+    "Asia/Kolkata",
+    "America/New_York",
+    "Europe/London",
+    "Australia/Sydney",
+    "Pacific/Chatham",
+  ];
+  // Moments chosen to straddle both US transitions and an ordinary day.
+  const MOMENTS = [
+    "2026-08-11T04:30:00.000Z",
+    "2027-03-14T05:00:00.000Z",
+    "2027-03-14T07:30:00.000Z",
+    "2027-11-07T05:30:00.000Z",
+    "2027-11-07T06:30:00.000Z",
+  ];
+
+  /** Every (zone, moment, input) triple, with the local frame that really
+   *  describes that instant — a fixture whose frame disagrees with its own
+   *  clock would be testing something that cannot happen. */
+  function* frames() {
+    for (const zone of ZONES) {
+      for (const iso of MOMENTS) {
+        const frame = localOf(iso, zone);
+        if (!frame) continue;
+        const now: WhenNow = {
+          date: frame.date,
+          minutes: frame.minutes,
+          epochMs: Date.parse(iso),
+          ...(zone ? { zone } : {}),
+        };
+        for (const input of INPUTS) yield { zone, iso, input, now };
+      }
+    }
+  }
+
+  /** How many of those triples must parse for the assertions to mean anything.
+   *  Both loops below are `continue`-on-refusal, so a grammar that refused
+   *  everything would pass them silently — which is exactly the vacuous green
+   *  the DOOR_CASES guard was rewritten to stop. */
+  const MIN_ACCEPTED = ZONES.length * MOMENTS.length * INPUTS.length * 0.8;
+
+  it("never resolves to an instant that has already passed", () => {
+    let accepted = 0;
+    for (const { zone, iso, input, now } of frames()) {
+      const r = parseWhen(input, now);
+      if (!r.ok) continue;
+      accepted++;
+      expect(
+        Date.parse(r.instant),
+        `${input} @ ${iso} ${zone ?? "UTC"} resolved into the past`,
+      ).toBeGreaterThan(now.epochMs);
+    }
+    expect(accepted).toBeGreaterThan(MIN_ACCEPTED);
+  });
+
+  it("always echoes exactly what the stored instant reads back as", () => {
+    let accepted = 0;
+    for (const { zone, iso, input, now } of frames()) {
+      const r = parseWhen(input, now);
+      if (!r.ok) continue;
+      accepted++;
+      expect(
+        localOf(r.instant, zone),
+        `${input} @ ${iso} ${zone ?? "UTC"} echoes a moment it did not store`,
+      ).toEqual({ date: r.date, minutes: r.minutes });
+    }
+    expect(accepted).toBeGreaterThan(MIN_ACCEPTED);
   });
 });
 

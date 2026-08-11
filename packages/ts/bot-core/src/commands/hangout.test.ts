@@ -330,6 +330,131 @@ describe("the board", () => {
     ]);
   });
 
+  it("leaves a night that has already been off the board", async () => {
+    // `listByCircle` answers newest-CREATED first with no date filter, so page
+    // one was frequently an evening that had already happened — offering "I'm
+    // in" for it, and counting it in the header as planned.
+    const reply = await run(
+      "list",
+      {},
+      {
+        getCircles: async () => [circle()],
+        getHangouts: async () => [
+          hangout({
+            id: "hangout:1",
+            title: "Last Tuesday",
+            recurrence: { kind: "once", date: "2026-08-04" },
+          }),
+          hangout({
+            id: "hangout:2",
+            title: "Board games",
+            recurrence: { kind: "once", date: "2026-08-14" },
+          }),
+        ],
+      },
+    );
+    expect(reply.card?.title).toBe("Board games");
+    // The header counts what it shows, not what came back.
+    expect(reply.text).toContain("1 thing");
+    expect(reply.paging).toBeUndefined();
+  });
+
+  it("keeps a weekly ritual on the board forever", async () => {
+    // A ritual recurs, so it is never elapsed however old its anchor is.
+    const reply = await run(
+      "list",
+      {},
+      {
+        getCircles: async () => [circle()],
+        getHangouts: async () => [
+          hangout({
+            recurrence: {
+              kind: "weekly",
+              days: ["MO"],
+              anchorDate: "2020-01-06",
+            },
+          }),
+        ],
+      },
+    );
+    expect(reply.card?.title).toBe("Board games");
+  });
+
+  it("says the board is empty when every plan on it has been", async () => {
+    const reply = await run(
+      "list",
+      {},
+      {
+        getCircles: async () => [circle()],
+        getHangouts: async () => [
+          hangout({ recurrence: { kind: "once", date: "2026-08-04" } }),
+        ],
+      },
+    );
+    expect(reply.text).toContain("Nothing planned");
+  });
+
+  it("puts rituals first, then the soonest night — the app's own order", async () => {
+    const reply = await run(
+      "list",
+      {},
+      {
+        getCircles: async () => [circle()],
+        getHangouts: async () => [
+          hangout({
+            id: "hangout:1",
+            title: "Later one-off",
+            recurrence: { kind: "once", date: "2026-08-20" },
+          }),
+          hangout({
+            id: "hangout:2",
+            title: "Weekly ritual",
+            recurrence: {
+              kind: "weekly",
+              days: ["MO"],
+              anchorDate: "2026-08-10",
+            },
+          }),
+          hangout({
+            id: "hangout:3",
+            title: "Sooner one-off",
+            recurrence: { kind: "once", date: "2026-08-14" },
+          }),
+        ],
+      },
+    );
+    expect(reply.card?.title).toBe("Weekly ritual");
+    const second = await run(
+      "list",
+      { page: 2 },
+      {
+        getCircles: async () => [circle()],
+        getHangouts: async () => [
+          hangout({
+            id: "hangout:1",
+            title: "Later one-off",
+            recurrence: { kind: "once", date: "2026-08-20" },
+          }),
+          hangout({
+            id: "hangout:2",
+            title: "Weekly ritual",
+            recurrence: {
+              kind: "weekly",
+              days: ["MO"],
+              anchorDate: "2026-08-10",
+            },
+          }),
+          hangout({
+            id: "hangout:3",
+            title: "Sooner one-off",
+            recurrence: { kind: "once", date: "2026-08-14" },
+          }),
+        ],
+      },
+    );
+    expect(second.card?.title).toBe("Sooner one-off");
+  });
+
   it("counts who is in against the CIRCLE, not against the rows that exist", async () => {
     // A member added after the plan was made has no RSVP row yet. Counting
     // against the rows would quietly report a smaller group than the one
@@ -425,6 +550,43 @@ describe("answering", () => {
     expect(reply.text).toContain("isn't there any more");
   });
 
+  it("suggests lines that can reproduce the circle they came from", async () => {
+    // Someone in two circles who typed `circle:Sunday crew` and hit an
+    // ambiguous title used to get lines without it — retype one and you land
+    // back on "which circle?". A suggestion that cannot reproduce its own
+    // resolution is a dead end, not a door.
+    const reply = await run(
+      "rsvp",
+      { what: "board", going: true, circle: "sunday" },
+      {
+        getCircles: async () => [
+          circle({ id: "circle:1", name: "Sunday crew" }),
+          circle({ id: "circle:2", name: "Book club" }),
+        ],
+        getHangouts: async () => [
+          hangout({ id: "hangout:1", title: "Board games" }),
+          hangout({ id: "hangout:2", title: "Board games night" }),
+        ],
+      },
+    );
+    expect(reply.text).toContain("circle:Sunday crew");
+    // And the buttons' own fallbacks say the same thing, so the two agree.
+    const board = await run(
+      "list",
+      { circle: "sunday" },
+      {
+        getCircles: async () => [
+          circle({ id: "circle:1", name: "Sunday crew" }),
+          circle({ id: "circle:2", name: "Book club" }),
+        ],
+        getHangouts: async () => [hangout()],
+      },
+    );
+    for (const a of board.actions ?? []) {
+      expect(a.textFallback).toContain("circle:Sunday crew");
+    }
+  });
+
   it("round-trips both answers through a platform id", () => {
     for (const going of [true, false]) {
       const action = {
@@ -447,14 +609,17 @@ describe("answering", () => {
 });
 
 describe("the cursor", () => {
-  it("keeps a record id whole and fits inline", () => {
-    expect(parseHangoutCursor("circle:01hqzz9k3m4n5p6q7r8s9t0v")).toBe(
-      "circle:01hqzz9k3m4n5p6q7r8s9t0v",
-    );
+  it("takes its tail whole and fits inline at a real key's length", () => {
+    // Bare keys, no table prefix — see paging.ts. Asserted against both shapes
+    // anyway, because taking the tail whole is the property that keeps this
+    // right if an id ever does carry a colon.
+    const key = "4m7p1zq8w2e5r9t3y6u0";
+    expect(parseHangoutCursor(key)).toBe(key);
+    expect(parseHangoutCursor(`circle:${key}`)).toBe(`circle:${key}`);
     expect(parseHangoutCursor("")).toBeNull();
-    expect(
-      cursorFor("circle:01hqzz9k3m4n5p6q7r8s9t0v").length,
-    ).toBeLessThanOrEqual(pageCursorBudget(CONSERVATIVE_LIMITS.actionIdChars));
+    expect(cursorFor(key).length).toBeLessThanOrEqual(
+      pageCursorBudget(CONSERVATIVE_LIMITS.actionIdChars),
+    );
   });
 });
 

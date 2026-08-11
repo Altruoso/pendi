@@ -47,6 +47,11 @@ function media(over: Partial<TrackedMedia> = {}): TrackedMedia {
   } as TrackedMedia;
 }
 
+/** Every card the reply carries, in order — the rows of the list. */
+function rowsOf(reply: Reply) {
+  return [...(reply.card ? [reply.card] : []), ...(reply.cards ?? [])];
+}
+
 function run(
   releases: MediaRelease[],
   tracked: TrackedMedia[],
@@ -87,9 +92,42 @@ describe("the aired / coming split", () => {
         media({ id: "media:2", externalId: "f" }),
       ],
     );
-    expect(reply.text).toContain("Out now");
-    expect(reply.text).toContain("Coming up");
-    expect(reply.text.indexOf("Ep 5")).toBeLessThan(reply.text.indexOf("Ep 6"));
+    // The heading says how the page splits; the rows are the cards below it,
+    // ordered aired-then-coming, and each names its own side.
+    expect(reply.text).toContain("1 out now · 1 coming up");
+    const fields = rowsOf(reply).map((c) => c.fields?.[0]);
+    expect(fields[0]?.label).toBe("Out");
+    expect(fields[0]?.value).toContain("Ep 5");
+    expect(fields[1]?.label).toBe("Due");
+    expect(fields[1]?.value).toContain("Ep 6");
+  });
+
+  it("keeps `text` a heading, so no release is said twice", async () => {
+    // The wall this command was written to avoid. `text` used to carry the full
+    // grouped list AND a card re-said every row, so a rich surface said each
+    // release twice — and the text tier said it three times, because `degrade`
+    // folds every card back into those same words.
+    //
+    // The property, stated exactly: `role: "entry"` means `text` is the heading
+    // OVER the list, so it may not name a row. Two releases of one title make
+    // that sharp — a heading naming either would be the list leaking upward.
+    const reply = await run(
+      [
+        release({ label: "Ep 5", releaseAt: "2026-08-09T12:00:00.000Z" }),
+        release({ label: "Ep 6", releaseAt: "2026-08-10T12:00:00.000Z" }),
+      ],
+      [media()],
+    );
+    expect(reply.text).not.toContain("Frieren");
+    expect(reply.text).not.toContain("Ep 5");
+    expect(reply.text).not.toContain("Ep 6");
+
+    // And once folded, each row's own words appear exactly once. The TITLE
+    // legitimately recurs — the picker names it and so does its runnable
+    // command — so the label is what distinguishes a row from its doors.
+    const folded = degrade(reply, TEXT_CAPS);
+    expect(folded.text.split("Ep 5").length - 1).toBe(1);
+    expect(folded.text.split("Ep 6").length - 1).toBe(1);
   });
 
   it("says the window without producing 'the last 0 days'", async () => {
@@ -106,10 +144,11 @@ describe("the aired / coming split", () => {
     }
   });
 
-  it("draws no heading for a group with nothing in it", async () => {
+  it("says nothing about a side of the split that is empty", async () => {
     const reply = await run([release()], [media()]);
-    expect(reply.text).toContain("Out now");
-    expect(reply.text).not.toContain("Coming up");
+    expect(reply.text).toContain("1 out now");
+    // "0 coming up" is a count of nothing presented as news.
+    expect(reply.text).not.toContain("coming up");
   });
 
   it("asks the API for the person's OWN midnight, not the host's day", async () => {
@@ -173,6 +212,37 @@ describe("the join onto tracked rows", () => {
     expect(reply.choices).toBeUndefined();
   });
 
+  it("never says 'caught up' about a thing nobody has finished", async () => {
+    // "No doors on this page" is NOT the same condition. A game that landed
+    // yesterday and was never opened draws no door either — it is not episodic,
+    // so there is no `+1` to offer — and claiming the person is caught up on it
+    // is the one thing this command's header spends a paragraph refusing to
+    // claim, made in words.
+    const unopenedGame = await run(
+      [release({ kind: "game", title: "Baldur's Gate III" })],
+      [media({ kind: "game", title: "Baldur's Gate III" })],
+    );
+    expect(unopenedGame.choices).toBeUndefined();
+    expect(unopenedGame.text).not.toContain("caught up");
+
+    // Actually finished, so it is true and worth saying.
+    const finished = await run(
+      [release()],
+      [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
+    );
+    expect(finished.text).toContain("caught up");
+  });
+
+  it("will not claim it about a row it could not resolve", async () => {
+    // No tracked row behind the release means no answer to "is it finished",
+    // and an unanswerable question is not a yes.
+    const reply = await run(
+      [release({ externalId: "orphan" })],
+      [media({ externalId: "different" })],
+    );
+    expect(reply.text).not.toContain("caught up");
+  });
+
   it("offers one door per title, however many episodes landed", async () => {
     const reply = await run(
       [
@@ -181,9 +251,10 @@ describe("the join onto tracked rows", () => {
       ],
       [media()],
     );
-    // Two lines worth reading, one thing to do.
-    expect(reply.text).toContain("Ep 5");
-    expect(reply.text).toContain("Ep 6");
+    // Two rows worth reading, one thing to do.
+    const values = rowsOf(reply).map((c) => c.fields?.[0]?.value ?? "");
+    expect(values.some((v) => v.includes("Ep 5"))).toBe(true);
+    expect(values.some((v) => v.includes("Ep 6"))).toBe(true);
     expect(reply.choices?.options).toHaveLength(1);
   });
 
@@ -214,7 +285,7 @@ describe("paging", () => {
     // One row is one page, so paging is dropped entirely and the page shown is
     // the only one there is.
     expect(reply.paging).toBeUndefined();
-    expect(reply.text).toContain("Frieren");
+    expect(rowsOf(reply)[0]?.title).toBe("Frieren");
   });
 
   it("keeps the whole cursor grammar inside the inline budget", async () => {

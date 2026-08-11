@@ -85,6 +85,26 @@ describe("/remind set", () => {
   });
 });
 
+describe("a bare /remind", () => {
+  it("names its branches instead of reciting a validator", async () => {
+    // With `defaultSubcommand: "set"`, a bare invocation resolved a leaf that
+    // needs two strings, failed the parse, and answered "Not quite — what
+    // should be a string, and when should be a string" — zod's vocabulary,
+    // which copy.ts's own header rules out. Every other default in the registry
+    // points at a leaf whose arguments are all optional.
+    const reply = await dispatchCommand(
+      fakeCtx({ api: fakeClient({} as never) }),
+      "remind",
+      undefined,
+      {},
+    );
+    expect(reply.text).toContain("/remind set");
+    expect(reply.text).toContain("/remind list");
+    expect(reply.text).toContain("/remind clear");
+    expect(reply.text).not.toContain("should be a string");
+  });
+});
+
 describe("/remind list", () => {
   it("puts what is already due at the top", async () => {
     const reply = await dispatchCommand(

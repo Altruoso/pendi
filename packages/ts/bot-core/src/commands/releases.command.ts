@@ -197,7 +197,9 @@ export async function renderReleasesPage(
     });
   }
 
-  if (rows.length === 0) return { text: copy.releases.none() };
+  if (rows.length === 0) {
+    return { text: copy.releases.none(win.back, win.ahead) };
+  }
 
   // Aired newest-first, coming soonest-first, aired before coming. Both halves
   // run from "nearest to now" outward, which is the order somebody scanning for
@@ -218,35 +220,24 @@ export async function renderReleasesPage(
   const current = Math.min(Math.max(1, Math.floor(page)), pageCount);
   const shown = ordered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
-  const lines: string[] = [copy.releases.header(win.back, win.ahead)];
   const shownAired = shown.filter((r) => r.aired);
   const shownComing = shown.filter((r) => !r.aired);
-  // A group heading is drawn only where that group has rows ON THIS PAGE, so a
-  // page deep into "coming" doesn't carry an empty "Out now" over it.
-  if (shownAired.length > 0) {
-    lines.push(copy.releases.airedLabel);
-    for (const r of shownAired) {
-      lines.push(
-        copy.releases.airedLine(
-          r.release.title,
-          r.release.label,
-          copy.when.shortDay(r.day),
-        ),
-      );
-    }
-  }
-  if (shownComing.length > 0) {
-    lines.push(copy.releases.comingLabel);
-    for (const r of shownComing) {
-      lines.push(
-        copy.releases.comingLine(
-          r.release.title,
-          r.release.label,
-          copy.when.shortDay(r.day),
-        ),
-      );
-    }
-  }
+
+  // ── `text` is the HEADING; the rows are the cards ──────────────────────────
+  //
+  // It used to be both, and that was the wall this command was written to
+  // avoid: every release was printed here AND drawn as a card, so a rich
+  // surface said each one twice, and the text tier said it three times over —
+  // `degrade` folds every card back into these same words. `role: "entry"`
+  // states the contract plainly ("`text` is the heading OVER the list"), and
+  // two lines is all a heading gets: which window, and how it splits.
+  //
+  // The split stays legible without group headings, because the rows are
+  // ordered aired-then-coming and each card names its own side ("Out" / "Due").
+  const lines: string[] = [
+    copy.releases.header(win.back, win.ahead),
+    copy.releases.split(shownAired.length, shownComing.length),
+  ];
 
   // The doors: one row per TITLE, not per release. Two episodes of one show in
   // the same week are two lines worth reading and one thing to do — `+1 ep`
@@ -274,24 +265,29 @@ export async function renderReleasesPage(
     if (options.length >= capLimit(ctx.caps, "choiceOptions")) break;
   }
 
-  // Everything that landed is already finished. Worth saying out loud rather
-  // than drawing an empty picker — it is the good case, and a person who sees
-  // rows and no doors would reasonably wonder what went wrong.
-  if (shownAired.length > 0 && options.length === 0) {
-    lines.push(copy.releases.allCaughtUp());
-  }
+  // ── Only say "caught up" where it is literally true ────────────────────────
+  //
+  // "No doors on this page" is NOT that condition, and the gap is the exact
+  // claim this file spends its header refusing to make. A film or a game that
+  // landed yesterday and was never opened draws no door either — it is not
+  // episodic, so there is no `+1` to offer — and the old test would then tell
+  // somebody they were caught up on a thing they had not started. Asking the
+  // rows whether they are FINISHED is the honest question, and a row whose
+  // tracked title we could not resolve cannot answer it, so it blocks the claim.
+  const everyAiredRowIsFinished =
+    shownAired.length > 0 && shownAired.every((r) => r.tracked?.completedAt);
+  if (everyAiredRowIsFinished) lines.push(copy.releases.allCaughtUp());
 
-  // Posters for as many rows as the platform will draw cards for — a SEPARATE
-  // and smaller number than the page size, exactly as `/playlist add` treats
-  // its hits. A card is decoration and an option is a door: clamping the two
-  // together would drop ways to act in order to avoid showing pictures.
-  const cards = shown
-    .slice(0, capLimit(ctx.caps, "cards"))
-    .map((r) => releaseCard(r));
+  // Every row on the page gets a card, with no clamp of our own. The cards ARE
+  // the rows now, so slicing them to `limits.cards` would drop releases rather
+  // than posters — and `degrade` already chains the remainder into `followUps`
+  // instead of dropping anything. The doors stay on the first message and name
+  // their titles in full, so a row that overflows is still reachable by name.
+  const cards = shown.map((r) => releaseCard(r));
 
   return {
     text: lines.join("\n"),
-    ...(cards.length > 0 ? { card: cards[0] } : {}),
+    card: cards[0],
     ...(cards.length > 1 ? { cards: cards.slice(1) } : {}),
     ...(options.length > 0
       ? { choices: { placeholder: copy.releases.pickPlaceholder, options } }

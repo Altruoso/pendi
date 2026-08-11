@@ -12,12 +12,16 @@
 //     pl:anime           → the one-segment form buttons were drawn with before
 //                          the list grew a status filter; still every bucket
 //     rl:7:14            → `/releases back:7 ahead:14`, some page of it
-//     pj:project:01hq…   → `/project open …`, one step a page
-//     hg:circle:01hq…    → `/hangout list …`, one plan a page
+//     pj:8x2k9q…         → `/project open …`, one step a page
+//     hg:4m7p1z…         → `/hangout list …`, one plan a page
 //
-// The last two carry a record id, which has a colon inside it — which is what
-// the "first colon only" rule below is for, and why those two parsers take
-// their tail whole rather than splitting it again.
+// The last two carry a record id. Those ids are BARE keys — every repository
+// read projects `meta::id(id) AS id`, so a client never sees `project:<key>` —
+// which means neither cursor contains a second colon today. Both parsers still
+// take their tail WHOLE rather than splitting it again, and the "first colon
+// only" rule below is what makes that safe to rely on: it is the property that
+// keeps them correct if an id ever does carry one, not a workaround for a shape
+// they currently have.
 //
 // Two properties worth keeping as more lists arrive:
 //

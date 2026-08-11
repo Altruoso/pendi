@@ -83,16 +83,21 @@ const MAX_PAGE = 9999;
 /**
  * The cursor prefix that says "this page belongs to `/project open`".
  *
- * Grammar: `pj:<projectId>`, and the id is taken WHOLE — a SurrealDB id is
- * `project:<ulid>` and contains a colon of its own. commands/paging.ts splits a
- * cursor on its FIRST colon only and hands the rest over intact, precisely so a
- * list whose grammar contains colons is not taken apart on the way in; this
- * parser must not undo that by splitting again.
+ * Grammar: `pj:<projectId>`, and the id is taken WHOLE rather than split again.
  *
- * Three characters plus an id — about 37 at SurrealDB's real id length, against
- * the 47 a caller with no platform in hand gets from `pageCursorBudget`. Inside
- * it, so a page button encodes inline and keeps working rather than spilling
- * into the pending store to expire on a TTL. project.test.ts measures it.
+ * **What that guards, stated accurately.** Ids reaching this package are BARE
+ * keys with no table prefix — every repository read projects `meta::id(id) AS
+ * id`, so what a client sees is the key alone and not `project:<key>`. So a
+ * project id contains no colon today, and taking the tail whole is a property
+ * this parser keeps rather than a problem it solves. It is still the right
+ * shape: commands/paging.ts splits a cursor on its FIRST colon only and hands
+ * the rest over intact, so an id that ever did carry one would survive, and a
+ * parser that split again would be the thing that broke it.
+ *
+ * Three characters plus a key — comfortably inside the 47 a caller with no
+ * platform in hand gets from `pageCursorBudget`, so a page button encodes
+ * inline and keeps working rather than spilling into the pending store to
+ * expire on a TTL. project.test.ts measures it against a real key length.
  */
 export const PROJECT_STEPS_CURSOR = "pj";
 
@@ -187,19 +192,38 @@ const logArgs = z.object({
  */
 const log = defineSubcommand({
   name: "log",
-  description: "Log time on a project step, or mark it done",
+  description: "Log time on a project step, mark it done, or re-open it",
   args: logArgs,
   async handler(ctx, a): Promise<Reply> {
-    // Neither given. The server says the same thing ("Log minutes, mark it
-    // done, or both.") and saying it here saves a round trip to be rejected.
-    if (a.minutes == null && a.done !== true) {
+    // ── What the person asked for, passed through as given ──────────────────
+    //
+    // `done` is read as a tri-state — true, false, absent — and NOT as
+    // "true or nothing". Written the narrow way, `done:false` alone was
+    // rejected outright and `minutes:10 done:false` logged the ten minutes
+    // while silently dropping the correction, which is the worse half: the
+    // person is told something happened and the thing they actually came to
+    // fix did not. `LogProjectStepRequest` takes `done:false` and the service
+    // explicitly unsets the completion stamp for it, so re-opening a step is a
+    // first-class act on the far side and there is nothing to protect them
+    // from here.
+    const input: StepLog = {
+      ...(a.minutes != null ? { deltaMin: a.minutes } : {}),
+      ...(a.done != null ? { done: a.done } : {}),
+    };
+    // The server says the same thing ("Log minutes, mark it done, or both.")
+    // and saying it here saves a round trip to be rejected.
+    if (input.deltaMin == null && input.done == null) {
       return { text: copy.project.needsSomething() };
     }
 
     const found = await resolveProject(ctx, a.project);
     if ("reply" in found) return found.reply;
 
-    const detail = await ctx.api.getProject(found.id);
+    const detail = await ctx.api.getProject(found.id).catch(() => null);
+    if (!detail) return { text: copy.project.stepGone() };
+    // Re-opening acts on a FINISHED step, so the carousel's open-steps-only
+    // rule cannot apply to the match — otherwise the one command that undoes a
+    // completion can never find anything to undo.
     const hit = matchByName(detail.steps, a.step, (s) => s.title);
     if (hit.kind === "none") {
       return {
@@ -207,14 +231,22 @@ const log = defineSubcommand({
       };
     }
     if (hit.kind === "many") {
+      // **Lines, not a picker, and none is possible.** A select row carries one
+      // action, and an action carries a verb but deliberately NOT an amount —
+      // see the file header. So a menu built here could only ever offer "log 25
+      // minutes": it would log to somebody who typed `done:true`, and log the
+      // wrong amount to somebody who typed `minutes:90`, with a row label that
+      // named neither. Every candidate becomes a line carrying the person's own
+      // arguments back instead, which is the same door spelled out — and the
+      // shape `/playlist pursue` reached for the identical reason.
       return {
-        text: copy.project.stepAmbiguous(a.step),
-        choices: {
-          placeholder: copy.project.pickPlaceholder,
-          options: hit.items.map((s) =>
-            stepOption(s, detail.project.title, ctx.caps),
+        text: copy.project.stepAmbiguous(
+          a.step,
+          hit.items.map(
+            (s) =>
+              `/project log ${logArgsFor(detail.project.title, s.title, input)}`,
           ),
-        },
+        ),
       };
     }
 
@@ -222,10 +254,7 @@ const log = defineSubcommand({
       ctx,
       found.id,
       hit.item.id,
-      {
-        ...(a.minutes != null ? { deltaMin: a.minutes } : {}),
-        ...(a.done === true ? { done: true } : {}),
-      },
+      input,
       // Already read, one line up. Handing it over keeps this path to three
       // requests rather than four — the same reason `promoteMedia` takes the
       // pursuit its caller already has.
@@ -285,7 +314,14 @@ export async function renderProjectPage(
   projectId: string,
   page: number,
 ): Promise<Reply> {
-  const detail = await ctx.api.getProject(projectId);
+  // Caught, because this is a BUTTON path — the select row that opens a project
+  // and every page control land here, and a project deleted since one was drawn
+  // would otherwise throw a 404 out of `dispatchAction`. The pipeline rethrows
+  // anything that is not an auth lapse and the adapter only logs it, so the
+  // person sees Discord's own "This interaction failed" and no words from us.
+  // Every sibling in this package already defends the same way.
+  const detail = await ctx.api.getProject(projectId).catch(() => null);
+  if (!detail) return { text: copy.project.stepGone() };
   const steps = detail.steps;
   if (steps.length === 0) {
     return { text: copy.project.noSteps(detail.project.title) };
@@ -359,7 +395,7 @@ export async function applyStep(
   ctx: BotCtx,
   projectId: string,
   stepId: string,
-  input: { deltaMin?: number; done?: boolean },
+  input: StepLog,
   known?: ProjectDetail,
 ): Promise<Reply> {
   const before =
@@ -367,21 +403,37 @@ export async function applyStep(
   const current = before?.steps.find((s) => s.id === stepId);
   // Gone means deleted, or the project is. Same event to the person.
   if (!before || !current) return { text: copy.project.stepGone() };
-  if (current.status === "done" && input.done && input.deltaMin == null) {
+  if (
+    current.status === "done" &&
+    input.done === true &&
+    input.deltaMin == null
+  ) {
     return { text: copy.project.alreadyDone(current.title) };
   }
 
   const after = await ctx.api.logProjectStep(projectId, stepId, input);
   const updated = after.steps.find((s) => s.id === stepId) ?? current;
 
-  const text = input.done
-    ? copy.project.markedDone(updated.title)
-    : copy.project.loggedStep(updated.title, input.deltaMin ?? 0);
+  const text =
+    input.done === true
+      ? copy.project.markedDone(updated.title)
+      : input.done === false
+        ? copy.project.reopened(updated.title)
+        : copy.project.loggedStep(updated.title, input.deltaMin ?? 0);
+
+  // **A finished step still gets one affordance: the way back.**
+  //
+  // "Mark done" is a one-press primary button with no confirm, and on this
+  // surface its effect is invisible the moment it lands — the carousel filters
+  // finished steps out, so there is nothing left to page to and no card to
+  // correct. Returning no verbs at all made that press terminal, which is what
+  // PRODUCT.md's "soft, reversible" rules out. `/remind set` offers its undo the
+  // same way, in the one moment the person is certain to still be looking.
   const verbs =
     updated.status === "done"
-      ? []
+      ? [undoButton(updated, after.project.title, ctx.caps)]
       : stepVerbs(updated, after.project.title, ctx.caps);
-  return { text, ...(verbs.length > 0 ? { actions: verbs } : {}) };
+  return { text, actions: verbs };
 }
 
 /**
@@ -427,6 +479,64 @@ function stepVerbs(
   ];
 }
 
+/**
+ * The way back from a step just marked done.
+ *
+ * Drawn on the reply that finished it, which is the only moment it is reachable
+ * — the carousel filters finished steps out, so nothing else on this surface
+ * offers a route to a completed one. Its typed door is the same `/project log`
+ * with `done:false`, which is what makes the button and the command one act
+ * rather than two.
+ */
+function undoButton(
+  step: ProjectStep,
+  projectTitle: string,
+  caps: ReplyCapabilities,
+): BotButton {
+  return {
+    label: subjectLabel(
+      copy.project.undoButton,
+      step.title,
+      capLimit(caps, "labelChars"),
+    ),
+    style: "secondary",
+    action: {
+      kind: "project.step",
+      projectId: step.projectId,
+      stepId: step.id,
+      op: "reopen",
+    },
+    textFallback: `/project log project:${projectTitle} step:${step.title} done:false`,
+  };
+}
+
+/**
+ * What one `/project log` writes.
+ *
+ * `done` is a TRI-STATE and the type says so: true finishes a step, false
+ * re-opens one, and absent leaves its status alone. Modelled as
+ * `done?: boolean` rather than a flag precisely because the narrow reading —
+ * "true or nothing" — is what dropped a correction on the floor.
+ */
+export interface StepLog {
+  deltaMin?: number;
+  done?: boolean;
+}
+
+/** One `/project log` invocation's arguments, carrying back exactly what was
+ *  asked for. The ambiguous branch retypes the person's own request against
+ *  each candidate rather than substituting a default for it. */
+function logArgsFor(
+  projectTitle: string,
+  stepTitle: string,
+  input: StepLog,
+): string {
+  const parts = [`project:${projectTitle}`, `step:${stepTitle}`];
+  if (input.deltaMin != null) parts.push(`minutes:${input.deltaMin}`);
+  if (input.done != null) parts.push(`done:${input.done}`);
+  return parts.join(" ");
+}
+
 /** One step as the carousel's card. */
 function stepCard(step: ProjectStep, detail: ProjectDetail): BotCard {
   const fields: BotCardField[] = [
@@ -467,24 +577,6 @@ function planFor(
   stepId: string,
 ): ProjectStepPlan | undefined {
   return detail.schedule.steps.find((p) => p.stepId === stepId);
-}
-
-function stepOption(
-  step: ProjectStep,
-  projectTitle: string,
-  caps: ReplyCapabilities,
-): BotChoiceOption {
-  return {
-    label: elideMiddle(step.title, capLimit(caps, "labelChars")),
-    description: copy.project.logged(Math.round(step.loggedMin)),
-    action: {
-      kind: "project.step",
-      projectId: step.projectId,
-      stepId: step.id,
-      op: "log",
-    },
-    textFallback: `/project log project:${projectTitle} step:${step.title} minutes:${QUICK_LOG_MIN}`,
-  };
 }
 
 /** The order the project itself declares, then title — total and deterministic,

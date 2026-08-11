@@ -16,10 +16,19 @@ import type { ActionSpec } from "../spec";
 export const projectStepAction: ActionSpec<"project.step"> = {
   kind: "project.step",
   run: (ctx, action) =>
-    applyStep(
-      ctx,
-      action.projectId,
-      action.stepId,
-      action.op === "done" ? { done: true } : { deltaMin: QUICK_LOG_MIN },
-    ),
+    applyStep(ctx, action.projectId, action.stepId, LOGS[action.op]),
+};
+
+/** What each verb says to the endpoint. A table rather than a chain of
+ *  ternaries, so a fourth verb is a row and the exhaustiveness is `tsc`'s to
+ *  check rather than a reader's. */
+const LOGS: Record<
+  "log" | "done" | "reopen",
+  { deltaMin?: number; done?: boolean }
+> = {
+  log: { deltaMin: QUICK_LOG_MIN },
+  done: { done: true },
+  // The way back. `done: false` re-opens a finished step server-side, which is
+  // why this needs no separate endpoint and no confirm step of its own.
+  reopen: { done: false },
 };

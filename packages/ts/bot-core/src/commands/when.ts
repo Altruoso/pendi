@@ -221,8 +221,17 @@ const DURATION_UNITS: Record<string, number> = {
 };
 
 /**
- * `<amount><unit>` — the atom "in 1h30m" is two of. `a`/`an` count as one, so
- * "in an hour" reads the way it is said.
+ * `<amount><unit>` — the atom "in 1h30m" is two of.
+ *
+ * **The two amount branches take different separators, and that is a bug fix
+ * rather than tidiness.** Written as one branch (`(\d+|an?)\s*`), the word
+ * **and** parses as an ATOM: `an?` takes the `an`, `\s*` matches nothing, and
+ * the unit alternation takes the trailing `d` as `days`. So "in 1 hour and 30
+ * minutes" read as 1530 minutes — the next day — and the inter-atom gap check
+ * could not see it, because "and" was not a gap, it was an atom. Requiring
+ * whitespace after an article (`(an?)\s+`) makes "and" unmatchable, and the
+ * connector is then handled where it belongs, as a permitted gap in
+ * {@link parseDuration}.
  *
  * **The tail guard is a letter lookahead and NOT `\b`**, which is the
  * difference between reading "1h30m" and refusing it: `\b` after the `h` asks
@@ -233,7 +242,17 @@ const DURATION_UNITS: Record<string, number> = {
  * same reason, so `min` is never read as `m` plus a stray `in`.
  */
 const DURATION_ATOM =
-  /(\d+(?:\.\d+)?|an?)\s*(minutes|minute|mins|min|m|hours|hour|hrs|hr|h|days|day|d|weeks|week|wks|wk|w)(?![a-z])/g;
+  /(?:(\d+(?:\.\d+)?)\s*|(an?)\s+)(minutes|minute|mins|min|m|hours|hour|hrs|hr|h|days|day|d|weeks|week|wks|wk|w)(?![a-z])/g;
+
+/**
+ * Words that may sit BETWEEN two duration atoms and mean nothing.
+ *
+ * Only between: a leading one is refused, so "and 5 minutes" is not silently
+ * read as five minutes. {@link FILLER} cannot serve here — it is consulted only
+ * by the absolute grammar, which is exactly how the connector went unhandled in
+ * the duration one while appearing to have been thought about.
+ */
+const DURATION_JOINERS = new Set(["and", "&", "+"]);
 
 /** A numeric date nobody can read unambiguously — `8/20`, `20.8.2026`. Checked
  *  only against words the grammar could not otherwise account for, so a decimal
@@ -305,15 +324,20 @@ function parseDuration(norm: string): number | null {
 
   DURATION_ATOM.lastIndex = 0;
   for (const m of rest.matchAll(DURATION_ATOM)) {
-    // Everything between two atoms has to be nothing at all. Without this,
+    // What sits between two atoms may only be a connector. Without this check,
     // "3 days after the thing" would parse as three days and quietly drop the
     // half of the sentence that made it wrong.
+    //
+    // Nothing may sit BEFORE the first atom, which is why the joiner is allowed
+    // only once something has already been counted: otherwise "and 5 minutes"
+    // reads as five minutes, inventing a duration out of a fragment.
     const gap = rest.slice(cursor, m.index).trim();
-    if (gap !== "") return null;
-    const raw = m[1];
-    const amount = raw === "a" || raw === "an" ? 1 : Number(raw);
+    if (gap !== "" && !(atoms > 0 && DURATION_JOINERS.has(gap))) return null;
+    // Group 1 is the digits, group 2 the article — exactly one is present, and
+    // an article is always one of whatever follows it.
+    const amount = m[1] !== undefined ? Number(m[1]) : 1;
     if (!Number.isFinite(amount)) return null;
-    total += amount * DURATION_UNITS[m[2]];
+    total += amount * DURATION_UNITS[m[3]];
     atoms++;
     cursor = (m.index ?? 0) + m[0].length;
   }
@@ -330,11 +354,16 @@ function parseDuration(norm: string): number | null {
  *  by an hour, and the instant is the half that has to be right — "in twenty
  *  minutes" means twenty real minutes, whatever the wall clock does in between. */
 function fromDuration(minutes: number, now: WhenNow): WhenParse {
-  if (minutes <= 0) return { ok: false, reason: "unclear" };
   if (minutes > MAX_AHEAD_DAYS * DAY_MINUTES) {
     return { ok: false, reason: "too-far" };
   }
-  const at = new Date(now.epochMs + Math.round(minutes) * 60_000);
+  // Rounded FIRST, then checked. Testing the raw value would let "in 0.4
+  // minutes" through to round down to zero and store an instant equal to now —
+  // a reminder due in the past by the time it is written. Anything under half a
+  // minute is not a duration somebody meant.
+  const whole = Math.round(minutes);
+  if (whole <= 0) return { ok: false, reason: "unclear" };
+  const at = new Date(now.epochMs + whole * 60_000);
   if (Number.isNaN(at.getTime())) return { ok: false, reason: "too-far" };
   return {
     ok: true,
@@ -491,24 +520,41 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
   };
   const atMinutes = minutes ?? spec.defaultMinutes;
 
+  // ── The past check runs in INSTANT space, not on the wall clock ────────────
+  //
+  // A local (date, minutes) pair is not a moment: on the autumn fall-back night
+  // one wall clock names two instants, and on the spring-forward morning some
+  // name none. Comparing wall clocks therefore accepts things that have already
+  // happened — 01:45 asked for at 01:30 during the SECOND pass of a repeated
+  // hour is 45 minutes in the past, and a wall-clock comparison calls it ahead.
+  // Converting first and comparing the instants is exact in every zone, and
+  // costs one conversion per candidate on a loop that runs at most twice.
   let date = spec.date;
+  let instant = toInstant(date, atMinutes, now.zone);
   // Bounded: a weekday needs at most one jump and a clock at most one, but the
   // loop is written as a loop so the two cases share it, and a loop over a
   // caller-supplied date deserves a ceiling regardless.
   for (let guard = 0; guard < 8; guard++) {
-    if (!hasPassed(date, atMinutes, now) || spec.repeatDays === 0) break;
+    if (Date.parse(instant) > now.epochMs || spec.repeatDays === 0) break;
     date = addDays(date, spec.repeatDays);
+    instant = toInstant(date, atMinutes, now.zone);
   }
-  if (hasPassed(date, atMinutes, now)) return { ok: false, reason: "past" };
+  if (Date.parse(instant) <= now.epochMs) return { ok: false, reason: "past" };
   if (daysBetween(now.date, date) > MAX_AHEAD_DAYS) {
     return { ok: false, reason: "too-far" };
   }
 
+  // **The echo is read back OFF the instant, never from what was asked for.**
+  // On a spring-forward morning "02:30" names an hour that does not exist, and
+  // the conversion lands on 01:30 — so echoing the request would promise a time
+  // nothing will ever fire at. Reading the stored instant back means the words
+  // and the row always agree, which is the entire job of the echo.
+  const local = localOf(instant, now.zone);
   return {
     ok: true,
-    instant: toInstant(date, atMinutes, now.zone),
-    date,
-    minutes: atMinutes,
+    instant,
+    date: local?.date ?? date,
+    minutes: local?.minutes ?? atMinutes,
   };
 }
 
@@ -641,13 +687,6 @@ function twelveHour(
   if (hour < 1 || hour > 12 || minute > 59) return null;
   const base = hour === 12 ? 0 : hour;
   return (meridiem === "pm" ? base + 12 : base) * 60 + minute;
-}
-
-/** Has this local moment already gone? Equality counts as gone: a reminder for
- *  the minute it was asked for is one nobody would receive. */
-function hasPassed(date: string, minutes: number, now: WhenNow): boolean {
-  if (date < now.date) return true;
-  return date === now.date && minutes <= now.minutes;
 }
 
 /** 0 = Sunday, matching {@link WEEKDAYS}. */
