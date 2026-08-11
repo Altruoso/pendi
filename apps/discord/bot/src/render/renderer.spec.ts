@@ -16,7 +16,7 @@ import {
   type Reply,
 } from '@pendi/bot-core';
 import { CHOICE_MENU_ID } from './custom-id';
-import { DISCORD_LAYOUT } from './discord-limits';
+import { DISCORD_LAYOUT, DISCORD_TEXT_LIMITS } from './discord-limits';
 import {
   capabilitiesFor,
   CLEMENTINE,
@@ -898,6 +898,25 @@ describe('renderReply — page controls', () => {
 describe('renderReply — a carousel page', () => {
   const rowActions = ['+1 ep', 'Finished', 'Drop'].map((l) => button(l));
 
+  /** Where a page sits, for a list twelve pages long. */
+  const pagingFor = (current: number): NonNullable<Reply['paging']> => ({
+    page: current,
+    pageCount: 12,
+    cursor: 'c1',
+    textFallback: `/playlist list page:${current}`,
+  });
+
+  const EPISODE_SELECT: NonNullable<Reply['choices']> = {
+    placeholder: 'Pick an episode',
+    options: [
+      {
+        label: 'Episode 13',
+        action: { kind: 'todo.done', todoId: 'todo:1' },
+        textFallback: '/todo done ep13',
+      },
+    ],
+  };
+
   /** One page of `/playlist list`: the heading, the entry, where it sits. */
   const page = (over: Partial<Reply> = {}): Reply => ({
     text: 'In your playlist:',
@@ -1099,35 +1118,38 @@ describe('renderReply — a carousel page', () => {
   });
 
   it.each([
-    ['with a select taking a row', true],
-    ['with the whole message to itself', false],
-  ])('packs every action count without ever splitting or dropping a control (%s)', async (_name, withSelect) => {
+    ['first page, alone on the message', 1, ['Next'], false],
+    ['first page, beside a select', 1, ['Next'], true],
+    ['middle page, alone on the message', 3, ['Previous', 'Next'], false],
+    ['middle page, beside a select', 3, ['Previous', 'Next'], true],
+    ['last page, alone on the message', 12, ['Previous'], false],
+    ['last page, beside a select', 12, ['Previous'], true],
+  ] as const)('packs every action count without splitting or dropping a control (%s)', async (_name, current, controls, withSelect) => {
     // The strong form of the claim the packer's docstring makes, rather than
-    // the two counts that happen to be interesting. Moving the controls to a
-    // fresh row must never cost a row Discord will not accept, and must never
-    // push an action out that the flat deal would have kept — so every count
-    // the budget permits is checked, not a sample of them.
-    const budget = withSelect ? MAX_BUTTONS : DISCORD_LAYOUT.actionRows * 5;
-    for (let count = 0; count <= budget - PAGE_CONTROL_SLOTS; count += 1) {
+    // the handful of counts that happen to be interesting.
+    //
+    // Every regime a real carousel passes through, because the ONE-control
+    // ends are not the exotic case — every list opens on page 1 and every
+    // list read to the end finishes on the last, so the two of them are more
+    // travelled than the middle. An earlier version of this sweep only ever
+    // rendered page 3 of 12 and therefore never drew a lone Next at all.
+    //
+    // `maxButtons` is set far above anything `degrade` would leave standing,
+    // so what is under test is THIS file's own guard rather than the core's
+    // clamp — the counts past `room` are the ones that prove navigation is
+    // never what gets dropped.
+    const rowsForButtons = DISCORD_LAYOUT.actionRows - (withSelect ? 1 : 0);
+    const room =
+      rowsForButtons * DISCORD_LAYOUT.buttonsPerRow - controls.length;
+
+    for (let count = 0; count <= 30; count += 1) {
       const rendered = await renderReply(
         page({
+          paging: { ...pagingFor(current) },
           actions: Array.from({ length: count }, (_, i) => button(`b${i}`)),
-          ...(withSelect
-            ? {
-                choices: {
-                  placeholder: 'Pick an episode',
-                  options: [
-                    {
-                      label: 'Episode 13',
-                      action: { kind: 'todo.done', todoId: 'todo:1' },
-                      textFallback: '/todo done ep13',
-                    },
-                  ],
-                },
-              }
-            : {}),
+          ...(withSelect ? { choices: EPISODE_SELECT } : {}),
         }),
-        { ...caps, maxButtons: budget },
+        { ...caps, maxButtons: 500 },
         store(),
       );
 
@@ -1136,16 +1158,60 @@ describe('renderReply — a carousel page', () => {
       for (const row of rows) {
         expect(row.length).toBeLessThanOrEqual(DISCORD_LAYOUT.buttonsPerRow);
       }
-      // Both controls survive, on one row, adjacent and in reading order.
-      const controlRow = rows.find((r) => r.includes('Previous'));
+      // The controls survive whatever else does not — together, on one row,
+      // and in reading order.
+      const controlRow = rows.find((r) => r.includes(controls[0]));
       expect(controlRow).toBeDefined();
-      const at = controlRow?.indexOf('Previous') ?? -1;
-      expect(controlRow?.slice(at, at + 2)).toEqual(['Previous', 'Next']);
-      // And nothing the budget paid for was dropped to achieve that.
+      const at = controlRow?.indexOf(controls[0]) ?? -1;
+      expect(controlRow?.slice(at, at + controls.length)).toEqual([
+        ...controls,
+      ]);
+      // And a verb is dropped only once there is genuinely no room for it.
       expect(labels(rendered).filter((l) => l?.startsWith('b'))).toHaveLength(
-        count,
+        Math.min(count, room),
       );
     }
+  });
+
+  it('spills a long heading at 2000, where an answer would have had 4096', async () => {
+    // What being an `entry` costs, and a contract for whoever writes the
+    // heading. An answer's text folds into the embed description and gets 4096
+    // characters; an entry's stays in the message content and gets 2000. Past
+    // that it chunks into follow-ups — and a follow-up on a carousel is a fresh
+    // message under the card after every single turn.
+    const rendered = await renderReply(
+      page({ text: 'word '.repeat(500).trim() }),
+      caps,
+      store(),
+    );
+    expect(rendered.primary.content.length).toBeLessThanOrEqual(
+      DISCORD_TEXT_LIMITS.message,
+    );
+    expect(rendered.followUps.length).toBeGreaterThan(0);
+  });
+
+  it('never spills the CARD, however wordy one entry gets', async () => {
+    // The other half of that contract, and the reason it is about the heading
+    // alone: a single card is CLIPPED to fit rather than dealt across messages,
+    // so `trimToTotal` absorbs even a card built far past the 6000-character
+    // message budget. A page can only ever grow a sibling through its text.
+    const rendered = await renderReply(
+      page({
+        card: {
+          title: 'Frieren',
+          role: 'entry',
+          fields: Array.from({ length: 25 }, (_, i) => ({
+            label: `Field ${i}`,
+            value: 'x'.repeat(DISCORD_TEXT_LIMITS.fieldValue),
+          })),
+        },
+      }),
+      caps,
+      store(),
+    );
+    expect(rendered.primary.embeds).toHaveLength(1);
+    expect(rendered.followUps).toEqual([]);
+    expect(size(rendered.primary.embeds)).toBeLessThanOrEqual(6000);
   });
 });
 

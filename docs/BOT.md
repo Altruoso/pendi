@@ -540,7 +540,8 @@ from a 404 in a log.
   Next **edit that same message** rather than posting another one, so paging to
   the end of a playlist leaves exactly one message behind. Each press is its own
   interaction with its own fresh token, so a list read slowly keeps working —
-  there is no fifteen-minute clock on the buttons the way there is on a focus
-  card the bot edits unprompted. A page whose button has been sitting long enough
+  there is no fifteen-minute clock on the buttons the way there is on an
+  ephemeral focus card the bot edits unprompted. A page whose button has been
+  sitting long enough
   for its cursor to expire says so warmly, in place of the card, rather than
   doing nothing.
