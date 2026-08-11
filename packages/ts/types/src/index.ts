@@ -110,3 +110,7 @@ export * from "./calendar.js";
 
 // One metric watched side by side: members, band, and the DTOs.
 export * from "./comparisons.js";
+
+// What a person's Pendi looks like — the four `<html>` axes, stored so
+// something other than their own browser can draw it.
+export * from "./appearance.js";

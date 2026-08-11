@@ -170,6 +170,11 @@
 			"svelte": "./dist/internal/comparison-palette.js",
 			"default": "./dist/internal/comparison-palette.js"
 		},
+		"./comparison-plot": {
+			"types": "./dist/internal/comparison-plot.d.ts",
+			"svelte": "./dist/internal/comparison-plot.js",
+			"default": "./dist/internal/comparison-plot.js"
+		},
 		"./containment": {
 			"types": "./dist/internal/containment.d.ts",
 			"svelte": "./dist/internal/containment.js",
