@@ -99,7 +99,6 @@ export const ProjectAllocation = z.object({
 });
 export type ProjectAllocation = z.infer<typeof ProjectAllocation>;
 
-/** A project's full group view (hosted): members + steps + the division. */
 /** A step handed to me that I haven't accepted — my consent to give. */
 export const ProjectHandoff = z.object({
   projectId: z.string(),
@@ -118,6 +117,7 @@ export const ProjectInvite = z.object({
 });
 export type ProjectInvite = z.infer<typeof ProjectInvite>;
 
+/** A project's group view (hosted): its members and the computed division. */
 export const ProjectMembersDetail = z.object({
   members: z.array(ProjectMember).default([]),
   allocation: ProjectAllocation.optional(),

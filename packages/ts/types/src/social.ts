@@ -1,10 +1,10 @@
-// The people layer: public users, friend edges, and the blocking and
-// reporting that ends a connection.
+// The people layer: public users, friend edges and the window two of them are
+// both free in, and the blocking and reporting that ends a connection.
 
 import { z } from "zod";
 import { ClockTime } from "./core.js";
 
-// ── Social: friends, availability, meetups ───────────────────────────────────
+// ── Social: friends and the free time they share ─────────────────────────────
 
 export const PublicUser = z.object({
   id: z.string(),
@@ -32,7 +32,9 @@ export const FriendEdge = z.object({
 });
 export type FriendEdge = z.infer<typeof FriendEdge>;
 
-/** A window where both of us are free (free/busy only — never block titles). */
+/** A window where both of us are free (free/busy only — never block titles).
+ *  Declared here, beside the friend edge it describes; the circle-wide
+ *  equivalent is `CircleFreeWindow` in availability.ts. */
 export const MutualFreeWindow = z.object({
   date: z.iso.date(),
   start: ClockTime,

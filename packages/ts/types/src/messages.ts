@@ -19,9 +19,9 @@ import { PublicUser } from "./social.js";
  * for a 1:1 (the sorted pair, so both sides compute the same id) or
  * `circle:<circleId>` for a group thread. The AI assistant is the pseudo-id
  * `ai:pendi`, which is NOT a real message thread — it keeps the dedicated
- * `/chat` endpoints and the `chat_message` table. This mirrors the existing
- * composite-natural-id style (friendship / circle_member) so unfriending or
- * leaving a circle needs no conversation cleanup.
+ * `/chat` endpoints and the `chat_message` table. Nothing stores a
+ * conversation, so unfriending or leaving a circle needs no cleanup.
+ * See docs/MESSAGING.md §"Conversations".
  */
 export const AI_CONVERSATION_ID = "ai:pendi";
 export const dmConversationId = (a: string, b: string): string =>
@@ -56,10 +56,10 @@ export function parseConversationId(
 }
 
 // ── Reactions ────────────────────────────────────────────────────────────────
-// A reaction is either a native `unicode` glyph or a `custom` library
-// emoji/sticker (referenced by its `:shortcode:`, with a resolved `imageUrl`).
-// Per message we send a grouped summary — one row per distinct value — so the
-// bubble can render `[👍 3] [:partyblob: 1]` and tint the viewer's own.
+// Either a native `unicode` glyph or a `custom` library emoji/sticker (by its
+// `:shortcode:`, with a resolved `imageUrl`). Per message we send a grouped
+// summary — one row per distinct value — so the bubble can render
+// `[👍 3] [:partyblob: 1]` and tint the viewer's own.
 
 export const ReactionKind = z.enum(["unicode", "custom"]);
 export type ReactionKind = z.infer<typeof ReactionKind>;
@@ -164,12 +164,10 @@ export const EditMessageRequest = z.object({
 });
 export type EditMessageRequest = z.infer<typeof EditMessageRequest>;
 
-/**
- * Add (toggle on) a reaction to a message. For a `custom` reaction, `value` is
- * the emoji/sticker shortcode; the server resolves and re-signs its image from
- * the reactor's library (never trusting a client-supplied url), so the image is
- * authentic, host-controlled, and never expires.
- */
+/** Add (toggle on) a reaction. For a `custom` one, `value` is the shortcode;
+ *  the server resolves and re-signs its image from the reactor's library, never
+ *  trusting a client-supplied url, so the image is authentic and never
+ *  expires. */
 export const AddReactionRequest = z.object({
   value: z.string().trim().min(1).max(REACTION_VALUE_MAX),
   kind: ReactionKind,

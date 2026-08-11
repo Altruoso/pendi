@@ -6,7 +6,8 @@ import { MediaKind, MediaSearchResult } from "./media-catalog.js";
 
 // ── Chat with Pendi (schedule-adjusting assistant) ───────────────────────────
 
-/** The Life anchor a chat card (and its live-refresh signal) belongs to. */
+/** The Life anchor a chat card (and its live-refresh signal) belongs to.
+ *  See docs/MESSAGING.md §"Anchors" for how the set grew. */
 export const ChatCardAnchor = z.enum([
   "commitment",
   "amenity",
@@ -18,14 +19,12 @@ export const ChatCardAnchor = z.enum([
   "todo",
   "reminder",
   "quotas",
-  // Day-plan timeline block, a project + its steps, and settings-type anchors
-  // (focus style, one-off wake time) — added for the pre-commit preview card,
-  // which spans every mutating tool, not just the profile-embedded anchors.
+  // Day-plan timeline block, a project + its steps, settings (focus style,
+  // one-off wake time), and the user's own Life → Me surface (about-you fields,
+  // essentials, Pendi's read on you).
   "block",
   "project",
   "settings",
-  // The user's own surface (Life → Me): About-you fields (wake/sleep/social
-  // battery/bio), essentials, and Pendi's read-on-you (understanding).
   "profile",
 ]);
 export type ChatCardAnchor = z.infer<typeof ChatCardAnchor>;
@@ -69,10 +68,10 @@ export const ChatCard = z.discriminatedUnion("kind", [
     anchor: ChatCardAnchor,
     title: z.string().max(200),
   }),
-  // Pre-commit PREVIEW: the filled-out form the tool WILL write, shown pending
-  // with Confirm / Edit / Cancel. Nothing is saved until the user confirms and
-  // the tool is re-called with confirm:true. `action` drives the confirm
-  // label + tone (remove = destructive).
+  // Pre-commit PREVIEW: the filled-out form the tool WILL write, pending
+  // Confirm / Edit / Cancel. Nothing is saved until the tool is re-called with
+  // confirm:true; `action` drives the confirm label + tone (remove =
+  // destructive). See docs/MESSAGING.md §"Preview, then commit".
   z.object({
     kind: z.literal("preview"),
     anchor: ChatCardAnchor,
@@ -81,23 +80,19 @@ export const ChatCard = z.discriminatedUnion("kind", [
     fields: z.array(ChatCardField).max(12).default([]),
     /** Provider CDN art (https only) for media previews; absent → kind icon. */
     imageUrl: z.url().optional(),
-    /** The exact tool call that commits THIS preview alone. Clicking Confirm
-     *  re-issues it verbatim with confirm:true (`POST /chat/commit`), so a turn
-     *  with several previews commits one form per click — never the whole batch.
-     *  Absent on legacy cards, which fall back to the old "reply yes" path. */
+    /** The exact tool call that commits THIS preview alone — re-issued verbatim
+     *  with confirm:true (`POST /chat/commit`), so a turn with several previews
+     *  commits one form per click. Absent on legacy cards ("reply yes" path). */
     commit: z
       .object({ tool: z.string(), input: z.record(z.string(), z.unknown()) })
       .optional(),
-    /** The user declined this preview. Persisted so a reopened/reloaded chat
-     *  shows it settled ("Dismissed", read-only) instead of re-offering the
-     *  Confirm/Cancel buttons — the mirror of a committed preview's swap. */
+    /** The user declined. Persisted, so a reopened chat shows it settled
+     *  (read-only) instead of re-offering the Confirm/Cancel buttons. */
     dismissed: z.boolean().optional(),
   }),
-  // Poster-strip PICKER: media search matches rendered as a tappable carousel.
-  // Each tile carries the exact track_media call that adds THAT title, so a
-  // tap commits one item through the same per-card commit endpoint previews
-  // use — never the whole strip. Purely additive: the model keeps seeing the
-  // search result JSON and can still preview via track_media for a spoken pick.
+  // Poster-strip PICKER: media search matches as a tappable carousel. Each tile
+  // carries the exact track_media call that adds THAT title, committed through
+  // the same per-card endpoint. See docs/MESSAGING.md §"Preview, then commit".
   z.object({
     kind: z.literal("media_picker"),
     items: z
@@ -114,9 +109,8 @@ export const ChatCard = z.discriminatedUnion("kind", [
             tool: z.string(),
             input: z.record(z.string(), z.unknown()),
           }),
-          /** Settled: this tile was committed. Persisted (like a preview's
-           *  `dismissed`) so a reloaded chat shows an Added badge instead of
-           *  re-offering the tile. */
+          /** Committed. Persisted like a preview's `dismissed`, so a reloaded
+           *  chat shows an Added badge instead of re-offering the tile. */
           added: z.boolean().optional(),
         }),
       )
@@ -158,12 +152,10 @@ export const ChatMessage = z.object({
   role: z.enum(["user", "assistant"]),
   text: z.string(),
   tools: z.array(ChatToolUse).default([]),
-  /**
-   * The raw provider message sequence this turn appended (assistant blocks
-   * incl. tool_use, tool_result user messages). Replayed verbatim for recent
-   * turns so the model's in-context history SHOWS real tool calling instead
-   * of prose claims. Server-internal — stripped from /chat/history responses.
-   */
+  /** The raw provider message sequence this turn appended (assistant blocks
+   *  incl. tool_use, tool_result user messages), replayed verbatim for recent
+   *  turns so the model's history SHOWS real tool calling instead of prose
+   *  claims. Server-internal — stripped from /chat/history responses. */
   raw: z.array(z.unknown()).optional(),
   createdAt: z.iso.datetime(),
 });
@@ -183,12 +175,10 @@ export const ChatStreamEvent = z.discriminatedUnion("type", [
     type: z.literal("plan_updated"),
     dates: z.array(z.iso.date()),
   }),
-  // Mid-turn client delegation: the server asks THIS browser to run a keyless
-  // media lookup (AniList / TVmaze / Open Library — all CORS-open) on the
-  // user's own IP and post the results back to `POST /chat/lookup`. Sent only
-  // when the request announced `lookups: true`; the server falls back to a
-  // server-side search if no answer arrives in time, so a closed tab or an
-  // old client never stalls a turn.
+  // Mid-turn client delegation: run a keyless media lookup on the user's own IP
+  // and post the results to `POST /chat/lookup`. Sent only when the request
+  // announced `lookups: true`; a turn never stalls waiting for an answer.
+  // See docs/MESSAGING.md §"The lookup trust boundary".
   z.object({
     type: z.literal("lookup"),
     id: z.string(),
@@ -202,14 +192,13 @@ export type ChatStreamEvent = z.infer<typeof ChatStreamEvent>;
 
 /**
  * One media hit as the lookup CALLBACK accepts it — the strict trust boundary
- * for browser-supplied data. Unlike `MediaSearchResult` (shaped for what real
- * providers return), every string here is bounded, art/links are https-only,
- * and numbers are finite and plausible: these rows flow into the model's
- * context, the picker card, and — via a tile tap — `track_media`, whose `url`
- * renders as a clickable link. The server REJECTS violations rather than
- * trimming them; an honest client shapes its rows with
- * {@link toChatLookupResults} first, so a rejection only ever means a
- * tampered payload (the turn then just falls back to a server-side search).
+ * for browser-supplied data. Stricter than `MediaSearchResult`: every string
+ * bounded, art/links https-only, numbers finite and plausible, because these
+ * rows reach the model's context, the picker card, and — via a tile tap —
+ * `track_media`, whose `url` renders as a clickable link. The server REJECTS
+ * violations rather than trimming them; shape rows with
+ * {@link toChatLookupResults} first. See docs/MESSAGING.md §"The lookup trust
+ * boundary".
  */
 export const ChatLookupMedia = z.object({
   provider: z.string().min(1).max(24),
@@ -309,9 +298,10 @@ export function toChatLookupResults(
 
 /**
  * Aggregate live-updates event (SSE). A single per-user stream carries every
- * event whose audience includes that user — circle/social changes made by
- * anyone they share state with. Events are intentionally coarse: the client
- * refetches the relevant slice on receipt rather than patching state in place.
+ * event whose audience includes that user. Events are intentionally coarse:
+ * the client refetches the relevant slice on receipt rather than patching state
+ * in place — `message.created` is the one variant carrying enough to patch.
+ * See docs/MESSAGING.md §"Realtime".
  */
 export const RealtimeEvent = z.discriminatedUnion("type", [
   /** Sent once when the stream opens (handshake). */
@@ -326,14 +316,11 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("friends.changed") }),
   /** Your 1:1 meetups changed — refetch them. */
   z.object({ type: z.literal("meetups.changed") }),
-  /**
-   * A new message landed in a conversation whose audience includes you. Coarse
-   * like the rest: it carries a sender + short preview so the conversation list
-   * patches in place (bump activity, set preview, bump unread) without a
-   * refetch; an OPEN thread refetches its tail for authoritative ordering. The
-   * sender receives their own echo too (multi-device) — clients dedup by
-   * `clientMsgId`.
-   */
+  /** A new message landed in a conversation whose audience includes you. The
+   *  one enriched event: sender + preview let the conversation list patch in
+   *  place, but an OPEN thread still refetches its tail for authoritative
+   *  ordering. Senders get their own echo (multi-device) — dedup by
+   *  `clientMsgId`. */
   z.object({
     type: z.literal("message.created"),
     conversationId: z.string(),
@@ -342,68 +329,47 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
     preview: z.string(),
     createdAt: z.iso.datetime(),
   }),
-  /**
-   * An existing message changed — edited, soft-deleted, or had its link embeds
-   * resolved. Coarse: carries only the id; the client refetches that one message
-   * (which comes back masked if deleted) and patches the open thread by id +
-   * refreshes the conversation list preview.
-   */
+  /** A message was edited, soft-deleted, or had its embeds resolved — refetch
+   *  that one message (masked if deleted) and patch the thread by id. */
   z.object({
     type: z.literal("message.updated"),
     conversationId: z.string(),
     messageId: z.string(),
   }),
-  /**
-   * A message's reactions changed (someone added/removed one). Coarse like the
-   * rest: carries only the ids; the client refetches that one message (which
-   * comes back with fresh `reactions[]`) and patches the open thread by id. The
-   * actor patches its own optimistic toggle locally and ignores its own echo.
-   */
+  /** A message's reactions changed — refetch that one message. The actor keeps
+   *  its own optimistic toggle and ignores its own echo. */
   z.object({
     type: z.literal("message.reaction"),
     conversationId: z.string(),
     messageId: z.string(),
   }),
   /** A connection whose story you're allowed to see posted one — refetch the
-   *  rings. Coarse like the rest; the client refetches the feed on receipt. */
+   *  rings. */
   z.object({ type: z.literal("story.created"), authorId: z.string() }),
-  /**
-   * `userId` changed their availability *content* — open-hours windows or their
-   * day schedule (the free/busy that feeds mutual free-time). Sent to everyone
-   * who can see them (accepted friends + circle co-members). Carries the userId
-   * so a viewer recomputes only when it's the friend they're looking at or a
-   * member of the circle they're viewing — distinct from `friends.changed` /
-   * `circle.changed`, which signal relationship / sharing changes.
-   */
+  /** `userId`'s availability *content* moved — open-hours windows or the day
+   *  schedule behind mutual free time. Sent to everyone who can see them, and
+   *  distinct from `friends.changed` / `circle.changed`, which signal
+   *  relationship / sharing changes. */
   z.object({ type: z.literal("availability.changed"), userId: z.string() }),
   /** A group project's members / settings / steps changed — refetch it. */
   z.object({ type: z.literal("project.changed"), projectId: z.string() }),
-  /**
-   * A group project's step changed hands or state (assigned, logged, done).
-   * Coarse: carries ids only; the client refetches the project. `assigneeId`
-   * lets the assignee's client surface a gentle "this one's yours now".
-   */
+  /** A group project's step changed hands or state (assigned, logged, done).
+   *  `assigneeId` lets the assignee's client surface a gentle "this one's
+   *  yours now". */
   z.object({
     type: z.literal("project.step.changed"),
     projectId: z.string(),
     stepId: z.string(),
     assigneeId: z.string().optional(),
   }),
-  /**
-   * The signed-in user's subscription / entitlement changed (trial started,
-   * charged, cancelled, refunded, grace, comp granted/revoked, …). Coarse and
-   * payload-less on purpose: the client NEVER trusts a value in the event — it
-   * always refetches `GET /subscription` for the authoritative entitlement.
-   */
+  /** The signed-in user's subscription / entitlement changed. Payload-less on
+   *  purpose: the client NEVER trusts a value in the event — it refetches
+   *  `GET /subscription` for the authoritative entitlement. */
   z.object({ type: z.literal("subscription.changed") }),
-  /**
-   * A tracker comparison the user takes part in moved: its membership or
-   * settings changed, or one of its members logged into the tracker they bound
-   * to it. Coarse like the rest — one event for both, carrying only the id, and
-   * the client refetches that comparison's series. Deliberately NOT two events:
-   * the client's response to either is the same refetch, and splitting them
-   * would leak WHICH member logged to everyone on the stream.
-   */
+  /** A tracker comparison the user takes part in moved: membership, settings,
+   *  or a member logging into the tracker bound to it. Deliberately ONE event
+   *  for both — splitting them would leak WHICH member logged to everyone on
+   *  the stream. */
   z.object({ type: z.literal("comparison.changed"), comparisonId: z.string() }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
@@ -411,9 +377,8 @@ export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 /**
  * Events the ADMIN dashboard listens for over its own SSE stream, fed by the
  * RabbitMQ event bus (`realtime.admin.*`). Like {@link RealtimeEvent} these are
- * coarse refresh cues, never trusted data: the admin UI refetches the affected
- * slice (subscribers / codes / users / moderation) when one arrives. Optional
- * ids are hints for future targeted patching, safe to ignore.
+ * coarse refresh cues, never trusted data. Optional ids are hints for future
+ * targeted patching, safe to ignore.
  */
 export const AdminEvent = z.discriminatedUnion("type", [
   /** SSE handshake frame — sent once when the stream opens. */
@@ -434,15 +399,17 @@ export const AdminEvent = z.discriminatedUnion("type", [
   /** A moderation report was filed or its status changed. */
   z.object({ type: z.literal("moderation.changed") }),
   /**
-   * An operator-attention billing signal — something no automated path can
-   * fully resolve: a store subscription moved between accounts (store_transfer),
-   * two billing methods active at once (duplicate_billing), a refund that
-   * failed at the provider (refund_failed), an abuse block placed on a user
-   * whose store sub keeps billing (store_sub_blocked), an admin web-cancel
-   * that left a live store sub behind (store_sub_remains), or a live store
-   * event dropped by sticky revocation — the store may still be charging a
-   * revoked user (store_sub_kept_revoked). Like every AdminEvent it is a
-   * refresh cue, not trusted data — the dashboard refetches its alerts.
+   * An operator-attention billing signal — a state no automated path resolves,
+   * one `kind` per condition: `store_transfer` (a store sub moved between
+   * accounts), `duplicate_billing` (two billing methods active at once),
+   * `refund_failed` (the provider refused it), `store_sub_blocked` (an
+   * abuse-blocked user whose store sub keeps billing), `store_sub_remains` (an
+   * admin web-cancel left a live store sub behind), `store_sub_kept_revoked` (a
+   * live store event dropped by sticky revocation — the store may still be
+   * charging a revoked user), `orphaned_revocation` (a refund/dispute whose
+   * user could not be resolved: money moved, no entitlement revoked), and
+   * `store_unmapped_sub` (a LIVE store sub granting NO entitlement — a
+   * dashboard misconfig). A refresh cue like every AdminEvent, not data.
    */
   z.object({
     type: z.literal("billing.alert"),
@@ -453,14 +420,7 @@ export const AdminEvent = z.discriminatedUnion("type", [
       "store_sub_blocked",
       "store_sub_remains",
       "store_sub_kept_revoked",
-      // A Dodo refund/dispute whose user could not be resolved: the money
-      // moved but no entitlement was revoked (persisted as a billing_alert
-      // row while Dodo retries the webhook).
       "orphaned_revocation",
-      // A LIVE store subscription that grants NO entitlement: the store is
-      // charging the user while reconcile derives `expired` — a dashboard
-      // misconfig (product not attached to the entitlement / entitlement id
-      // mismatch) no automated path can fix (store_unmapped_sub).
       "store_unmapped_sub",
     ]),
     userId: z.string().optional(),
