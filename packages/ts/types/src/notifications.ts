@@ -390,10 +390,12 @@ export const PushNotificationData = z.object({
     // The same invitation, for a title two people are watching side by side.
     // A SEPARATE kind from `comparison` and not a nicety: that kind's written
     // tap contract resolves `entityId` against `tracker_comparison`, so a media
-    // comparison's id sent under it would address the wrong table. Until this
-    // value existed, media-comparison invitations shipped `kind: 'comparison'`
-    // with the id deliberately WITHHELD and every one of them landed on the
-    // `/social` fallback.
+    // comparison's id sent under it would address the wrong table. With no such
+    // value to send, media-comparison invitations ship `kind: 'comparison'` with
+    // the id deliberately WITHHELD, and every one of them lands on the `/social`
+    // fallback. **`media-comparisons.service.ts` still publishes it that way and
+    // will until it is switched over** — this value and its route exist so that
+    // it can be, not because it has been.
     // TAP TARGET — `/social/watch/<entityId>` (the route exists on web and
     // native), falling back to `/social` when no `entityId` travelled. Shares
     // the `comparisons` category with `comparison`: it is the same act by the

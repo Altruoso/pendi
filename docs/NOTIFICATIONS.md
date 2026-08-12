@@ -104,14 +104,13 @@ a deploy.
 
 **`chatNudges` is the sharpest instance of that rule, which is why it sits in the
 table despite not being a category at all.** It is the one key in
-`NotificationPrefs` that names no category, and it gates a whole delivery
-channel rather than one kind of
-notice — the way quiet hours cuts across every category, except that this one is
-a single boolean. It is a row in this table and a section of its own on screen:
-the settings page puts it up beside "This device", the other place a notice can
-land, rather than down among the categories it qualifies. Filing a channel as a
-fourteenth switch would read as one more kind of notice, which is exactly what it
-is not.
+`NotificationPrefs` that names no category, and it gates a whole delivery channel
+rather than one kind of notice — the way quiet hours cuts across every category,
+except that this one is a single boolean. It is a row in this table and a section
+of its own on screen: the settings page puts it up beside "This device", the other
+place a notice can land, rather than down among the categories it qualifies.
+Filing a channel as one more switch in that list would read as one more kind of
+notice, which is exactly what it is not.
 
 Every chat account linked before it existed was linked so the _person_ could ask
 a bot things. Defaulting it ON would have read that as permission to start the
@@ -135,12 +134,11 @@ The difference is not academic.
 
 `.partial()` marks a key optional; it does **not** stop the `.default()`
 underneath from firing. So
-`NotificationPrefs.partial().parse({ messages: false })` comes back with all
-twelve keys populated at their defaults. `NotificationsService.setPrefs` layers
-what it is handed over what is stored, so a caller who names one category would
-reset every other one: the three opt-ins (`dayBrief`, `planBlocks`,
-`mediaReleases`) forced off, and anything the user had silenced resurrected to
-`true`.
+`NotificationPrefs.partial().parse({ messages: false })` comes back with every
+key populated at its default. `NotificationsService.setPrefs` layers what it is
+handed over what is stored, so a caller who names one category would reset every
+other one: every opt-in (`planBlocks`, `dayBrief`, `mediaReleases`, `rhythms`)
+forced off, and anything the user had silenced resurrected to `true`.
 
 That last part is unrepairable after the fact. `resolveNotificationPrefs` cannot
 undo it, because a written `true` is an explicit answer rather than an absence —
@@ -268,10 +266,13 @@ needs. A kind's tap target is therefore a written contract, not an inferred one:
 - **`mediaComparison`** — open `/social/watch/<entityId>`, same fallback. A
   separate kind and not a nicety: `comparison`'s id resolves against
   `tracker_comparison`, so a media comparison's id sent under it would address
-  the wrong table. Until this kind existed, those invitations shipped as
-  `comparison` with the id deliberately WITHHELD and every one of them landed on
-  the fallback — which is why the optional-id guard outlives the change that
-  makes it look redundant: those payloads are in inbox rows and on devices now.
+  the wrong table. With no such kind to send, those invitations ship as
+  `comparison` with the id deliberately WITHHELD and land on the fallback —
+  **and `media-comparisons.service.ts` still publishes them that way.** This kind
+  and its route exist so that publisher can be switched over; until it is, the
+  route has no live sender. The optional-id guard outlives the switch either
+  way: those id-less payloads are in inbox rows and on devices now, and a client
+  older than a kind falls through its `default` branch by design.
 - **`rhythmNudge`** — open `/life?tab=you`, where rhythms are listed and edited.
   It interpolates no id on any client, because no per-rhythm route exists. A
   publisher should still send the rhythm's id in `entityId`, exactly as

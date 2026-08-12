@@ -20,12 +20,13 @@ import { MediaComparisonsService } from './media-comparisons.service';
  * dependency cycle. Read that module's own doc before changing anything here.
  *
  * Nothing needs the split yet: `liveIds`/`visibleIds` are free functions in
- * `comparison-audience.ts` that this service calls directly, and there is no
- * realtime cue to fan out, because `comparison.changed`'s id addresses the
- * TRACKER comparison table and a media comparison needs a variant of its own —
- * a `@pendi/types` change this track did not own (see the hand-off).
+ * `comparison-audience.ts` that this service calls directly, and nothing here
+ * fans a realtime cue out. The variant this was waiting on now EXISTS —
+ * `media.comparison.changed` in `@pendi/types`, separate from
+ * `comparison.changed` because that id addresses the TRACKER comparison table —
+ * but no code publishes it yet.
  *
- * **When that variant lands, the second caller is the episode-marking write
+ * **When something does, the second caller is the episode-marking write
  * path (`MediaController.updateTracked` → `listByMedia`), and the cycle
  * question becomes live.** Today it is not, and only because of one fact worth
  * stating rather than leaving for someone to rediscover: this module reaches

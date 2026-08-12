@@ -19,16 +19,16 @@
 //    `getMediaComparisonProgress` takes neither, because how far through a
 //    title somebody is has no per-day shape (docs/WATCHING-TOGETHER.md,
 //    §"Position, not pace").
-//  - **There is no live wiring, because there is no event to wire.**
+//  - **There is no live wiring here YET, though the event now exists.**
 //    `RealtimeEvent` carries `comparison.changed` for the TRACKER comparison and
-//    nothing for this one, and `packages/ts/types` is settled foundation this
-//    track may not add to. Reusing the tracker's event would be worse than the
-//    gap: the two ids come from different tables, so an id that collided would
-//    make one feature's event refetch the other feature's row. Everything here
-//    therefore refreshes on the viewer's own writes and on mount. See the
-//    hand-off note in this track's report — a `mediaComparison.changed` variant
-//    is a small, separate piece of work, and `#onChanged` below is the one
-//    method it would need.
+//    **`media.comparison.changed`** — note the shape of the name, which is not
+//    the `mediaComparison.changed` an earlier draft of this comment predicted —
+//    for this one. Reusing the tracker's event was never an option: the two ids
+//    come from different tables, so an id that collided would make one feature's
+//    event refetch the other feature's row. Until something subscribes,
+//    everything here refreshes on the viewer's own writes and on mount.
+//    `#onChanged` below is the one method the wiring needs, and the API side
+//    still has to publish the event before subscribing to it does anything.
 //
 // The pure readings over a comparison — whose row is whose, who is in, and the
 // two rules about what a viewer may be shown of everybody else's position —

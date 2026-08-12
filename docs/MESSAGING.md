@@ -278,6 +278,15 @@ Three consequences worth knowing:
   members logs into the tracker bound to it. That is deliberately not two
   events: the client's response to either is the same refetch, and splitting
   them would leak _which_ member logged to everyone on the stream.
+  `media.comparison.changed` is the same argument for a title watched together —
+  membership, settings, and a member marking progress, all under one event, so
+  the stream never says who just watched an episode. **It is a separate variant
+  and not a second publisher of `comparison.changed`**, because that event's
+  `comparisonId` addresses `tracker_comparison`: one event carrying ids from two
+  tables hands every client an id it cannot tell apart, and the refetch goes to
+  the wrong endpoint silently, since a miss is indistinguishable from a
+  comparison that was deleted. Nothing publishes it yet; the read that will
+  resolve its audience is `MediaComparisonMemberRepository.listByMedia`.
 - **`subscription.changed` is payload-less on purpose.** The client never
   trusts a value in the event; it refetches `GET /subscription` for the
   authoritative entitlement.

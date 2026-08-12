@@ -28,15 +28,15 @@
 //                takes it: a real deep link.
 //   mediaComparison — the watching-together twin, on `/social/watch/:id`. It is
 //                a SEPARATE kind because `comparison`'s id addresses the tracker
-//                table, so one kind for both would open the wrong record. Before
-//                the kind existed these invitations shipped as `comparison` with
-//                the id deliberately withheld, and landed on `/social`; those
-//                payloads are still in inboxes and on devices, which is why the
-//                guard below matters as much as the route does. It is not
-//                defensive tidiness — it is the reason a watching-together
-//                invitation reaches Discord as a working button rather than
-//                `/social/watch/undefined`, and it must stay whatever any one
-//                publisher currently sends.
+//                table, so one kind for both would open the wrong record. NOTHING
+//                PUBLISHES IT YET: `media-comparisons.service.ts` still sends
+//                these invitations as `comparison` with the id deliberately
+//                withheld, so they still land on `/social`. The kind and route
+//                exist so that publisher can be switched over. The guard below
+//                outlives the switch either way — those id-less payloads are in
+//                inboxes and on devices now — and it is not defensive tidiness:
+//                it is the reason a watching-together invitation reaches Discord
+//                as a working button rather than `/social/watch/undefined`.
 //   reminder   — `entityId` IS carried, but no route consumes it: both existing
 //                routers send `reminder` to `/todos` and never look at the id.
 //                So the honest destination is the list, and the id is not smuggled

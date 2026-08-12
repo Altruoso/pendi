@@ -5,8 +5,8 @@
  * so what is pinned here is everything that could quietly stop being true
  * without a single test going red:
  *
- * 1. A save carries ONE key. The whole-blob version it replaced could write
- *    thirteen factory seeds over thirteen stored answers.
+ * 1. A save carries ONE key. The whole-blob version it replaced could write a
+ *    full set of factory seeds over a full set of stored answers.
  * 2. Controls are held while a read is unavailable, so a factory default is
  *    never presented as somebody's own answer.
  * 3. The chat-app section never offers a switch that is inert in both

@@ -44,10 +44,10 @@
 	type Row = { key: keyof NotificationPrefs; title: string; desc: string };
 	type Group = { title: string; icon: typeof LucideIcon; rows: Row[] };
 
-	// Grouped rather than a flat list of eleven switches: the groups are the four
-	// reasons Pendi ever reaches for you, so someone hunting for one toggle scans
-	// four headings instead of eleven near-identical lines. Every description says
-	// what actually fires and roughly how often, because "Stories: on" tells you
+	// Grouped rather than a flat list: the groups are the four reasons Pendi ever
+	// reaches for you, so someone hunting for one toggle scans four headings
+	// instead of a column of near-identical lines. Every description says what
+	// actually fires and roughly how often, because "Stories: on" tells you
 	// nothing about whether you want it.
 	const GROUPS: Group[] = [
 		{

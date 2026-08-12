@@ -734,6 +734,23 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		deleteLibraryItem: () => serverOnly('Emoji library'),
 		// Live updates need a server to push from — standalone is single-device.
 		subscribeUpdates: () => serverOnly('Live updates'),
+		// A card image is a picture reached by URL, and the URL is the point: the
+		// id is a capability an image proxy fetches with no session, from an
+		// origin. A standalone profile has no origin, so a minted link would name
+		// nowhere.
+		//
+		// A stub here rather than a `KnownUnimplemented` entry, deliberately. That
+		// list costs a `TypeError` no `instanceof ServerRequiredError` branch
+		// catches, and it is only safe when nothing reachable calls the member —
+		// which is a claim about surfaces that do not exist yet, since every card
+		// surface is still being built on top of this contract, in `app-core`,
+		// which standalone shares. `serverOnly` is the answer that stays true as
+		// those land.
+		//
+		// Nothing is taken away: a card is a picture OF numbers already on the
+		// person's screen, made to travel to a channel a serverless device cannot
+		// reach in the first place.
+		mintCardImage: () => serverOnly('Card images'),
 		// Stories are a hosted, multi-user feature — empty on standalone so the
 		// rings simply don't render; posting/viewing others' is server-bound.
 		getStoryFeed: async () => [],

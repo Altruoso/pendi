@@ -21,9 +21,9 @@ import type { NotificationPrefs, UpdateNotificationPrefsRequest } from '@pendi/t
  * `setNotificationPrefs` is a patch in a PUT's clothing: it merges what it is
  * given and leaves every key it is not given alone. Sending the whole blob
  * instead was a real way to lose data, not a tidiness question. When the opening
- * GET fails the page holds thirteen factory seeds, and a whole-blob save would
- * write those over thirteen stored answers on the strength of one unrelated
- * click. `chatNudges` is the sharpest case — rewriting it to `false` silently
+ * GET fails the page holds a full set of factory seeds, and a whole-blob save
+ * would write every one of them over every stored answer on the strength of one
+ * unrelated click. `chatNudges` is the sharpest case — rewriting it to `false` silently
  * revokes a permission somebody granted — but `stories: false` becoming `true`
  * is the same bug wearing a smaller hat.
  *
