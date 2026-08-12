@@ -366,6 +366,38 @@
 	 *  rounded up. The `Start small:` and phase lines are smaller, so budgeting
 	 *  them at this height errs toward showing less — never toward slicing. */
 	const PROSE_LINE_PX = 20;
+
+	/**
+	 * All of it, or none of it — a block's prose is shown only when the WHOLE
+	 * sentence is on screen.
+	 *
+	 * The line budget above decides how many lines a card can hold, which stops
+	 * text being sliced by the card's edge. It cannot know whether the sentence
+	 * FITS in those lines, because that depends on where the words wrap, which
+	 * depends on a lane width no stylesheet can predict. So the clamp still
+	 * truncated: "Ease off with Gaming. Rest is doing…" is a sentence that stops
+	 * mid-thought, and a phone full of them reads as clutter rather than help.
+	 *
+	 * An ellipsis is a promise that there is more, with no way to collect it —
+	 * except there is: tapping the block opens the details sheet with the full
+	 * text. So the timeline stays quiet and lets the tap do the telling.
+	 *
+	 * Measured rather than estimated, and re-measured on resize, because the same
+	 * sentence fits on a desktop lane and does not on a phone. `data-fits` drives
+	 * `visibility` only — the paragraph keeps its box either way, so nothing
+	 * reflows when the answer changes and there is no layout flash on first paint.
+	 */
+	function onlyWhenWhole(node: HTMLElement) {
+		// A clamped element reports more content than it can show. +1 absorbs the
+		// sub-pixel rounding a fractional line-height leaves behind.
+		const measure = () => {
+			node.dataset.fits = node.scrollHeight <= node.clientHeight + 1 ? 'true' : 'false';
+		};
+		measure();
+		const ro = new ResizeObserver(measure);
+		ro.observe(node);
+		return { destroy: () => ro.disconnect() };
+	}
 	/** The strip at a container's top that its own header needs. A child never
 	 *  starts above this: a sub-goal severed from its parent is the one that
 	 *  gets delayed forever (WELLBEING_EVIDENCE §5, "keep the parent visible").
@@ -1341,8 +1373,12 @@
 								     where two lines fit, and the paragraph is the first claim on
 								     the budget because it is the one that says WHY. -->
 								<p
+									use:onlyWhenWhole
 									class={cn(
 										'text-foreground/75 mt-1 text-sm leading-snug',
+										// Whole sentence or nothing — see `onlyWhenWhole`. Tapping the
+										// block opens the details sheet, which has the full text.
+										'invisible data-[fits=true]:visible',
 										proseLines >= 2 ? 'line-clamp-2' : 'line-clamp-1'
 									)}
 								>
@@ -1352,7 +1388,10 @@
 									<!-- The activation scaffold: a tiny first step, shown only when
 									     the engine attached one (docs/ATTENTION_STYLE.md) AND the
 									     paragraph above has already been paid for. -->
-									<p class="text-muted-foreground mt-0.5 line-clamp-1 text-xs italic">
+									<p
+										use:onlyWhenWhole
+										class="text-muted-foreground invisible mt-0.5 line-clamp-1 text-xs italic data-[fits=true]:visible"
+									>
 										Start small: {block.activation.firstStep}
 									</p>
 								{/if}
@@ -1430,7 +1469,22 @@
 							: ''}"
 				></div>
 			{/each}
-			<!-- The one label layer: collision-free rows, above the blocks. -->
+			<!--
+				The one label layer: collision-free rows, BENEATH the blocks.
+
+				It used to sit at `z-10`, above them, and these chips are wide — "Sunset
+				6:42 PM", "Last big meal 10:30 PM" — so on a phone they landed squarely
+				across block titles and ate the first word of each ("…ading" for Reading,
+				"…ase off" for Ease off). Weather and sun times are AMBIENT: they say what
+				the day is like around your plans. A block is the plan. Ambient context
+				may never obscure the thing it is context for.
+
+				Nothing is lost by going under. Each marker's dashed RULE is drawn
+				separately above and still crosses the full width, so the moment in time
+				is still marked; only the pill is covered, and only exactly where a card
+				sits on it. On the empty stretches — most of the timeline — it reads
+				exactly as before.
+			-->
 			{#each labelRows as row (row.key)}
 				<!-- BOUNDED on both edges. `left-0` alone let a row of nowrap chips grow
 				     past the timeline: a long marker ("Bedtime 11:00 PM → up 07:00 ·
@@ -1439,7 +1493,7 @@
 				     shrink and ellipsize instead; each already carries its full text in
 				     `title`, and the icon never squashes. -->
 				<div
-					class="pointer-events-none absolute inset-x-0 z-10 flex items-center gap-1 overflow-hidden"
+					class="pointer-events-none absolute inset-x-0 z-0 flex items-center gap-1 overflow-hidden"
 					style="top:{row.top}px"
 				>
 					{#each row.items as l, i (`${row.key}-${i}`)}
