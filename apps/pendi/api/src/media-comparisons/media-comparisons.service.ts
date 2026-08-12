@@ -1205,9 +1205,13 @@ export class MediaComparisonsService {
    * **The push is still sent, deliberately.** An invitation nobody hears about
    * is worse than one that takes two taps, and the friend who sent it does at
    * least appear on the tab the tap lands on. The actual fix is a
-   * `mediaComparison` enum value plus the `entityId`, which is a `@pendi/types`
-   * change this track did not own and is a priority item in the hand-off — not a
-   * nicety, on the strength of exactly this paragraph.
+   * `mediaComparison` enum value plus the `entityId` — **and that value now
+   * EXISTS** in `@pendi/types`, with `/social/watch/<id>` claimed as its tap
+   * target in all three routers. What has not happened is this file: the two
+   * publishes below still say `kind: 'comparison'` and still withhold the id,
+   * which is why the dead end described above is still real. Switching them is
+   * the whole of the remaining work, and it is not a nicety, on the strength of
+   * exactly this paragraph.
    *
    * `invitedAs` is what everybody on this list was offered — one kind per
    * invitation, so one body. It has to be read: telling somebody invited to

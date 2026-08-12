@@ -129,8 +129,8 @@ export function webPushCapability(supported: boolean, vapidKey: boolean | undefi
  * claim — "Notifications are off for this device, so nothing below reaches you
  * here" — shown to somebody who may hold a live subscription, beside a switch
  * painted off, still operable, with nothing above it admitting the value was a
- * guess. That is precisely the harm the thirteen category switches below are
- * protected from, on the one control sitting above them.
+ * guess. That is precisely the harm the category switches below are protected
+ * from, on the one control sitting above them.
  *
  * So the value only becomes an answer once its own read is `ready`.
  */

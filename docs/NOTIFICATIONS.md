@@ -31,10 +31,14 @@ chat account and never installed the app has none.
 
 ## A category is a thing a person can silence on its own
 
-`NotificationCategory` is not a taxonomy of features; it is the list of switches
-a person is offered — every entry but `billing`, which has no key of its own
-(below). Two entries that look like one thing are split whenever silencing one
-would cost the user the other.
+`NotificationCategory` is the list of things that can be silenced separately, and
+very nearly the list of switches a person is offered. Two entries are neither:
+`billing` has no key of its own (below), and `rhythms` has a key but no row on
+the settings screen yet, because nothing publishes a rhythm nudge — a switch that
+silences something nobody sends is a promise the product does not keep, so the
+change that starts sending them adds the row in the same breath. Two entries that
+look like one thing are split whenever silencing one would cost the user the
+other.
 
 - **`messages` and `circleMessages` are separate keys.** A busy circle is the
   noisiest thing the app can send, and turning it down must never take a user's
@@ -60,7 +64,7 @@ would cost the user the other.
 - **`mediaReleases`** is a new-release roll-up for media the user explicitly
   tracks.
 - **`rhythms`** is Pendi noticing a practice has gone quiet and saying so. Its
-  own switch rather than a corner of an existing one, because every neighbour
+  own key rather than a corner of an existing one, because every neighbour
   would cost the user something else: `reminders` is default-ON and quiet-hours
   exempt on the stated grounds that the user picked the instant — the one thing
   that is not true here; `planBlocks` is exempt only because every row in its
@@ -73,6 +77,12 @@ would cost the user the other.
   the client store, defaults ON, and gates a quiet "pick it back up" row on a
   surface the user is already looking at. This category governs Pendi reaching
   OUT. Two different asks, two different defaults; neither reads the other.
+
+  Worth knowing before wiring the row: that in-app pref **already renders a
+  switch on this very screen**, labelled "Pick-it-back-up nudges", down in the
+  app-preferences block rather than among the categories. So the settings page
+  will eventually carry two rhythm switches that mean different things, and
+  whoever adds the category row owns telling them apart in the copy.
 
 **`billing` is a category with no switch.** It is intentionally _not_ a key in
 `NotificationPrefs`: a subscription pre-charge notice is legally required, so it
@@ -122,9 +132,9 @@ the only surface that can take it back, since the approval box grants and never
 revokes. See [BOT.md § Nudges](BOT.md#nudges) for why the grant and the
 withdrawal are deliberately different controls.
 
-`planBlocks` is the strictest of the three. The category switch is only the first
-of three deliberate acts; the per-block `notifyAtStart` flag on an event override
-is the second, and the lead time the user chooses is the third.
+`planBlocks` is the strictest of the opt-ins. The category switch is only the
+first of three deliberate acts; the per-block `notifyAtStart` flag on an event
+override is the second, and the lead time the user chooses is the third.
 
 ## Changing one category must not answer for the rest
 
@@ -137,8 +147,9 @@ underneath from firing. So
 `NotificationPrefs.partial().parse({ messages: false })` comes back with every
 key populated at its default. `NotificationsService.setPrefs` layers what it is
 handed over what is stored, so a caller who names one category would reset every
-other one: every opt-in (`planBlocks`, `dayBrief`, `mediaReleases`, `rhythms`)
-forced off, and anything the user had silenced resurrected to `true`.
+other one: every opt-in forced off — `chatNudges` among them, so a request that
+never mentioned it would silently revoke a permission somebody granted — and
+anything the user had silenced resurrected to `true`.
 
 That last part is unrepairable after the fact. `resolveNotificationPrefs` cannot
 undo it, because a written `true` is an explicit answer rather than an absence —
@@ -266,13 +277,15 @@ needs. A kind's tap target is therefore a written contract, not an inferred one:
 - **`mediaComparison`** — open `/social/watch/<entityId>`, same fallback. A
   separate kind and not a nicety: `comparison`'s id resolves against
   `tracker_comparison`, so a media comparison's id sent under it would address
-  the wrong table. With no such kind to send, those invitations ship as
-  `comparison` with the id deliberately WITHHELD and land on the fallback —
-  **and `media-comparisons.service.ts` still publishes them that way.** This kind
-  and its route exist so that publisher can be switched over; until it is, the
-  route has no live sender. The optional-id guard outlives the switch either
-  way: those id-less payloads are in inbox rows and on devices now, and a client
-  older than a kind falls through its `default` branch by design.
+  the wrong table. **Nothing publishes this kind yet.**
+  `media-comparisons.service.ts` still ships those invitations as `comparison`
+  with the id deliberately WITHHELD — what it had to do before this kind existed,
+  and what it will keep doing until it is switched over — so they still land on
+  the fallback and the route has no live sender. The kind and its route exist so
+  that publisher CAN be switched, not because it has been. The optional-id guard
+  outlives the switch either way: those id-less payloads are in inbox rows and on
+  devices now, and a client older than a kind falls through its `default` branch
+  by design.
 - **`rhythmNudge`** — open `/life?tab=you`, where rhythms are listed and edited.
   It interpolates no id on any client, because no per-rhythm route exists. A
   publisher should still send the rhythm's id in `entityId`, exactly as

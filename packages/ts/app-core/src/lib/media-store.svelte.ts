@@ -125,9 +125,10 @@ class MediaStore {
 		trackerState.invalidateSignal('media', id);
 		// Any comparison this row is bound to is now showing a stale position — the
 		// viewer's own, which is also what its spoiler gate measures everybody else
-		// against. Watching together has no realtime event of its own, so this write
-		// is the only thing that knows. Narrowed to the two fields that move a
-		// position: a cover change or an `openToCompany` toggle moves nothing.
+		// against. `media.comparison.changed` exists in `@pendi/types` now, but
+		// nothing publishes it and nothing subscribes, so this write is still the
+		// only thing that knows. Narrowed to the two fields that move a position:
+		// a cover change or an `openToCompany` toggle moves nothing.
 		if (input.watchedEpisodes !== undefined || input.completed !== undefined) {
 			mediaComparisons.invalidateForMedia(id);
 		}

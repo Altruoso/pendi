@@ -77,8 +77,10 @@ export const NotificationCategory = z.enum([
   "mediaReleases",
   // A practice the user set up and has not come back to. Pendi picks the
   // moment, so it is opt-IN and quiet hours may hold it — see
-  // {@link NotificationPrefs.rhythms} for why it is its own switch rather than
-  // a corner of `reminders` or `dayBrief`.
+  // {@link NotificationPrefs.rhythms} for why it is its own key rather than a
+  // corner of `reminders` or `dayBrief`. It has NO row on the settings screen
+  // yet, deliberately: nothing publishes a rhythm nudge, and the change that
+  // starts sending them adds the row in the same breath.
   "rhythms",
   "comparisons",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
@@ -127,7 +129,7 @@ export const NotificationPrefs = z.object({
   /**
    * Opt-IN: Pendi noticing a practice has gone quiet and saying so.
    *
-   * **Its own switch rather than a corner of an existing one**, because a
+   * **Its own key rather than a corner of an existing one**, because a
    * category is "a thing a person can silence on its own" and every neighbour
    * would cost the user something else. `reminders` is default-ON and
    * quiet-hours exempt on the stated grounds that the user picked the instant —
@@ -147,10 +149,16 @@ export const NotificationPrefs = z.object({
    *
    * **Not to be confused with the in-app `rhythmNudge` pref** (`Prefs`, in
    * `@pendi/app-core`'s `prefs.svelte.ts`), which defaults ON and gates a quiet
-   * "pick it back up"
-   * row on a surface the user is already looking at. This key governs Pendi
-   * reaching OUT — a device push, an inbox row, a DM. Two different asks, two
-   * different defaults; neither reads the other.
+   * "pick it back up" row on a surface the user is already looking at. This key
+   * governs Pendi reaching OUT — a device push, an inbox row, a DM. Two
+   * different asks, two different defaults; neither reads the other. That pref
+   * already renders a switch on the notifications settings screen ("Pick-it-
+   * back-up nudges"), so the two will sit on one page and the copy has to tell
+   * them apart.
+   *
+   * No settings row for THIS key yet, and that is deliberate rather than
+   * pending: nothing publishes a rhythm nudge, so a switch here would silence
+   * something nobody sends. The change that starts sending them adds the row.
    */
   rhythms: z.boolean().default(false),
   /** ON, like `friendRequests`: another PERSON is inviting you into something. */
@@ -390,12 +398,13 @@ export const PushNotificationData = z.object({
     // The same invitation, for a title two people are watching side by side.
     // A SEPARATE kind from `comparison` and not a nicety: that kind's written
     // tap contract resolves `entityId` against `tracker_comparison`, so a media
-    // comparison's id sent under it would address the wrong table. With no such
-    // value to send, media-comparison invitations ship `kind: 'comparison'` with
-    // the id deliberately WITHHELD, and every one of them lands on the `/social`
-    // fallback. **`media-comparisons.service.ts` still publishes it that way and
-    // will until it is switched over** — this value and its route exist so that
-    // it can be, not because it has been.
+    // comparison's id sent under it would address the wrong table.
+    // **NOTHING PUBLISHES THIS VALUE YET.** `media-comparisons.service.ts` still
+    // ships those invitations as `kind: 'comparison'` with the id deliberately
+    // WITHHELD — what it had to do before this value existed, and what it will
+    // keep doing until it is switched over — so every one of them still lands on
+    // the `/social` fallback. The value and its route exist so that publisher
+    // CAN be switched, not because it has been.
     // TAP TARGET — `/social/watch/<entityId>` (the route exists on web and
     // native), falling back to `/social` when no `entityId` travelled. Shares
     // the `comparisons` category with `comparison`: it is the same act by the

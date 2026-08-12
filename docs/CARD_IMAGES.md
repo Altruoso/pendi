@@ -149,6 +149,12 @@ POST /cards            →  CardImageRef   (authenticated; PendiClient.mintCardI
 GET  /cards/{id}.png   →  image/png      (no auth — the id IS the auth)
 ```
 
+**Neither route is built yet.** `PendiClient.mintCardImage` and the types exist
+so the callers can be written against a settled contract instead of waiting, and
+the on-device shell already answers it with `serverOnly`; the API controller is
+still to come, so a mint against a running server 404s today. Everything below
+describes what that controller must do, not what it does.
+
 Two halves, and the asymmetry is the design. Minting is authenticated because
 that is where the owner is decided; serving is not, because the surfaces that
 need the picture — a chat client's embed, an image proxy — carry no session and
@@ -192,7 +198,8 @@ A comparison card names people, so this is the part most likely to be got wrong.
 ### What a caller does
 
 Call `PendiClient.mintCardImage(CreateCardImageRequest)` and get a
-`CardImageRef` back — `id`, `url`, `alt`, `expiresAt`. `appearance` is a
+`CardImageRef` back — `id`, `url`, `alt`, `expiresAt` — once the route above
+exists. `appearance` is a
 snapshot the caller supplies rather than something the endpoint looks up, so the
 picture is drawn in the theme the viewer was actually in; a caller with none to
 hand (a bot, a scheduled job) passes `DEFAULT_APPEARANCE` rather than guessing.

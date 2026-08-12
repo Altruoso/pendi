@@ -3300,6 +3300,11 @@ export class PendiClient {
   /**
    * Mint a card image and get back the URL that serves it.
    *
+   * **`POST /cards` does not exist on the API yet.** This signature is the
+   * settled contract the card callers are being written against, so they need
+   * not wait on the controller; calling it against a running server 404s until
+   * that lands. See docs/CARD_IMAGES.md §"Serving the bytes".
+   *
    * The one door: everything else about a card is a GET of PNG bytes at
    * `CardImageRef.url`, unauthenticated by design, because the surfaces that
    * need the picture (a Discord embed, an image proxy) carry no session and can

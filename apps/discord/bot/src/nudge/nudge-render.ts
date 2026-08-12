@@ -23,9 +23,13 @@
 //
 //   planBlock    → "Start focus" (`pomodoro.ctl` / start) + a door. REAL.
 //   comparison   → a door that opens the comparison itself, when an id came.
-//                  A tracker comparison sends one; a media comparison
-//                  deliberately does not, and lands on `/social`. See
-//                  `nudge-links.ts`, which owns that split.
+//                  A tracker comparison sends one; a media comparison still
+//                  ships under THIS kind and deliberately does not, so it lands
+//                  on `/social`.
+//   mediaComparison → a door of its own, on `/social/watch/:id`. Nothing
+//                  publishes it yet; the kind and route exist so that publisher
+//                  can be switched over. See `nudge-links.ts`, which owns both
+//                  routes and the guard that makes the id-less case land.
 //   everything else → a door.
 //
 // Three affordances that would be obvious to reach for do not exist, and each

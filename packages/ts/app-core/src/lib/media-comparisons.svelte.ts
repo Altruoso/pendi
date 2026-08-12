@@ -26,9 +26,16 @@
 //    for this one. Reusing the tracker's event was never an option: the two ids
 //    come from different tables, so an id that collided would make one feature's
 //    event refetch the other feature's row. Until something subscribes,
-//    everything here refreshes on the viewer's own writes and on mount.
-//    `#onChanged` below is the one method the wiring needs, and the API side
-//    still has to publish the event before subscribing to it does anything.
+//    everything here refreshes on the viewer's own writes and on mount, and the
+//    API still has to publish the event before subscribing to it does anything.
+//
+//    Wiring it means a `start()` here like comparisons.svelte.ts's, composed
+//    from what this store already has: `#invalidateProgress(id)` for a position
+//    that moved, `#forget(id)` / `refreshList()` for membership. **Do not reach
+//    for `#onChanged`** — that method is comparisons.svelte.ts's, the TRACKER
+//    store, wired to `comparison.changed`. Grepping the name FINDS it, in the
+//    store for the other table on the other event, which is the exact
+//    cross-table mix-up the two separate events exist to prevent.
 //
 // The pure readings over a comparison — whose row is whose, who is in, and the
 // two rules about what a viewer may be shown of everybody else's position —

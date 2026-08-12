@@ -418,14 +418,16 @@ before the publish.
 **That has a price an adapter has to design around: not every nudge can be
 linked.** A notice can be deep-linked when its routing datum is `entityId`, which
 survives the narrowing — `planBlock`, `reminder`, `comparison` _from the tracker
-side only_, and `planTogether` for both the circle hangout and the one-to-one
-meetup. For the
+side only_, the `mediaComparison` that will carry the watching-together half once
+its publisher is switched over, and `planTogether` for both the circle hangout
+and the one-to-one meetup. For the
 rest, the only thing that pointed anywhere was one of the dropped ids:
 `message` (a DM or a circle's, which routed on `conversationId`),
 `friendRequest` and `friendAccepted` (on `actorId`), `story` (on `storyId`),
 `project` (on `projectId`), and `circleInvite` (on `circleId`). `dayBrief` and
-`mediaRelease` never carried a target at all, and `billing` never reaches this
-channel. Those render as a message that says the thing and invites the person to
+`mediaRelease` never carried a target at all, `rhythmNudge` is addressed by its
+kind rather than an id (Life › You lists every rhythm, and no page shows one),
+and `billing` never reaches this channel. Those render as a message that says the thing and invites the person to
 open Pendi — which is honest, since a nudge is a tap on the shoulder rather than
 a second app.
 
@@ -523,9 +525,11 @@ inside it on two of these and outside it on one, deliberately:
 narrowing — which is not the same as the kind having a target.** Today exactly
 one action qualifies, and it qualifies because it needs no id at all:
 `pomodoro.ctl` carries only an op. Every other action wants an id the wire either
-drops or never carried, so `reminder` and both comparison kinds get no verb
+drops or never carried, so `reminder` and the tracker `comparison` get no verb
 despite arriving WITH an `entityId`, and `mediaRelease` gets none because there is
-nothing for one to act on. The door is separate and universal: every nudge gets a
+nothing for one to act on. (`mediaComparison` has a door in the table below and
+no verb either, but for a duller reason: nothing publishes it yet, so nothing
+arrives under it at all.) The door is separate and universal: every nudge gets a
 link back into Pendi, deep where a route consumes what survived, and otherwise to
 the surface that kind belongs on.
 
@@ -546,11 +550,12 @@ the surface that kind belongs on.
 **That table has two comparison rows because there are two tables behind them.**
 `comparison`'s written tap contract points at `/social/compare/<entityId>`, the
 TRACKER route, so a media comparison's id sent under it would be looked up
-against the wrong rows. Until `mediaComparison` existed, watching-together
-invitations shipped under `comparison` with the id deliberately WITHHELD:
-withholding it cost a deep link, sending it would have cost a wrong answer. That
-kind and `/social/watch/<id>` now both exist, so the publisher can send its id
-under a kind that names its own table.
+against the wrong rows. So watching-together invitations **still** ship under
+`comparison` with the id deliberately WITHHELD: withholding it costs a deep link,
+sending it would cost a wrong answer. `mediaComparison` and `/social/watch/<id>`
+now both exist, so that publisher CAN be switched over to a kind that names its
+own table — but it has not been, and until it is, nothing arrives under the
+second row at all.
 
 **The optional-id guard does not retire with the gap it covered.** Payloads
 saying `comparison` with no `entityId` are in inbox rows and on devices right
