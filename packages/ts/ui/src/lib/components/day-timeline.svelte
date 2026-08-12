@@ -45,6 +45,7 @@
 	} from '$lib/internal/containment.js';
 	import {
 		resolvePrecision,
+		roughDuration,
 		windowFor,
 		windowLabel,
 		type BlockPrecision
@@ -350,6 +351,21 @@
 	const MAX_INDENT_SHARE = 0.3;
 	/** Shortest a block may be drawn. */
 	const MIN_BLOCK_H_PX = 32;
+	/** Everything a block spends ABOVE its prose, so `blockH` minus this is the
+	 *  height available for text: 2px of border + 8px of `py-2` + a 24px `size-6`
+	 *  icon row + the paragraph's 4px `mt-1`.
+	 *
+	 *  The CLOSING 8px of `py-2` is deliberately not charged. It is padding, not
+	 *  content — a last line settling into it is the breathing room doing its job,
+	 *  and billing for it costs a whole line: a 45-minute block measures 64px, and
+	 *  charging the far edge left 19px against a 20px line, so a paragraph that
+	 *  fits with 6px to spare was suppressed on exactly the blocks this was
+	 *  supposed to rescue. */
+	const HEADER_H_PX = 38;
+	/** One line of block prose: `text-sm` (14px) at `leading-snug` (1.375),
+	 *  rounded up. The `Start small:` and phase lines are smaller, so budgeting
+	 *  them at this height errs toward showing less — never toward slicing. */
+	const PROSE_LINE_PX = 20;
 	/** The strip at a container's top that its own header needs. A child never
 	 *  starts above this: a sub-goal severed from its parent is the one that
 	 *  gets delayed forever (WELLBEING_EVIDENCE §5, "keep the parent visible").
@@ -1044,6 +1060,24 @@
 						<!-- Room for prose: only when this block owns its column AND
 						     nothing is nested on top of it. -->
 						{@const roomy = place.cols < 2 && kids === 0}
+						<!--
+							How many lines of prose this block can actually HOLD.
+
+							`roomy` answers a different question — whether prose is
+							appropriate (a block sharing its lane, or with things nested on
+							top, deliberately stays quiet). It says nothing about size, so a
+							45-minute block passed it and rendered a two-line paragraph into
+							63px of card: header 40, one line 20, and the rest sliced by the
+							card's own `overflow-hidden`. Half a sentence with no ending is
+							worse than no sentence, and it was the FIRST thing a phone showed.
+
+							So height decides how much, the way `showPhases` above already
+							decides whether. Falls to 0 on its own for a short block, which is
+							why nothing here needs a viewport breakpoint.
+						-->
+						{@const proseLines = roomy
+							? Math.max(0, Math.floor((blockH - HEADER_H_PX) / PROSE_LINE_PX))
+							: 0}
 						<article
 							data-uid={block.uid}
 							data-depth={place.depth}
@@ -1054,7 +1088,12 @@
 									: `Falls inside ${blocks[place.parent]?.title ?? 'the block around it'}`
 								: undefined}
 							class={cn(
-								'group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
+								// `@container`: the header row below sizes itself against THIS
+								// card, not the window. A block's width is a percentage of a lane
+								// it shares with others, so a viewport breakpoint tells it nothing
+								// — two blocks side by side on a 1280px desktop are as tight as one
+								// block on a phone, and `sm:` calls them both roomy.
+								'group @container absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 								ENERGY_BORDER[block.energy],
 								// A window block wears a dashed edge, and its TOP AND BOTTOM
 								// edges are dissolved on purpose: on a 15-minute rail with
@@ -1123,18 +1162,55 @@
 								>
 									<Icon class="size-3.5" />
 								</span>
+								<!--
+									THE TITLE COMES FIRST, and it is the one thing here that is
+									allowed to take the space it needs.
+
+									It used to sit third, `truncate`, behind a `shrink-0` clock — so
+									it was the only element in the row permitted to give way, and on
+									a phone "12:30 AM–1:15 AM" spent ~95px of a ~250px card to leave
+									the title 60 and render "Wi…". That is backwards: a card that
+									cannot say WHAT it is has failed, and the one beside it saying
+									WHEN is a fact the gutter is already printing on both of its
+									edges.
+								-->
+								<h3
+									class={cn(
+										'min-w-0 flex-1 truncate text-sm font-medium',
+										missed && 'line-through'
+									)}
+								>
+									{block.title}
+								</h3>
+								<!--
+									WHEN, at the precision the card can afford — measured against the
+									CARD (`@container` above), never the viewport, because a block's
+									width is a share of a lane it may be splitting with others.
+
+									Narrow keeps the duration and drops the rest. Duration is the one
+									fact the timeline cannot already tell you: the card's top and
+									bottom edges land on the gutter's own labelled rows, so a range
+									is the axis said a third time, while "45m" is new information.
+									Both forms are rendered and CSS chooses, so this costs no
+									measurement and no layout pass.
+								-->
 								{#if rough}
 									<!-- A window never wears a clock time. A start time alone is
 									     enough to turn the thing into an errand and cost the
 									     enjoyment it exists for (WELLBEING_EVIDENCE §4.2), so this
 									     says WHERE in the day it lives and roughly how long it
-									     takes, and holds the person to neither end. -->
+									     takes, and holds the person to neither end. Narrow drops the
+									     part-of-day, not the duration — vertical position on the
+									     timeline is already saying "evening". -->
 									<span
 										class="text-muted-foreground flex shrink-0 items-center gap-1 text-[11px] whitespace-nowrap"
 										title="Sometime in this stretch, not at a set time"
 									>
 										<Hourglass class="size-3" />
-										{windowLabel({ start: nom.s, end: nom.e }, haloSpan(i, block))}
+										<span class="@min-[20rem]:hidden">{roughDuration(nom.e - nom.s)}</span>
+										<span class="hidden @min-[20rem]:inline">
+											{windowLabel({ start: nom.s, end: nom.e }, haloSpan(i, block))}
+										</span>
 									</span>
 								{:else}
 									<!-- `shrink-0 whitespace-nowrap`, matching the window branch above:
@@ -1143,8 +1219,10 @@
 									     32px box and push the title out of sight. -->
 									<span
 										class="text-muted-foreground shrink-0 text-[11px] whitespace-nowrap tabular-nums"
-										>{hhmm(nom.s)}–{hhmm(nom.e)}</span
 									>
+										<span class="@min-[20rem]:hidden">{roughDuration(nom.e - nom.s)}</span>
+										<span class="hidden @min-[20rem]:inline">{hhmm(nom.s)}–{hhmm(nom.e)}</span>
+									</span>
 								{/if}
 								{#if src}
 									<!-- Which of your calendars this came from — ALWAYS, not only when
@@ -1152,13 +1230,13 @@
 									     real meeting arrived on both feeds and was kept as one block,
 									     which is the whole visible payoff of reconciling them.
 
-									     It shrinks at the SAME rate as the title beside it, which is the
-									     behaviour we want precisely because flex weights shrinking by
-									     content width: a short "Work" barely moves, while a four-calendar
-									     label gives up most of the width it asked for and truncates to an
-									     ellipsis — and, on the narrowest lanes, to the glyph alone, which
-									     still keeps the `title` a hover/long-press away. `min-w-0` is what
-									     lets the inner `truncate` engage at all inside a flex row. -->
+									     It still gives way before the title does: the title now holds
+									     `flex-1`, so it asks for the leftover space outright, while this
+									     keeps only `min-w-0` and shrinks by content width — a short
+									     "Work" barely moves, a four-calendar label truncates to an
+									     ellipsis and then, on the narrowest lanes, to the glyph alone,
+									     which still keeps the `title` a hover/long-press away. `min-w-0`
+									     is what lets the inner `truncate` engage at all in a flex row. -->
 									<span
 										class="text-muted-foreground/85 flex min-w-0 items-center gap-1 text-[11px]"
 										title={src.title}
@@ -1167,9 +1245,6 @@
 										<span class="truncate">{src.text}</span>
 									</span>
 								{/if}
-								<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
-									{block.title}
-								</h3>
 								<span class="ml-auto flex shrink-0 items-center gap-1">
 									{#if clash}
 										{@const label = conflictMarkLabel(clash, !!onResolveConflict)}
@@ -1261,18 +1336,27 @@
 									{/if}
 								</span>
 							</div>
-							{#if roomy}
-								<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
+							{#if proseLines >= 1}
+								<!-- Clamped to what is left, not to a constant: two lines only
+								     where two lines fit, and the paragraph is the first claim on
+								     the budget because it is the one that says WHY. -->
+								<p
+									class={cn(
+										'text-foreground/75 mt-1 text-sm leading-snug',
+										proseLines >= 2 ? 'line-clamp-2' : 'line-clamp-1'
+									)}
+								>
 									{block.recommendation}
 								</p>
-								{#if block.activation?.firstStep}
+								{#if block.activation?.firstStep && proseLines >= 3}
 									<!-- The activation scaffold: a tiny first step, shown only when
-									     the engine attached one (docs/ATTENTION_STYLE.md). -->
+									     the engine attached one (docs/ATTENTION_STYLE.md) AND the
+									     paragraph above has already been paid for. -->
 									<p class="text-muted-foreground mt-0.5 line-clamp-1 text-xs italic">
 										Start small: {block.activation.firstStep}
 									</p>
 								{/if}
-								{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
+								{#if (block.phases?.warmUpMin || block.phases?.wrapUpMin) && proseLines >= 4}
 									<p class="text-muted-foreground mt-0.5 text-[10px]">
 										{[
 											block.phases.warmUpMin ? `ease in first ${block.phases.warmUpMin}m` : '',
