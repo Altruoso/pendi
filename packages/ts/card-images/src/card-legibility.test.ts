@@ -30,7 +30,9 @@ import {
   resolveAppearancePrefs,
 } from "@pendi/types";
 import { describe, expect, it } from "vitest";
+import { CARD_DEFINITIONS, type CardKind } from "./cards/index.js";
 import { contrastRatio } from "./color.js";
+import { type CardDefinition, renderCard } from "./render.js";
 import { type CardTheme, MARK_MIN_CONTRAST, cardTheme } from "./theme.js";
 
 /** WCAG 2.2 AA for body text. The card's smallest type is 11px. */
@@ -57,7 +59,7 @@ const themeFor = (
     resolveAppearancePrefs({ ...DEFAULT_APPEARANCE, theme, accent, style }),
   );
 
-describe.each(APPEARANCES)("the reference card on $theme / $accent / $style", ({
+describe.each(APPEARANCES)("the cards on $theme / $accent / $style", ({
   theme,
   accent,
   style,
@@ -99,6 +101,136 @@ describe.each(APPEARANCES)("the reference card on $theme / $accent / $style", ({
   it("bounds itself with a visible edge", () => {
     expect(against(t.edgeColor)).toBeGreaterThanOrEqual(GRAPHIC_MIN);
   });
+});
+
+// ── Every card draws from the measured set, and only from it ────────────────
+//
+// The sweep above measures FIVE colours, and its whole value rests on a claim
+// nothing was checking: that those five are the only colours a card actually
+// puts on its surface. A new card reaching for `--kind-rest`, `--destructive`
+// or a raw `--primary` would draw something no assertion in this file has ever
+// looked at, and every test above would stay green.
+//
+// So this points the checker at the rendered SVG and holds it to the same set —
+// which is what turns "a future card that reaches for a token without asking
+// what it measures will trip these" from a comment into a test.
+//
+// It also enumerates `CARD_DEFINITIONS`, so a card added without a fixture
+// fails here rather than being quietly skipped.
+describe("what the cards actually put on the paper", () => {
+  /** One representative spec per registered kind. */
+  const FIXTURES: {
+    [K in CardKind]: Parameters<(typeof CARD_DEFINITIONS)[K]["draw"]>[0];
+  } = {
+    progress: {
+      title: "Reading",
+      unit: "pages",
+      days: ["2026-08-03", "2026-08-04", "2026-08-05"],
+      counts: { "2026-08-03": 22, "2026-08-05": 18 },
+      goal: 25,
+      note: "A line in Pendi's voice.",
+    },
+    allowance: {
+      entitled: true,
+      usage: {
+        tokensUsed: 2_200_000,
+        tokenBudget: 10_000_000,
+        periodDays: 30,
+        exhausted: false,
+      },
+    },
+    watching: {
+      title: "Dungeon Meshi",
+      unit: "episodes",
+      people: [
+        {
+          name: "Sam",
+          joinedAt: "2026-07-01T10:00:00.000Z",
+          point: { kind: "covered" },
+        },
+        {
+          name: "You",
+          joinedAt: "2026-07-02T10:00:00.000Z",
+          point: { kind: "open", furthest: 14 },
+          you: true,
+        },
+        {
+          name: "Alex",
+          joinedAt: "2026-07-03T10:00:00.000Z",
+          point: { kind: "unmarked" },
+        },
+      ],
+      note: "A line in Pendi's voice.",
+    },
+  };
+
+  /** The appearances that have historically been the hard ones, plus the two
+   *  non-default axes. A card either reaches for an unmeasured token or it does
+   *  not, so this needs breadth of STYLE and FONT more than of palette. */
+  const SPOT_CHECKS: {
+    theme: ConcreteAppearanceTheme;
+    accent: AppearanceAccent;
+    style: AppearanceStyle;
+  }[] = [
+    { theme: "dawn", accent: "clementine", style: "default" },
+    { theme: "sand", accent: "honey", style: "default" },
+    { theme: "contrast", accent: "slate", style: "default" },
+    { theme: "umber", accent: "honey", style: "default" },
+    { theme: "dark", accent: "lavender", style: "default" },
+    { theme: "dawn", accent: "clementine", style: "neobrutalist" },
+  ];
+
+  /** satori's masks and clip paths are machinery — they are always `#fff` /
+   *  `#000` and are never a colour anybody sees, so they are removed rather
+   *  than allow-listed (allow-listing them would let a card draw real white
+   *  text and pass). */
+  function drawnColours(svg: string): string[] {
+    const body = svg
+      .replace(/<defs>[\s\S]*?<\/defs>/g, "")
+      .replace(/<mask[\s\S]*?<\/mask>/g, "");
+    return [...body.matchAll(/(?:fill|stroke)="([^"]+)"/g)]
+      .map((m) => m[1].toLowerCase())
+      .filter((v) => v !== "none");
+  }
+
+  const kinds = Object.keys(CARD_DEFINITIONS) as CardKind[];
+
+  it("has a fixture for every registered card", () => {
+    expect(Object.keys(FIXTURES).sort()).toEqual([...kinds].sort());
+  });
+
+  for (const kind of kinds) {
+    for (const { theme, accent, style } of SPOT_CHECKS) {
+      it(`${kind} draws only measured colours on ${theme}/${accent}/${style}`, async () => {
+        const prefs = resolveAppearancePrefs({
+          ...DEFAULT_APPEARANCE,
+          theme,
+          accent,
+          style,
+        });
+        const t = cardTheme(prefs);
+        const allowed = new Set(
+          [
+            t.token("background"),
+            t.token("foreground"),
+            t.token("muted-foreground"),
+            t.mark,
+            t.edgeColor,
+          ].map((c) => c.toLowerCase()),
+        );
+        const definition = CARD_DEFINITIONS[kind] as CardDefinition<unknown>;
+        const { svg } = await renderCard(definition, FIXTURES[kind], prefs);
+        const used = [...new Set(drawnColours(svg))];
+        expect(used.length).toBeGreaterThan(0);
+        for (const colour of used) {
+          expect(
+            allowed.has(colour),
+            `${kind} drew ${colour}, which no test in this file measures`,
+          ).toBe(true);
+        }
+      });
+    }
+  }
 });
 
 describe("the accent mark", () => {

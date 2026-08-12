@@ -34,10 +34,16 @@ export {
 
 // The cards themselves, and the registry a URL dispatches through.
 export {
+  type AllowanceCardSpec,
+  allowanceCard,
   CARD_DEFINITIONS,
   type CardKind,
   type ProgressCardSpec,
   progressCard,
+  type WatchingCardPerson,
+  type WatchingCardPoint,
+  type WatchingCardSpec,
+  watchingCard,
 } from "./cards/index.js";
 
 // A person's appearance, resolved into colours and faces.

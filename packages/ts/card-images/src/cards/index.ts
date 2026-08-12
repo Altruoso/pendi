@@ -9,12 +9,26 @@
 // `kind` is a wire value — it appears in a served URL and in every cache key —
 // so it may be added to but never renamed.
 
+import { allowanceCard } from "./allowance.js";
 import { progressCard } from "./progress.js";
+import { watchingCard } from "./watching.js";
 
+export { type AllowanceCardSpec, allowanceCard } from "./allowance.js";
 export { type ProgressCardSpec, progressCard } from "./progress.js";
+export {
+  type WatchingCardPerson,
+  type WatchingCardPoint,
+  type WatchingCardSpec,
+  watchingCard,
+} from "./watching.js";
 
 export const CARD_DEFINITIONS = {
   progress: progressCard,
+  // Not `balance`: that name belongs to the TIME balance (ProfileQuotas, the
+  // Goals tab's Balance section, the balance ring `progress.ts` names). See
+  // allowance.ts's header — a kind may be added to but never renamed.
+  allowance: allowanceCard,
+  watching: watchingCard,
 } as const;
 
 /** The name of a card, as it appears in a URL and a cache key. */

@@ -19,7 +19,14 @@ import {
   resolveAppearancePrefs,
 } from "@pendi/types";
 import { describe, expect, it } from "vitest";
-import { progressCard, type ProgressCardSpec } from "./cards/index.js";
+import {
+  allowanceCard,
+  type AllowanceCardSpec,
+  progressCard,
+  type ProgressCardSpec,
+  watchingCard,
+  type WatchingCardSpec,
+} from "./cards/index.js";
 import { renderCard } from "./render.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -251,5 +258,224 @@ describe("the progress card", () => {
     expect(one.svg).toBe(two.svg);
     expect(pngSize(one.png).width).toBe(400);
     expect(pngSize(two.png).width).toBe(800);
+  });
+});
+
+// ── The allowance card ──────────────────────────────────────────────────────
+//
+// Its states are not a gradient, so the sample set is one per STATE rather than
+// one per palette: metered, spent, an account with no AI at all, one with no
+// ceiling, and one where nothing is counted. Behaviour lives in
+// `allowance-card.test.ts`; these exist to be looked at.
+
+const ALLOWANCE_BUDGET = 10_000_000;
+
+const metered = (used: number): AllowanceCardSpec => ({
+  entitled: true,
+  usage: {
+    tokensUsed: used,
+    tokenBudget: ALLOWANCE_BUDGET,
+    periodDays: 30,
+    exhausted: used >= ALLOWANCE_BUDGET,
+  },
+});
+
+const ALLOWANCE_CASES: {
+  name: string;
+  spec: AllowanceCardSpec;
+  appearance: AppearancePrefs;
+}[] = [
+  {
+    name: "dawn-clementine",
+    spec: metered(2_200_000),
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "spent-dusk-sage",
+    spec: metered(ALLOWANCE_BUDGET),
+    appearance: appearance({ theme: "dusk", accent: "sage" }),
+  },
+  {
+    name: "free-umber-honey",
+    spec: {
+      entitled: false,
+      usage: { tokensUsed: 0, tokenBudget: 0, periodDays: 30, exhausted: true },
+    },
+    appearance: appearance({ theme: "umber", accent: "honey" }),
+  },
+  {
+    name: "uncapped-contrast-slate",
+    spec: {
+      entitled: true,
+      usage: {
+        tokensUsed: 4_000_000,
+        tokenBudget: null,
+        periodDays: 30,
+        exhausted: false,
+      },
+    },
+    appearance: appearance({ theme: "contrast", accent: "slate" }),
+  },
+  {
+    name: "unmetered-light-sky-opendyslexic",
+    spec: { entitled: true },
+    appearance: appearance({
+      theme: "light",
+      accent: "sky",
+      appFont: "opendyslexic",
+    }),
+  },
+  {
+    name: "sand-terracotta-neobrutalist",
+    spec: metered(6_500_000),
+    appearance: appearance({
+      theme: "sand",
+      accent: "terracotta",
+      style: "neobrutalist",
+    }),
+  },
+];
+
+describe("the allowance card", () => {
+  mkdirSync(OUT, { recursive: true });
+
+  it.each(ALLOWANCE_CASES)("renders in $name", async ({
+    name,
+    spec,
+    appearance: prefs,
+  }) => {
+    const card = await renderCard(allowanceCard, spec, prefs);
+    const logical = allowanceCard.size(spec);
+    expect(pngSize(card.png)).toEqual({
+      width: logical.width * 2,
+      height: logical.height * 2,
+    });
+    expect(card.svg).toContain("<svg");
+    writeFileSync(resolve(OUT, `allowance-${name}.png`), card.png);
+    writeFileSync(resolve(OUT, `allowance-${name}.svg`), card.svg);
+  });
+});
+
+// ── The watching card ───────────────────────────────────────────────────────
+//
+// Sam joined FIRST and is further along; Alex joined LAST and is behind — so
+// join order and position order disagree in this fixture, and a picture that
+// ever came out sorted by position would be visible at a glance.
+
+const WATCHING_SPEC: WatchingCardSpec = {
+  title: "Dungeon Meshi",
+  unit: "episodes",
+  people: [
+    {
+      name: "Sam",
+      joinedAt: "2026-07-01T10:00:00.000Z",
+      point: { kind: "covered" },
+    },
+    {
+      name: "Robin",
+      joinedAt: "2026-07-02T10:00:00.000Z",
+      point: { kind: "open", furthest: 14 },
+      you: true,
+    },
+    {
+      name: "Alex",
+      joinedAt: "2026-07-03T10:00:00.000Z",
+      point: { kind: "open", furthest: 6 },
+    },
+    {
+      name: "Jo",
+      joinedAt: "2026-07-04T10:00:00.000Z",
+      point: { kind: "unmarked" },
+    },
+  ],
+  note: "You are all somewhere in the same story, which is the whole point.",
+};
+
+/** A watcher binds nothing, so they have no point of their own and every place
+ *  is past it. The picture is honest rather than empty. */
+const WATCHING_WATCHER: WatchingCardSpec = {
+  title: "Dungeon Meshi",
+  unit: "episodes",
+  people: WATCHING_SPEC.people.filter((p) => !p.you),
+  note: "Nothing spoiled — open it when you want the numbers.",
+};
+
+const WATCHING_SOLO: WatchingCardSpec = {
+  title: "Piranesi",
+  unit: "chapters",
+  people: [
+    {
+      name: "Robin",
+      joinedAt: "2026-07-02T10:00:00.000Z",
+      point: { kind: "open", furthest: 4 },
+      you: true,
+    },
+  ],
+};
+
+const WATCHING_CASES: {
+  name: string;
+  spec: WatchingCardSpec;
+  appearance: AppearancePrefs;
+}[] = [
+  {
+    name: "dawn-clementine",
+    spec: WATCHING_SPEC,
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "dusk-sage",
+    spec: WATCHING_SPEC,
+    appearance: appearance({ theme: "dusk", accent: "sage" }),
+  },
+  {
+    name: "sand-terracotta-neobrutalist",
+    spec: WATCHING_SPEC,
+    appearance: appearance({
+      theme: "sand",
+      accent: "terracotta",
+      style: "neobrutalist",
+    }),
+  },
+  {
+    // The widest face this package ships. "further along" is the longest thing
+    // the readout column ever holds, and it overflowed the card here once.
+    name: "light-sky-opendyslexic",
+    spec: WATCHING_SPEC,
+    appearance: appearance({
+      theme: "light",
+      accent: "sky",
+      appFont: "opendyslexic",
+    }),
+  },
+  {
+    name: "watcher-dawn-clementine",
+    spec: WATCHING_WATCHER,
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "solo-dawn-clementine",
+    spec: WATCHING_SOLO,
+    appearance: DEFAULT_APPEARANCE,
+  },
+];
+
+describe("the watching card", () => {
+  mkdirSync(OUT, { recursive: true });
+
+  it.each(WATCHING_CASES)("renders in $name", async ({
+    name,
+    spec,
+    appearance: prefs,
+  }) => {
+    const card = await renderCard(watchingCard, spec, prefs);
+    const logical = watchingCard.size(spec);
+    expect(pngSize(card.png)).toEqual({
+      width: logical.width * 2,
+      height: logical.height * 2,
+    });
+    expect(card.svg).toContain("<svg");
+    writeFileSync(resolve(OUT, `watching-${name}.png`), card.png);
+    writeFileSync(resolve(OUT, `watching-${name}.svg`), card.svg);
   });
 });
