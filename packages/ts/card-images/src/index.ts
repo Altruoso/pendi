@@ -36,6 +36,9 @@ export {
 export {
   type AllowanceCardSpec,
   allowanceCard,
+  type BalanceCardSpec,
+  type BalanceCardTense,
+  balanceCard,
   CARD_DEFINITIONS,
   type CardKind,
   type ProgressCardSpec,

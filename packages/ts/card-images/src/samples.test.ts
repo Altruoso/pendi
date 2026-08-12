@@ -18,10 +18,13 @@ import {
   DEFAULT_APPEARANCE,
   resolveAppearancePrefs,
 } from "@pendi/types";
+import type { CycleNeedRow } from "@pendi/types";
 import { describe, expect, it } from "vitest";
 import {
   allowanceCard,
   type AllowanceCardSpec,
+  balanceCard,
+  type BalanceCardSpec,
   progressCard,
   type ProgressCardSpec,
   watchingCard,
@@ -353,6 +356,126 @@ describe("the allowance card", () => {
     expect(card.svg).toContain("<svg");
     writeFileSync(resolve(OUT, `allowance-${name}.png`), card.png);
     writeFileSync(resolve(OUT, `allowance-${name}.svg`), card.svg);
+  });
+});
+
+// ── The balance card ────────────────────────────────────────────────────────
+//
+// The rows are `cycleDonutModel(...).needRows` as the engine emits them, down to
+// the `amount` strings and the `src` provenance chips — a fixture that reworded
+// them would be testing a shape this card never receives. Obligations is over
+// its ceiling on purpose: that is the state most at risk of being drawn as a
+// failure, and it must not be.
+
+const BALANCE_ROWS: CycleNeedRow[] = [
+  {
+    label: "Sleep",
+    color: "var(--kind-rest)",
+    value: 440,
+    target: 480,
+    amount: "7h 20m · target 8h",
+    src: "measured",
+  },
+  {
+    label: "You time",
+    color: "var(--kind-personal)",
+    value: 150,
+    floor: 120,
+    ceil: 300,
+    target: 210,
+    amount: "2½h · target 3½h",
+    src: "suggested",
+  },
+  {
+    label: "Social",
+    color: "var(--kind-connection)",
+    value: 45,
+    target: 60,
+    amount: "45m · target 1h",
+    src: "logged",
+  },
+  {
+    label: "Obligations",
+    color: "var(--kind-work)",
+    value: 540,
+    ceil: 480,
+    ceilingMode: true,
+    amount: "9h · ceiling 8h",
+    src: "yours",
+  },
+];
+
+const BALANCE_SPEC: BalanceCardSpec = {
+  tense: "today",
+  rows: BALANCE_ROWS,
+  note: "A heavy one — the ceiling is a note, not a verdict.",
+};
+
+const BALANCE_CASES: {
+  name: string;
+  spec: BalanceCardSpec;
+  appearance: AppearancePrefs;
+}[] = [
+  {
+    name: "dawn-clementine",
+    spec: BALANCE_SPEC,
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "dusk-sage",
+    spec: BALANCE_SPEC,
+    appearance: appearance({ theme: "dusk", accent: "sage" }),
+  },
+  {
+    // The theme where four of the six kind hues need correcting.
+    name: "sand-terracotta-neobrutalist",
+    spec: BALANCE_SPEC,
+    appearance: appearance({
+      theme: "sand",
+      accent: "terracotta",
+      style: "neobrutalist",
+    }),
+  },
+  {
+    name: "light-sky-opendyslexic",
+    spec: BALANCE_SPEC,
+    appearance: appearance({
+      theme: "light",
+      accent: "sky",
+      appFont: "opendyslexic",
+    }),
+  },
+  {
+    // A cycle already lived, and one still ahead — the tense is the only thing
+    // that changes, and it changes words rather than geometry.
+    name: "past-umber-honey",
+    spec: { tense: "past", rows: BALANCE_ROWS },
+    appearance: appearance({ theme: "umber", accent: "honey" }),
+  },
+  {
+    name: "empty-dawn-clementine",
+    spec: { tense: "today", rows: [] },
+    appearance: DEFAULT_APPEARANCE,
+  },
+];
+
+describe("the balance card", () => {
+  mkdirSync(OUT, { recursive: true });
+
+  it.each(BALANCE_CASES)("renders in $name", async ({
+    name,
+    spec,
+    appearance: prefs,
+  }) => {
+    const card = await renderCard(balanceCard, spec, prefs);
+    const logical = balanceCard.size(spec);
+    expect(pngSize(card.png)).toEqual({
+      width: logical.width * 2,
+      height: logical.height * 2,
+    });
+    expect(card.svg).toContain("<svg");
+    writeFileSync(resolve(OUT, `balance-${name}.png`), card.png);
+    writeFileSync(resolve(OUT, `balance-${name}.svg`), card.svg);
   });
 });
 

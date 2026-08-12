@@ -10,10 +10,16 @@
 // so it may be added to but never renamed.
 
 import { allowanceCard } from "./allowance.js";
+import { balanceCard } from "./balance.js";
 import { progressCard } from "./progress.js";
 import { watchingCard } from "./watching.js";
 
 export { type AllowanceCardSpec, allowanceCard } from "./allowance.js";
+export {
+  type BalanceCardSpec,
+  type BalanceCardTense,
+  balanceCard,
+} from "./balance.js";
 export { type ProgressCardSpec, progressCard } from "./progress.js";
 export {
   type WatchingCardPerson,
@@ -24,9 +30,11 @@ export {
 
 export const CARD_DEFINITIONS = {
   progress: progressCard,
-  // Not `balance`: that name belongs to the TIME balance (ProfileQuotas, the
-  // Goals tab's Balance section, the balance ring `progress.ts` names). See
-  // allowance.ts's header — a kind may be added to but never renamed.
+  // `balance` is the TIME balance (ProfileQuotas / QuotaReport / the Goals tab's
+  // Balance section); `allowance` is the AI meter. Both words mean TIME in this
+  // product's vocabulary, which is why the meter is not called balance — and a
+  // kind may be added to but never renamed.
+  balance: balanceCard,
   allowance: allowanceCard,
   watching: watchingCard,
 } as const;

@@ -117,53 +117,101 @@ describe.each(APPEARANCES)("the cards on $theme / $accent / $style", ({
 //
 // It also enumerates `CARD_DEFINITIONS`, so a card added without a fixture
 // fails here rather than being quietly skipped.
-describe("what the cards actually put on the paper", () => {
-  /** One representative spec per registered kind. */
-  const FIXTURES: {
-    [K in CardKind]: Parameters<(typeof CARD_DEFINITIONS)[K]["draw"]>[0];
-  } = {
-    progress: {
-      title: "Reading",
-      unit: "pages",
-      days: ["2026-08-03", "2026-08-04", "2026-08-05"],
-      counts: { "2026-08-03": 22, "2026-08-05": 18 },
-      goal: 25,
-      note: "A line in Pendi's voice.",
+/**
+ * One representative spec per registered kind.
+ *
+ * Module scope, because two different sweeps below read it — what a card puts
+ * on the paper, and what it can print. Typed as a mapped type over
+ * `CARD_DEFINITIONS`, so adding a card without a fixture is a COMPILE error
+ * rather than a silently skipped sweep.
+ */
+const FIXTURES: {
+  [K in CardKind]: Parameters<(typeof CARD_DEFINITIONS)[K]["draw"]>[0];
+} = {
+  progress: {
+    title: "Reading",
+    unit: "pages",
+    days: ["2026-08-03", "2026-08-04", "2026-08-05"],
+    counts: { "2026-08-03": 22, "2026-08-05": 18 },
+    goal: 25,
+    note: "A line in Pendi's voice.",
+  },
+  allowance: {
+    entitled: true,
+    usage: {
+      tokensUsed: 2_200_000,
+      tokenBudget: 10_000_000,
+      periodDays: 30,
+      exhausted: false,
     },
-    allowance: {
-      entitled: true,
-      usage: {
-        tokensUsed: 2_200_000,
-        tokenBudget: 10_000_000,
-        periodDays: 30,
-        exhausted: false,
+  },
+  balance: {
+    tense: "today",
+    rows: [
+      {
+        label: "Sleep",
+        color: "var(--kind-rest)",
+        value: 440,
+        target: 480,
+        amount: "7h 20m · target 8h",
+        src: "measured",
       },
-    },
-    watching: {
-      title: "Dungeon Meshi",
-      unit: "episodes",
-      people: [
-        {
-          name: "Sam",
-          joinedAt: "2026-07-01T10:00:00.000Z",
-          point: { kind: "covered" },
-        },
-        {
-          name: "You",
-          joinedAt: "2026-07-02T10:00:00.000Z",
-          point: { kind: "open", furthest: 14 },
-          you: true,
-        },
-        {
-          name: "Alex",
-          joinedAt: "2026-07-03T10:00:00.000Z",
-          point: { kind: "unmarked" },
-        },
-      ],
-      note: "A line in Pendi's voice.",
-    },
-  };
+      {
+        label: "You time",
+        color: "var(--kind-personal)",
+        value: 150,
+        floor: 120,
+        ceil: 300,
+        target: 210,
+        amount: "2½h · target 3½h",
+        src: "suggested",
+      },
+      {
+        label: "Social",
+        color: "var(--kind-connection)",
+        value: 45,
+        target: 60,
+        amount: "45m · target 1h",
+        src: "logged",
+      },
+      {
+        label: "Obligations",
+        color: "var(--kind-work)",
+        value: 540,
+        ceil: 480,
+        ceilingMode: true,
+        amount: "9h · ceiling 8h",
+        src: "yours",
+      },
+    ],
+    note: "A line in Pendi's voice.",
+  },
+  watching: {
+    title: "Dungeon Meshi",
+    unit: "episodes",
+    people: [
+      {
+        name: "Sam",
+        joinedAt: "2026-07-01T10:00:00.000Z",
+        point: { kind: "covered" },
+      },
+      {
+        name: "You",
+        joinedAt: "2026-07-02T10:00:00.000Z",
+        point: { kind: "open", furthest: 14 },
+        you: true,
+      },
+      {
+        name: "Alex",
+        joinedAt: "2026-07-03T10:00:00.000Z",
+        point: { kind: "unmarked" },
+      },
+    ],
+    note: "A line in Pendi's voice.",
+  },
+};
 
+describe("what the cards actually put on the paper", () => {
   /** The appearances that have historically been the hard ones, plus the two
    *  non-default axes. A card either reaches for an unmeasured token or it does
    *  not, so this needs breadth of STYLE and FONT more than of palette. */
@@ -209,6 +257,10 @@ describe("what the cards actually put on the paper", () => {
           style,
         });
         const t = cardTheme(prefs);
+        // The allow-list is PER CARD, not one widened set. Adding `--kind-*`
+        // globally so the balance card could pass would have handed the same
+        // permission to every other card — loosening the guard in order to
+        // satisfy it. Only the card that draws a family may name it.
         const allowed = new Set(
           [
             t.token("background"),
@@ -216,6 +268,14 @@ describe("what the cards actually put on the paper", () => {
             t.token("muted-foreground"),
             t.mark,
             t.edgeColor,
+            // The balance card draws whatever hues the engine handed it, so its
+            // extra permission is exactly its own rows' colours — corrected the
+            // same way it corrects them.
+            ...(kind === "balance"
+              ? (FIXTURES.balance as { rows: { color: string }[] }).rows.map(
+                  (r) => t.markOf(r.color),
+                )
+              : []),
           ].map((c) => c.toLowerCase()),
         );
         const definition = CARD_DEFINITIONS[kind] as CardDefinition<unknown>;
@@ -231,6 +291,129 @@ describe("what the cards actually put on the paper", () => {
       });
     }
   }
+});
+
+// ── Every character a card prints has a glyph to print it with ──────────────
+//
+// This package ships the `@fontsource/*-latin-` subsets, and satori does not
+// substitute a fallback face — a character outside the subset renders as a TOFU
+// BOX, silently, in every theme at once. The balance card's footer shipped
+// "per wake→sleep cycle" and drew "per wake□sleep cycle"; no colour assertion,
+// size assertion or snapshot of a path count would ever have caught it, and it
+// was found by looking at a PNG.
+//
+// So the copy is held to characters this package has actually SEEN render. The
+// allow-list is deliberately short and grows only when somebody has looked at a
+// sample containing the new character — an entry added on the assumption that a
+// subset "probably" has it would restore exactly the hole this closes.
+describe("what the cards can actually print", () => {
+  /** Verified by eye in `samples/`: the middle dot, the em dash, and the
+   *  vulgar fractions the engine's own `hoursish` emits. */
+  const VERIFIED_NON_ASCII = new Set([..."·—½¼¾"]);
+
+  const unprintable = (s: string): string[] => [
+    ...new Set(
+      [...s].filter(
+        (ch) => (ch.codePointAt(0) ?? 0) > 0x7f && !VERIFIED_NON_ASCII.has(ch),
+      ),
+    ),
+  ];
+
+  const kinds = Object.keys(CARD_DEFINITIONS) as CardKind[];
+
+  it.each(kinds)("%s prints only characters the fonts carry", (kind) => {
+    const definition = CARD_DEFINITIONS[kind] as CardDefinition<unknown>;
+    // `alt` mirrors the face of the card — it is the same copy, and bot-core's
+    // floor requires it to say everything the picture says — so sweeping it
+    // reaches the literals a card draws.
+    expect(
+      unprintable(definition.alt(FIXTURES[kind])),
+      `${kind} would draw a character with no glyph in the shipped subsets`,
+    ).toEqual([]);
+  });
+
+  // The checker has to be able to FAIL, or the four assertions above are
+  // decoration. This is the exact string the balance card shipped with, and the
+  // exact character that drew as a box.
+  it("rejects the character that actually shipped broken", () => {
+    expect(unprintable("per wake→sleep cycle")).toEqual(["→"]);
+    expect(unprintable("per wake-to-sleep cycle")).toEqual([]);
+    // And it does not reject the punctuation the cards legitimately use.
+    expect(unprintable("Balance — 7h 20m · target 8h, 2½h")).toEqual([]);
+  });
+});
+
+// ── The `--kind-*` family, measured like the accent before it ───────────────
+//
+// The balance card draws Pendi's signature colour language, and that family had
+// never been pointed at this package's own paper. It does not clear the bar
+// unaided: as a solid mark on `--background`, **6 of the 42 theme × kind
+// pairings fall below 3:1**, all on the two lightest themes and including the
+// shipped default — Dawn's `--kind-break` measures 2.49:1, `--kind-movement`
+// 2.65, `--kind-connection` 2.74, `--kind-personal` 2.76, with Light's break at
+// 2.77 and movement at 2.94.
+//
+// That is the same failure `--primary` has, so it gets the same remedy rather
+// than a second hand-tuned table: `CardTheme.markOf`, lightness only.
+describe("the kind family as a mark", () => {
+  /** Every `--kind-*` app.css authors. Not just the four the balance card draws
+   *  today, because the next card to reach for one must find it measured. */
+  const KIND_TOKENS = [
+    "kind-work",
+    "kind-rest",
+    "kind-movement",
+    "kind-break",
+    "kind-connection",
+    "kind-personal",
+  ];
+
+  // The kind hues are theme-scoped and do not vary with the accent or the style,
+  // so the honest sweep is over themes rather than all 98 combinations.
+  describe.each(CONCRETE_APPEARANCE_THEMES)("on %s", (theme) => {
+    const t = themeFor(theme, "clementine", "default");
+    const paper = t.rgba(t.token("background"));
+
+    it.each(KIND_TOKENS)("draws %s legibly once corrected", (token) => {
+      expect(
+        contrastRatio(t.rgba(t.markOf(`var(--${token})`)), paper),
+      ).toBeGreaterThanOrEqual(MARK_MIN_CONTRAST);
+    });
+  });
+
+  // The correction must be the SMALLEST one that works, or the kind language
+  // stops being recognisable across surfaces — a rest hue that lands on a
+  // different colour in a card than in the app is a worse bug than a dim one.
+  it("leaves a kind hue that already clears the floor exactly as it is", () => {
+    const t = themeFor("dusk", "clementine", "default");
+    for (const token of KIND_TOKENS) {
+      expect(t.markOf(`var(--${token})`), token).toBe(t.token(token));
+    }
+  });
+
+  it("moves one that does not, and only as far as it must", () => {
+    const t = themeFor("dawn", "clementine", "default");
+    const paper = t.rgba(t.token("background"));
+    const raw = t.rgba(t.token("kind-break"));
+    expect(contrastRatio(raw, paper)).toBeLessThan(MARK_MIN_CONTRAST);
+    const corrected = t.rgba(t.markOf("var(--kind-break)"));
+    expect(contrastRatio(corrected, paper)).toBeGreaterThanOrEqual(
+      MARK_MIN_CONTRAST,
+    );
+    expect(contrastRatio(corrected, paper)).toBeLessThan(
+      MARK_MIN_CONTRAST + 0.5,
+    );
+  });
+
+  // Six kinds drawn beside each other are only telling apart if they stay
+  // distinct AFTER correction — pushing four of Dawn's hues toward the same
+  // lightness is exactly the way this remedy could go wrong.
+  it("keeps the six kinds distinct from each other on every theme", () => {
+    for (const theme of CONCRETE_APPEARANCE_THEMES) {
+      const t = themeFor(theme, "clementine", "default");
+      const marks = KIND_TOKENS.map((k) => t.markOf(`var(--${k})`));
+      expect(new Set(marks).size, theme).toBe(KIND_TOKENS.length);
+    }
+  });
 });
 
 describe("the accent mark", () => {
