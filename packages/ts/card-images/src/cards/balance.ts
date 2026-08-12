@@ -267,6 +267,26 @@ function needRow(row: CycleNeedRow, max: number, t: CardTheme): CardNode {
   );
 }
 
+/**
+ * Every string this card can draw for one spec — swept by the glyph guard.
+ *
+ * Keep it in step with `draw`: a literal added there and not here is a
+ * character nothing checks. `row.note` is deliberately absent because this card
+ * does not draw row notes; if that ever changes, it belongs here too.
+ */
+export function balanceCopy(spec: BalanceCardSpec): string[] {
+  return [
+    "Balance",
+    caption(spec.tense),
+    ...(isEmpty(spec.rows)
+      ? ["Nothing planned yet."]
+      : spec.rows.flatMap((r) => [r.label, r.amount, r.src ?? ""])),
+    "per wake-to-sleep cycle",
+    "Pendi",
+    spec.note ?? "",
+  ].filter((s) => s.length > 0);
+}
+
 export const balanceCard: CardDefinition<BalanceCardSpec> = {
   kind: "balance",
 
@@ -278,8 +298,13 @@ export const balanceCard: CardDefinition<BalanceCardSpec> = {
     // what is not there (DESIGN.md's empty states invite).
     if (isEmpty(spec.rows)) return `${head} — nothing planned yet.`;
     const parts = spec.rows.map((r) => {
-      // A ceiling and a target are the same mark on the face of the card, so
-      // the difference between "up to" and "toward" has to be said here.
+      // `amount` USUALLY carries the distinction already — the engine writes
+      // "· ceiling 8h" for obligations and "· target 3½h" for the rest — so this
+      // suffix normally reads as a stutter. It stays anyway, because `amount` is
+      // an opaque caller string this card must not parse to find out what kind
+      // of bound it describes, and `ceilingMode` is the structural statement of
+      // the same fact. A caller whose reading says only "9h" would otherwise
+      // publish a ceiling as though it were a target.
       const shape = r.ceilingMode ? " (a ceiling)" : "";
       const src = r.src ? ` (${r.src})` : "";
       return `${r.label} ${r.amount}${shape}${src}`;

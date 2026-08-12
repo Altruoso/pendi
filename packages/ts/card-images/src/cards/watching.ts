@@ -19,29 +19,47 @@
 // **2. A card is entirely AT REST.** The surface rule is that a member's
 // position past the viewer's own is "revealed on ask, not at rest" — one
 // deliberate tap away. A picture has no tap. So a place past the viewer is
-// COVERED, and the crucial part is HOW:
-//
-// **A covered point carries no number.** `WatchingCardPoint`'s covered branch is
-// an empty object, mirroring `CoveredPosition` in app-core's
+// COVERED, and the crucial part is HOW: a covered point carries NO position.
+// `WatchingCardPoint`'s covered branch mirrors `CoveredPosition` in app-core's
 // `media-comparison-view.ts`, whose comment is the whole argument: *"That
 // emptiness is the enforcement. A surface holding one of these cannot print a
 // spoiler, cannot order by it, and cannot leak it into an aria-label, because
 // the value is not in the object it was handed."*
 //
 // That matters more here than in a component, because `CardImage.spec` is
-// STORED (docs/CARD_IMAGES.md). A spec that carried everyone's raw `furthest`
-// and let `draw` decide what to hide would persist the spoiler in the database
-// for a picture that never shows it. Gating at the CALLER and handing this card
-// an already-covered point means the hidden number is never written down at all.
+// STORED (docs/CARD_IMAGES.md). A spec carrying everyone's raw `furthest` and
+// letting `draw` decide what to hide would persist the spoiler in the database
+// for a picture that never shows it.
 //
 // **A bar length IS a number**, which is why a covered point draws a thread with
 // no terminus rather than a shorter bar: hiding the numeral while drawing the
 // mark to scale would be the same disclosure in a costume.
 //
-// Three fields are deliberately absent from the spec — `total` (per-member, two
-// members may honestly disagree, and it publishes a run length nobody typed),
-// `completedAt` (nothing is paid out for finishing), and `lastWatchedDay`
-// (nothing may count the days since).
+// ## The disclosure this card cannot solve, and who owns it
+//
+// **The spoiler model is calibrated to ONE reader and the only delivery
+// mechanism is publication to many.** Everything above protects the person the
+// card was minted for: their own frontier is the boundary, and nothing past it
+// is drawn. It protects nobody else in the channel. A reader on episode 3 who
+// sees this card reads "on 14" and "on 6" as plain numerals, because those
+// points are at-or-behind the OWNER's spot and the picture has no idea anyone
+// else is looking.
+//
+// And the second half is sharper than the first: **a member's number is that
+// member's disclosure, not the owner's.** Alex consented to a comparison, not to
+// a channel. Naming it here the way WATCHING-TOGETHER.md names `completedAt`'s
+// and `total`'s disclosures, so the track building the share flow inherits the
+// question instead of rediscovering it.
+//
+// Settled already, and not this file's to re-decide: only a MEMBER of the
+// comparison may mint one, the card is drawn to the minter's own frontier, and
+// the share copy must say that posting publishes to that channel permanently —
+// before the post, not after.
+//
+// Three fields are deliberately absent from the spec: `furthest` for a covered
+// member (the whole defence), `completedAt` (nothing is paid out for finishing),
+// and `total` (per-member, two members may honestly disagree, and it publishes a
+// run length nobody typed).
 
 import { box, type CardNode, text } from "../node.js";
 import type { CardDefinition } from "../render.js";
@@ -50,18 +68,42 @@ import type { CardTheme } from "../theme.js";
 /**
  * Where one person is, as this card is ALLOWED to draw them.
  *
- * The caller decides which branch each member gets, using the same rule
- * app-core's `pastViewer` applies (`media-comparison-view.ts`): a member with no
- * `furthest` is open; a viewer with no `furthest` covers everybody; otherwise
- * covered exactly when `theirs.furthest > mine.furthest`.
+ * **The caller decides which branch each member gets, and the rule is
+ * `pastViewer` in app-core's `media-comparison-view.ts` — use that function,
+ * do not re-derive it.** It is restated here only so a reader knows what is
+ * being relied on, and it has FOUR clauses in this order:
+ *
+ *  1. **They finished and the viewer has not** (`theirs.completedAt !== undefined
+ *     && mine.completedAt === undefined`) → COVERED, whatever the numbers say.
+ *     This clause is the one most easily dropped and the most expensive to drop:
+ *     completion's mere presence "tells a viewer three episodes in that this
+ *     story is over and HAS an ending", so somebody who has finished must be
+ *     covered even when their `furthest` sits at or below the viewer's.
+ *  2. **They have marked nothing** (`theirs.furthest === undefined`) → open;
+ *     there is no position to protect.
+ *  3. **The viewer has marked nothing** (`mine.furthest === undefined`) →
+ *     COVERED; everything is past a point that does not exist.
+ *  4. **Otherwise** covered exactly when `theirs.furthest > mine.furthest`.
+ *
+ * An earlier revision of this docstring stated clauses 2–4 only. A caller
+ * implementing that literally left somebody who had FINISHED uncovered whenever
+ * their `furthest` was at or below the viewer's — publishing the exact structural
+ * spoiler clause 1 exists to prevent.
  */
 export type WatchingCardPoint =
-  /** At or behind the viewer's own point — there is nothing to protect, so the
-   *  number shows. `furthest` may legitimately be 0 (an episode 0, a prologue). */
+  /** At or behind the viewer's own point — nothing to protect, so the number
+   *  shows. `furthest` may legitimately be 0 (an episode 0, a prologue). */
   | { kind: "open"; furthest: number }
-  /** Past the viewer's own point. Carries NO number, on purpose — see the
-   *  header. This is the whole spoiler defence, and it is a shape, not a rule. */
-  | { kind: "covered" }
+  /**
+   * Past the viewer's own point. Carries NO position, on purpose.
+   *
+   * It DOES carry the last-watched day, exactly as `CoveredPosition` does, and
+   * for the reason that type gives: the day "is not a position and cannot spoil
+   * one", and it is "the whole of the warm reading the field exists for —
+   * whether the two of you are both still going". Dropping it is what made a
+   * watcher's card read as a redaction rather than as company.
+   */
+  | { kind: "covered"; lastWatched?: string }
   /** Bound their copy and marked nothing. A real state to be gentle about, and
    *  not a zero — `MediaComparisonMemberProgress.furthest` is absent, never 0. */
   | { kind: "unmarked" };
@@ -83,7 +125,14 @@ export interface WatchingCardPerson {
 }
 
 export interface WatchingCardSpec {
-  /** The shared display title, from `MediaComparison.title`. */
+  /**
+   * The shared display title, from `MediaComparison.title`.
+   *
+   * **Caller-supplied and unguardable.** It is whatever a catalog returned, so
+   * it can carry scripts the `-latin-` font subsets have no glyphs for and will
+   * render as tofu. Nothing in this package can prevent that; see
+   * `card-legibility.test.ts` §"what the cards can actually print".
+   */
   title: string;
   /** What is being counted — "episodes", "chapters". Optional; a point is still
    *  a point without a noun for it. */
@@ -112,31 +161,20 @@ const PAD_X = 20;
 const PAD_Y = 18;
 const ROW_TITLE = 27;
 const GAP_PLOT = 14;
-const ROW_PERSON = 24;
-const ROW_GAP = 6;
+const ROW_LABEL = 15;
+const GAP_LABEL_TRACK = 5;
+const BAR_H = 10;
+/** Name and reading on one line, the track under it — the same two-line row the
+ *  balance card uses, and what gives the reading room to say "Past your spot"
+ *  instead of a phrase invented to fit a narrow column. */
+const ROW_PERSON = ROW_LABEL + GAP_LABEL_TRACK + BAR_H;
+const ROW_GAP = 9;
 const GAP_FOOTER = 12;
 const ROW_FOOTER = 14;
-/** Two lines' worth, clamped — a caller's line length is not this card's to
- *  control, and the height is committed by `size()` before the text is seen. */
 const ROW_NOTE = 34;
 const NOTE_LINE_HEIGHT = 1.35;
 
-// ── Horizontal rhythm ───────────────────────────────────────────────────────
-
 const INNER = WIDTH - PAD_X * 2;
-const NAME_W = 76;
-const COL_GAP = 8;
-/**
- * The readout column, sized for its LONGEST string in its WIDEST face.
- *
- * "further along" is the widest thing this column ever holds, and OpenDyslexic
- * and Atkinson are materially wider than Inter — at 88px the phrase rendered
- * past the card's own padding and finished about 15px inside the border. "It
- * fits" is only ever a claim about the face it was measured in, which is why
- * the sample set carries an accessibility face at all.
- */
-const READ_W = 108;
-const TRACK_W = INNER - NAME_W - COL_GAP - READ_W - COL_GAP;
 /**
  * How much of the track is kept for the region past the viewer.
  *
@@ -145,15 +183,18 @@ const TRACK_W = INNER - NAME_W - COL_GAP - READ_W - COL_GAP;
  * beyond-zone whose width varied with the furthest point would encode the very
  * number it exists to withhold.
  */
-const BEYOND_W = 44;
+const BEYOND_W = 64;
 /** The part of the track that maps to points the viewer has already reached. */
-const KNOWN_W = TRACK_W - BEYOND_W;
-const BAR_H = 10;
+const KNOWN_W = INNER - BEYOND_W;
 /** Someone who has marked anything at all never renders as nothing. */
 const MIN_BAR = 3;
 
 /** How many rows the picture carries before it starts saying "+N more". */
 const MAX_ROWS = 6;
+
+/** The app's own words for a place past the viewer's, from
+ *  `media-comparison-view.ts` — one word for one thing, across surfaces. */
+const PAST_SPOT = "Past your spot";
 
 /** Ascending by join time, ties left in the caller's order (sort is stable).
  *  Never by position — see the header. */
@@ -168,8 +209,8 @@ function ordered(people: WatchingCardPerson[]): WatchingCardPerson[] {
  *
  * The overflow is dropped by JOIN TIME, never by point — dropping the lowest
  * positions would be a ranking performed by omission. The viewer is always
- * kept, whenever they joined: the reference line is theirs, and a picture that
- * drops it has no boundary left to draw.
+ * kept, whenever they joined: the boundary is theirs, and a picture that drops
+ * it has nothing left to draw the boundary against.
  */
 function drawnRows(spec: WatchingCardSpec): {
   people: WatchingCardPerson[];
@@ -192,9 +233,8 @@ function drawnRows(spec: WatchingCardSpec): {
  * — or `null` when they have none.
  *
  * `null` is the honest answer for a WATCHER (who binds nothing and has no point
- * at all) and for a participant who has marked nothing. It protects everything,
- * because every point is past a point that does not exist — which is exactly
- * what `pastViewer` concludes from an absent `mine.furthest`.
+ * at all) and for a participant who has marked nothing, and it covers
+ * everything, which is exactly what `pastViewer`'s clause 3 concludes.
  */
 function boundary(spec: WatchingCardSpec): number | null {
   const you = spec.people.find((p) => p.you);
@@ -202,16 +242,23 @@ function boundary(spec: WatchingCardSpec): number | null {
 }
 
 /**
- * Whether this row may say its number.
+ * Whether this row must withhold its number.
  *
- * Fails CLOSED: with no boundary, an `open` point is a caller that forgot to
- * gate, and the card covers it rather than drawing a number the viewer has not
- * earned the right to see. That is not merely defensive — it is the correct
- * reading, since everything is past a viewer who has marked nothing.
+ * Fails CLOSED in BOTH directions a caller can get wrong:
+ *
+ *  - no boundary at all → everything is covered (clause 3);
+ *  - an `open` point that is nonetheless past the boundary → covered.
+ *
+ * The second is not hypothetical tidiness. The bar is clamped to `KNOWN_W`
+ * either way, so a mis-branched point leaked nothing geometrically — but the
+ * NUMERAL escaped into the reading and into `alt`, which is the whole
+ * disclosure. A card that says it fails closed has to actually do it.
  */
 function covered(person: WatchingCardPerson, bound: number | null): boolean {
   if (person.point.kind === "unmarked") return false;
-  return person.point.kind === "covered" || bound === null;
+  if (person.point.kind === "covered") return true;
+  if (bound === null) return true;
+  return person.point.furthest > bound;
 }
 
 /** How far along the known region a point sits, in px. */
@@ -239,21 +286,58 @@ function bodyHeight(spec: WatchingCardSpec): number {
   );
 }
 
-/** The footer's left half: who is here, what is counted, who was left out. */
+/**
+ * The footer's left half.
+ *
+ * **It counts nothing about people, deliberately.** It used to read
+ * "N watching together", which invented a number the app refuses to show — the
+ * app renders the membership as an unnumbered heading with avatars — and which
+ * was wrong on its own terms: `people` is BOUND PARTICIPANTS only, so a watcher
+ * reading their own card was told "3 watching together" while being the fourth
+ * person watching it. In the empty branch it printed "0 watching together"
+ * beside an `alt` that said nobody's place could be shown.
+ *
+ * What is left is the unit the numbers are in, and how many rows the PICTURE
+ * dropped — a fact about this drawing, which a reader cannot otherwise know.
+ */
 function footerLine(spec: WatchingCardSpec): string {
-  const all = spec.people;
   const { hidden } = drawnRows(spec);
-  const sole = all.length === 1 ? all[0] : undefined;
-  // A single entry is a first-class arrangement, never a half-loaded one — so
-  // it reads as a state of affairs and not as a shortfall.
-  const together = sole
-    ? sole.you
-      ? "just you so far"
-      : `just ${sole.name} so far`
-    : `${all.length} watching together`;
-  return [together, spec.unit, hidden > 0 ? `+${hidden} more` : null]
+  return [spec.unit, hidden > 0 ? `+${hidden} more` : null]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** What one row says on its right-hand side. */
+function reading(person: WatchingCardPerson, bound: number | null): string {
+  if (covered(person, bound)) {
+    // Parenthesised rather than dot-separated, so this is the SAME string the
+    // alt text uses: one form reads aloud cleanly and cannot drift from the
+    // other, and the card already spends its middle dot on the footer.
+    const day =
+      person.point.kind === "covered" && person.point.lastWatched
+        ? ` (last watched ${person.point.lastWatched})`
+        : "";
+    return `${PAST_SPOT}${day}`;
+  }
+  if (person.point.kind === "open") return `on ${person.point.furthest}`;
+  return "nothing marked yet";
+}
+
+/** Every string this card can draw for one spec — swept by the glyph guard.
+ *  Keep it in step with `draw`: a literal added there and not here is a
+ *  character nothing checks. */
+export function watchingCopy(spec: WatchingCardSpec): string[] {
+  const { people } = drawnRows(spec);
+  const bound = boundary(spec);
+  return [
+    spec.title,
+    ...people.map((p) => (p.you ? "you" : p.name)),
+    ...people.map((p) => reading(p, bound)),
+    people.length === 0 ? "nobody's place to show yet" : "",
+    footerLine(spec),
+    "Pendi",
+    spec.note ?? "",
+  ].filter((s) => s.length > 0);
 }
 
 function personRow(
@@ -267,13 +351,10 @@ function personRow(
   // and the whole track is "somewhere past you".
   const threadLeft = bound === null ? 0 : KNOWN_W;
   /**
-   * How much solid bar this row gets.
-   *
    * A COVERED place is past the entire known region by definition, so it fills
    * that region and the thread carries on from the end of it. Drawing only the
-   * thread — the first cut of this card — left the row blank up to the boundary,
-   * so the one person the card is telling you has got further than you was the
-   * one person whose row looked empty.
+   * thread left the row blank up to the boundary, so the one person the card is
+   * telling you has got further was the one whose row looked empty.
    */
   const barW =
     bound === null
@@ -285,34 +366,55 @@ function personRow(
           : 0;
 
   return box(
-    { height: ROW_PERSON, flexShrink: 0, alignItems: "center", gap: COL_GAP },
+    { flexDirection: "column", width: INNER, flexShrink: 0 },
 
     box(
-      { width: NAME_W, flexShrink: 0, overflow: "hidden" },
+      {
+        height: ROW_LABEL,
+        width: INNER,
+        alignItems: "baseline",
+        justifyContent: "space-between",
+      },
+      box(
+        { flexShrink: 1, overflow: "hidden" },
+        text(
+          {
+            fontSize: 11,
+            // A picture drawn for someone should address them.
+            fontWeight: person.you ? 500 : 400,
+            color: t.token("foreground"),
+            display: "-webkit-box",
+            WebkitBoxOrient: "vertical",
+            WebkitLineClamp: 1,
+            overflow: "hidden",
+          },
+          person.you ? "you" : person.name,
+        ),
+      ),
       text(
         {
           fontSize: 11,
-          // A picture drawn for someone should address them.
-          fontWeight: person.you ? 500 : 400,
-          color: t.token("foreground"),
-          display: "-webkit-box",
-          WebkitBoxOrient: "vertical",
-          WebkitLineClamp: 1,
-          overflow: "hidden",
+          flexShrink: 0,
+          // Never the accent: 11px is body text, and DESIGN.md is explicit that
+          // `mark` clears 3:1 for a graphical object and NOT the 4.5:1 small
+          // text needs. The bar carries the accent; the words carry the ink.
+          color:
+            open === null ? t.token("muted-foreground") : t.token("foreground"),
+          whiteSpace: "nowrap",
         },
-        person.you ? "you" : person.name,
+        reading(person, bound),
       ),
     ),
 
     box(
       {
         position: "relative",
-        width: TRACK_W,
-        height: ROW_PERSON,
+        width: INNER,
+        height: BAR_H,
         flexShrink: 0,
+        marginTop: GAP_LABEL_TRACK,
         alignItems: "center",
       },
-      // The known part of their point, to scale, in the accent.
       barW > 0 &&
         box({
           width: barW,
@@ -330,40 +432,28 @@ function personRow(
         box({
           position: "absolute",
           left: threadLeft,
-          top: (ROW_PERSON - 1) / 2,
-          width: TRACK_W - threadLeft,
+          top: (BAR_H - 1) / 2,
+          width: INNER - threadLeft,
           height: 0,
           borderTopWidth: 1,
           borderTopStyle: "dashed",
           borderTopColor: t.token("muted-foreground"),
         }),
-    ),
-
-    box(
-      {
-        width: READ_W,
-        flexShrink: 0,
-        justifyContent: "flex-end",
-        alignItems: "center",
-      },
-      text(
-        {
-          fontSize: 11,
-          // Never the accent: 11px is body text, and DESIGN.md is explicit that
-          // `mark` clears 3:1 for a graphical object and NOT the 4.5:1 small
-          // text needs. The bar carries the accent; the number carries the ink.
-          color:
-            open === null ? t.token("muted-foreground") : t.token("foreground"),
-          whiteSpace: "nowrap",
-        },
-        hidden
-          ? "further along"
-          : open !== null
-            ? String(open.furthest)
-            : // Bound and marked nothing — a real state, and one to be gentle
-              // about. Not a zero, and not a shortfall.
-              "—",
-      ),
+      // The boundary — where the viewer is — dashed and ON TOP of the bar, for
+      // the reason `progress.ts` records about its goal line. One tick per row
+      // rather than one line down the plot: the rows are two lines tall now, and
+      // a full-height rule would strike through every name.
+      bound !== null &&
+        box({
+          position: "absolute",
+          left: KNOWN_W,
+          top: -2,
+          width: 0,
+          height: BAR_H + 4,
+          borderLeftWidth: 1,
+          borderLeftStyle: "dashed",
+          borderLeftColor: t.token("muted-foreground"),
+        }),
     ),
   );
 }
@@ -379,13 +469,22 @@ export const watchingCard: CardDefinition<WatchingCardSpec> = {
     if (people.length === 0) {
       return `${spec.title} — nobody's place to show yet.`;
     }
-    // The alt text withholds exactly what the picture withholds, and it does so
-    // for the same structural reason: a covered point has no number in it to
-    // print. A reader who cannot see the drawing must not be handed what it
-    // declined to draw, or the whole boundary is decorative.
+    // The alt text withholds exactly what the picture withholds, and for the
+    // same structural reason: a covered point has no position in it to print.
     const places = people.map((p) => {
       const who = p.you ? "you" : p.name;
-      if (covered(p, bound)) return `${who} further along`;
+      // A covered row is never the viewer — nobody is past their own point —
+      // so the third person reads correctly here by construction.
+      if (covered(p, bound)) {
+        // Parenthesised, not comma-joined: the places are themselves a
+        // comma-separated list, and a comma here made one person's day read as
+        // the next person's entry.
+        const day =
+          p.point.kind === "covered" && p.point.lastWatched
+            ? ` (last watched ${p.point.lastWatched})`
+            : "";
+        return `${who} past your spot${day}`;
+      }
       if (p.point.kind === "open") return `${who} on ${p.point.furthest}`;
       return `${who} ${p.you ? "have" : "has"} marked nothing yet`;
     });
@@ -401,7 +500,6 @@ export const watchingCard: CardDefinition<WatchingCardSpec> = {
   draw(spec, t) {
     const { people } = drawnRows(spec);
     const bound = boundary(spec);
-    const height = plotHeight(people.length);
 
     return box(
       {
@@ -446,10 +544,8 @@ export const watchingCard: CardDefinition<WatchingCardSpec> = {
 
       box(
         {
-          position: "relative",
           flexDirection: "column",
           width: INNER,
-          height,
           flexShrink: 0,
           gap: ROW_GAP,
         },
@@ -457,28 +553,13 @@ export const watchingCard: CardDefinition<WatchingCardSpec> = {
         // Nobody's positions are visible — a watcher whose participants are all
         // hidden by a block or a lapsed consent. Rare, and not an error.
         people.length === 0 &&
-          text(
-            { fontSize: 12, color: t.token("muted-foreground") },
-            "nobody's place to show yet",
+          box(
+            { height: ROW_PERSON, alignItems: "center" },
+            text(
+              { fontSize: 12, color: t.token("muted-foreground") },
+              "nobody's place to show yet",
+            ),
           ),
-        // The boundary, ON TOP of the rows and dashed.
-        //
-        // Underneath, it would be occluded by exactly the marks a reader wants
-        // to read it against — `progress.ts` learned the same about its goal
-        // line. Drawn only when there IS a boundary: with nothing marked on the
-        // viewer's side there is no "where you are" to mark, and a line at the
-        // origin would claim one.
-        bound !== null &&
-          box({
-            position: "absolute",
-            left: NAME_W + COL_GAP + KNOWN_W,
-            top: 0,
-            width: 0,
-            height,
-            borderLeftWidth: 1,
-            borderLeftStyle: "dashed",
-            borderLeftColor: t.token("muted-foreground"),
-          }),
       ),
 
       box(

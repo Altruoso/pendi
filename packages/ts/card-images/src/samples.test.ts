@@ -18,7 +18,6 @@ import {
   DEFAULT_APPEARANCE,
   resolveAppearancePrefs,
 } from "@pendi/types";
-import type { CycleNeedRow } from "@pendi/types";
 import { describe, expect, it } from "vitest";
 import {
   allowanceCard,
@@ -31,6 +30,11 @@ import {
   type WatchingCardSpec,
 } from "./cards/index.js";
 import { renderCard } from "./render.js";
+import {
+  ENGINE_NEED_ROWS,
+  ENGINE_NEED_ROWS_UNLOGGED,
+  WATCHING_FIXTURE,
+} from "./test-fixtures.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT = resolve(here, "../samples");
@@ -361,53 +365,14 @@ describe("the allowance card", () => {
 
 // ── The balance card ────────────────────────────────────────────────────────
 //
-// The rows are `cycleDonutModel(...).needRows` as the engine emits them, down to
-// the `amount` strings and the `src` provenance chips — a fixture that reworded
-// them would be testing a shape this card never receives. Obligations is over
-// its ceiling on purpose: that is the state most at risk of being drawn as a
-// failure, and it must not be.
-
-const BALANCE_ROWS: CycleNeedRow[] = [
-  {
-    label: "Sleep",
-    color: "var(--kind-rest)",
-    value: 440,
-    target: 480,
-    amount: "7h 20m · target 8h",
-    src: "measured",
-  },
-  {
-    label: "You time",
-    color: "var(--kind-personal)",
-    value: 150,
-    floor: 120,
-    ceil: 300,
-    target: 210,
-    amount: "2½h · target 3½h",
-    src: "suggested",
-  },
-  {
-    label: "Social",
-    color: "var(--kind-connection)",
-    value: 45,
-    target: 60,
-    amount: "45m · target 1h",
-    src: "logged",
-  },
-  {
-    label: "Obligations",
-    color: "var(--kind-work)",
-    value: 540,
-    ceil: 480,
-    ceilingMode: true,
-    amount: "9h · ceiling 8h",
-    src: "yours",
-  },
-];
+// The rows are real `cycleDonutModel(...).needRows` output — see
+// `test-fixtures.ts`, which records the three ways an invented fixture got them
+// wrong. Obligations is over its ceiling on purpose: that is the state most at
+// risk of being drawn as a failure, and it must not be.
 
 const BALANCE_SPEC: BalanceCardSpec = {
   tense: "today",
-  rows: BALANCE_ROWS,
+  rows: ENGINE_NEED_ROWS,
   note: "A heavy one — the ceiling is a note, not a verdict.",
 };
 
@@ -449,8 +414,15 @@ const BALANCE_CASES: {
     // A cycle already lived, and one still ahead — the tense is the only thing
     // that changes, and it changes words rather than geometry.
     name: "past-umber-honey",
-    spec: { tense: "past", rows: BALANCE_ROWS },
+    spec: { tense: "past", rows: ENGINE_NEED_ROWS },
     appearance: appearance({ theme: "umber", accent: "honey" }),
+  },
+  {
+    // Nothing measured and nothing logged — the `·` form, and every `src` null,
+    // so a reviewer can see the provenance chips genuinely disappear.
+    name: "unlogged-dawn-clementine",
+    spec: { tense: "today", rows: ENGINE_NEED_ROWS_UNLOGGED },
+    appearance: DEFAULT_APPEARANCE,
   },
   {
     name: "empty-dawn-clementine",
@@ -481,38 +453,13 @@ describe("the balance card", () => {
 
 // ── The watching card ───────────────────────────────────────────────────────
 //
-// Sam joined FIRST and is further along; Alex joined LAST and is behind — so
-// join order and position order disagree in this fixture, and a picture that
-// ever came out sorted by position would be visible at a glance.
+// The fixture's JOIN order (Alex, Sam, Jo, Robin) crosses its POSITION order
+// (Sam, Robin, Alex, Jo), so the drawn bars are 127px, 296px, 0px, 296px — not
+// a descending staircase. `test-fixtures.ts` records why that matters: the
+// earlier fixture had the two orders coincide, so every sample rendered the
+// podium WATCHING-TOGETHER.md forbids while the comments claimed otherwise.
 
-const WATCHING_SPEC: WatchingCardSpec = {
-  title: "Dungeon Meshi",
-  unit: "episodes",
-  people: [
-    {
-      name: "Sam",
-      joinedAt: "2026-07-01T10:00:00.000Z",
-      point: { kind: "covered" },
-    },
-    {
-      name: "Robin",
-      joinedAt: "2026-07-02T10:00:00.000Z",
-      point: { kind: "open", furthest: 14 },
-      you: true,
-    },
-    {
-      name: "Alex",
-      joinedAt: "2026-07-03T10:00:00.000Z",
-      point: { kind: "open", furthest: 6 },
-    },
-    {
-      name: "Jo",
-      joinedAt: "2026-07-04T10:00:00.000Z",
-      point: { kind: "unmarked" },
-    },
-  ],
-  note: "You are all somewhere in the same story, which is the whole point.",
-};
+const WATCHING_SPEC = WATCHING_FIXTURE;
 
 /** A watcher binds nothing, so they have no point of their own and every place
  *  is past it. The picture is honest rather than empty. */

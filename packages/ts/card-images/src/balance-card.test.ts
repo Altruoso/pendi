@@ -14,48 +14,13 @@ import { DEFAULT_APPEARANCE } from "@pendi/types";
 import { describe, expect, it } from "vitest";
 import { balanceCard, type BalanceCardSpec } from "./cards/index.js";
 import { renderCard } from "./render.js";
+import { ENGINE_NEED_ROWS } from "./test-fixtures.js";
 import { cardTheme } from "./theme.js";
 
-/** `cycleDonutModel(...).needRows` as the engine emits them. Obligations is
- *  deliberately OVER its ceiling — the state most at risk of being drawn as a
- *  failure. */
-const ROWS: CycleNeedRow[] = [
-  {
-    label: "Sleep",
-    color: "var(--kind-rest)",
-    value: 440,
-    target: 480,
-    amount: "7h 20m · target 8h",
-    src: "measured",
-  },
-  {
-    label: "You time",
-    color: "var(--kind-personal)",
-    value: 150,
-    floor: 120,
-    ceil: 300,
-    target: 210,
-    amount: "2½h · target 3½h",
-    src: "suggested",
-  },
-  {
-    label: "Social",
-    color: "var(--kind-connection)",
-    value: 45,
-    target: 60,
-    amount: "45m · target 1h",
-    src: "logged",
-  },
-  {
-    label: "Obligations",
-    color: "var(--kind-work)",
-    value: 540,
-    ceil: 480,
-    ceilingMode: true,
-    amount: "9h · ceiling 8h",
-    src: "yours",
-  },
-];
+/** Real `cycleDonutModel(...).needRows` output — `test-fixtures.ts` records
+ *  what an invented one got wrong. Obligations is deliberately OVER its
+ *  ceiling: the state most at risk of being drawn as a failure. */
+const ROWS: CycleNeedRow[] = ENGINE_NEED_ROWS;
 
 const SPEC: BalanceCardSpec = { tense: "today", rows: ROWS };
 
@@ -178,20 +143,26 @@ describe("the balance card", () => {
     for (const row of ROWS) expect(alt).toContain(row.amount);
   });
 
-  // A suggested default must not read as something the person chose.
+  // `src` is VALUE provenance — where the number on the bar came from — and the
+  // engine emits exactly two non-null values. "yours"/"suggested" describe
+  // TARGET provenance and are prose in `balance-section.svelte`, never a
+  // `CycleNeedRow` field; an earlier fixture mixed the two axes into one column
+  // so that adjacent rows meant different things.
   it("says which number is speaking", () => {
     const alt = balanceCard.alt(SPEC);
-    for (const src of ["measured", "suggested", "logged", "yours"]) {
-      expect(alt).toContain(src);
-    }
+    expect(alt).toContain("measured");
+    expect(alt).toContain("logged");
+    expect(alt).not.toContain("suggested");
+    expect(alt).not.toContain("yours");
   });
 
   // A ceiling and a target are the same mark on the card, so the difference has
-  // to survive in words or it is lost entirely.
+  // to survive in words.
   it("tells a ceiling apart from a target in words", () => {
     const alt = balanceCard.alt(SPEC);
     expect(alt).toContain("Obligations 9h · ceiling 8h (a ceiling)");
-    expect(alt).not.toContain("Sleep 7h 20m · target 8h (a ceiling)");
+    expect(alt).toContain("Sleep slept 7½h of 8h");
+    expect(alt).not.toContain("Sleep slept 7½h of 8h (a ceiling)");
   });
 
   // ── Geometry ────────────────────────────────────────────────────────────
@@ -202,12 +173,12 @@ describe("the balance card", () => {
     const card = await renderCard(balanceCard, SPEC, DEFAULT_APPEARANCE);
     const widths = bars(card.svg).map((p) => p.width);
     const [sleep, you, social, obligations] = widths;
-    // Values are 440 / 150 / 45 / 540, so the widths must be in that ratio.
+    // Values are 450 / 90 / 120 / 540, so the widths must be in that ratio.
     expect(obligations).toBeGreaterThan(sleep);
-    expect(sleep).toBeGreaterThan(you);
-    expect(you).toBeGreaterThan(social);
-    expect(sleep / obligations).toBeCloseTo(440 / 540, 1);
-    expect(social / sleep).toBeCloseTo(45 / 440, 1);
+    expect(sleep).toBeGreaterThan(social);
+    expect(social).toBeGreaterThan(you);
+    expect(sleep / obligations).toBeCloseTo(450 / 540, 1);
+    expect(you / sleep).toBeCloseTo(90 / 450, 1);
   });
 
   // Both references are dashed, and a dash is a claim only the vector settles:

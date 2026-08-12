@@ -30,9 +30,18 @@ import {
   resolveAppearancePrefs,
 } from "@pendi/types";
 import { describe, expect, it } from "vitest";
-import { CARD_DEFINITIONS, type CardKind } from "./cards/index.js";
-import { contrastRatio } from "./color.js";
+import { allowanceCopy } from "./cards/allowance.js";
+import { balanceCopy } from "./cards/balance.js";
+import {
+  CARD_DEFINITIONS,
+  type CardKind,
+  allowanceCard,
+} from "./cards/index.js";
+import { progressCopy } from "./cards/progress.js";
+import { watchingCopy } from "./cards/watching.js";
+import { contrastRatio, oklabDistance } from "./color.js";
 import { type CardDefinition, renderCard } from "./render.js";
+import { ENGINE_NEED_ROWS, WATCHING_FIXTURE } from "./test-fixtures.js";
 import { type CardTheme, MARK_MIN_CONTRAST, cardTheme } from "./theme.js";
 
 /** WCAG 2.2 AA for body text. The card's smallest type is 11px. */
@@ -103,20 +112,6 @@ describe.each(APPEARANCES)("the cards on $theme / $accent / $style", ({
   });
 });
 
-// ── Every card draws from the measured set, and only from it ────────────────
-//
-// The sweep above measures FIVE colours, and its whole value rests on a claim
-// nothing was checking: that those five are the only colours a card actually
-// puts on its surface. A new card reaching for `--kind-rest`, `--destructive`
-// or a raw `--primary` would draw something no assertion in this file has ever
-// looked at, and every test above would stay green.
-//
-// So this points the checker at the rendered SVG and holds it to the same set —
-// which is what turns "a future card that reaches for a token without asking
-// what it measures will trip these" from a comment into a test.
-//
-// It also enumerates `CARD_DEFINITIONS`, so a card added without a fixture
-// fails here rather than being quietly skipped.
 /**
  * One representative spec per registered kind.
  *
@@ -145,72 +140,57 @@ const FIXTURES: {
       exhausted: false,
     },
   },
-  balance: {
-    tense: "today",
-    rows: [
-      {
-        label: "Sleep",
-        color: "var(--kind-rest)",
-        value: 440,
-        target: 480,
-        amount: "7h 20m · target 8h",
-        src: "measured",
-      },
-      {
-        label: "You time",
-        color: "var(--kind-personal)",
-        value: 150,
-        floor: 120,
-        ceil: 300,
-        target: 210,
-        amount: "2½h · target 3½h",
-        src: "suggested",
-      },
-      {
-        label: "Social",
-        color: "var(--kind-connection)",
-        value: 45,
-        target: 60,
-        amount: "45m · target 1h",
-        src: "logged",
-      },
-      {
-        label: "Obligations",
-        color: "var(--kind-work)",
-        value: 540,
-        ceil: 480,
-        ceilingMode: true,
-        amount: "9h · ceiling 8h",
-        src: "yours",
-      },
-    ],
-    note: "A line in Pendi's voice.",
-  },
-  watching: {
-    title: "Dungeon Meshi",
-    unit: "episodes",
-    people: [
-      {
-        name: "Sam",
-        joinedAt: "2026-07-01T10:00:00.000Z",
-        point: { kind: "covered" },
-      },
-      {
-        name: "You",
-        joinedAt: "2026-07-02T10:00:00.000Z",
-        point: { kind: "open", furthest: 14 },
-        you: true,
-      },
-      {
-        name: "Alex",
-        joinedAt: "2026-07-03T10:00:00.000Z",
-        point: { kind: "unmarked" },
-      },
-    ],
-    note: "A line in Pendi's voice.",
-  },
+  balance: { tense: "today", rows: ENGINE_NEED_ROWS },
+  watching: WATCHING_FIXTURE,
 };
 
+/**
+ * The four allowance states, because the sweeps below are only as broad as what
+ * they are handed and one fixture selects exactly one of them.
+ *
+ * The other three cards have a single drawn shape plus an empty branch; this one
+ * has four genuinely different bodies, and three of them were never rendered by
+ * any sweep in this file.
+ */
+const ALLOWANCE_STATES: Parameters<typeof allowanceCard.draw>[0][] = [
+  FIXTURES.allowance,
+  {
+    entitled: true,
+    usage: {
+      tokensUsed: 10_000_000,
+      tokenBudget: 10_000_000,
+      periodDays: 30,
+      exhausted: true,
+    },
+  },
+  {
+    entitled: true,
+    usage: {
+      tokensUsed: 4_000_000,
+      tokenBudget: null,
+      periodDays: 30,
+      exhausted: false,
+    },
+  },
+  { entitled: true },
+  {
+    entitled: false,
+    usage: { tokensUsed: 0, tokenBudget: 0, periodDays: 30, exhausted: true },
+  },
+];
+
+// ── Every card draws from the measured set, and only from it ────────────────
+//
+// The per-appearance sweep at the top measures FIVE colours, and its whole value
+// rests on a claim nothing was checking: that those five are the only colours a
+// card actually puts on its surface. A new card reaching for `--kind-rest`,
+// `--destructive` or a raw `--primary` would draw something no assertion above
+// has ever looked at, and every one of them would stay green.
+//
+// So this points the checker at the rendered SVG. The allow-list is PER CARD,
+// not one widened set: adding `--kind-*` globally so the balance card could pass
+// would have handed the same permission to every other card — loosening the
+// guard in order to satisfy it.
 describe("what the cards actually put on the paper", () => {
   /** The appearances that have historically been the hard ones, plus the two
    *  non-default axes. A card either reaches for an unmeasured token or it does
@@ -307,9 +287,16 @@ describe("what the cards actually put on the paper", () => {
 // sample containing the new character — an entry added on the assumption that a
 // subset "probably" has it would restore exactly the hole this closes.
 describe("what the cards can actually print", () => {
-  /** Verified by eye in `samples/`: the middle dot, the em dash, and the
-   *  vulgar fractions the engine's own `hoursish` emits. */
-  const VERIFIED_NON_ASCII = new Set([..."·—½¼¾"]);
+  /**
+   * Verified by eye in `samples/`: the middle dot, the em dash, and the ONE
+   * vulgar fraction `hoursish` can emit.
+   *
+   * `¼` and `¾` were in this set and are gone: `hoursish` snaps to half hours
+   * and can never produce them, so nothing has ever rendered one and nobody has
+   * looked at one. An entry here on the assumption that a subset "probably" has
+   * the glyph restores exactly the hole this closes.
+   */
+  const VERIFIED_NON_ASCII = new Set([..."·—½"]);
 
   const unprintable = (s: string): string[] => [
     ...new Set(
@@ -321,15 +308,67 @@ describe("what the cards can actually print", () => {
 
   const kinds = Object.keys(CARD_DEFINITIONS) as CardKind[];
 
-  it.each(kinds)("%s prints only characters the fonts carry", (kind) => {
-    const definition = CARD_DEFINITIONS[kind] as CardDefinition<unknown>;
-    // `alt` mirrors the face of the card — it is the same copy, and bot-core's
-    // floor requires it to say everything the picture says — so sweeping it
-    // reaches the literals a card draws.
+  /**
+   * The strings each card actually DRAWS, per state.
+   *
+   * The first version of this guard swept `alt` and justified it with "`alt`
+   * mirrors the face of the card". That is false, and provably so: putting
+   * `"per wake→sleep cycle"` back at its original site — the balance card's
+   * drawn footer — left every test in this file green, because `alt` builds its
+   * own sentence and never touches that literal. The same held for the
+   * allowance card's spent-state line, which is drawn but only reaches `alt` in
+   * a state no fixture selected.
+   *
+   * So each card exports the copy it draws, and this sweeps that instead.
+   */
+  const drawnCopy: { [K in CardKind]: string[] } = {
+    progress: progressCopy(FIXTURES.progress),
+    balance: [
+      ...balanceCopy(FIXTURES.balance),
+      // The empty branch draws its own line, which no populated spec reaches.
+      ...balanceCopy({ tense: "past", rows: [] }),
+      ...balanceCopy({ tense: "ahead", rows: [] }),
+    ],
+    // Four genuinely different bodies; one fixture selects exactly one of them.
+    allowance: ALLOWANCE_STATES.flatMap(allowanceCopy),
+    watching: [
+      ...watchingCopy(FIXTURES.watching),
+      ...watchingCopy({ ...FIXTURES.watching, people: [] }),
+    ],
+  };
+
+  it.each(kinds)("%s draws only characters the fonts carry", (kind) => {
+    const offending = drawnCopy[kind].flatMap(unprintable);
     expect(
-      unprintable(definition.alt(FIXTURES[kind])),
+      [...new Set(offending)],
       `${kind} would draw a character with no glyph in the shipped subsets`,
     ).toEqual([]);
+  });
+
+  // `alt` is swept too, because a text-only platform prints it and bot-core's
+  // floor makes it the complete answer — but it is a SECOND surface, not a
+  // proxy for the first.
+  it.each(kinds)("%s describes itself in the same characters", (kind) => {
+    const definition = CARD_DEFINITIONS[kind] as CardDefinition<unknown>;
+    expect(unprintable(definition.alt(FIXTURES[kind]))).toEqual([]);
+  });
+
+  /**
+   * What this guard CANNOT cover, stated so nobody mistakes it for total.
+   *
+   * Every string above is authored in this package. None of the runtime copy is:
+   * `WatchingCardSpec.title` is a catalog title, `people[].name` is a display
+   * name, `CycleNeedRow.label`/`.amount` are the engine's, and every card's
+   * `note` is the caller's. A Japanese media title tofus under the `-latin-`
+   * subsets and nothing here can prevent it — the fix would be a font with the
+   * coverage, not an assertion.
+   *
+   * The mechanism does work on such a string, which is what this proves; it
+   * simply has nothing to be pointed at until render time.
+   */
+  it("would catch a caller-supplied title it cannot actually guard", () => {
+    const foreign = { ...FIXTURES.watching, title: "ダンジョン飯" };
+    expect(unprintable(watchingCopy(foreign).join(""))).not.toEqual([]);
   });
 
   // The checker has to be able to FAIL, or the four assertions above are
@@ -404,15 +443,46 @@ describe("the kind family as a mark", () => {
     );
   });
 
-  // Six kinds drawn beside each other are only telling apart if they stay
-  // distinct AFTER correction — pushing four of Dawn's hues toward the same
-  // lightness is exactly the way this remedy could go wrong.
-  it("keeps the six kinds distinct from each other on every theme", () => {
+  /**
+   * Six kinds drawn beside each other are only tellable apart if they stay
+   * distinct AFTER correction, and on Dawn four of them move at once — this is
+   * the failure mode `markOf` itself could introduce.
+   *
+   * **Measured in OKLab, not by identity.** The first version asserted
+   * `new Set(marks).size === 6`, which only fails on an exact byte collision
+   * between two independently-authored hues — near-unfailable, since `markOf`
+   * preserves hue and chroma and only ever moves lightness. That is a guard
+   * that cannot bite. The floor is 0.03 against a measured worst pair of about
+   * 0.075, so it has real headroom and would still catch a correction that
+   * flattened two kinds toward each other.
+   */
+  it("keeps the six kinds far enough apart to tell apart, on every theme", () => {
     for (const theme of CONCRETE_APPEARANCE_THEMES) {
       const t = themeFor(theme, "clementine", "default");
-      const marks = KIND_TOKENS.map((k) => t.markOf(`var(--${k})`));
-      expect(new Set(marks).size, theme).toBe(KIND_TOKENS.length);
+      const marks = KIND_TOKENS.map((k) => ({
+        k,
+        rgba: t.rgba(t.markOf(`var(--${k})`)),
+      }));
+      for (let i = 0; i < marks.length; i++) {
+        for (let j = i + 1; j < marks.length; j++) {
+          expect(
+            oklabDistance(marks[i].rgba, marks[j].rgba),
+            `${theme}: ${marks[i].k} vs ${marks[j].k}`,
+          ).toBeGreaterThan(0.03);
+        }
+      }
     }
+  });
+
+  // …and the measure itself must be able to fail, or the sweep above is
+  // decoration: a colour is zero from itself.
+  it("measures distinctness with something that can report zero", () => {
+    const t = themeFor("dawn", "clementine", "default");
+    const rest = t.rgba(t.markOf("var(--kind-rest)"));
+    expect(oklabDistance(rest, rest)).toBe(0);
+    expect(
+      oklabDistance(rest, t.rgba(t.markOf("var(--kind-work)"))),
+    ).toBeGreaterThan(0);
   });
 });
 

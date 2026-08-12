@@ -121,9 +121,19 @@ export interface CardTheme {
    */
   readonly mark: string;
   /**
-   * ANY colour, moved in lightness only until it is legible as a mark on this
-   * card's own paper. {@link CardTheme.mark} is exactly
+   * Any **opaque** colour, moved in lightness only until it is legible as a
+   * mark on this card's own paper. {@link CardTheme.mark} is exactly
    * `markOf('var(--primary)')`.
+   *
+   * **Opaque is a precondition, not a detail.** {@link contrastRatio} is
+   * documented for two opaque colours and ignores alpha entirely, so a
+   * translucent input is measured as though it were solid: `markOf` would hand
+   * back `rgba(255,0,0,0.3)` untouched, reporting 3.597:1 for something that
+   * composites over the card's paper at roughly 1.3:1. Nothing in this package
+   * passes one today — every `--kind-*` and `--primary` value is opaque, and
+   * app.css's translucent tokens are scrims rather than marks — but the
+   * guarantee is about the argument, not about today's callers. Composite
+   * against the background first, or do not use this.
    *
    * **The accent is not the only family that needs this.** The `--kind-*` hues
    * are tuned as soft block tints inside the app, where they sit under text and

@@ -16,38 +16,20 @@ import { DEFAULT_APPEARANCE } from "@pendi/types";
 import { describe, expect, it } from "vitest";
 import { watchingCard, type WatchingCardSpec } from "./cards/index.js";
 import { renderCard } from "./render.js";
+import {
+  WATCHING_BY_POSITION,
+  WATCHING_FIXTURE,
+  WATCHING_PEOPLE,
+} from "./test-fixtures.js";
 
-/** Sam joined first and is further along; Alex joined last and is behind. So
- *  join order and position order DISAGREE, which is what makes the ordering
- *  test mean something. */
-const SPEC: WatchingCardSpec = {
-  title: "Dungeon Meshi",
-  unit: "episodes",
-  people: [
-    {
-      name: "Sam",
-      joinedAt: "2026-07-01T10:00:00.000Z",
-      point: { kind: "covered" },
-    },
-    {
-      name: "Robin",
-      joinedAt: "2026-07-02T10:00:00.000Z",
-      point: { kind: "open", furthest: 14 },
-      you: true,
-    },
-    {
-      name: "Alex",
-      joinedAt: "2026-07-03T10:00:00.000Z",
-      point: { kind: "open", furthest: 6 },
-    },
-    {
-      name: "Jo",
-      joinedAt: "2026-07-04T10:00:00.000Z",
-      point: { kind: "unmarked" },
-    },
-  ],
-  note: "You are all somewhere in the same story, which is the whole point.",
-};
+/**
+ * Join order: Alex (6), Sam (covered), Jo (nothing), Robin (14, the viewer).
+ * Position order, descending: Sam, Robin, Alex, Jo.
+ *
+ * The two genuinely cross — see `test-fixtures.ts`, which records how the
+ * earlier fixture had them coincide and so proved nothing at all.
+ */
+const SPEC: WatchingCardSpec = WATCHING_FIXTURE;
 
 function pngSize(png: Buffer): { width: number; height: number } {
   expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -58,22 +40,45 @@ describe("the watching card", () => {
   // ── Nobody is ranked ──────────────────────────────────────────────────────
 
   // The refusal is structural: the card sorts by `joinedAt` itself, so handing
-  // it a leaderboard cannot produce one. Position order here is the exact
-  // reverse of join order, so a card that honoured the input would differ.
+  // it a leaderboard cannot produce one.
   it("draws join order however the caller sorted the array", async () => {
     const byPosition: WatchingCardSpec = {
       ...SPEC,
-      // Descending by position — the leaderboard a careless caller would build.
-      people: [SPEC.people[1], SPEC.people[2], SPEC.people[3], SPEC.people[0]],
+      people: WATCHING_BY_POSITION,
     };
     const a = await renderCard(watchingCard, SPEC, DEFAULT_APPEARANCE);
     const b = await renderCard(watchingCard, byPosition, DEFAULT_APPEARANCE);
     expect(b.svg).toBe(a.svg);
     expect(b.alt).toBe(a.alt);
-    // And the order really is join order, not the array's.
-    expect(a.alt.indexOf("Sam")).toBeLessThan(a.alt.indexOf("you"));
-    expect(a.alt.indexOf("you")).toBeLessThan(a.alt.indexOf("Alex"));
-    expect(a.alt.indexOf("Alex")).toBeLessThan(a.alt.indexOf("Jo"));
+    // The two inputs really do differ, or the assertion above is vacuous.
+    expect(WATCHING_BY_POSITION.map((p) => p.name)).not.toEqual(
+      WATCHING_PEOPLE.map((p) => p.name),
+    );
+    // And the drawn order is JOIN order, not either array's. Matched on each
+    // entry's full phrase, not the bare name: "you" occurs inside "past your
+    // spot", so a bare `indexOf("you")` finds Sam's reading instead of Robin's.
+    expect(a.alt.indexOf("Alex on 6")).toBeLessThan(
+      a.alt.indexOf("Sam past your spot"),
+    );
+    expect(a.alt.indexOf("Sam past your spot")).toBeLessThan(
+      a.alt.indexOf("Jo has marked"),
+    );
+    expect(a.alt.indexOf("Jo has marked")).toBeLessThan(
+      a.alt.indexOf("you on 14"),
+    );
+  });
+
+  // The fixture must not accidentally BE a podium, or the samples teach a
+  // reviewer the opposite of the rule while every test stays green. Drawn bar
+  // widths in join order must not descend.
+  it("renders a fixture that is visibly not a staircase", async () => {
+    const card = await renderCard(watchingCard, SPEC, DEFAULT_APPEARANCE);
+    const widths = [...(card.svg.match(/<path\b[^>]*>/g) ?? [])]
+      .filter((tag) => /\bheight="10"/.test(tag))
+      .map((tag) => Number(/\bwidth="([\d.]+)"/.exec(tag)?.[1] ?? 0));
+    expect(widths.length).toBeGreaterThan(2);
+    const descending = widths.every((w, i) => i === 0 || w <= widths[i - 1]);
+    expect(descending, `bars in join order: ${widths.join(", ")}`).toBe(false);
   });
 
   // The same sweep `media-comparison.test.ts` runs over the wire shape, run
@@ -90,16 +95,15 @@ describe("the watching card", () => {
 
   it("prints no number for somebody past the viewer", () => {
     const alt = watchingCard.alt(SPEC);
-    expect(alt).toContain("Sam further along");
+    expect(alt).toContain("Sam past your spot");
     // The only numbers in the sentence are the two places at or behind the
     // viewer's own. Sam's is not among them because it was never in the spec.
-    expect(alt.match(/\d+/g)).toEqual(["14", "6"]);
+    expect(alt.match(/\d+/g)).toEqual(["6", "14"]);
   });
 
-  // Fail closed. A viewer with no place of their own is past nothing, so
-  // everything is past them — which is exactly what `pastViewer` concludes from
-  // an absent `mine.furthest`, and a caller who forgot to gate gets a covered
-  // card rather than a leak.
+  // Fail closed, clause 3. A viewer with no place of their own is past nothing,
+  // so everything is past them — exactly what `pastViewer` concludes from an
+  // absent `mine.furthest`.
   it("covers every place when the viewer has none of their own", () => {
     const spec: WatchingCardSpec = {
       ...SPEC,
@@ -108,16 +112,49 @@ describe("the watching card", () => {
       ),
     };
     const alt = watchingCard.alt(spec);
-    expect(alt).toContain("Alex further along");
+    expect(alt).toContain("Alex past your spot");
     expect(alt).toContain("you have marked nothing yet");
     expect(alt).toContain("the others' places are not shown");
     // Alex's 6 was an `open` point in the spec and is still not printed.
     expect(alt).not.toMatch(/\d/);
   });
 
+  // Fail closed the OTHER way, which the first version did not. A caller that
+  // branched wrong — an `open` point that is nonetheless past the boundary —
+  // used to leak the numeral into the reading and into `alt`, because the bar
+  // was clamped but the words were not. "Fails closed" has to mean both.
+  it("covers a mis-branched open point that is past the viewer", async () => {
+    const misbranched: WatchingCardSpec = {
+      ...SPEC,
+      people: SPEC.people.map((p) =>
+        p.name === "Sam"
+          ? { ...p, point: { kind: "open" as const, furthest: 99 } }
+          : p,
+      ),
+    };
+    const alt = watchingCard.alt(misbranched);
+    expect(alt).not.toContain("99");
+    expect(alt).toContain("Sam past your spot");
+    const card = await renderCard(
+      watchingCard,
+      misbranched,
+      DEFAULT_APPEARANCE,
+    );
+    expect(card.alt).not.toContain("99");
+  });
+
+  // `CoveredPosition` keeps the last-watched day when it covers a position,
+  // because the day "is not a position and cannot spoil one" and is the whole
+  // of the warm reading the field exists for.
+  it("carries the last-watched day through a covered point", () => {
+    expect(watchingCard.alt(SPEC)).toContain(
+      "Sam past your spot (last watched Tue)",
+    );
+  });
+
   it("says in words what the picture says", () => {
     expect(watchingCard.alt(SPEC)).toBe(
-      "Dungeon Meshi, in episodes — Sam further along, you on 14, Alex on 6, Jo has marked nothing yet.",
+      "Dungeon Meshi, in episodes — Alex on 6, Sam past your spot (last watched Tue), Jo has marked nothing yet, you on 14.",
     );
   });
 
@@ -129,13 +166,15 @@ describe("the watching card", () => {
   // was right.
   it("actually dashes the threads and the boundary", async () => {
     const card = await renderCard(watchingCard, SPEC, DEFAULT_APPEARANCE);
-    // One covered person (Sam), plus the viewer's boundary line.
-    expect(card.svg.match(/stroke-dasharray/g) ?? []).toHaveLength(2);
+    // One covered person (Sam) draws a thread; the boundary is one tick per
+    // row, four of them, because the rows are two lines tall and a full-height
+    // rule would strike through every name.
+    expect(card.svg.match(/stroke-dasharray/g) ?? []).toHaveLength(5);
   });
 
-  // With no boundary there is no "where you are" to mark, and a line at the
+  // With no boundary there is no "where you are" to mark, and a tick at the
   // origin would claim one. The threads remain — one per person with a place.
-  it("draws no boundary line when the viewer has no place", async () => {
+  it("draws no boundary tick when the viewer has no place", async () => {
     const spec: WatchingCardSpec = {
       ...SPEC,
       people: SPEC.people.map((p) =>
@@ -212,7 +251,10 @@ describe("the watching card", () => {
     };
     const card = await renderCard(watchingCard, watcher, DEFAULT_APPEARANCE);
     expect(card.alt).not.toMatch(/\d/);
-    expect(card.alt).toContain("Sam further along");
+    expect(card.alt).toContain("Sam past your spot");
+    // The last-watched day still crosses, because it is not a position — it is
+    // what keeps a watcher's card company rather than a redaction.
+    expect(card.alt).toContain("last watched Tue");
   });
 
   // A place of 0 is real (an episode 0, a prologue chapter) and is not the same
@@ -265,7 +307,13 @@ describe("the watching card", () => {
       ],
     };
     const card = await renderCard(watchingCard, spec, DEFAULT_APPEARANCE);
-    // No thread for either — only the boundary line is dashed.
-    expect(card.svg.match(/stroke-dasharray/g) ?? []).toHaveLength(1);
+    // No thread for either — the only dashes are the two boundary ticks, one
+    // per row, and both rows draw an identical full-width bar.
+    expect(card.svg.match(/stroke-dasharray/g) ?? []).toHaveLength(2);
+    const widths = [...(card.svg.match(/<path\b[^>]*>/g) ?? [])]
+      .filter((tag) => /\bheight="10"/.test(tag))
+      .map((tag) => /\bwidth="([\d.]+)"/.exec(tag)?.[1]);
+    expect(widths).toHaveLength(2);
+    expect(widths[0]).toBe(widths[1]);
   });
 });

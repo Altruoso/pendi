@@ -178,6 +178,31 @@ function bars(spec: ProgressCardSpec, t: CardTheme): CardNode {
   );
 }
 
+/** Every string this card can draw for one spec — swept by the glyph guard.
+ *  Keep it in step with `draw`: a literal added there and not here is a
+ *  character nothing checks. */
+export function progressCopy(spec: ProgressCardSpec): string[] {
+  const { logged, typical } = summary(spec);
+  const unit = spec.unit ?? "";
+  return [
+    spec.title,
+    logged.length === 0 ? "—" : String(round(typical)),
+    logged.length === 0
+      ? "nothing logged yet"
+      : `${unit ? `${unit} ` : ""}on a typical day`,
+    [
+      logged.length === 0
+        ? `all ${spec.days.length} days still open`
+        : `${logged.length} of ${spec.days.length} days`,
+      spec.goal ? `goal ${round(spec.goal)}${unit ? ` ${unit}` : ""}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    "Pendi",
+    spec.note ?? "",
+  ].filter((s) => s.length > 0);
+}
+
 export const progressCard: CardDefinition<ProgressCardSpec> = {
   kind: "progress",
 

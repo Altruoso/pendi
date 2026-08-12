@@ -36,6 +36,17 @@
 //    whole allowance" at somebody who never had one. `entitled` is the field
 //    that decides, and it is checked first.
 //
+// **One word for one thing: the bound is a LIMIT, everywhere a person reads
+// it.** This card is the first surface in the product to name that quantity —
+// there is no shipped meter anywhere else — which makes the choice load-bearing
+// rather than cosmetic, and the app already says "limit" in the one place it
+// speaks about it at all ("You've reached your Pendi AI limit for now"). An
+// earlier revision used three nouns for one bound — "allowance", "cap" and
+// "limit" — plus "ceiling" in the types, which would have taught a reader that
+// a card and a chat message were describing different things. The `kind` stays
+// `allowance`: that is a wire value, it may never be renamed, and it names the
+// CARD rather than the quantity.
+//
 // Tone follows PRODUCT.md and DESIGN.md's empty-state rule the same way
 // `progress.ts` does: no "0 of 0", no scold, no red.
 
@@ -61,7 +72,7 @@ export interface AllowanceCardSpec {
    * ABSENT means nothing is metered at all: a self-hosted deployment with
    * payments unconfigured, or a client running on its own key or on-device.
    * That is not "unlimited" and must not be drawn as one — nobody is counting,
-   * which is a different statement from counting with no ceiling.
+   * which is a different statement from counting with no limit.
    */
   usage?: UsageSummary;
   /** One short line in Pendi's voice. The caller writes it; when the allowance
@@ -113,11 +124,16 @@ const MIN_FILL = 4;
 /**
  * The shipped words for the spent state, from the chat's own 429 handler.
  *
- * Reused verbatim rather than reworded so the card and the place a person first
- * meets this say the same thing — and because the phrasing is the honest one: a
- * sliding window frees up gradually and has no single moment when it returns.
+ * Reused VERBATIM rather than reworded, so the card and the place a person first
+ * meets this say the same thing. "over the next few days" is the load-bearing
+ * half and was dropped once: it is the only concrete horizon in the sentence,
+ * and without it the line whose whole job is to make a spent limit feel like a
+ * wait reads as a wall. A sliding window has no single moment when it returns,
+ * which is why the horizon is vague rather than a date — vague is not the same
+ * as absent.
  */
-const ROLLS_OFF = "It frees up gradually as your recent use rolls off.";
+const ROLLS_OFF =
+  "It frees up gradually over the next few days as your recent use rolls off.";
 
 /** What this card is about. Constant, not a spec field: there is exactly one
  *  Pendi AI allowance and a caller naming it something else would be wrong. */
@@ -132,7 +148,7 @@ type Reading =
       exhausted: boolean;
       periodDays: number;
     }
-  /** Entitled, metered, no ceiling — `tokenBudget: null`. */
+  /** Entitled, metered, no limit — `tokenBudget: null`. */
   | { kind: "uncapped" }
   /** Entitled and nothing is counted — `usage` absent. */
   | { kind: "unmetered" }
@@ -184,10 +200,10 @@ function reading(spec: AllowanceCardSpec): Reading {
 export function plainLine(kind: Exclude<Reading["kind"], "metered">): string {
   switch (kind) {
     case "uncapped":
-      return "No cap on your use.";
+      return "No limit on your use.";
     case "unmetered":
       // True of a self-hosted deployment and of a client on its own key or
-      // device alike — nobody is counting, which is not the same as no ceiling.
+      // device alike — nobody is counting, which is not the same as no limit.
       return "Nothing is metered here.";
     default:
       // Leads with what a person HAS, the way the free plan's own copy does.
@@ -244,6 +260,25 @@ function gauge(percentLeft: number, t: CardTheme): CardNode {
   );
 }
 
+/** Every string this card can draw for one spec — swept by the glyph guard.
+ *  Keep it in step with `draw`: a literal added there and not here is a
+ *  character nothing checks. */
+export function allowanceCopy(spec: AllowanceCardSpec): string[] {
+  const r = reading(spec);
+  return [
+    TITLE,
+    ...(r.kind === "metered"
+      ? [
+          `${r.percentLeft}%`,
+          "of your limit left",
+          `over the last ${r.periodDays} days`,
+        ]
+      : [plainLine(r.kind)]),
+    "Pendi",
+    noteOf(spec) ?? "",
+  ].filter((s) => s.length > 0);
+}
+
 export const allowanceCard: CardDefinition<AllowanceCardSpec> = {
   kind: "allowance",
 
@@ -257,7 +292,7 @@ export const allowanceCard: CardDefinition<AllowanceCardSpec> = {
       // reader who cannot see it needs is the state and the way out of it.
       return `${TITLE} — you have reached your limit for now. ${ROLLS_OFF}`;
     }
-    return `${TITLE} — ${r.percentLeft}% of your allowance left, over the last ${r.periodDays} days.`;
+    return `${TITLE} — ${r.percentLeft}% of your limit left, over the last ${r.periodDays} days.`;
   },
 
   draw(spec, t) {
@@ -316,7 +351,7 @@ export const allowanceCard: CardDefinition<AllowanceCardSpec> = {
             ),
             text(
               { fontSize: 13, color: t.token("muted-foreground") },
-              "of your allowance left",
+              "of your limit left",
             ),
           )
         : box(

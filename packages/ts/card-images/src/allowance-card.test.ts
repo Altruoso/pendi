@@ -109,7 +109,7 @@ describe("the allowance card", () => {
 
   it("states the window as a length", () => {
     expect(allowanceCard.alt(spent(2_200_000))).toBe(
-      "Pendi AI — 78% of your allowance left, over the last 30 days.",
+      "Pendi AI — 78% of your limit left, over the last 30 days.",
     );
   });
 
@@ -127,7 +127,7 @@ describe("the allowance card", () => {
 
   it("says how a spent allowance comes back, without promising a moment", () => {
     expect(allowanceCard.alt(spent(BUDGET))).toBe(
-      "Pendi AI — you have reached your limit for now. It frees up gradually as your recent use rolls off.",
+      "Pendi AI — you have reached your limit for now. It frees up gradually over the next few days as your recent use rolls off.",
     );
   });
 
@@ -169,7 +169,9 @@ describe("the allowance card", () => {
   // that collapsed them would tell a self-hosted user they have been granted
   // something.
   it("tells no ceiling apart from no meter", () => {
-    expect(allowanceCard.alt(UNCAPPED)).toBe("Pendi AI — No cap on your use.");
+    expect(allowanceCard.alt(UNCAPPED)).toBe(
+      "Pendi AI — No limit on your use.",
+    );
     expect(allowanceCard.alt(UNMETERED)).toBe(
       "Pendi AI — Nothing is metered here.",
     );

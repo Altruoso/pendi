@@ -40,7 +40,10 @@ const srgbToLinear = (c: number): number =>
 const linearToSrgb = (c: number): number =>
   c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
 
-interface Oklab {
+/** Perceptual coordinates. Exported because "are these two marks far enough
+ *  apart to tell apart" is a question only a perceptual space can answer, and a
+ *  test re-deriving the matrices would be a second copy of them. */
+export interface Oklab {
   L: number;
   a: number;
   b: number;
@@ -119,12 +122,27 @@ export function oklchToRgba(L: number, C: number, H: number, alpha = 1): Rgba {
   };
 }
 
-const rgbaToOklab = (c: Rgba): Oklab =>
+/** sRGB to OKLab. Alpha is dropped — these are coordinates for an opaque
+ *  colour, exactly as {@link contrastRatio} assumes. */
+export const rgbaToOklab = (c: Rgba): Oklab =>
   linearRgbToOklab({
     r: srgbToLinear(c.r),
     g: srgbToLinear(c.g),
     b: srgbToLinear(c.b),
   });
+
+/**
+ * Euclidean distance in OKLab — how far apart two marks look.
+ *
+ * The space is near-perceptually-uniform, so one threshold means the same thing
+ * whatever the hues, which is what makes "these six kinds stay tellable apart"
+ * an assertion rather than a hope.
+ */
+export function oklabDistance(a: Rgba, b: Rgba): number {
+  const x = rgbaToOklab(a);
+  const y = rgbaToOklab(b);
+  return Math.hypot(x.L - y.L, x.a - y.a, x.b - y.b);
+}
 
 // ── Parsing ─────────────────────────────────────────────────────────────────
 
