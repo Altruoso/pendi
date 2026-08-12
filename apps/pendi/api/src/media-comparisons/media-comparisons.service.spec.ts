@@ -1574,16 +1574,23 @@ describe('MediaComparisonsService', () => {
   it('sends no entityId, so no tap can deep-link a media id into the tracker comparison route', async () => {
     // `PushNotificationData.kind` is a closed enum whose `comparison` value has
     // a written tap contract: open `/social/compare/<entityId>`, which is the
-    // TRACKER comparison's route. Until a media value exists, shipping the id
-    // would deep-link every invitation into a lookup against the wrong table —
-    // so it is omitted and both routers fall back to `/social`.
+    // TRACKER comparison's route. Shipping the id under THAT kind would
+    // deep-link every invitation into a lookup against the wrong table — so it
+    // is omitted and all three routers fall back to `/social`.
     //
-    // This pins a KNOWN BROKEN TAP rather than a preference, and the assertion
-    // should be deleted the moment a `mediaComparison` kind exists: the view
-    // lives at `/social/watch/<comparisonId>` and is not surfaced on the
-    // `/social` root at all, so the fallback lands on the people-only tab with
-    // the invitation nowhere in sight. The push is still sent — an invitation
-    // nobody hears about is worse than one that takes two taps.
+    // This pins a KNOWN BROKEN TAP rather than a preference: the view lives at
+    // `/social/watch/<comparisonId>` and is not surfaced on the `/social` root
+    // at all, so the fallback lands on the people-only tab with the invitation
+    // nowhere in sight. The push is still sent — an invitation nobody hears
+    // about is worse than one that takes two taps.
+    //
+    // **A `mediaComparison` kind now EXISTS, and that is not the trigger to
+    // delete this.** The service still publishes `kind: 'comparison'`, so the
+    // broken tap this pins is still real, and deleting the assertion on the
+    // strength of the kind existing would retire the only thing holding the id
+    // back from the wrong route. The trigger is the publish below changing to
+    // `kind: 'mediaComparison'` WITH the id — at which point this becomes an
+    // assertion that the id IS sent, under that kind, rather than nothing.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();

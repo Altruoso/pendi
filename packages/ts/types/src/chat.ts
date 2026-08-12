@@ -391,8 +391,15 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    *
    * Coarse like its neighbour, and deliberately ONE event for membership and
    * progress alike: splitting them would leak WHICH member just watched an
-   * episode to everyone on the stream. The read that resolves its audience is
-   * `MediaComparisonMemberRepository.listByMedia`.
+   * episode to everyone on the stream.
+   *
+   * **NOTHING PUBLISHES THIS YET, and nothing subscribes** — unlike
+   * `comparison.changed` directly above, which is live on both ends. The two
+   * docstrings are the same shape, so there is nothing at this definition site
+   * to tell the wired variant from the dead one except this sentence. The read
+   * that WILL resolve its audience is
+   * `MediaComparisonMemberRepository.listByMedia`, which exists and is
+   * unit-tested and has no production caller.
    */
   z.object({
     type: z.literal("media.comparison.changed"),

@@ -1193,7 +1193,7 @@ export class MediaComparisonsService {
    * tap contract: open `/social/compare/<entityId>`, which is the TRACKER
    * comparison's route. A media comparison id sent there would deep-link every
    * invitation into a lookup against the wrong table, so the id is withheld and
-   * both routers fall back to `/social`.
+   * all three routers fall back to `/social`.
    *
    * Be exact about what that fallback costs, because the comfortable version of
    * this sentence is false: watching-together is NOT surfaced on the `/social`
