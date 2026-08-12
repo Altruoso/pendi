@@ -1403,10 +1403,19 @@
      stepper needs separating from — the app chrome already ends there, and the
      header carries its own bottom margin. 8px is the gap, not the frame; it
      opens back up from `sm` where the room exists. -->
+<!-- Simple needs its OWN width. The timeline splits into a two-column layout from
+     `lg` (hero + a 240px summary rail + a 24px gap), and 2xl is 672px — so on a
+     desktop the rail was taking a third of the day and the timeline was drawing
+     into ~400px. The board never hit this because a desktop/tablet dashboard sets
+     `boardWide`, which drops the clamp entirely; forcing `boardWide` off for
+     Simple inherited the phone width on every screen. Phones are unaffected: the
+     split doesn't apply below `lg`, so 2xl still holds there. -->
 <main
 	class={boardWide
 		? 'max-w-none px-6 pt-2 pb-28 sm:pt-10'
-		: 'mx-auto max-w-2xl px-5 pt-2 pb-28 sm:pt-10'}
+		: simple
+			? 'mx-auto max-w-2xl px-5 pt-2 pb-28 sm:pt-10 lg:max-w-5xl'
+			: 'mx-auto max-w-2xl px-5 pt-2 pb-28 sm:pt-10'}
 >
 	{#if view === 'auth'}
 		<div class="flex min-h-[60vh] items-center justify-center">

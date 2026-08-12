@@ -210,8 +210,14 @@
 				</div>
 			{/if}
 
-			<!-- One slim toolbar: acting on the day never outranks seeing it. -->
-			<div class="mb-2 flex items-center gap-1.5">
+			<!-- One slim toolbar: acting on the day never outranks seeing it.
+			     WRAPS, because this row lives in a column that is narrower than the
+			     viewport (the summary rail takes 240px of it from `lg`). Without
+			     `flex-wrap` the controls simply overflowed the column and painted on
+			     top of the rail — the wake pill, pushed out last by `ml-auto`, landed
+			     under the donut and could not be clicked at all. Nothing here may
+			     assume it gets the window's width. -->
+			<div class="mb-2 flex flex-wrap items-center gap-1.5">
 				<Button size="sm" class="gap-1.5" onclick={() => v.addEvent()}>
 					<Plus class="size-4" /> Add event
 				</Button>

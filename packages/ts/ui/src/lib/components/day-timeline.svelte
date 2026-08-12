@@ -1348,8 +1348,14 @@
 			{/each}
 			<!-- The one label layer: collision-free rows, above the blocks. -->
 			{#each labelRows as row (row.key)}
+				<!-- BOUNDED on both edges. `left-0` alone let a row of nowrap chips grow
+				     past the timeline: a long marker ("Bedtime 11:00 PM → up 07:00 ·
+				     suggested") pushed the whole PAGE ~37px wide on a 390px phone, which
+				     is the horizontal body scroll nothing is allowed to cause. The chips
+				     shrink and ellipsize instead; each already carries its full text in
+				     `title`, and the icon never squashes. -->
 				<div
-					class="pointer-events-none absolute left-0 z-10 flex items-center gap-1"
+					class="pointer-events-none absolute inset-x-0 z-10 flex items-center gap-1 overflow-hidden"
 					style="top:{row.top}px"
 				>
 					{#each row.items as l, i (`${row.key}-${i}`)}
@@ -1357,14 +1363,14 @@
 						<span
 							data-slot="timeline-chip"
 							class={cn(
-								'bg-background/85 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap backdrop-blur-[2px]',
+								'bg-background/85 flex min-w-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap backdrop-blur-[2px]',
 								l.cls
 							)}
 							style={l.style ?? ''}
 							title={l.title}
 						>
-							<Icon class="size-3" />
-							{l.text}
+							<Icon class="size-3 shrink-0" />
+							<span class="truncate">{l.text}</span>
 						</span>
 					{/each}
 				</div>
