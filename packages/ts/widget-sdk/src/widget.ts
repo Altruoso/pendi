@@ -49,8 +49,16 @@ export interface WidgetProps<Ctx = unknown> {
  */
 export interface WidgetDetailProps<Ctx = unknown> {
   ctx: Ctx;
-  /** Close the detail — the host routes back to the board. */
-  onClose: () => void;
+  /**
+   * Close the detail — the host routes back to the board.
+   *
+   * OPTIONAL because a host may render a detail as the page ITSELF rather than
+   * on top of a board (Pendi's Simple Today does this with the your-day
+   * timeline). There is nothing to go back to there, so a detail must render
+   * its close affordance only when this is supplied — an always-on "Back"
+   * button would be a control that leads nowhere.
+   */
+  onClose?: () => void;
 }
 
 /** A widget kind in the registry — identity, sizes, and its renderer. */

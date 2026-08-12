@@ -20,6 +20,8 @@
 		APP_FONT_LABELS,
 		CLOCK_LABELS,
 		STYLE_LABELS,
+		TODAY_VIEW_LABELS,
+		type TodayView,
 		type Accent,
 		type AppFont,
 		type Style,
@@ -113,6 +115,14 @@
 	const clocks: { id: Clock; eg: string }[] = [
 		{ id: '24h', eg: '14:30' },
 		{ id: '12h', eg: '2:30 PM' }
+	];
+
+	// Simple first: it's the default, and reading the calm option first is the
+	// point of it. Switching costs nothing — the board arrangement is kept either
+	// way, so Advanced comes back exactly as it was left.
+	const todayViews: { id: TodayView; hint: string }[] = [
+		{ id: 'simple', hint: 'Just your day, on a timeline' },
+		{ id: 'advanced', hint: 'Widgets you arrange yourself' }
 	];
 
 	// ── Background ────────────────────────────────────────────────────────────
@@ -541,6 +551,44 @@
 				{PREVIEW}
 			{/if}
 		</p>
+	</section>
+
+	<!-- Today's layout -->
+	<section class="space-y-3 rounded-xl border p-4">
+		<div class="space-y-1">
+			<Label class="text-sm font-medium">Today screen</Label>
+			<p class="text-xs text-muted-foreground">
+				Your widgets are kept either way — Advanced comes back exactly as you left it.
+			</p>
+		</div>
+		<div class="grid grid-cols-2 gap-3 sm:max-w-xs">
+			{#each todayViews as t (t.id)}
+				<button
+					type="button"
+					onclick={() => prefs.set('todayView', t.id)}
+					aria-pressed={prefs.current.todayView === t.id}
+					class={cn(
+						// Same card tier as the clock + typeface options.
+						'rounded-xl border px-3 py-2.5 text-center transition',
+						prefs.current.todayView === t.id
+							? 'border-primary bg-primary/5'
+							: 'border-border hover:bg-muted'
+					)}
+				>
+					<span
+						class={cn(
+							'block text-sm',
+							prefs.current.todayView === t.id
+								? 'font-medium text-foreground'
+								: 'text-muted-foreground'
+						)}
+					>
+						{TODAY_VIEW_LABELS[t.id]}
+					</span>
+					<span class="block text-xs text-muted-foreground">{t.hint}</span>
+				</button>
+			{/each}
+		</div>
 	</section>
 
 	<!-- Clock format -->

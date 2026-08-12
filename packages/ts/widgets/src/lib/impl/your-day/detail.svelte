@@ -27,6 +27,7 @@
 		Clock,
 		Hourglass,
 		Layers,
+		NotebookPen,
 		Sparkles,
 		Plus,
 		Sunrise
@@ -171,10 +172,16 @@
 	)}
 	<div class="lg:flex lg:items-start lg:gap-6">
 		<div class="min-w-0 flex-1">
-			<div class="mb-2 flex items-center justify-between gap-2">
-				<Button variant="ghost" size="sm" class="-ml-2 gap-1.5" onclick={onClose}>
-					<ChevronLeft class="size-4" /> Overview
-				</Button>
+			<div class="mb-2 flex items-center gap-2 {onClose ? 'justify-between' : 'justify-end'}">
+				<!-- No `onClose` = this timeline IS the page (Simple Today), with no
+				     board behind it to return to, so the way back isn't drawn. The row
+				     stays so the day-summary chip keeps its place. -->
+				{#if onClose}
+					{@const close = onClose}
+					<Button variant="ghost" size="sm" class="-ml-2 gap-1.5" onclick={close}>
+						<ChevronLeft class="size-4" /> Overview
+					</Button>
+				{/if}
 				{#if v.model}
 					<!-- The day's shape, one glance + one tap away (phones; the rail owns it wide). -->
 					<button
@@ -217,6 +224,16 @@
 					<Sparkles class="size-4" /><span class="hidden sm:inline">Ask Pendi</span>
 					<span class="sr-only sm:hidden">Ask Pendi to plan</span>
 				</Button>
+				<!-- Only where the host offers it: on a board the day-digest widget owns
+				     this door, and two doors to one surface on the same screen is clutter.
+				     Where the timeline is the whole page, this is the ONLY door. -->
+				{#if v.openJournal}
+					{@const journal = v.openJournal}
+					<Button size="sm" variant="ghost" class="gap-1.5" onclick={() => journal(v.date)}>
+						<NotebookPen class="size-4" /><span class="hidden sm:inline">Journal</span>
+						<span class="sr-only sm:hidden">Open this day's journal</span>
+					</Button>
+				{/if}
 				<div class="ml-auto">
 					<Popover.Root bind:open={wakeOpen}>
 						<Popover.Trigger
@@ -298,8 +315,11 @@
 			{/if}
 
 			<!-- Only the timeline carries the morph name (matching the tile) so the morph has a
-			     single source/target element; the summary/controls around it fade in. -->
-			<div style="view-transition-name: day-canvas">
+			     single source/target element; the summary/controls around it fade in. Dropped
+			     without `onClose`: with no tile on screen there is nothing to morph from, and
+			     a lone transition name would make the timeline animate against itself on every
+			     day-step navigation. -->
+			<div style={onClose ? 'view-transition-name: day-canvas' : undefined}>
 				<DayTimeline
 					{conflicts}
 					onResolveConflict={view?.resolveConflict}

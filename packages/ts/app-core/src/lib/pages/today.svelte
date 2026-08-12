@@ -54,7 +54,7 @@
 	import OfferAvailabilityDialog from '$lib/components/circles/offer-availability-dialog.svelte';
 	import PursuitNudge from '$lib/components/pursuit-nudge.svelte';
 	import Pomodoro from '$lib/components/pomodoro.svelte';
-	import { WidgetBoard, dashboards, widgetType } from '@pendi/widgets';
+	import { WidgetBoard, YourDayTimeline, dashboards, widgetType } from '@pendi/widgets';
 	import type { WidgetContext, DashboardState } from '@pendi/widgets';
 	import { journalState } from '../journal-state.svelte.js';
 	import JournalCompose from '../components/journal/journal-compose.svelte';
@@ -169,14 +169,33 @@
 		return { startLabel: windowLabel(nominal, windowFor(nominal)), inLabel: null };
 	});
 
+	/**
+	 * Simple Today: the day's timeline IS the page, with no widget board behind it.
+	 *
+	 * Read live off prefs (not captured once), so flipping the setting takes effect
+	 * the moment you come back to this tab. The saved board is untouched either way
+	 * — `dashboards` still adopts + syncs below, so switching back finds the exact
+	 * arrangement the user left.
+	 */
+	const simple = $derived(prefs.current.todayView === 'simple');
+
 	// Widgets own their detail PAGE; the app routes to it via a `?w=<type>` query
 	// param so the board↔detail swap is a real navigation (the layout's onNavigate
 	// wraps it in a View Transition — board leaves the DOM, detail takes its place,
 	// the shared `view-transition-name` element morphs). URL-addressable + back-button
 	// friendly. The board's tiles call `onOpen` (wired to openWidgetDetail per type).
 	const activeDetailType = $derived(page.url.searchParams.get('w'));
+	/**
+	 * `?w=` addresses a WIDGET's detail, so it only means anything where the board
+	 * is. In Simple Today there are no widgets on screen: a stale or shared `?w=`
+	 * (or the projects tab's `?d=…&w=your-day&focus=` deep link) would otherwise
+	 * open a surface the user has no way back from — the board it closes to isn't
+	 * being rendered. It falls through to the timeline instead, which is already
+	 * the page, and `?focus=` still lands on the right block through
+	 * `dayView.focusRequest` below.
+	 */
 	const ActiveDetail = $derived(
-		activeDetailType ? (widgetType(activeDetailType)?.detail ?? null) : null
+		!simple && activeDetailType ? (widgetType(activeDetailType)?.detail ?? null) : null
 	);
 	function openWidgetDetail(type: string) {
 		const u = new URL(page.url);
@@ -223,7 +242,10 @@
 	let timelineFocus = $state<{ uid: string; n: number } | null>(null);
 	function focusBlockOnTimeline(uid: string) {
 		timelineFocus = { uid, n: (timelineFocus?.n ?? 0) + 1 };
-		openWidgetDetail('your-day');
+		// Simple Today already IS the timeline — routing to `?w=your-day` there
+		// would push a history entry that changes nothing on screen and leaves a
+		// back-button step that appears to do nothing.
+		if (!simple) openWidgetDetail('your-day');
 	}
 	// Reach rows aren't placed yet: drop a reversible one-time block at a sensible
 	// time, rebuild so it exists in the plan, then transition in focused on it.
@@ -492,6 +514,10 @@
 					conflicts: dayPlan ? openConflicts : [],
 					resolveConflict: (conflictId?: string) => openConflictSheet(conflictId),
 					offerFreeTime: () => (offerOpen = true),
+					// Only in Simple, where the day-digest widget isn't on screen and this
+					// is journaling's ONLY door. On the board the digest owns it, and two
+					// doors to one surface on the same screen is just clutter.
+					...(simple ? { openJournal: (d: string) => openJournal(d) } : {}),
 					addEvent: (startMin) => openAdd(startMin),
 					editBlock: (block) => openDetails(block),
 					moveBlock: commitMove,
@@ -530,7 +556,9 @@
 	// a viewport floor keeps it centered on small screens.
 	const wideVp = new MediaQuery('(min-width: 768px)');
 	const boardWide = $derived(
-		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
+		!simple &&
+			wideVp.current &&
+			(dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
 	);
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
@@ -1527,7 +1555,15 @@
 			     incl. the tree's WebGL canvas, stay alive). Re-mounting it on close was
 			     heavy enough to stutter the back transition; un-hiding is instant. -->
 			<div class={ActiveDetail || activeJournalDate ? 'hidden' : 'contents'}>
-				<WidgetBoard ctx={widgetCtx} onOpenWidget={openWidgetDetail} />
+				{#if simple}
+					<!-- Simple Today: the your-day timeline IS the page. Same component the
+					     board's tile opens into — handed no `onClose`, because there is no
+					     board behind it to go back to. Everything it needs already rides on
+					     `ctx.dayView`, which this page builds either way. -->
+					<YourDayTimeline ctx={widgetCtx} />
+				{:else}
+					<WidgetBoard ctx={widgetCtx} onOpenWidget={openWidgetDetail} />
+				{/if}
 				<PursuitNudge />
 			</div>
 			<!-- Modals stay mounted across board↔detail so a detail's actions (add/edit
