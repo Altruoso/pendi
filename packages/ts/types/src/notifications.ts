@@ -75,6 +75,11 @@ export const NotificationCategory = z.enum([
   "planBlocks",
   "dayBrief",
   "mediaReleases",
+  // A practice the user set up and has not come back to. Pendi picks the
+  // moment, so it is opt-IN and quiet hours may hold it — see
+  // {@link NotificationPrefs.rhythms} for why it is its own switch rather than
+  // a corner of `reminders` or `dayBrief`.
+  "rhythms",
   "comparisons",
   // Billing/pre-charge notices. Intentionally NOT a key in NotificationPrefs —
   // a subscription charge reminder is legally required, so it is never
@@ -90,7 +95,7 @@ export type NotificationCategory = z.infer<typeof NotificationCategory>;
  * See docs/NOTIFICATIONS.md §"Defaults are a decision about people who never
  * opened the screen".
  *
- * Twelve of these keys are categories; `chatNudges` is not. It answers "may this
+ * Every key here but one is a category; `chatNudges` is not. It answers "may this
  * arrive in my chat account", which cuts ACROSS categories the way quiet hours
  * does. Quiet hours earned its own record for that reason, and this one did not,
  * because it is a single boolean that belongs on the same screen as the switches
@@ -119,6 +124,35 @@ export const NotificationPrefs = z.object({
   /** Opt-IN: a content broadcast, so no existing user is ever retroactively
    *  enrolled by a schema default. */
   mediaReleases: z.boolean().default(false),
+  /**
+   * Opt-IN: Pendi noticing a practice has gone quiet and saying so.
+   *
+   * **Its own switch rather than a corner of an existing one**, because a
+   * category is "a thing a person can silence on its own" and every neighbour
+   * would cost the user something else. `reminders` is default-ON and
+   * quiet-hours exempt on the stated grounds that the user picked the instant —
+   * which is the one thing that is NOT true here, so borrowing it would enrol
+   * every existing account into a 3am nudge nobody asked for. `planBlocks` is
+   * exempt only because every row in its queue is individually flagged, and a
+   * rhythm has no such per-row flag. `dayBrief` and `mediaReleases` are the
+   * right SHAPE (opt-in, Pendi-initiated) but wrong subject: wanting a morning
+   * note, or a release roll-up, is not asking to be told about a lapsed
+   * practice, and folding them together rebuilds the `messages` /
+   * `circleMessages` split that cost this file a migration function.
+   *
+   * ABSENT means `false`, and that is load-bearing: Pendi picks this moment
+   * entirely on its own, so the default is the retroactive-consent decision for
+   * every account that predates it (docs/NOTIFICATIONS.md §"Defaults are a
+   * decision about people who never opened the screen").
+   *
+   * **Not to be confused with the in-app `rhythmNudge` pref** (`Prefs`, in
+   * `@pendi/app-core`'s `prefs.svelte.ts`), which defaults ON and gates a quiet
+   * "pick it back up"
+   * row on a surface the user is already looking at. This key governs Pendi
+   * reaching OUT — a device push, an inbox row, a DM. Two different asks, two
+   * different defaults; neither reads the other.
+   */
+  rhythms: z.boolean().default(false),
   /** ON, like `friendRequests`: another PERSON is inviting you into something. */
   comparisons: z.boolean().default(true),
   /**
@@ -145,7 +179,7 @@ export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 /**
  * Change some categories and leave the rest alone — the shape that makes
  * "absent" actually absent. NOT `NotificationPrefs.partial()`, which leaves the
- * `.default()`s firing: a one-category patch would parse back all twelve keys,
+ * `.default()`s firing: a one-category patch would parse back every key,
  * and `setPrefs` (which layers what it is handed over what is stored) would
  * answer for every other category on the user's behalf, unrepairably — a
  * written `true` is indistinguishable from a chosen one.
@@ -337,6 +371,14 @@ export const PushNotificationData = z.object({
     "planBlock",
     "dayBrief",
     "mediaRelease",
+    // A practice that has gone quiet. Obeys the `rhythms` category.
+    // TAP TARGET — `/life?tab=you`, where rhythms are listed and edited. It
+    // interpolates NO id, deliberately: no per-rhythm route exists on web or
+    // native, so there is nothing for one to address. A publisher SHOULD still
+    // send the rhythm's id in `entityId` — it costs nothing and it is what lets
+    // this tap land properly the day such a route exists — and the routers
+    // ignore it meanwhile, exactly as they do for `reminder`.
+    "rhythmNudge",
     // Somebody invited you into a tracker comparison, or joined one of yours.
     // TAP TARGET (a written contract: `deepLinkForPush` in `@pendi/app-core`
     // and its hand-mirrored plain-JS twin `deepLinkPath` in the web service
@@ -345,6 +387,18 @@ export const PushNotificationData = z.object({
     // `entityId` travelled. See docs/NOTIFICATIONS.md §"The push payload is an
     // open set".
     "comparison",
+    // The same invitation, for a title two people are watching side by side.
+    // A SEPARATE kind from `comparison` and not a nicety: that kind's written
+    // tap contract resolves `entityId` against `tracker_comparison`, so a media
+    // comparison's id sent under it would address the wrong table. Until this
+    // value existed, media-comparison invitations shipped `kind: 'comparison'`
+    // with the id deliberately WITHHELD and every one of them landed on the
+    // `/social` fallback.
+    // TAP TARGET — `/social/watch/<entityId>` (the route exists on web and
+    // native), falling back to `/social` when no `entityId` travelled. Shares
+    // the `comparisons` category with `comparison`: it is the same act by the
+    // same person, and nobody should have to silence one to quiet the other.
+    "mediaComparison",
     "billing",
   ]),
   conversationId: z.string().optional(),
@@ -353,9 +407,9 @@ export const PushNotificationData = z.object({
   storyId: z.string().optional(),
   projectId: z.string().optional(),
   /** The thing a notice is about — a meetup, a hangout, a plan block, a
-   *  reminder, a comparison — so a tap can land on it rather than on the tab it
-   *  lives in. `kind` says which it is; a router that cannot place it (or gets
-   *  none) falls back to that kind's list surface.
+   *  reminder, a rhythm, a comparison of either sort — so a tap can land on it
+   *  rather than on the tab it lives in. `kind` says which it is; a router that
+   *  cannot place it (or gets none) falls back to that kind's list surface.
    *
    *  NOT every kind's routers read it yet (a `reminder` ships its id, but both
    *  routers send `reminder` to `/todos` and never look). That is a tap worth

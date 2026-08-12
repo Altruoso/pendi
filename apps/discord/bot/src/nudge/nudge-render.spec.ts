@@ -99,8 +99,10 @@ describe('nudgeReply — the affordances', () => {
       'planTogether',
       'reminder',
       'comparison',
+      'mediaComparison',
       'dayBrief',
       'mediaRelease',
+      'rhythmNudge',
     ]) {
       const message = await draw(nudge(kind, { entityId: 'x' }));
       const buttons = message.components[0].components;
@@ -153,8 +155,21 @@ describe('nudgePath — only a target the wire can actually address', () => {
     expect(nudgePath('comparison')).toBe('/social');
   });
 
+  it('opens a MEDIA comparison on its own route, never the tracker one', () => {
+    // Two tables, two routes. Sending this id to `/social/compare` would resolve
+    // it against tracker comparisons — a page about somebody else's rows, or a
+    // 404, and no way for a reader to tell which.
+    expect(nudgePath('mediaComparison', 'mcmp-1')).toBe('/social/watch/mcmp-1');
+    // The same guard as its neighbour, and it stays whatever any one publisher
+    // currently sends: the set of publishers grows without this file being told.
+    expect(nudgePath('mediaComparison')).toBe('/social');
+  });
+
   it('escapes an id rather than pasting it into a URL', () => {
     expect(nudgePath('comparison', 'a/b?c')).toBe('/social/compare/a%2Fb%3Fc');
+    expect(nudgePath('mediaComparison', 'a/b?c')).toBe(
+      '/social/watch/a%2Fb%3Fc',
+    );
     expect(nudgePath('planBlock', 'a&b')).toBe('/?w=your-day&focus=a%26b');
   });
 
@@ -181,6 +196,14 @@ describe('nudgePath — only a target the wire can actually address', () => {
     expect(nudgePath('dayBrief')).toBe('/');
   });
 
+  it('sends a rhythm nudge to Life › You, id or no id', () => {
+    // Life › You is where rhythms are listed and edited, and no page exists for
+    // a single one — so this is the target rather than a fallback from one, and
+    // an `entityId` a publisher sends is deliberately not read.
+    expect(nudgePath('rhythmNudge')).toBe('/life?tab=you');
+    expect(nudgePath('rhythmNudge', 'rhy-1')).toBe('/life?tab=you');
+  });
+
   it('gives an unknown kind a working door', () => {
     expect(nudgePath('someFutureKind')).toBe('/');
   });
@@ -192,7 +215,7 @@ describe('nudgePath — only a target the wire can actually address', () => {
   });
 });
 
-describe('the `comparison` kind has two publishers, and only one sends an id', () => {
+describe('a watching-together invitation still arrives as `comparison`', () => {
   /** Push `data` exactly as the API builds it, narrowed the way the sink
    *  narrows it — so these assertions are about the bytes that really arrive,
    *  not about a shape written here to agree with the assertion. */
@@ -215,11 +238,16 @@ describe('the `comparison` kind has two publishers, and only one sends an id', (
   });
 
   it('lands a MEDIA comparison on /social rather than on an undefined id', () => {
-    // `media-comparisons.service.ts` sends NO `entityId` on purpose: this kind's
+    // `media-comparisons.service.ts` sends NO `entityId` on purpose: THIS kind's
     // route addresses the tracker table, so a media id would resolve against the
     // wrong rows. Interpolating what is absent would put the literal string
     // "undefined" in the URL of every watching-together invitation — a button
     // that leads nowhere, which is worse than no button at all.
+    //
+    // A `mediaComparison` kind now exists and `/social/watch/:id` takes its id,
+    // so that publisher can stop withholding it. This case does not retire when
+    // it does: payloads saying `comparison` with no id are already in inbox rows
+    // and on devices, and they must keep landing somewhere true forever.
     const reply = nudgeReply(
       arriving({
         kind: 'comparison',

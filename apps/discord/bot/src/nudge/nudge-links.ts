@@ -18,22 +18,25 @@
 //
 // ── What can be addressed, and what genuinely cannot ───────────────────────
 // `ChatNudgeData` keeps `kind`, `entityId`, `date` and `collapseTag`, and drops
-// every id that is a Pendi user id or joins two nudges back to one. Four kinds
-// were said to survive that with a target. Checked against the publishers, only
-// TWO of them can actually be opened on the web today:
+// every id that is a Pendi user id or joins two nudges back to one. Five kinds
+// survive that carrying something a route could take, and THREE of them have a
+// route on the web that actually consumes it:
 //
 //   planBlock  — `entityId` is the block's `uid` and the day surface takes it as
 //                `?focus=`. A real deep link.
-//   comparison — TWO features publish this one kind, and only one of them can
-//                be opened. A TRACKER comparison sends `entityId` and
-//                `/social/compare/:id` takes it: a real deep link. A MEDIA
-//                comparison ("watching this title together") sends NO
-//                `entityId` on purpose — `kind` has no `mediaComparison` value
-//                yet, so its id would be read against the tracker table — and
-//                lands on `/social` by the guard below. That guard is not
-//                defensive tidiness; it is the entire reason every
-//                watching-together invitation reaches Discord as a working
-//                button instead of `/social/compare/undefined`.
+//   comparison — a TRACKER comparison sends `entityId` and `/social/compare/:id`
+//                takes it: a real deep link.
+//   mediaComparison — the watching-together twin, on `/social/watch/:id`. It is
+//                a SEPARATE kind because `comparison`'s id addresses the tracker
+//                table, so one kind for both would open the wrong record. Before
+//                the kind existed these invitations shipped as `comparison` with
+//                the id deliberately withheld, and landed on `/social`; those
+//                payloads are still in inboxes and on devices, which is why the
+//                guard below matters as much as the route does. It is not
+//                defensive tidiness — it is the reason a watching-together
+//                invitation reaches Discord as a working button rather than
+//                `/social/watch/undefined`, and it must stay whatever any one
+//                publisher currently sends.
 //   reminder   — `entityId` IS carried, but no route consumes it: both existing
 //                routers send `reminder` to `/todos` and never look at the id.
 //                So the honest destination is the list, and the id is not smuggled
@@ -43,13 +46,18 @@
 //                by design. A hangout opens its circle, a meetup has no page at
 //                all, and we cannot tell which we hold — so this lands on
 //                `/social`. Guessing would be a link that is wrong half the time.
+//
+// `rhythmNudge` is a sixth kind whose publishers may send an `entityId`, and it
+// is listed apart because nothing is lost by ignoring it: no per-rhythm route
+// exists on web or native, so Life › You — where rhythms are listed and edited —
+// IS the target rather than a fallback from one.
 
 /** Paths, relative to the web origin. Mirrors of the app's own routing — see
  *  the header for what keeps this narrower than the two it mirrors. */
 const SOCIAL = '/social';
 const TODOS = '/todos';
 const PROJECTS = '/projects';
-/** Life › You, where the Playlist and Continue rails live. */
+/** Life › You — the Playlist and Continue rails, and the rhythm list. */
 const LIFE_YOU = '/life?tab=you';
 /** The day surface, which is the app's root. */
 const DAY = '/';
@@ -92,6 +100,14 @@ export function nudgePath(
       return entityId
         ? `${SOCIAL}/compare/${encodeURIComponent(entityId)}`
         : SOCIAL;
+    case 'mediaComparison':
+      // A different table, so a different route: `/social/compare` would resolve
+      // this id against tracker comparisons. Same guard as above, and it stays
+      // whatever any one publisher currently sends — the set of publishers grows
+      // without this file being told.
+      return entityId
+        ? `${SOCIAL}/watch/${encodeURIComponent(entityId)}`
+        : SOCIAL;
     case 'reminder':
       return TODOS;
     case 'project':
@@ -99,6 +115,10 @@ export function nudgePath(
       // dropped join keys, so the list is all this channel can honestly offer.
       return PROJECTS;
     case 'mediaRelease':
+      return LIFE_YOU;
+    case 'rhythmNudge':
+      // Life › You lists and edits rhythms. No id is read: there is no page for
+      // a single rhythm to open, on any client.
       return LIFE_YOU;
     case 'dayBrief':
       return DAY;

@@ -192,8 +192,8 @@ describe("UpdateExamPlanRequest.examDate — a date entered by mistake", () => {
  * The same `.partial()` + `.default()` trap, at the one live site the first
  * sweep did not reach.
  *
- * `NotificationPrefs.partial().parse({ messages: false })` returns all THIRTEEN
- * keys at their defaults, and `NotificationsService.setPrefs` layers what it is
+ * `NotificationPrefs.partial().parse({ messages: false })` returns EVERY key at
+ * its default, and `NotificationsService.setPrefs` layers what it is
  * handed over what is stored — so naming one category reset every other one:
  * the opt-INs forced off, and anything the user had silenced resurrected to
  * `true`, which `resolveNotificationPrefs` cannot repair because a written

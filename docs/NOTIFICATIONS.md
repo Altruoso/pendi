@@ -32,9 +32,9 @@ chat account and never installed the app has none.
 ## A category is a thing a person can silence on its own
 
 `NotificationCategory` is not a taxonomy of features; it is the list of switches
-a person is offered — twelve of its thirteen entries, since `billing` has no key
-of its own (below). Two entries that look like one thing are split whenever
-silencing one would cost the user the other.
+a person is offered — every entry but `billing`, which has no key of its own
+(below). Two entries that look like one thing are split whenever silencing one
+would cost the user the other.
 
 - **`messages` and `circleMessages` are separate keys.** A busy circle is the
   noisiest thing the app can send, and turning it down must never take a user's
@@ -47,7 +47,11 @@ silencing one would cost the user the other.
 - **`comparisons`** is somebody inviting you to watch a metric side by side, or
   answering your invitation. It has the same shape as a friend request and is
   deliberately kept out of `friendRequests`, so silencing one never silences the
-  other.
+  other. It covers **both** kinds — a tracker comparison and a title watched
+  together — because it is the same act by the same person, and nobody should
+  have to silence one to quiet the other. They differ in where a tap LANDS, not
+  in whether it is wanted, which is why the split lives in the push `kind` and
+  not here.
 - **`reminders`** is the user's own reminder, delivered at the instant they
   chose. Their words, their time — the least surprising notification the app can
   send.
@@ -55,6 +59,20 @@ silencing one would cost the user the other.
 - **`dayBrief`** is one morning note when the day is shaped.
 - **`mediaReleases`** is a new-release roll-up for media the user explicitly
   tracks.
+- **`rhythms`** is Pendi noticing a practice has gone quiet and saying so. Its
+  own switch rather than a corner of an existing one, because every neighbour
+  would cost the user something else: `reminders` is default-ON and quiet-hours
+  exempt on the stated grounds that the user picked the instant — the one thing
+  that is not true here; `planBlocks` is exempt only because every row in its
+  queue is individually flagged, and a rhythm has no such flag; `dayBrief` and
+  `mediaReleases` are the right shape but the wrong subject, and folding them
+  together would rebuild the `messages` / `circleMessages` split that cost this
+  file a migration function.
+
+  **It is not the same switch as the in-app `rhythmNudge` pref**, which lives in
+  the client store, defaults ON, and gates a quiet "pick it back up" row on a
+  surface the user is already looking at. This category governs Pendi reaching
+  OUT. Two different asks, two different defaults; neither reads the other.
 
 **`billing` is a category with no switch.** It is intentionally _not_ a key in
 `NotificationPrefs`: a subscription pre-charge notice is legally required, so it
@@ -77,6 +95,7 @@ themselves. OFF for anything the product initiates.**
 | `planBlocks`                                                                                           | OFF     | Opt-in as a category, and opt-in **again** per block, so nothing nags       |
 | `dayBrief`                                                                                             | OFF     | A daily self-invited summary is welcome; a daily uninvited one is a summons |
 | `mediaReleases`                                                                                        | OFF     | A content broadcast, not a person — invited in context from the Playlist    |
+| `rhythms`                                                                                              | OFF     | Pendi picks this moment entirely on its own — nothing here was asked for    |
 | `chatNudges` (a channel, not a category)                                                               | OFF     | Linking an account to ask a bot things is not consent to be spoken to first |
 
 The opt-in defaults also protect people who are already here: a schema default of
@@ -84,8 +103,9 @@ The opt-in defaults also protect people who are already here: a schema default o
 a deploy.
 
 **`chatNudges` is the sharpest instance of that rule, which is why it sits in the
-table despite not being a category at all.** It is the thirteenth key in
-`NotificationPrefs` and gates a whole delivery channel rather than one kind of
+table despite not being a category at all.** It is the one key in
+`NotificationPrefs` that names no category, and it gates a whole delivery
+channel rather than one kind of
 notice — the way quiet hours cuts across every category, except that this one is
 a single boolean. It is a row in this table and a section of its own on screen:
 the settings page puts it up beside "This device", the other place a notice can
@@ -235,16 +255,36 @@ making a receiver parse this schema would end it.
 [`packages/ts/app-core/src/lib/notifications.svelte.ts`](../packages/ts/app-core/src/lib/notifications.svelte.ts)
 has a hand-mirrored twin, `deepLinkPath` in
 [`apps/pendi/web/static/service-worker.js`](../apps/pendi/web/static/service-worker.js),
-which is plain JavaScript — no typecheck will ever tell you the two disagree. A
-kind's tap target is therefore a written contract, not an inferred one. For
-`comparison`: open `/social/compare/<entityId>`, falling back to `/social` when
-no `entityId` travelled. (A `comparison` push also goes to whoever is currently
-the comparison's steward on a join, who is not necessarily whoever sent the
-invitation — stewardship passes.)
+which is plain JavaScript — no typecheck will ever tell you the two disagree.
+There is a **third** hand-written mirror, `nudgePath` in the Discord bot
+(`apps/discord/bot/src/nudge/nudge-links.ts`), which cannot import either and is
+kept honest by claiming a route only where the chat wire carries what that route
+needs. A kind's tap target is therefore a written contract, not an inferred one:
+
+- **`comparison`** — open `/social/compare/<entityId>`, falling back to `/social`
+  when no `entityId` travelled. (A `comparison` push also goes to whoever is
+  currently the comparison's steward on a join, who is not necessarily whoever
+  sent the invitation — stewardship passes.)
+- **`mediaComparison`** — open `/social/watch/<entityId>`, same fallback. A
+  separate kind and not a nicety: `comparison`'s id resolves against
+  `tracker_comparison`, so a media comparison's id sent under it would address
+  the wrong table. Until this kind existed, those invitations shipped as
+  `comparison` with the id deliberately WITHHELD and every one of them landed on
+  the fallback — which is why the optional-id guard outlives the change that
+  makes it look redundant: those payloads are in inbox rows and on devices now.
+- **`rhythmNudge`** — open `/life?tab=you`, where rhythms are listed and edited.
+  It interpolates no id on any client, because no per-rhythm route exists. A
+  publisher should still send the rhythm's id in `entityId`, exactly as
+  `reminder` does, so the tap can land properly the day one does.
+
+**A kind whose route interpolates an id must treat that id as optional**, in all
+three routers. Not defensive tidiness: the set of publishers grows without a
+router being told, and the failure mode of assuming presence is a live button
+reading `/social/watch/undefined`, which is worse than no button at all.
 
 **`entityId` is the thing a notice is about** — a meetup, a hangout, a plan
-block, a reminder, a comparison — so a tap can land on it rather than on the tab
-it lives in. `kind` says which of those it is and where it opens; a router that
+block, a reminder, a rhythm, a comparison of either sort — so a tap can land on
+it rather than on the tab it lives in. `kind` says which of those it is and where it opens; a router that
 cannot place it, or gets none, falls back to that kind's list surface.
 
 Not every kind's routers read it yet, and "can land" is deliberate wording: a

@@ -14,6 +14,8 @@ import {
   AvatarUrlResponse,
   BalanceDay,
   BalanceReflectionResponse,
+  CardImageRef,
+  type CreateCardImageRequest,
   ChatCapabilities,
   ChatCommitRequest,
   type ChatLookupResult,
@@ -3291,6 +3293,39 @@ export class PendiClient {
   /** Delete a library item you own (or a global one if you're an admin). */
   async deleteLibraryItem(id: string): Promise<void> {
     await this.del(`/library/items/${encodeURIComponent(id)}`);
+  }
+
+  // ── Card images (a picture Pendi drew, reachable by URL) ──────────────────
+
+  /**
+   * Mint a card image and get back the URL that serves it.
+   *
+   * The one door: everything else about a card is a GET of PNG bytes at
+   * `CardImageRef.url`, unauthenticated by design, because the surfaces that
+   * need the picture (a Discord embed, an image proxy) carry no session and can
+   * never present one. **The id in that URL IS the capability** — a CSPRNG token
+   * minted here and derived from nothing — so this method is where the whole
+   * access-control story happens, and it is why the request names neither the id
+   * nor the owner. A caller that could name either could mint a link to somebody
+   * else's picture. See docs/CARD_IMAGES.md §"Serving the bytes".
+   *
+   * `kind` selects a card from `@pendi/card-images`'s registry and `spec` is
+   * parsed against THAT card's schema on the far side, which is why `spec` is
+   * `unknown` here: typing it would put every card in one declaration and make
+   * two authors adding two cards conflict on it.
+   *
+   * `appearance` is a SNAPSHOT, not a lookup — the picture is drawn in the
+   * viewer's theme, and the row keeps what was rendered so an old link can never
+   * silently repaint. A caller with no appearance to hand (a bot, a job) passes
+   * `DEFAULT_APPEARANCE` (`@pendi/types`) rather than guessing.
+   *
+   * What comes back is short-lived (`ttlSeconds`, 24h by default), and expiry is
+   * honest about its one limit: it stops the origin serving the bytes, and it
+   * does nothing about a copy an image proxy already took. Say the whole card in
+   * words as well — bot-core's floor is that `CardImageRef.alt` stands alone.
+   */
+  async mintCardImage(input: CreateCardImageRequest): Promise<CardImageRef> {
+    return CardImageRef.parse(await this.post(`/cards`, input));
   }
 
   // ── Chat-platform integrations ────────────────────────────────────────────

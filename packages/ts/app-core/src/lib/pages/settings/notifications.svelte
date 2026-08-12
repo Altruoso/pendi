@@ -153,6 +153,11 @@
 		planBlocks: false,
 		dayBrief: false,
 		mediaReleases: false,
+		// Seeded at the schema default and deliberately NOT given a row below
+		// yet: nothing publishes a rhythm nudge, and a switch that silences
+		// something nobody sends is a promise the product does not keep. The
+		// change that starts sending them adds the row in the same breath.
+		rhythms: false,
 		comparisons: true,
 		// A channel switch rather than a category, so it gets its own section
 		// rather than a row among the groups below. Seeded at the schema default

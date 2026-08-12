@@ -379,6 +379,25 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    *  for both — splitting them would leak WHICH member logged to everyone on
    *  the stream. */
   z.object({ type: z.literal("comparison.changed"), comparisonId: z.string() }),
+  /**
+   * A MEDIA comparison the user takes part in moved: membership, settings, or a
+   * member marking progress on the title bound to it.
+   *
+   * Its own event rather than a second publisher of `comparison.changed`,
+   * because that event's `comparisonId` addresses `tracker_comparison`. One
+   * event carrying ids from two tables would hand every client an id it cannot
+   * tell apart, and the refetch it triggers would go to the wrong endpoint —
+   * silently, since a miss looks like a comparison that was deleted.
+   *
+   * Coarse like its neighbour, and deliberately ONE event for membership and
+   * progress alike: splitting them would leak WHICH member just watched an
+   * episode to everyone on the stream. The read that resolves its audience is
+   * `MediaComparisonMemberRepository.listByMedia`.
+   */
+  z.object({
+    type: z.literal("media.comparison.changed"),
+    comparisonId: z.string(),
+  }),
   /** The signed-in user's LIVE focus timer moved: started, paused, resumed,
    *  re-pointed or stopped — from another device, or from a chat platform.
    *  Payload-less on purpose, and doubly so here: a timer's meaning is derived

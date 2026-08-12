@@ -299,9 +299,10 @@ that reaches for a person instead of waiting to be reached, which makes it the
 one worth being most careful about.
 
 **A nudge is a delivery channel, not a second notification system.** Pendi
-already owns the whole apparatus: thirteen categories — twelve of which a person
-can silence on their own — quiet hours, collapse keys, and an inbox that keeps
-the record whether or not anything ever buzzed. A nudge borrows all of it. The
+already owns the whole apparatus: a list of categories, every one of them but
+`billing` silenceable on its own, plus quiet hours, collapse keys, and an inbox
+that keeps the record whether or not anything ever buzzed. A nudge borrows all
+of it. The
 decision _should this person hear this at all_ is made once, in
 `NotificationsService.notifyUsers`, and by the time a chat identity is involved
 that decision is already behind us: a muted category is muted in Discord too, and
@@ -522,42 +523,44 @@ inside it on two of these and outside it on one, deliberately:
 narrowing — which is not the same as the kind having a target.** Today exactly
 one action qualifies, and it qualifies because it needs no id at all:
 `pomodoro.ctl` carries only an op. Every other action wants an id the wire either
-drops or never carried, so `reminder` and the tracker `comparison` get no verb
+drops or never carried, so `reminder` and both comparison kinds get no verb
 despite arriving WITH an `entityId`, and `mediaRelease` gets none because there is
 nothing for one to act on. The door is separate and universal: every nudge gets a
 link back into Pendi, deep where a route consumes what survived, and otherwise to
 the surface that kind belongs on.
 
-| kind           | door                                                         | verb                             |
-| -------------- | ------------------------------------------------------------ | -------------------------------- |
-| `planBlock`    | the day, opened on the block (`?d=…&w=your-day&focus=<uid>`) | **Start focus** (`pomodoro.ctl`) |
-| `comparison`   | `/social/compare/<id>`, or `/social` with no id              | —                                |
-| `reminder`     | `/todos`                                                     | —                                |
-| `planTogether` | `/social`                                                    | —                                |
-| `project`      | `/projects`                                                  | —                                |
-| `mediaRelease` | `/life?tab=you`                                              | —                                |
-| social kinds   | `/social`                                                    | —                                |
-| `dayBrief`     | `/` (the day itself, not a list)                             | —                                |
-| unknown kind   | `/` — an open set must still render                          | —                                |
+| kind              | door                                                          | verb                             |
+| ----------------- | ------------------------------------------------------------- | -------------------------------- |
+| `planBlock`       | the day, opened on the block (`?d=…&w=your-day&focus=<uid>`)  | **Start focus** (`pomodoro.ctl`) |
+| `comparison`      | `/social/compare/<id>`, or `/social` with no id               | —                                |
+| `mediaComparison` | `/social/watch/<id>`, or `/social` with no id                 | —                                |
+| `reminder`        | `/todos`                                                      | —                                |
+| `planTogether`    | `/social`                                                     | —                                |
+| `project`         | `/projects`                                                   | —                                |
+| `mediaRelease`    | `/life?tab=you`                                               | —                                |
+| `rhythmNudge`     | `/life?tab=you` — no per-rhythm page exists, so no id is read | —                                |
+| social kinds      | `/social`                                                     | —                                |
+| `dayBrief`        | `/` (the day itself, not a list)                              | —                                |
+| unknown kind      | `/` — an open set must still render                           | —                                |
 
-**One row in that table is two features, and the "with no id" half is the live
-one.** `comparison` is published by tracker comparisons, which send the
-comparison's id, AND by media comparisons — watching a title together — which
-send none. That omission is deliberate on the publisher's side: `kind` has no
-`mediaComparison` value, and `comparison`'s written tap contract points at
-`/social/compare/<entityId>`, the TRACKER route, so a media id sent there would
-be looked up against the wrong table. Withholding it costs a deep link; sending
-it would cost a wrong answer.
+**That table has two comparison rows because there are two tables behind them.**
+`comparison`'s written tap contract points at `/social/compare/<entityId>`, the
+TRACKER route, so a media comparison's id sent under it would be looked up
+against the wrong rows. Until `mediaComparison` existed, watching-together
+invitations shipped under `comparison` with the id deliberately WITHHELD:
+withholding it cost a deep link, sending it would have cost a wrong answer. That
+kind and `/social/watch/<id>` now both exist, so the publisher can send its id
+under a kind that names its own table.
 
-Neither side arranged this with the other — the publisher withheld the id
-expecting a fallback, and this adapter had already written one — so it is worth
-stating plainly rather than leaving as a coincidence two files apart: **a kind
-whose route interpolates an id must treat that id as optional, because the set
-of things publishing that kind grows without this file being told.** `nudgePath`
-is written that way throughout; `planBlock` and `comparison` are the only kinds
-that interpolate at all, and both guard. The real fix, when `@pendi/types` is
-open, is a `mediaComparison` kind with its own route, at which point this row
-splits in two and the fallback goes back to being insurance.
+**The optional-id guard does not retire with the gap it covered.** Payloads
+saying `comparison` with no `entityId` are in inbox rows and on devices right
+now, and a client that predates a kind falls through its `default` branch by
+design — so the rule stands, and it is worth stating plainly rather than leaving
+as a coincidence two files apart: **a kind whose route interpolates an id must
+treat that id as optional, because the set of things publishing that kind grows
+without this file being told.** `nudgePath` is written that way throughout;
+`planBlock`, `comparison` and `mediaComparison` are the only kinds that
+interpolate at all, and all three guard.
 
 Three affordances that look obvious do not exist:
 

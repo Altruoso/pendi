@@ -65,7 +65,7 @@ export class NotificationsController {
     // clobbering the categories it never mentioned, and it was wrong in the one
     // way a comment can be worse than nothing: `.partial()` makes a key
     // optional but leaves its `.default()` firing, so a body naming one
-    // category arrived here as all twelve at their defaults and `setPrefs`
+    // category arrived here as EVERY key at its default and `setPrefs`
     // layered the lot over what was stored. The patch shape is what makes an
     // absent key absent.
     const parsed = UpdateNotificationPrefsRequest.safeParse(body);

@@ -63,6 +63,27 @@ describe("RealtimeEvent — the union stays additive", () => {
     });
   });
 
+  it("keeps the two comparison events apart, ids and all", () => {
+    // They carry the same-shaped payload and mean different tables:
+    // `comparison.changed`'s id addresses `tracker_comparison`,
+    // `media.comparison.changed`'s addresses `media_comparison`. One event for
+    // both would hand a client an id it cannot tell apart, and the refetch would
+    // go to the wrong endpoint — silently, since a miss reads as "deleted".
+    expect(
+      RealtimeEvent.parse({
+        type: "media.comparison.changed",
+        comparisonId: "m1",
+      }),
+    ).toEqual({ type: "media.comparison.changed", comparisonId: "m1" });
+    // Still two distinct members of the union, not one collapsed into the other.
+    expect(
+      RealtimeEvent.safeParse({ type: "media.comparison.changed" }).success,
+    ).toBe(false);
+    expect(
+      RealtimeEvent.safeParse({ type: "comparison.changed" }).success,
+    ).toBe(false);
+  });
+
   it("still refuses a type nobody defined", () => {
     // The discriminant is the whole safety of an SSE stream: an unknown event
     // must be dropped by the client's `safeParse`, not waved through.

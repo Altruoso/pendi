@@ -145,8 +145,14 @@ existing installer would be on the old grant. So a card image is referenced by
 ### The contract
 
 ```
-GET /cards/{id}.png    →  image/png
+POST /cards            →  CardImageRef   (authenticated; PendiClient.mintCardImage)
+GET  /cards/{id}.png   →  image/png      (no auth — the id IS the auth)
 ```
+
+Two halves, and the asymmetry is the design. Minting is authenticated because
+that is where the owner is decided; serving is not, because the surfaces that
+need the picture — a chat client's embed, an image proxy — carry no session and
+can never present one.
 
 `id` is a 128-bit random token from a CSPRNG, minted by an authenticated action
 and stored as a short-lived `card_image` row — `CardImage` in `@pendi/types`,
@@ -185,7 +191,13 @@ A comparison card names people, so this is the part most likely to be got wrong.
 
 ### What a caller does
 
-Mint a row, put the URL on `BotCardImage` with a `prominence` and the
+Call `PendiClient.mintCardImage(CreateCardImageRequest)` and get a
+`CardImageRef` back — `id`, `url`, `alt`, `expiresAt`. `appearance` is a
+snapshot the caller supplies rather than something the endpoint looks up, so the
+picture is drawn in the theme the viewer was actually in; a caller with none to
+hand (a bot, a scheduled job) passes `DEFAULT_APPEARANCE` rather than guessing.
+
+Then put the URL on `BotCardImage` with a `prominence` and the
 `CardDefinition.alt` text, and — per bot-core's floor — say the whole thing in
 `Reply.text` as well. The picture is an enrichment. A platform that cannot draw
 it, a reader using a screen reader, and a fetch that times out must all still

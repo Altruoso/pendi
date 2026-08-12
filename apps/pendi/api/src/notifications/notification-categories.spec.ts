@@ -242,8 +242,8 @@ describe('notification categories', () => {
      *
      * The ROUTE parses first, and it parsed with `NotificationPrefs.partial()`.
      * `.partial()` marks a key optional but leaves its `.default()` firing, so
-     * a body naming one category arrived at `setPrefs` as all twelve at their
-     * defaults, every one of them a boolean, and the merge dutifully layered
+     * a body naming one category arrived at `setPrefs` as EVERY key at its
+     * default, every one of them a boolean, and the merge dutifully layered
      * the lot over what was stored. These go through the real controller, so
      * the parse is part of what is under test.
      */

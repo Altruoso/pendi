@@ -132,7 +132,7 @@ export class NotificationsService {
    * it never mentioned. **Which keys the caller "actually sent" is decided at
    * the door, by `UpdateNotificationPrefsRequest`** — the merge here can only
    * be as honest as the shape that feeds it, and a `NotificationPrefs.partial()`
-   * hands this method all twelve keys at their defaults however partial the
+   * hands this method every key at its default however partial the
    * body was. The boolean filter below is a second belt, not the rule.
    */
   async setPrefs(

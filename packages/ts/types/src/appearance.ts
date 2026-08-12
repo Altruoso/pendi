@@ -199,8 +199,8 @@ export const DEFAULT_APPEARANCE: AppearancePrefs = Object.freeze(
  * written value is indistinguishable from a chosen one, so that is unrepairable.
  *
  * Written out rather than derived from `AppearancePrefs.shape` the way
- * `UpdateNotificationPrefsRequest` is. That derivation works there because all
- * thirteen fields are uniformly `.default()`-wrapped booleans; here
+ * `UpdateNotificationPrefsRequest` is. That derivation works there because every
+ * field of that shape is uniformly a `.default()`-wrapped boolean; here
  * `resolvedTheme` is already optional and has no default to peel, so the
  * mapped type would need a cast that TypeScript rightly refuses. The safety the
  * derivation buys — the two key sets can never diverge — is bought instead by
