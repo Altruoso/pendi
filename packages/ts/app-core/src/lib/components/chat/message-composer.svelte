@@ -275,11 +275,15 @@
 	}
 </script>
 
-<!-- Pads by the larger of the nav inset and the keyboard inset, so the input
-     clears the floating nav bar and lifts above the on-screen keyboard. -->
+<!-- Pads by the larger of the OS bar and the keyboard inset, so the input clears
+     the home indicator and lifts above the on-screen keyboard. The 0.5rem breath
+     is inside the bar term (not a fourth max) because the bar term goes to 0 while
+     the keyboard is up — the keys cover the home indicator — and without it the
+     input would sit flush on the keyboard whenever WebKit pans the page instead of
+     shrinking the viewport, which zeroes --kb-inset-bottom. -->
 <div
 	class="border-t pt-3"
-	style="padding-bottom: max(var(--kb-inset-bottom, 0px), var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))"
+	style="padding-bottom: max(var(--kb-inset-bottom, 0px), calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 0.5rem))"
 >
 	{#if replyingTo.length}
 		<div class="mb-2 flex flex-col gap-1">

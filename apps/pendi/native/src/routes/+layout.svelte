@@ -21,7 +21,8 @@
 		ensureOnboarded,
 		resetOnboardingStatus,
 		initStorePurchaseSync,
-		createNavTuck
+		createNavTuck,
+		keyboard
 	} from '@pendi/app-core';
 	import NavPill from '@pendi/app-core/components/nav-pill';
 	import AppShell from '@pendi/app-core/components/app-shell';
@@ -104,9 +105,11 @@
 		void initShareInbox();
 	});
 
-	// Lift bottom-pinned UI (the chat composer) above the on-screen keyboard —
-	// iOS's WKWebView doesn't resize the layout viewport when it opens. Publishes
-	// `--kb-inset-bottom`; mobile only, so desktop pinch-zoom can't fake an inset.
+	// Keyboard/viewport truth: lifts bottom-pinned UI (the chat composer) above the
+	// on-screen keyboard, cancels WebKit's page pan, and keeps
+	// `--safe-area-inset-bottom` honest across keyboard transitions. Publishes
+	// `--kb-inset-bottom` and drives the shared `keyboard` store (which hides the nav
+	// pill below). Mobile only, so desktop pinch-zoom can't fake an inset.
 	onMount(() => (IS_MOBILE ? trackKeyboardInset() : undefined));
 
 	// Reactive funnel: any unconfigured state (fresh install, logout via the
@@ -240,7 +243,7 @@
 	{/if}
 	{@render children()}
 	{#if showNav}
-		<NavPill suppressed={overlay.open} tucked={navTuck.tucked} />
+		<NavPill suppressed={overlay.open} tucked={navTuck.tucked} keyboardOpen={keyboard.open} />
 	{/if}
 {:else}
 	<!-- Desktop native gets the same adaptive shell as the web: a sidebar +
