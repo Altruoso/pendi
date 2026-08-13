@@ -242,6 +242,10 @@ describe('ModelHubService', () => {
       expect.arrayContaining([
         'openai/gpt-oss-120b',
         'google/gemini-2.5-flash-lite',
+        // The `~` is part of the id — an alias that follows the newest V4
+        // Flash. Pinned here so a future reader can't "fix" it as a typo.
+        '~deepseek/deepseek-v4-flash-latest',
+        'deepseek/deepseek-v4-pro',
       ]),
     );
   });
