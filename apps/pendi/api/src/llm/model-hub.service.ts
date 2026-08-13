@@ -134,9 +134,19 @@ export class ModelHubService implements OnApplicationBootstrap {
 
     // Curated model menus. OpenRouter's is env-extendable (comma-separated) —
     // any OpenRouter model id works there, this is just the picker's shortlist.
+    //
+    // Every id here is verified against BOTH paths a picked model can be put
+    // on: the Anthropic-compat `/messages` endpoint the chat loop streams
+    // through (with tools), and `/chat/completions` for the classify tier. A
+    // model can be listed in OpenRouter's catalog and still 404 on one of
+    // them, so appearing in `/api/v1/models` is not the check.
+    //
+    // The leading `~` on the DeepSeek Flash alias is part of the id, not a
+    // typo: that entry always redirects to the newest V4 Flash revision, where
+    // the dated ids pin one.
     const orCatalog = (
       config.get<string>('PENDI_OPENROUTER_MODELS')?.trim() ||
-      'openai/gpt-oss-120b,google/gemini-2.5-flash-lite,moonshotai/kimi-k2.6,z-ai/glm-5.2'
+      'openai/gpt-oss-120b,google/gemini-2.5-flash-lite,moonshotai/kimi-k2.6,z-ai/glm-5.2,~deepseek/deepseek-v4-flash-latest,deepseek/deepseek-v4-pro'
     )
       .split(',')
       .map((m) => m.trim())

@@ -15,6 +15,7 @@ import type { ToolCtx } from "./ports.js";
 import type { ChatSink } from "./events.js";
 import { PERSONA } from "./persona.js";
 import { CHAT_TOOLS, runLlmTool } from "./tools/index.js";
+import { toolFailureReason } from "./tools/tool-error.js";
 
 const MAX_LOOPS = 8;
 /** History window each turn loads for replay (callers pass it to `history`). */
@@ -212,56 +213,83 @@ export async function runChatTurn(
       }
       const forced = forceToolsNext;
       forceToolsNext = false;
-      const callStart = Date.now();
-      const stream = client.messages.stream(
-        {
-          model,
-          max_tokens: 8000,
-          // Forced tool choice is incompatible with thinking — the
-          // corrective retry trades thought for a guaranteed tool call.
-          ...(forced
-            ? { tool_choice: { type: "any" as const } }
-            : { thinking: { type: "adaptive" as const } }),
-          system,
-          tools,
-          messages,
-          // OpenRouter's web plugin — an extra body field their /messages
-          // endpoint reads and Anthropic never sees (the SDK passes unknown
-          // params through). Engine is left on auto: native provider search
-          // where the upstream supports it, Exa otherwise.
-          ...(deps.webSearch === "plugin" ? { plugins: [{ id: "web" }] } : {}),
-        } as Anthropic.MessageStreamParams,
-        deps.signal ? { signal: deps.signal } : undefined,
-      );
-      stream.on("text", (delta) => {
-        assistantText += delta;
-        sink.emit({ type: "text", delta });
-      });
-      // Surface each server-side search as it starts, so the UI shows a live
-      // "working" chip through the pause instead of a silently stalled stream.
-      stream.on("streamEvent", (ev) => {
-        if (
-          ev.type === "content_block_start" &&
-          ev.content_block.type === "server_tool_use" &&
-          ev.content_block.name === "web_search"
-        ) {
-          sink.emit({ type: "tool_start", name: "web_search" });
-        }
-      });
-      let msg: Anthropic.Message;
-      try {
-        msg = await stream.finalMessage();
-      } catch (err) {
-        // A failed model call still meters (ok:false, no usage) — otherwise
-        // the hub only ever records successes and the dashboard's chat error
-        // rate reads 100% healthy through a provider outage.
-        deps.onModelCall?.({
-          ok: false,
-          latencyMs: Date.now() - callStart,
-          inputTokens: 0,
-          outputTokens: 0,
+      const openStream = () => {
+        const s = client.messages.stream(
+          {
+            model,
+            max_tokens: 8000,
+            // Forced tool choice is incompatible with thinking — the
+            // corrective retry trades thought for a guaranteed tool call.
+            ...(forced
+              ? { tool_choice: { type: "any" as const } }
+              : { thinking: { type: "adaptive" as const } }),
+            system,
+            tools,
+            messages,
+            // OpenRouter's web plugin — an extra body field their /messages
+            // endpoint reads and Anthropic never sees (the SDK passes unknown
+            // params through). Engine is left on auto: native provider search
+            // where the upstream supports it, Exa otherwise.
+            ...(deps.webSearch === "plugin"
+              ? { plugins: [{ id: "web" }] }
+              : {}),
+          } as Anthropic.MessageStreamParams,
+          deps.signal ? { signal: deps.signal } : undefined,
+        );
+        s.on("text", (delta) => {
+          assistantText += delta;
+          sink.emit({ type: "text", delta });
         });
-        throw err;
+        // Surface each server-side search as it starts, so the UI shows a live
+        // "working" chip through the pause instead of a silently stalled stream.
+        s.on("streamEvent", (ev) => {
+          if (
+            ev.type === "content_block_start" &&
+            ev.content_block.type === "server_tool_use" &&
+            ev.content_block.name === "web_search"
+          ) {
+            sink.emit({ type: "tool_start", name: "web_search" });
+          }
+        });
+        return s;
+      };
+      // A gateway can drop a stream mid-flight and take the whole turn with it
+      // ("stream closed before completion"). Measured against OpenRouter's
+      // /messages endpoint with the full tool set: google/gemini-2.5-flash-lite
+      // dropped roughly two calls in three, openai/gpt-oss-120b none. One
+      // retry, and ONLY while the dead call streamed nothing — text already on
+      // screen must never be re-streamed, so a mid-answer drop still surfaces.
+      let msg: Anthropic.Message | undefined;
+      const textAtCallStart = assistantText.length;
+      let callStart = Date.now();
+      for (let attempt = 0; ; attempt++) {
+        callStart = Date.now();
+        try {
+          msg = await openStream().finalMessage();
+          break;
+        } catch (err) {
+          // A failed model call still meters (ok:false, no usage) — otherwise
+          // the hub only ever records successes and the dashboard's chat error
+          // rate reads 100% healthy through a provider outage.
+          deps.onModelCall?.({
+            ok: false,
+            latencyMs: Date.now() - callStart,
+            inputTokens: 0,
+            outputTokens: 0,
+          });
+          // A 4xx is the request itself being wrong (bad key, unsupported
+          // param) — deterministic, so a retry only doubles the wait.
+          const status = (err as { status?: number }).status;
+          const retryable =
+            attempt === 0 &&
+            assistantText.length === textAtCallStart &&
+            !deps.signal?.aborted &&
+            !(typeof status === "number" && status >= 400 && status < 500);
+          // No `onError` on a recovered drop — that hook means "the turn
+          // failed", and this one didn't. The ok:false meter above is the
+          // signal a flaky provider shows up as.
+          if (!retryable) throw err;
+        }
       }
       deps.onModelCall?.({
         ok: true,
@@ -357,7 +385,10 @@ export async function runChatTurn(
             content: JSON.stringify(outcome.result).slice(0, 8000),
           });
         } catch (err) {
-          const why = (err as Error).message.slice(0, 300);
+          // A legible one-liner, not the ZodError's JSON dump: the model needs
+          // the field + allowed values to make its retry DIFFER, and the user
+          // sees this same string on the tool chip.
+          const why = toolFailureReason(err, tu.input);
           sink.emit({
             type: "tool_result",
             name: tu.name,
