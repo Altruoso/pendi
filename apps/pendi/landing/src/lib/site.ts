@@ -17,7 +17,7 @@ export const APP_URL = 'https://app.pendi.io';
 export const DISCORD_URL = 'https://discord.gg/bgsWmRRMjZ';
 
 /**
- * The iOS beta, joinable directly — no Discord hop, no request to approve. Apple
+ * The iOS beta, joinable directly: no Discord hop, no request to approve. Apple
  * hands out TestFlight access from this link itself, so it is the one platform
  * where "become a tester" is a single click, and the copy around it should say so
  * rather than routing iPhone users through the community first.
