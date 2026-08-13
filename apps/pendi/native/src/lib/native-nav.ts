@@ -121,14 +121,19 @@ export async function nativeNavBridge(): Promise<NativeNavBridge | undefined> {
 			});
 		};
 
-		/** The live bottom safe area in CSS px, straight from `env()` — the one
-		 *  source that survives a keyboard (the safe-area plugin zeroes its own
-		 *  `--safe-area-inset-bottom` var while the keyboard is up, and the bar's
-		 *  occlusion doesn't change when it opens). */
+		/** The live bottom safe area in CSS px. Reads the var the keyboard tracker
+		 *  maintains (`$lib/keyboard.ts`), NOT raw `env()`: WebKit ties
+		 *  `env(safe-area-inset-bottom)` to the keyboard — 0 while it covers the home
+		 *  indicator, inflated by it while it animates away — and `applyInsets()` re-runs
+		 *  on `window.resize`, which fires on exactly those transitions. Probing `env()`
+		 *  there is how the bar's reported occlusion picks up a keyboard-sized inset and
+		 *  strands every surface that pads by `--sysnav-inset-bottom`. The tracker's var
+		 *  is the stable, clamped system bar; the `env()` probe stays as the fallback for
+		 *  the window before it has published one. */
 		const safeAreaBottom = () => {
 			const probe = document.createElement('div');
 			probe.style.cssText =
-				'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom);visibility:hidden;pointer-events:none';
+				'position:fixed;left:0;bottom:0;width:0;height:var(--safe-area-inset-bottom,env(safe-area-inset-bottom));visibility:hidden;pointer-events:none';
 			document.body.appendChild(probe);
 			const h = probe.getBoundingClientRect().height;
 			probe.remove();

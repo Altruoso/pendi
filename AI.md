@@ -88,12 +88,22 @@ professional. Follow them for any UI change. In short:
   native-only in the native `+layout.svelte` (it polls for Tauri, so never import it in
   web/app-core). Pad any bottom-pinned surface (bottom `Sheet`s, footers, the chat
   composer, the nav pill) with `var(--safe-area-inset-bottom, env(safe-area-inset-bottom))`,
-  never bare `env(...)`. Three bottom vars live on `<html>`: `--safe-area-inset-bottom` (real
-  OS bar height; the plugin zeroes it while the keyboard is open), `--kb-inset-bottom`
-  (keyboard height from `keyboard.ts`, 0 when closed), and `--sysnav-inset-bottom` (the
-  space the floating nav pill occupies — set BY the pill, so UNSET wherever the pill is
-  hidden; use it only to clear the pill, never the OS bar). A composer that rides above
-  the keyboard uses `max(var(--kb-inset-bottom,0px), var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))`.
+  never bare `env(...)` — WebKit ties `env(safe-area-inset-bottom)` to the keyboard (0 while
+  the keys cover the home indicator, inflated by them while they animate away), so a raw
+  probe of it reads a keyboard-sized number and strands whatever padded by it. Three bottom
+  vars live on `<html>`: `--safe-area-inset-bottom` (real OS bar height — the plugin
+  publishes it and zeroes it while the keyboard is open, and `keyboard.ts` then OWNS it
+  across transitions: it caches the value from a quiet moment, clamps it to a plausible bar,
+  and re-asserts it so nothing is ever left reading an inflated `env()`), `--kb-inset-bottom`
+  (how far a bottom-anchored element must lift to sit above the keyboard — NOT the keyboard's
+  height: it is 0 when WebKit pans the page instead of shrinking the viewport, so never
+  decide "is the keyboard open" from it; that is the `keyboard` store in app-core, driven off
+  the true occlusion), and `--sysnav-inset-bottom` (the space the floating nav pill occupies —
+  set BY the pill, so UNSET wherever the pill is hidden, the on-screen keyboard included;
+  use it only to clear the pill, never the OS bar). A composer that rides above the keyboard
+  uses `max(var(--kb-inset-bottom,0px), calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom)) + 0.5rem))`
+  — the breath belongs INSIDE the bar term, since that term goes to 0 while the keyboard is
+  up and the lift can be 0 in the panned case.
   A fourth var mirrors this at the TOP: `--app-chrome-top`, the height of the in-flow
   chrome the shells render above the page (today the verify-email banner), published BY
   that chrome (`AppChromeTop`, measured with a ResizeObserver) exactly the way the pill

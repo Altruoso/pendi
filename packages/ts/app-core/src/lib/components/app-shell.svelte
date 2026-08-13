@@ -14,6 +14,7 @@
 	import AppChromeTop from './app-chrome-top.svelte';
 	import { overlay } from '@pendi/ui/overlay';
 	import { createNavTuck } from '$lib/nav-tuck.svelte.js';
+	import { keyboard } from '$lib/keyboard.svelte.js';
 
 	let {
 		children,
@@ -74,5 +75,5 @@
 	</div>
 </div>
 {#if !sidebar && showNav}
-	<NavPill suppressed={overlay.open} tucked={navTuck.tucked} />
+	<NavPill suppressed={overlay.open} tucked={navTuck.tucked} keyboardOpen={keyboard.open} />
 {/if}

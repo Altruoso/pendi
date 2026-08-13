@@ -26,7 +26,23 @@
 	// container's scroll-aware hint (reading direction, not modality): the pill
 	// slides out the same way but KEEPS publishing --sysnav-inset-bottom, so page
 	// padding never jumps while it's merely tucked.
-	let { suppressed = false, tucked = false }: { suppressed?: boolean; tucked?: boolean } = $props();
+	//
+	// `keyboardOpen` is a THIRD kind of hidden, and the only one that also drops
+	// --sysnav-inset-bottom: an on-screen keyboard owns the bottom of the screen, so
+	// the pill must get out of the way (a floating pill over the keys, or worse
+	// stranded above them by WebKit's page pan) AND stop making the composer reserve
+	// 5rem for chrome that isn't there — which is what left a band of dead space
+	// between the input and the keys.
+	let {
+		suppressed = false,
+		tucked = false,
+		keyboardOpen = false
+	}: { suppressed?: boolean; tucked?: boolean; keyboardOpen?: boolean } = $props();
+
+	// Every "the nav must not be visible right now" reason, collapsed. The native
+	// Liquid Glass bar is drawn OVER the webview, so it has to be torn down for any
+	// of them, not merely hidden.
+	const hidden = $derived(suppressed || keyboardOpen);
 
 	// The account menu's open state + the values its trigger needs. The rich menu
 	// (body, native rows, handlers) lives in AccountMenu — the same component the
@@ -120,6 +136,10 @@
 	// (which pad by --sysnav-inset-bottom) tuck their footer under the pill.
 	$effect(() => {
 		if (!showPill) return;
+		if (keyboardOpen) {
+			document.documentElement.style.removeProperty('--sysnav-inset-bottom');
+			return;
+		}
 		document.documentElement.style.setProperty('--sysnav-inset-bottom', NAV_INSET_FALLBACK);
 	});
 
@@ -329,12 +349,13 @@
 		}
 	});
 
-	// While a modal/sheet is open the shell sets `suppressed`; remove the native
-	// bar so it doesn't float over the sheet (the HTML pill just hides via CSS,
-	// but the native bar is drawn OVER the webview and must be torn down). The
-	// re-tint/reconfigure effect re-creates it when `suppressed` clears.
+	// While a modal/sheet is open the shell sets `suppressed` (and the keyboard sets
+	// `keyboardOpen`); remove the native bar so it doesn't float over the sheet or
+	// the keys (the HTML pill just hides via CSS, but the native bar is drawn OVER
+	// the webview and must be torn down). The re-tint/reconfigure effect re-creates
+	// it when `hidden` clears.
 	$effect(() => {
-		if (suppressed && untrack(() => nativeReady)) {
+		if (hidden && untrack(() => nativeReady)) {
 			void nativeNav?.remove();
 			document.documentElement.style.removeProperty('--sysnav-inset-bottom');
 		}
@@ -345,7 +366,7 @@
 	// a non-tab page (e.g. Settings) clears the highlight instead of leaving the
 	// previous tab lit.
 	$effect(() => {
-		if (nativeReady && !suppressed) void nativeNav?.select(navSelectedId);
+		if (nativeReady && !hidden) void nativeNav?.select(navSelectedId);
 	});
 	// Mirror the unread-chat count onto the native bar's Social tab (iOS renders a
 	// real badge; macOS ignores it). Tracks both the count and nativeReady, so it
@@ -363,12 +384,13 @@
 		// Track avatarData + the prefs that drive `--primary` (accent/theme), so
 		// the bar re-tints when any of them change. Reading them into a consumed
 		// const registers the dependencies without a bare expression statement.
-		const tracked = [avatarData, prefs.current.accent, prefs.current.theme, suppressed];
+		const tracked = [avatarData, prefs.current.accent, prefs.current.theme, hidden];
 		void tracked;
 		if (!untrack(() => nativeReady)) return;
-		// While a modal is open the bar is removed (see the suppress effect below);
-		// don't rebuild it here. This also re-creates it when `suppressed` clears.
-		if (suppressed) return;
+		// While a modal or the keyboard is up the bar is removed (see the suppress
+		// effect below); don't rebuild it here. This also re-creates it when `hidden`
+		// clears.
+		if (hidden) return;
 		const selectedId = untrack(() => navSelectedId);
 		void nativeNav?.configure({
 			items: navItems(),
@@ -425,10 +447,10 @@
 {#if showPill}
 	<nav
 		aria-label="Primary"
-		inert={suppressed || tucked}
+		inert={hidden || tucked}
 		class={cn(
 			'fixed bottom-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+1rem)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none',
-			suppressed || tucked
+			hidden || tucked
 				? 'pointer-events-none translate-y-[calc(100%+2rem)] opacity-0'
 				: 'translate-y-0 opacity-100'
 		)}
