@@ -169,7 +169,7 @@ export const RIVALS: Rival[] = [
 		betterThere: [
 			'The visual language is stronger. Tiimo has spent years on making time legible at a glance, and the widgets and Live Activities put that in front of you without opening the app.',
 			'It runs on Apple Watch. Pendi does not.',
-			'Tiimo is shipping on every major platform today. Pendi web is live, and Android and iOS are in open testing through the Discord.',
+			'Tiimo is shipping on every major platform today. Pendi web is live, iOS is in open testing on TestFlight, and Android testing is handed out through the Discord.',
 			'If streaks genuinely motivate you, Pendi will never offer them. That is a deliberate product rule, not a gap we intend to close.'
 		],
 		faq: [
@@ -609,7 +609,7 @@ export const RIVALS: Rival[] = [
 			},
 			{
 				capability: 'Platform polish and reach',
-				pendi: 'Web today; Android and iOS in open testing.',
+				pendi: 'Web today; iOS in open testing on TestFlight, Android in open testing.',
 				rival: 'Mature iOS, Mac, Apple Watch and web apps with a very large install base.',
 				edge: 'rival'
 			},
@@ -664,7 +664,7 @@ export const RIVALS: Rival[] = [
 		faq: [
 			{
 				q: 'Is Pendi a Structured alternative on iOS?',
-				a: 'It is heading there. Pendi web is live now and the iOS and Android builds are in open testing, handed out through the Discord. If you need a finished iOS app today, Structured is further along.'
+				a: 'It is heading there. Pendi web is live now and the iOS build is in open testing on TestFlight, joinable directly at testflight.apple.com/join/wkyvvvAA. If you need a finished iOS app today, Structured is further along.'
 			},
 			{
 				q: 'Does Pendi also show one vertical timeline?',

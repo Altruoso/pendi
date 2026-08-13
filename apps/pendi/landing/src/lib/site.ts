@@ -13,8 +13,16 @@ export const ORIGIN = 'https://pendi.io';
 /** The real app. */
 export const APP_URL = 'https://app.pendi.io';
 
-/** Community, and where Android/iOS testing access is handed out. */
+/** Community, and where Android testing access is handed out. */
 export const DISCORD_URL = 'https://discord.gg/bgsWmRRMjZ';
+
+/**
+ * The iOS beta, joinable directly — no Discord hop, no request to approve. Apple
+ * hands out TestFlight access from this link itself, so it is the one platform
+ * where "become a tester" is a single click, and the copy around it should say so
+ * rather than routing iPhone users through the community first.
+ */
+export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/wkyvvvAA';
 
 /** The company that makes Pendi. */
 export const PUBLISHER = { name: 'Altruoso', url: 'https://altruoso.com' } as const;

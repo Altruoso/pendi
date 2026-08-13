@@ -55,7 +55,7 @@ export const FAQ: FaqItem[] = [
 	},
 	{
 		q: 'Is there an Android or iOS app?',
-		a: 'Both are in open testing right now. Testing access is handed out through the Discord. The web app is live today.'
+		a: 'Both are in open testing right now. The iOS beta is joinable directly through TestFlight at testflight.apple.com/join/wkyvvvAA, and Android testing access is handed out through the Discord. The web app is live today.'
 	},
 	{
 		q: 'What does Pendi do with my health data?',
