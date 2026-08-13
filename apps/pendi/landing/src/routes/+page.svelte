@@ -5,7 +5,7 @@
 	import FaqList from '$lib/FaqList.svelte';
 	import Seo from '$lib/seo/Seo.svelte';
 	import { reveal } from '$lib/reveal';
-	import { APP_URL, DISCORD_URL } from '$lib/site';
+	import { APP_URL, DISCORD_URL, TESTFLIGHT_URL } from '$lib/site';
 	// Hashed by Vite so they inherit the immutable cache rule. See DemoVideo.
 	import bannerAvif from '$lib/assets/mobile-testing-banner.avif?url';
 	import bannerAvif750 from '$lib/assets/mobile-testing-banner-750w.avif?url';
@@ -198,7 +198,7 @@
 		{
 			icon: '📱',
 			title: 'Android & iOS',
-			body: 'The same day in your pocket. Testing access is open now: join the Discord to get in.'
+			body: 'The same day in your pocket. Testing is open now: iOS through TestFlight, Android through the Discord.'
 		}
 	];
 
@@ -520,6 +520,22 @@
 				/>
 			</picture>
 		</a>
+
+		<!-- The banner's art says "join us on Discord", and for Android that is still
+		     the whole route. iOS is not: TestFlight hands out access from the link
+		     itself, so an iPhone reader who follows the banner takes a detour they
+		     never needed. Rather than repoint art that names Discord, the shorter
+		     door sits directly beneath it. -->
+		<p use:reveal={80} class="mt-3 text-center text-sm text-muted-foreground">
+			On an iPhone?
+			<a
+				href={TESTFLIGHT_URL}
+				target="_blank"
+				rel="noreferrer"
+				class="font-medium text-primary underline-offset-4 hover:underline"
+				>Join the iOS beta on TestFlight →</a
+			>
+		</p>
 	</section>
 
 	<!-- ── Who it's for ──────────────────────────────────────────────────── -->
