@@ -42,8 +42,10 @@ import {
   AvatarRepository,
   CircleMembershipRepository,
   CircleRepository,
+  ComparisonMemberRepository,
   ConversationReadRepository,
   FriendshipRepository,
+  TrackerComparisonRepository,
   HangoutRepository,
   InviteRepository,
   MessageRepository,
@@ -132,6 +134,8 @@ export class CirclesService {
     private readonly config: ConfigService,
     private readonly storage: StorageService,
     private readonly userResolver: UserResolver,
+    private readonly trackerComparisons: TrackerComparisonRepository,
+    private readonly comparisonMembers: ComparisonMemberRepository,
     @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
@@ -246,6 +250,15 @@ export class CirclesService {
     }
     await this.hangoutsRepo.removeForCircle(circleId);
     await this.invites.removeForCircle(circleId);
+    // A circle-scoped comparison outlives its circle as a group nobody is in
+    // any more, so it goes with it — member rows first, since the comparison
+    // row is what names them and dropping it first would orphan them forever.
+    for (const comparison of await this.trackerComparisons.listByAudienceId(
+      circleId,
+    )) {
+      await this.comparisonMembers.removeAllForComparison(comparison.id);
+    }
+    await this.trackerComparisons.removeByAudienceId(circleId);
     const memberIds = (await this.members.listByCircle(circleId)).map(
       (m) => m.user,
     );
@@ -998,7 +1011,9 @@ export class CirclesService {
     targetId: string,
   ): Promise<AvatarResult | null> {
     if (!(await this.canSeeUser(viewerId, targetId))) {
-      throw new ForbiddenException('Not allowed');
+      throw new ForbiddenException(
+        'Photos are shared with friends and circle-mates.',
+      );
     }
     const stored = await this.avatars.get(targetId);
     if (stored) return stored;

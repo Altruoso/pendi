@@ -26,7 +26,6 @@
 	// modes and carry a URL; byok/on-device are standalone (no server).
 	const mode = runtime.mode();
 	const isApi = mode === 'hosted' || mode === 'self-hosted';
-	const onDevice = mode === 'on-device';
 	const apiUrl = isApi ? runtime.apiUrl() : '';
 	const CONNECTION: Record<ConnectivityMode, { icon: typeof Cloud; label: string; blurb: string }> =
 		{
@@ -67,15 +66,26 @@
 
 	// A community/support link (e.g. Discord) set in the admin console, shown only
 	// when one is configured and enabled. Optional, so a failure folds to undefined
-	// (the section just stays hidden) and the promise never rejects. On-device there
-	// is no server: getSupportConfig() throws ServerRequiredError SYNCHRONOUSLY, so we
-	// must skip the call entirely rather than lean on .catch (which never runs).
-	const supportDiscord: Promise<string | undefined> = onDevice
-		? Promise.resolve(undefined)
-		: api
-				.getSupportConfig()
-				.then((c) => c.discordUrl)
-				.catch(() => undefined);
+	// (the section just stays hidden) and the promise never rejects. Asked in every
+	// mode, on-device included: its adapter answers with an empty config, which is
+	// the truth — there is no admin console behind a single-device profile, so
+	// nothing is set, which is the same answer a hosted server gives before anyone
+	// sets one.
+	//
+	// Started INSIDE the chain rather than called straight, and that is what makes
+	// "never rejects" true rather than hopeful. `api` is a proxy that builds its
+	// implementation on first property access, so `api.getSupportConfig` can throw
+	// before there is any promise to attach a `.catch` to — the native shell's
+	// factory does exactly that when a local profile's embedded database failed to
+	// open, a state the shell deliberately renders through (it sets `ready` either
+	// way) so a page can tell the person what went wrong. Deferring the access into
+	// the chain turns that synchronous throw into a rejection the `.catch` below
+	// actually sees. This page least of all may die there: it is the one whose job
+	// is to say which mode and which server you are on.
+	const supportDiscord: Promise<string | undefined> = Promise.resolve()
+		.then(() => api.getSupportConfig())
+		.then((c) => c.discordUrl)
+		.catch(() => undefined);
 
 	const science: { group: string; items: { cite: string; grounds: string; url: string }[] }[] = [
 		{

@@ -6,6 +6,8 @@
 	import { LogOut, MailWarning } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { auth } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR } from '$lib/account-copy.js';
 	import { runtime } from '$lib/runtime.js';
 	import LinkedAccounts from '$lib/components/settings/linked-accounts.svelte';
 	import SetPassword from '$lib/components/settings/set-password.svelte';
@@ -28,7 +30,7 @@
 			await auth.resendVerification(auth.user.email);
 			toast.success('Verification email sent, check your inbox (and spam).');
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not resend the verification email.');
+			toast.error(errorMessage(e, ACCOUNT_ERROR.resendVerification));
 		} finally {
 			verifySending = false;
 		}

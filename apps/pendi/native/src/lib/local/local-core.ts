@@ -17,7 +17,7 @@ import type {
 	ScheduleVersion,
 	UpdatePursuitRequest
 } from '@pendi/types';
-import type { PendiRepositories } from '@pendi/data';
+import type { PendiRepositories, PursuitPatch } from '@pendi/data';
 
 /** The one user of an embedded database. */
 export const LOCAL_USER = 'local';
@@ -456,7 +456,11 @@ export function makeLocalCore(repos: PendiRepositories, engine: Engine) {
 	async function updatePursuit(id: string, patch: UpdatePursuitRequest): Promise<Pursuit> {
 		const existing = await repos.pursuits.get(LOCAL_USER, id);
 		if (!existing) throw new Error('No such pursuit');
-		const data: Partial<Omit<Pursuit, 'id'>> = { ...patch };
+		// `PursuitPatch`, not `Partial<Pursuit>`: a `null` targetDate /
+		// linkedGoalLabel / appeal is the person taking it off, and narrowing it
+		// here would drop the clear on this runtime only — the one place a
+		// divergence between hosted and on-device is hardest to notice.
+		const data: PursuitPatch = { ...patch };
 		// While a custom cover overrides the display, the served `imageUrl` is
 		// derived (the linked item's data url) — an edit round-tripping the form
 		// must not overwrite the stored provider art with it. Same guard as hosted.

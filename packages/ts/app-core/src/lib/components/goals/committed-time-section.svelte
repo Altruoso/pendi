@@ -34,18 +34,16 @@
 	 * The internal words for all of this ("slice", "container", "target") appear
 	 * nowhere in the interface.
 	 */
-	import type {
-		NatureTag,
-		OnboardingProfile,
-		TimeSlice,
-		TimeSliceTarget,
-		Weekday
-	} from '@pendi/types';
-	import { formatDuration } from '@pendi/types';
+	import type { OnboardingProfile, TimeSlice, TimeSliceTarget } from '@pendi/types';
+	import { formatDuration, NatureTag, Weekday } from '@pendi/types';
+	import { z } from 'zod';
 	import { onMount, untrack } from 'svelte';
+	import { superForm, defaults, setError } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { CalendarClock, Pencil, Plus, X } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
+	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import * as Select from '@pendi/ui/select';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
@@ -55,9 +53,16 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import WeekdayPicker from '@pendi/ui/weekday-picker';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import { projectsData } from '$lib/projects-data.svelte.js';
 	import LifeSection from '$lib/components/life-section.svelte';
 	import { DAY_LABEL } from '$lib/components/projects/cadence-copy.js';
+	import {
+		MinutesPerDayField,
+		SliceLabelField,
+		sliceBody,
+		sliceDays
+	} from './time-slice-payload.js';
 
 	let { profile = null }: { profile?: OnboardingProfile | null } = $props();
 
@@ -132,22 +137,113 @@
 	// ── The form ────────────────────────────────────────────────────────────
 	let editorOpen = $state(false);
 	let editing = $state<TimeSlice | null>(null);
-	let draftInside = $state('');
-	let draftFor = $state<'open' | 'project'>('open');
-	let draftLabel = $state('');
-	let draftProject = $state('');
-	let draftMinutes = $state<number | undefined>(60);
-	let draftDays = $state<string[]>([]);
-	let draftNatures = $state<NatureTag[]>(['obligation']);
-	let saving = $state(false);
 	let confirmRow = $state<TimeSlice | null>(null);
 	let confirmOpen = $state(false);
 
-	const insideLabel = $derived(commitmentById.get(draftInside)?.label ?? 'Pick one');
-	const projectLabel = $derived(projectById.get(draftProject)?.title ?? 'Pick one');
+	/**
+	 * The form's own flat schema.
+	 *
+	 * `CreateTimeSliceRequest`/`UpdateTimeSliceRequest` are the contract this
+	 * form and the LLM tool both have to speak, and its `target` is a
+	 * discriminated union — a shape no set of flat controls can bind to. So the
+	 * controls are collected flatly here and the union is assembled on submit by
+	 * `sliceBody` (the `hangout-form` pattern), with every bound taken from the
+	 * request — the name's read straight off it — so the server can refuse
+	 * nothing the field did not already say.
+	 *
+	 * What this replaces is a `valid` derived driving a disabled button: an empty
+	 * name, or a project arm with no project, left the only control in the form
+	 * dead and unexplained. The comment above `$effect` records where that ends
+	 * up — "the save was correctly rejected by the server and no control in the
+	 * form could undo it".
+	 */
+	const SliceForm = z
+		.object({
+			inside: z.string().min(1, 'Pick which commitment this time comes out of.'),
+			for: z.enum(['open', 'project']),
+			// Bounded by the schema rather than by a `maxlength` on the input: an
+			// attribute silently cuts a pasted name off and says nothing, which is
+			// the same quiet discarding this sweep exists to remove. The ceiling is
+			// read off `TimeSliceTarget` in `time-slice-payload`, never restated.
+			label: SliceLabelField,
+			project: z.string(),
+			// Bounds AND their sentences in `time-slice-payload`, where a test can
+			// read them — including the whole-minutes one. `Stepper`'s clamp is pure
+			// min/max and rounds nothing, so a typed `37.5` reaches this schema on
+			// every path there is, blurred or not.
+			minutesPerDay: MinutesPerDayField,
+			days: z.array(Weekday),
+			natures: z.array(NatureTag)
+		})
+		.superRefine((v, ctx) => {
+			// The name IS the target for an `open` split (`TimeSliceTarget` requires
+			// it), and a project arm with no project has nothing to point at.
+			if (v.for === 'open' && !v.label) {
+				ctx.addIssue({
+					code: 'custom',
+					path: ['label'],
+					message: 'Give this stretch a name — it is what you will see on the timeline.'
+				});
+			}
+			if (v.for === 'project' && !v.project) {
+				ctx.addIssue({
+					code: 'custom',
+					path: ['project'],
+					message: 'Pick which project this time goes to.'
+				});
+			}
+		});
+
+	const blankDraft = (): z.infer<typeof SliceForm> => ({
+		inside: '',
+		for: 'open',
+		label: '',
+		project: '',
+		minutesPerDay: 60,
+		days: [],
+		natures: ['obligation']
+	});
+
+	const form = superForm(defaults(blankDraft(), zod4(SliceForm)), {
+		SPA: true,
+		dataType: 'json',
+		resetForm: false,
+		validators: zod4Client(SliceForm),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			const d = f.data;
+			const target = editing;
+			const days = sliceDays(d.days, target != null);
+			try {
+				// Split, rather than one body handed to both calls, so the compiler is
+				// what proves `null` never reaches CREATE (whose `days` is not nullable —
+				// there is nothing there to erase). `!== undefined` and never
+				// truthiness: `null` IS the payload that clears the day narrowing, and a
+				// truthy check would drop it on the floor and make the clear a no-op.
+				if (target) {
+					await api.updateTimeSlice(target.id, {
+						...sliceBody(d),
+						...(days !== undefined ? { days } : {})
+					});
+				} else {
+					await api.createTimeSlice({ ...sliceBody(d), ...(days ? { days } : {}) });
+				}
+				editorOpen = false;
+				await load();
+			} catch (e) {
+				// In the form, where the fields are, and carrying the server's own
+				// reason when it wrote one.
+				setError(f, errorMessage(e, "Couldn't save that just now."));
+			}
+		}
+	});
+	const { form: formData, enhance, submitting, errors, reset } = form;
+
+	const insideLabel = $derived(commitmentById.get($formData.inside)?.label ?? 'Pick one');
+	const projectLabel = $derived(projectById.get($formData.project)?.title ?? 'Pick one');
 	/** The commitment's own days. Anything outside them cannot be chosen, because
 	 *  this narrows and never widens. */
-	const allowedDays = $derived(commitmentById.get(draftInside)?.days ?? []);
+	const allowedDays = $derived(commitmentById.get($formData.inside)?.days ?? []);
 	/** No short-circuit on an empty container: a commitment with no days runs on
 	 *  no days, so there is nothing to narrow and every button must be dead —
 	 *  the old `allowedDays.length > 0` guard disabled nothing in exactly that
@@ -165,8 +261,8 @@
 	$effect(() => {
 		const allowed = allowedDays;
 		untrack(() => {
-			const next = draftDays.filter((d) => (allowed as readonly string[]).includes(d));
-			if (next.length !== draftDays.length) draftDays = next;
+			const next = $formData.days.filter((d) => (allowed as readonly string[]).includes(d));
+			if (next.length !== $formData.days.length) $formData.days = next;
 		});
 	});
 	/** Whose time it is follows the container until the person says otherwise.
@@ -176,128 +272,75 @@
 	 *  condition true again on the way back, so the reseed declined and the form
 	 *  kept B's tags while reading "Inside: A". The question the guard means to
 	 *  ask is whether the person has hand-edited these, which only the toggle
-	 *  knows, so only the toggle sets it. */
+	 *  knows, so only the toggle sets it.
+	 *
+	 *  The write is skipped when it would change nothing, and that is load-bearing
+	 *  now that the container and the tags are two fields of ONE store: writing
+	 *  any part of `$formData` invalidates the read of `$formData.inside` above,
+	 *  so an unconditional assignment of a freshly-built array would re-run this
+	 *  effect forever. Comparing first makes it idempotent, which is what stops
+	 *  it. (The day reconciliation above is already idempotent by its length
+	 *  check, for the same reason.) */
 	let naturesTouched = $state(false);
 	$effect(() => {
-		const id = draftInside;
+		const id = $formData.inside;
 		untrack(() => {
 			if (naturesTouched) return;
-			draftNatures = naturesOfCommitment(id);
+			const next = naturesOfCommitment(id);
+			const cur = $formData.natures;
+			if (next.length === cur.length && next.every((n, i) => n === cur[i])) return;
+			$formData.natures = next;
 		});
 	});
 	/** Said out loud in the form: this and the project's own daily time are the
 	 *  same number from two directions, and only one of them is used. */
 	const projectHasBudget = $derived(
-		draftFor === 'project' ? (projectById.get(draftProject)?.dailyBudgetMin ?? null) : null
-	);
-	const valid = $derived(
-		!!draftInside && !!draftMinutes && (draftFor === 'open' ? !!draftLabel.trim() : !!draftProject)
+		$formData.for === 'project'
+			? (projectById.get($formData.project)?.dailyBudgetMin ?? null)
+			: null
 	);
 
 	function openCreate() {
 		editing = null;
-		draftInside = commitments[0]?.id ?? '';
-		draftFor = 'open';
-		draftLabel = '';
-		draftProject = projectsData.items[0]?.project.id ?? '';
-		draftMinutes = 60;
-		draftDays = [];
-		draftNatures = naturesOfCommitment(draftInside);
+		const inside = commitments[0]?.id ?? '';
+		reset({
+			data: {
+				...blankDraft(),
+				inside,
+				project: projectsData.items[0]?.project.id ?? '',
+				natures: naturesOfCommitment(inside)
+			}
+		});
 		naturesTouched = false;
 		editorOpen = true;
 		sectionOpen = true;
 	}
 	function openEdit(row: TimeSlice) {
 		editing = row;
-		draftInside = row.container.id;
-		draftFor = row.target.kind === 'project' ? 'project' : 'open';
-		draftLabel = row.target.kind === 'open' ? row.target.label : (row.label ?? '');
-		draftProject = row.target.kind === 'project' ? row.target.id : '';
-		draftMinutes = row.minutesPerDay;
-		draftDays = row.days ? [...row.days] : [];
-		// A row carrying its own tags is a hand-edit made earlier, so the reseed
-		// must not overwrite it when the container changes. A row without them is
-		// still following its container, and should keep following.
-		draftNatures = row.natures?.length ? [...row.natures] : naturesOfCommitment(row.container.id);
+		reset({
+			data: {
+				inside: row.container.id,
+				for: row.target.kind === 'project' ? 'project' : 'open',
+				label: row.target.kind === 'open' ? row.target.label : (row.label ?? ''),
+				project: row.target.kind === 'project' ? row.target.id : '',
+				minutesPerDay: row.minutesPerDay,
+				days: row.days ? [...row.days] : [],
+				// A row carrying its own tags is a hand-edit made earlier, so the reseed
+				// must not overwrite it when the container changes. A row without them is
+				// still following its container, and should keep following.
+				//
+				// A CLEARED set (`[]` on the row) is not visibly distinguishable here:
+				// this reseeds from the container, so the chips light up again. That is
+				// the correct READING of `[]` — it does follow the container now — but
+				// it means the stored state and the never-overridden state look the
+				// same in the form. They behave the same too, so nothing is lost; what
+				// matters is that the save no longer silently keeps tags the person
+				// removed (see `sliceBody`).
+				natures: row.natures?.length ? [...row.natures] : naturesOfCommitment(row.container.id)
+			}
+		});
 		naturesTouched = !!row.natures?.length;
 		editorOpen = true;
-	}
-
-	/**
-	 * What to send for `days`, given "nothing picked" means "every day it runs".
-	 *
-	 * On CREATE that is simply unset, which is also the better row: an unset
-	 * slice keeps following the commitment if its own days change later.
-	 *
-	 * On an existing row it is an explicit `null`. `UpdateTimeSliceRequest.days`
-	 * is nullable precisely so a merge can reach "unset" from a narrowed state —
-	 * an `undefined` does not survive JSON, so it would leave the stored days
-	 * outliving the person who cleared them. This once wrote the commitment's
-	 * full day set instead, which says the same thing TODAY and a different thing
-	 * tomorrow: it freezes the current answer, so the same gesture produced a
-	 * following row on create and a frozen one on edit. One gesture, one row.
-	 */
-	function daysPayload(): Weekday[] | null | undefined {
-		if (draftDays.length) return draftDays as Weekday[];
-		return editing ? null : undefined;
-	}
-
-	async function save() {
-		if (!valid || !draftMinutes || saving) return;
-		saving = true;
-		try {
-			const target: TimeSliceTarget =
-				draftFor === 'open'
-					? { kind: 'open', label: draftLabel.trim() }
-					: { kind: 'project', id: draftProject };
-			const days = daysPayload();
-			const common = {
-				container: { kind: 'commitment' as const, id: draftInside },
-				target,
-				minutesPerDay: draftMinutes,
-				// Sent even when EMPTY, and that is the point. Gating on
-				// `draftNatures.length` made unticking every tag unsaveable: the key
-				// dropped out, the merge kept the old set, and the person's clearing
-				// gesture did nothing. `natures` is a plain array here (not the
-				// transforming `NatureTags`), and every consumer guards with
-				// `?.length`, so `[]` reads identically to absent — "no override,
-				// follow the container".
-				//
-				// Note the clear is not visibly distinguishable on reopen: `openEdit`
-				// reseeds from the container, so the chips light up again. That is the
-				// correct READING of `[]` (it does follow the container now), but it
-				// means the stored state and the never-overridden state look the same
-				// in the form. They behave the same too, so nothing is lost — the
-				// point of the change is that the save no longer silently keeps tags
-				// the person just removed.
-				//
-				// Only an `open` split carries its own tags: it has no entity behind
-				// it to inherit from. A project target keeps the register declared on
-				// the project, and sending anything here would silently override it.
-				...(draftFor === 'open' ? { natures: draftNatures } : {})
-			};
-			// Split, rather than one body handed to both calls, so the compiler is
-			// what proves `null` never reaches CREATE (whose `days` is not nullable —
-			// there is nothing there to erase). `!== undefined` and never
-			// truthiness: `null` IS the payload that clears the day narrowing, and a
-			// truthy check would drop it on the floor and make the clear a no-op.
-			if (editing) {
-				await api.updateTimeSlice(editing.id, {
-					...common,
-					...(days !== undefined ? { days } : {})
-				});
-			} else {
-				await api.createTimeSlice({ ...common, ...(days ? { days } : {}) });
-			}
-			editorOpen = false;
-			await load();
-		} catch (e) {
-			toast.error("Couldn't save that just now.", {
-				description: e instanceof Error ? e.message : undefined
-			});
-		} finally {
-			saving = false;
-		}
 	}
 
 	function askRemove(row: TimeSlice) {
@@ -408,7 +451,7 @@
 	title={editing ? 'Edit this' : 'Split some committed time'}
 	description="A part of hours you have already given, not extra time on top of them."
 >
-	<div class="space-y-4">
+	<form method="POST" use:enhance class="space-y-4">
 		<!-- Repeated inside the form on purpose. `+ Add` lives in the section's
 		     COLLAPSED header, so this modal can be opened without the shelf's own
 		     notice ever having been on screen — which is precisely the first-run
@@ -418,87 +461,118 @@
 				Pendi does not divide your day by these yet, so nothing you set here is taking time from it.
 			</p>
 		</Notice>
-		<div class="space-y-1">
-			<span class="text-xs text-muted-foreground">Inside</span>
-			<Select.Root type="single" bind:value={draftInside}>
-				<Select.Trigger class="w-full min-w-0" aria-label="Inside which commitment">
-					<span class="truncate">{insideLabel}</span>
-				</Select.Trigger>
-				<Select.Content>
-					{#each commitments as c (c.id)}
-						<Select.Item value={c.id} label={c.label} />
-					{/each}
-				</Select.Content>
-			</Select.Root>
-		</div>
+		<Form.Field {form} name="inside">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-xs text-muted-foreground">Inside</Form.Label>
+					<Select.Root type="single" bind:value={$formData.inside} name={props.name}>
+						<Select.Trigger {...props} class="w-full min-w-0" aria-label="Inside which commitment">
+							<span class="truncate">{insideLabel}</span>
+						</Select.Trigger>
+						<Select.Content>
+							{#each commitments as c (c.id)}
+								<Select.Item value={c.id} label={c.label} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 
 		<fieldset class="space-y-1.5">
 			<legend class="text-xs text-muted-foreground">What for</legend>
 			<div class="flex gap-2">
 				<Button
-					variant={draftFor === 'open' ? 'secondary' : 'outline'}
+					type="button"
+					variant={$formData.for === 'open' ? 'secondary' : 'outline'}
 					size="sm"
 					class="h-8 flex-1 text-xs"
-					aria-pressed={draftFor === 'open'}
-					onclick={() => (draftFor = 'open')}
+					aria-pressed={$formData.for === 'open'}
+					onclick={() => ($formData.for = 'open')}
 				>
 					Just a kind of work
 				</Button>
 				<Button
-					variant={draftFor === 'project' ? 'secondary' : 'outline'}
+					type="button"
+					variant={$formData.for === 'project' ? 'secondary' : 'outline'}
 					size="sm"
 					class="h-8 flex-1 text-xs"
-					aria-pressed={draftFor === 'project'}
+					aria-pressed={$formData.for === 'project'}
 					disabled={!projectsData.items.length}
-					onclick={() => (draftFor = 'project')}
+					onclick={() => ($formData.for = 'project')}
 				>
 					A project
 				</Button>
 			</div>
 		</fieldset>
 
-		{#if draftFor === 'open'}
-			<div class="space-y-1">
-				<label class="text-xs text-muted-foreground" for="split-label">Call it</label>
-				<Input id="split-label" bind:value={draftLabel} maxlength={80} placeholder="Marketing" />
-			</div>
+		{#if $formData.for === 'open'}
+			<Form.Field {form} name="label">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs text-muted-foreground">Call it</Form.Label>
+						<Input {...props} bind:value={$formData.label} placeholder="Marketing" />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 		{:else}
-			<div class="space-y-1">
-				<span class="text-xs text-muted-foreground">Which project</span>
-				<Select.Root type="single" bind:value={draftProject}>
-					<Select.Trigger class="w-full min-w-0" aria-label="Which project">
-						<span class="truncate">{projectLabel}</span>
-					</Select.Trigger>
-					<Select.Content>
-						{#each projectsData.items as li (li.project.id)}
-							<Select.Item value={li.project.id} label={li.project.title} />
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
+			<Form.Field {form} name="project">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs text-muted-foreground">Which project</Form.Label>
+						<Select.Root type="single" bind:value={$formData.project} name={props.name}>
+							<Select.Trigger {...props} class="w-full min-w-0" aria-label="Which project">
+								<span class="truncate">{projectLabel}</span>
+							</Select.Trigger>
+							<Select.Content>
+								{#each projectsData.items as li (li.project.id)}
+									<Select.Item value={li.project.id} label={li.project.title} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 		{/if}
 
-		<div class="space-y-1">
-			<span class="text-xs text-muted-foreground">How long, each day it runs</span>
-			<DurationField bind:value={draftMinutes} min={5} max={1440} step={15} aria-label="How long" />
-			{#if projectHasBudget != null && draftMinutes != null}
+		<Form.Field {form} name="minutesPerDay">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-xs text-muted-foreground">How long, each day it runs</Form.Label>
+					<DurationField
+						id={props.id}
+						name={props.name}
+						bind:value={$formData.minutesPerDay}
+						min={5}
+						max={1440}
+						step={15}
+						aria-label="How long"
+					/>
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+			{#if projectHasBudget != null && $formData.minutesPerDay != null}
 				<!-- Conditional, not present tense. Naming a winner is right — two
 				     numbers for the same thing is a real question a person will ask —
 				     but claiming one of them is in force today would be worse than
 				     saying nothing, because neither is read yet. -->
 				<p class="text-xs text-muted-foreground">
 					This project already asks for {formatDuration(projectHasBudget)} a day on its own. On the days
-					you pick below, the {formatDuration(draftMinutes)} you set here is the one that would count.
+					you pick below, the {formatDuration($formData.minutesPerDay)} you set here is the one that would
+					count.
 				</p>
 			{/if}
-		</div>
+		</Form.Field>
 
-		{#if draftFor === 'open'}
+		{#if $formData.for === 'open'}
 			<fieldset class="space-y-1.5">
 				<legend class="text-xs text-muted-foreground">Whose time this is</legend>
 				<div class="flex flex-wrap gap-1.5">
 					{#each NATURES as n (n.v)}
-						{@const on = draftNatures.includes(n.v)}
+						{@const on = $formData.natures.includes(n.v)}
 						<button
 							type="button"
 							class="rounded-full border px-3 py-1.5 text-xs transition-colors {on
@@ -507,7 +581,9 @@
 							aria-pressed={on}
 							onclick={() => {
 								naturesTouched = true;
-								draftNatures = on ? draftNatures.filter((v) => v !== n.v) : [...draftNatures, n.v];
+								$formData.natures = on
+									? $formData.natures.filter((v) => v !== n.v)
+									: [...$formData.natures, n.v];
 							}}
 						>
 							{n.l}
@@ -523,7 +599,15 @@
 
 		<div class="space-y-1">
 			<span class="text-xs text-muted-foreground">Which days (optional)</span>
-			<WeekdayPicker bind:value={draftDays} disabled={disabledDays} aria-label="Which days" />
+			<!-- Not `bind:`: the picker speaks plain day codes and the form field is
+			     `Weekday[]`, so the narrowing happens here rather than by widening
+			     the form's own type to `string[]`. -->
+			<WeekdayPicker
+				value={$formData.days}
+				onValueChange={(v) => ($formData.days = v as Weekday[])}
+				disabled={disabledDays}
+				aria-label="Which days"
+			/>
 			{#if !allowedDays.length}
 				<p class="text-xs text-muted-foreground">
 					This commitment has no days set yet, so there is nothing to narrow.
@@ -536,10 +620,16 @@
 			{/if}
 		</div>
 
+		{#if $errors._errors?.length}
+			<p class="text-sm font-medium text-destructive">{$errors._errors[0]}</p>
+		{/if}
 		<div class="flex justify-end">
-			<Button onclick={save} disabled={!valid || saving}>{editing ? 'Save' : 'Add it'}</Button>
+			<!-- Live except while saving. A missing name or project is answered with
+			     a sentence under the field it belongs to, never with a button that
+			     will not say what is wrong with it. -->
+			<Form.Button disabled={$submitting}>{editing ? 'Save' : 'Add it'}</Form.Button>
 		</div>
-	</div>
+	</form>
 </ResponsiveModal>
 
 {#if confirmRow}

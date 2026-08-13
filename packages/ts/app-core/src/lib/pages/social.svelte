@@ -4,18 +4,35 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import { type Circle, type FriendEdge, type IncomingInvite, type Meetup } from '@pendi/types';
-	import * as Dialog from '@pendi/ui/dialog';
+	import {
+		type Circle,
+		type FriendEdge,
+		type IncomingInvite,
+		type Meetup,
+		type TrackerComparison
+	} from '@pendi/types';
 	import Loader from '@pendi/ui/loader';
 	import * as Popover from '@pendi/ui/popover';
 	import { Button } from '@pendi/ui/button';
 	import ListRow from '@pendi/ui/list-row';
 	import EmptyState from '@pendi/ui/empty-state';
-	import { Plus, UserPlus, Users, Check, X, CalendarHeart, Clock, Share } from '@lucide/svelte';
+	import {
+		Plus,
+		UserPlus,
+		Users,
+		Check,
+		X,
+		CalendarHeart,
+		Clock,
+		Share,
+		BarChart3
+	} from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
+	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { invitedAs, pendingFor, withWhomLabel } from '$lib/comparison-view.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import ConversationRow from '$lib/components/chat/conversation-row.svelte';
@@ -26,6 +43,7 @@
 	import EmailChipsInput from '$lib/components/circles/email-chips-input.svelte';
 	import PlanHangoutFlow from '$lib/components/circles/plan-hangout-flow.svelte';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import BindTrackerModal from '$lib/components/comparisons/bind-tracker-modal.svelte';
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
@@ -67,7 +85,15 @@
 	const pendingMeetups = $derived(
 		meetups.filter((m) => m.status === 'pending' && m.direction === 'in')
 	);
-	const hasRequests = $derived(invites.length + pendingIn.length + pendingMeetups.length > 0);
+	// Comparison offers live in the same inbox as every other "someone is asking
+	// you something": the store owns their loading and their live refresh, so
+	// there is nothing to add to loadRequests().
+	const pendingComparisons = $derived(
+		serverBacked() && auth.user ? pendingFor(comparisons.list() ?? [], auth.user.id) : []
+	);
+	const hasRequests = $derived(
+		invites.length + pendingIn.length + pendingMeetups.length + pendingComparisons.length > 0
+	);
 
 	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 	const dayLabel = (date: string) => {
@@ -115,6 +141,7 @@
 		view = 'ready';
 		if (serverBacked()) {
 			conversations.start();
+			comparisons.start();
 			void conversations.refreshSummaries();
 			void loadRequests();
 			liveUnsubs = [
@@ -175,6 +202,56 @@
 				accept ? "Locked in — it's on both your calendars now. 🧡" : 'Declined gently.'
 			);
 			await loadRequests();
+		} catch {
+			toast.error("Couldn't respond just now.");
+		}
+	}
+
+	// How a comparison offer is answered depends on what it OFFERED, and the row
+	// has to know that before it renders a control. Invited to take part, the
+	// choice of which of your trackers goes in IS the consent, so accepting opens
+	// the picker rather than being a bare yes. Invited to WATCH, there is nothing
+	// of yours to name and saying yes to receiving somebody's days is the whole of
+	// it — so the button itself is the answer. Declining needs nothing either way,
+	// and asks nothing.
+	let acceptTarget = $state<TrackerComparison | null>(null);
+	let acceptOpen = $state(false);
+	let acceptBusy = $state(false);
+	/** Ids being answered right now, so one row's button can settle without
+	 *  disabling every other offer in the inbox. */
+	let watchBusy = $state<string[]>([]);
+
+	async function acceptComparison(trackerId: string) {
+		if (!acceptTarget) return;
+		acceptBusy = true;
+		try {
+			await comparisons.accept(acceptTarget.id, { trackerId });
+			toast.success("You're in 🧡");
+			acceptOpen = false;
+		} catch {
+			toast.error("Couldn't respond just now.");
+		} finally {
+			acceptBusy = false;
+		}
+	}
+
+	async function watchComparison(c: TrackerComparison) {
+		watchBusy = [...watchBusy, c.id];
+		try {
+			// No tracker: `AcceptComparisonRequest` says an absent one means joining
+			// as a watcher, which is exactly what this offer was.
+			await comparisons.accept(c.id, {});
+			toast.success("You're watching along 🧡");
+		} catch {
+			toast.error("Couldn't respond just now.");
+		} finally {
+			watchBusy = watchBusy.filter((x) => x !== c.id);
+		}
+	}
+
+	async function declineComparison(c: TrackerComparison) {
+		try {
+			await comparisons.decline(c.id);
 		} catch {
 			toast.error("Couldn't respond just now.");
 		}
@@ -397,6 +474,74 @@
 							</Button>
 						</div>
 					{/each}
+
+					{#each pendingComparisons as c (c.id)}
+						<!-- Named from the ACCEPTED members, never from `owner`: `owner` is
+						     the historical creator and is never reassigned, so "X invited
+						     you" off that field can credit someone who has already left.
+						     Who you'd be tracking with is what this row actually needs to
+						     say — it answers "who will see my numbers", which is the
+						     question being consented to — and membership is where that
+						     truthfully lives. The leading glyph is an icon rather than a
+						     face for the same reason (and matches the meetup row above,
+						     which is also not about one person). -->
+						{@const withWhom = withWhomLabel(c, auth.user?.id ?? '')}
+						{@const asWatcher = invitedAs(c, auth.user?.id ?? '') === 'watcher'}
+						<div class="flex items-center gap-3 rounded-xl border p-3">
+							<BarChart3 class="size-5 shrink-0 text-primary" />
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-sm font-medium">
+									{c.emoji ? `${c.emoji} ` : ''}{c.name}
+								</p>
+								<p class="truncate text-xs text-muted-foreground">
+									{#if asWatcher}
+										<!-- Verb-free around the label on purpose. `withWhomLabel`
+										     returns a LIST for a circle ("Ada and Sam", "Ada, Sam and
+										     2 others"), so any sentence that conjugates against it
+										     reads "Ada and Sam is doing" the moment a circle
+										     comparison has two accepted members. "how it's going for"
+										     agrees with one name and with five. -->
+										{withWhom
+											? `Follow along with how it's going for ${withWhom}`
+											: 'An invitation to follow along'}
+									{:else}
+										{withWhom
+											? `Track this together with ${withWhom}`
+											: 'An invitation to track this together'}
+									{/if}
+								</p>
+							</div>
+							{#if asWatcher}
+								<Button
+									size="sm"
+									class="gap-1 whitespace-nowrap"
+									disabled={watchBusy.includes(c.id)}
+									onclick={() => void watchComparison(c)}
+								>
+									<Check class="size-3.5" /> Start watching
+								</Button>
+							{:else}
+								<Button
+									size="sm"
+									class="gap-1 whitespace-nowrap"
+									onclick={() => {
+										acceptTarget = c;
+										acceptOpen = true;
+									}}
+								>
+									<Check class="size-3.5" /> Pick a tracker
+								</Button>
+							{/if}
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label="Decline"
+								onclick={() => declineComparison(c)}
+							>
+								<X class="size-3.5" />
+							</Button>
+						</div>
+					{/each}
 				</section>
 			{/if}
 
@@ -453,35 +598,47 @@
 	{/if}
 </main>
 
-<!-- Plan a hangout (pick a circle, or some people → an existing/new circle) -->
-<Dialog.Root open={showPlan} onOpenChange={(v) => (showPlan = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>Plan a hangout</Dialog.Title>
-			<Dialog.Description>
-				Pick a circle or some people — it lands on everyone's calendar when they're in.
-			</Dialog.Description>
-		</Dialog.Header>
-		{#if showPlan}
-			<PlanHangoutFlow onPlanned={onHangoutPlanned} />
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<!-- Plan a hangout (pick a circle, or some people → an existing/new circle).
+     Both of these wrap a form, so both take the platform-aware shell (AI.md). -->
+<ResponsiveModal
+	open={showPlan}
+	onOpenChange={(v) => (showPlan = v)}
+	title="Plan a hangout"
+	description="Pick a circle or some people — it lands on everyone's calendar when they're in."
+	class="sm:max-w-md"
+>
+	{#if showPlan}
+		<PlanHangoutFlow onPlanned={onHangoutPlanned} />
+	{/if}
+</ResponsiveModal>
 
 <!-- New circle -->
-<Dialog.Root open={showCreate} onOpenChange={(v) => (showCreate = v)}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>New circle</Dialog.Title>
-			<Dialog.Description>
-				A shared group — everyone in it can see each other and plan together.
-			</Dialog.Description>
-		</Dialog.Header>
-		{#if showCreate}
-			<CreateCircleForm onCreated={onCircleCreated} />
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<ResponsiveModal
+	open={showCreate}
+	onOpenChange={(v) => (showCreate = v)}
+	title="New circle"
+	description="A shared group — everyone in it can see each other and plan together."
+	class="sm:max-w-md"
+>
+	{#if showCreate}
+		<CreateCircleForm onCreated={onCircleCreated} />
+	{/if}
+</ResponsiveModal>
+
+<!-- Answering a comparison offer: the picker IS the acceptance, so there is no
+     separate yes to press — which makes it a consent surface, and the picker
+     says what saying yes shares (its daily numbers, its unit and its goal, never
+     its name) under the list itself, on every door into contributing. -->
+{#if acceptTarget}
+	<BindTrackerModal
+		bind:open={acceptOpen}
+		title={`Join “${acceptTarget.name}”`}
+		description="You can change it later, or step out any time."
+		confirmLabel="I'm in"
+		busy={acceptBusy}
+		onPick={acceptComparison}
+	/>
+{/if}
 
 <!-- Invite a friend — one surface that merges the email invite (desktop + anyone you
      have an address for) with the native share sheet for people not on Pendi yet.

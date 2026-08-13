@@ -21,6 +21,9 @@ import type {
 	UpdateTrackerGroupRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+// The store's agreement with the server about what a patch MEANS — in a plain
+// module so it can be tested on its own (`tracker-patch.test.ts`).
+import { applyTrackerPatch } from './tracker-patch.js';
 
 const SAVE_DEBOUNCE_MS = 800;
 
@@ -243,7 +246,7 @@ class TrackerStateStore {
 	/** Patch meta (name/unit/color/target/source…) immediately (rare, not debounced). */
 	async updateMeta(id: string, patch: UpdateTrackerRequest): Promise<void> {
 		const current = this.#cache.get(id);
-		if (current) this.#cache.set(id, { ...current, ...patch } as Tracker);
+		if (current) this.#cache.set(id, applyTrackerPatch(current, patch));
 		this.#syncList(id, patch);
 		// A signal/source change means the derived series must be recomputed.
 		if (patch.signal !== undefined || patch.source !== undefined) this.invalidateSeries(id);
@@ -327,9 +330,9 @@ class TrackerStateStore {
 		void api.updateTracker(id, { data: t.data }).catch(() => {});
 	}
 
-	#syncList(id: string, patch: Partial<Tracker>): void {
+	#syncList(id: string, patch: Partial<Tracker> | UpdateTrackerRequest): void {
 		if (this.#list === undefined) return;
-		this.#list = this.#list.map((t) => (t.id === id ? ({ ...t, ...patch } as Tracker) : t));
+		this.#list = this.#list.map((t) => (t.id === id ? applyTrackerPatch(t, patch) : t));
 	}
 
 	#ensureFlushHook(): void {

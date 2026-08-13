@@ -18,6 +18,8 @@
 	import AppleButton from '$lib/components/auth/apple-button.svelte';
 	import AppleMark from '$lib/components/auth/apple-mark.svelte';
 	import { auth, type SocialConnection, type SocialProvider } from '$lib/auth.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { ACCOUNT_ERROR, PROVIDER_ERROR } from '$lib/account-copy.js';
 	import { syncProfileFromProvider } from '$lib/profile.js';
 
 	interface ProviderMeta {
@@ -53,6 +55,14 @@
 	// same gating the login/signup pages apply.
 	const visible = $derived(PROVIDERS.filter((p) => !!linkedOf(p.id) || auth.socialProviders[p.id]));
 
+	// Every catch here reads the reason through `errorMessage` rather than
+	// `e.message` — for a `PendiApiError` that string is the wire line, status
+	// code and route included. Surfacing the reason discloses nothing on this
+	// page: the caller is signed in AS the account being changed, so a refusal
+	// only ever describes the person's own links back to them. It is also where
+	// the one reason worth reading lives — Better Auth answers the last-remaining
+	// login with "You can't unlink your last account", and a person who cannot
+	// see that just presses Disconnect again.
 	async function load() {
 		loading = true;
 		try {
@@ -73,7 +83,7 @@
 			}
 			profiles = next;
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Could not load linked accounts');
+			toast.error(errorMessage(e, ACCOUNT_ERROR.loadConnections));
 		} finally {
 			loading = false;
 		}
@@ -88,7 +98,7 @@
 			else if (p.id === 'apple') await auth.linkApple();
 			else await auth.linkGitHub();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : `Could not connect ${p.name}`);
+			toast.error(errorMessage(e, PROVIDER_ERROR.connect(p.name)));
 		} finally {
 			// Native returns here without navigating away (the deep link finishes
 			// linking), so always clear — else the button stays stuck.
@@ -108,7 +118,7 @@
 			toast.success(`${p.name} disconnected.`);
 			await load();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : `Could not disconnect ${p.name}`);
+			toast.error(errorMessage(e, PROVIDER_ERROR.disconnect(p.name)));
 		} finally {
 			busy = null;
 		}
@@ -127,7 +137,7 @@
 					: `Nothing new to sync from ${p.name}.`
 			);
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : `Could not sync from ${p.name}`);
+			toast.error(errorMessage(e, PROVIDER_ERROR.sync(p.name)));
 		} finally {
 			busy = null;
 		}

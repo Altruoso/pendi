@@ -3,7 +3,7 @@
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import type { CreateTodoRequest, OnboardingProfile, Reminder, Todo } from '@pendi/types';
+	import type { OnboardingProfile, Reminder, Todo } from '@pendi/types';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
@@ -13,7 +13,9 @@
 	import EmptyState from '@pendi/ui/empty-state';
 	import { Bell, CalendarClock, Link2, Plus, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import { formatClock } from '$lib/time-format.js';
+	import { todoRequest, type TodoDraftField } from './todo-draft.js';
 
 	// The plate: to-dos in two honest piles (commitments & errands vs promises to
 	// yourself, linked to a hobby) plus reminders — which are just a to-do with a
@@ -33,6 +35,11 @@
 	let remindOpen = $state(false);
 	let remindAt = $state('');
 	let remindEmail = $state(false);
+	/** What is stopping this line from being added, said out loud under it, and
+	 *  which control it is about. A quick-capture row has one rule worth enforcing
+	 *  beyond a non-empty title — an open bell means a reminder was asked for —
+	 *  and it is stated here rather than resolved by adding the to-do without it. */
+	let addError = $state<{ field: TodoDraftField; message: string } | null>(null);
 
 	const open = $derived((todos ?? []).filter((t) => t.status === 'open'));
 	const promises = $derived(open.filter((t) => t.goalLabel));
@@ -79,31 +86,30 @@
 	});
 
 	async function add() {
-		const title = newTitle.trim();
-		if (!title || adding) return;
+		if (adding) return;
+		// All of what was asked for, or none of it. The old path built the request
+		// WITHOUT `remindAt` when the bell was open and the time was blank, created
+		// the to-do anyway, and cleared the row as though the reminder had been set
+		// too — so somebody who opened the bell walked away trusting a nudge that
+		// was never scheduled. `todoRequest` returns the reason instead.
+		const draft = todoRequest({ title: newTitle, remindOpen, remindAt, remindEmail });
+		if (!draft.ok) {
+			addError = { field: draft.field, message: draft.message };
+			return;
+		}
+		addError = null;
 		adding = true;
 		try {
-			const req: CreateTodoRequest = { title, emailReminder: false };
-			let scheduled = false;
-			if (remindOpen && remindAt) {
-				const d = new Date(remindAt);
-				if (!Number.isNaN(d.getTime())) {
-					req.remindAt = d.toISOString();
-					req.deadline = remindAt.slice(0, 10);
-					req.emailReminder = remindEmail;
-					scheduled = true;
-				}
-			}
-			const todo = await api.createTodo(req);
+			const todo = await api.createTodo(draft.request);
 			todos = [todo, ...(todos ?? [])];
 			newTitle = '';
 			remindAt = '';
 			remindOpen = false;
 			remindEmail = false;
 			// A remindAt spawns a server reminder — refresh so it's reflected.
-			if (scheduled) await refreshReminders();
-		} catch {
-			toast.error("Couldn't add that.");
+			if (draft.scheduled) await refreshReminders();
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't add that."));
 		} finally {
 			adding = false;
 		}
@@ -118,12 +124,25 @@
 		}
 	}
 
-	async function linkToHobby(t: Todo, goalLabel: string | undefined) {
+	/**
+	 * Point a to-do at a practice, or take it off one — `null` is the unlink.
+	 *
+	 * `undefined` was, and it removed nothing: the patch is a MERGE, `undefined`
+	 * is dropped by `JSON.stringify` before it ever leaves the browser, and the
+	 * server was asked to change nothing at all. The menu said "Unlink", the
+	 * request said nothing, the row came back with its goal intact and the line
+	 * below faithfully painted it. `UpdateTodoRequest.goalLabel` was made nullable
+	 * citing this exact menu; this is the caller finally saying it.
+	 *
+	 * The row is REPLACED with the server's answer rather than merged into, so an
+	 * unlinked to-do comes back with no `goalLabel` key and needs no local repair.
+	 */
+	async function linkToHobby(t: Todo, goalLabel: string | null) {
 		try {
 			const updated = await api.updateTodo(t.id, { goalLabel });
 			todos = (todos ?? []).map((x) => (x.id === t.id ? updated : x));
 		} catch {
-			toast.error("Couldn't link that.");
+			toast.error(goalLabel === null ? "Couldn't unlink that." : "Couldn't link that.");
 		}
 	}
 
@@ -233,7 +252,7 @@
 						<DropdownMenu.Item onclick={() => linkToHobby(t, g.label)}>{g.label}</DropdownMenu.Item>
 					{/each}
 					{#if t.goalLabel}
-						<DropdownMenu.Item onclick={() => linkToHobby(t, undefined)}>Unlink</DropdownMenu.Item>
+						<DropdownMenu.Item onclick={() => linkToHobby(t, null)}>Unlink</DropdownMenu.Item>
 					{/if}
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
@@ -260,6 +279,9 @@
 		<div class="flex gap-2">
 			<Input
 				bind:value={newTitle}
+				oninput={() => (addError = null)}
+				aria-describedby={addError ? 'plate-add-error' : undefined}
+				aria-invalid={addError?.field === 'title' ? 'true' : undefined}
 				placeholder="Something on your plate: clean the desk, call mom…"
 			/>
 			<Button
@@ -268,11 +290,18 @@
 				size="icon"
 				aria-label={remindOpen ? 'Remove reminder' : 'Remind me'}
 				class={remindOpen ? 'border-primary text-primary' : ''}
-				onclick={() => (remindOpen = !remindOpen)}
+				onclick={() => {
+					remindOpen = !remindOpen;
+					// Closing the bell IS the other way out of the refusal, so the
+					// message goes with it rather than lingering over a resolved state.
+					addError = null;
+				}}
 			>
 				<Bell class="size-4" />
 			</Button>
-			<Button type="submit" disabled={adding || !newTitle.trim()}>
+			<!-- Live except while adding: an empty line is answered with a sentence
+			     below, not with a button that will not say what it wants. -->
+			<Button type="submit" disabled={adding}>
 				<Plus class="size-4" />
 			</Button>
 		</div>
@@ -280,12 +309,25 @@
 			<div class="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/30 p-2.5">
 				<div class="space-y-1">
 					<Label for="todo-remind-at" class="text-xs text-muted-foreground">Remind me</Label>
-					<Input id="todo-remind-at" type="datetime-local" bind:value={remindAt} class="w-auto" />
+					<Input
+						id="todo-remind-at"
+						type="datetime-local"
+						bind:value={remindAt}
+						oninput={() => (addError = null)}
+						aria-describedby={addError ? 'plate-add-error' : undefined}
+						aria-invalid={addError?.field === 'remindAt' ? 'true' : undefined}
+						class="w-auto"
+					/>
 				</div>
 				<label class="flex items-center gap-2 pt-4 text-xs text-muted-foreground">
 					<Switch bind:checked={remindEmail} /> Email me too
 				</label>
 			</div>
+		{/if}
+		{#if addError}
+			<p id="plate-add-error" role="alert" class="text-sm font-medium text-destructive">
+				{addError.message}
+			</p>
 		{/if}
 	</form>
 

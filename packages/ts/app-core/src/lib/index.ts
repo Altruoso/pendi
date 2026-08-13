@@ -60,6 +60,9 @@ export {
 } from './manage-routing.js';
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
+// The one way to turn a caught error into copy: `PendiApiError.message` is wire
+// text, and its human half lives on `.detail`. See error-message.ts.
+export { errorMessage } from './error-message.js';
 // Live SSE control — the shells open ONE app-wide stream for the signed-in
 // session (not just the chat list) so live updates reach every page.
 export { connectLive, disconnectLive, onLiveReconnect } from './live.js';
@@ -90,6 +93,7 @@ export { reader, type ReaderFolder, type ReaderSub } from './reader-store.svelte
 export { media } from './media-store.svelte';
 export { useSyncedTab } from './use-synced-tab.svelte';
 export { createNavTuck } from './nav-tuck.svelte';
+export { keyboard } from './keyboard.svelte';
 export { setSettingsCtx, getSettingsCtx, type SettingsCtx } from './components/settings/context.js';
 export * from './components/settings/labels.js';
 // The Tree Studio return trip — the native shell's deep-link handler places a

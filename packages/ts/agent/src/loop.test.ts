@@ -322,22 +322,42 @@ describe("runChatTurn — the forced-retry nudge", () => {
 });
 
 describe("runChatTurn — failed model calls still meter", () => {
-  it("reports ok:false to onModelCall when the stream throws, then closes gracefully", async () => {
+  /** One scripted stream: it replays `text` through `on("text")` (as a real
+   *  stream would) and then either resolves the message or throws — so a drop
+   *  BEFORE any output can be told apart from one mid-answer. */
+  type Step =
+    | ScriptedMessage
+    | { throws: Error; textBefore?: string }
+    | { throws: Error };
+
+  function runFlaky(script: Step[]) {
     const { ctx } = fakeCtx();
-    const client = {
-      messages: {
-        stream: vi.fn(() => ({
-          on: vi.fn(),
-          finalMessage: async () => {
-            throw new Error("provider down");
-          },
-        })),
-      },
-    };
+    const queue = [...script];
+    const stream = vi.fn(() => {
+      const step = queue.shift();
+      const dies = step && "throws" in step;
+      const text = dies
+        ? ((step as { textBefore?: string }).textBefore ?? "")
+        : ((step as ScriptedMessage | undefined)?.content ?? [])
+            .filter(
+              (b): b is Extract<Block, { type: "text" }> => b.type === "text",
+            )
+            .map((b) => b.text)
+            .join("");
+      return {
+        on: vi.fn((event: string, cb: (delta: string) => void) => {
+          if (event === "text" && text) cb(text);
+        }),
+        finalMessage: async () => {
+          if (dies) throw (step as { throws: Error }).throws;
+          return step;
+        },
+      };
+    });
     const events: ChatEvent[] = [];
     const calls: { ok: boolean }[] = [];
-    await runChatTurn("hey", {
-      client,
+    const turn = runChatTurn("hey", {
+      client: { messages: { stream } },
       model: "openai/gpt-oss-120b",
       ctx,
       sink: { emit: (ev: ChatEvent) => events.push(ev) },
@@ -346,9 +366,64 @@ describe("runChatTurn — failed model calls still meter", () => {
       persist: vi.fn(async () => {}),
       onModelCall: (call: { ok: boolean }) => calls.push(call),
     } as unknown as ChatTurnDeps);
+    return { turn, events, calls, stream };
+  }
 
-    // The failure landed in metering (the hub's error count sees it) …
-    expect(calls).toEqual([expect.objectContaining({ ok: false })]);
+  it("retries a stream that died before emitting anything, and meters both calls", async () => {
+    // The shape OpenRouter's /messages endpoint drops on the tool-heavy
+    // payload: "stream closed before completion", nothing streamed yet.
+    const { turn, events, calls, stream } = runFlaky([
+      { throws: new Error("stream closed before completion") },
+      textMsg("Here's your day."),
+    ]);
+    await turn;
+
+    expect(stream).toHaveBeenCalledTimes(2);
+    // Both calls meter — the dead one as a failure, so the hub's error rate
+    // still sees a provider having a bad day.
+    expect(calls.map((c) => c.ok)).toEqual([false, true]);
+    // The user never learns: they get the answer, not an error.
+    expect(events.map((e) => e.type)).toEqual(["text", "done"]);
+  });
+
+  it("does NOT retry once text is on screen — that would re-stream the answer", async () => {
+    const { turn, events, calls, stream } = runFlaky([
+      { throws: new Error("stream closed"), textBefore: "Let me look…" },
+      textMsg("(never reached)"),
+    ]);
+    await turn;
+
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(calls.map((c) => c.ok)).toEqual([false]);
+    // The partial answer stands, then the failure surfaces — no duplicate text.
+    expect(events.map((e) => e.type)).toEqual(["text", "error", "done"]);
+  });
+
+  it("does NOT retry a 4xx — a wrong request stays wrong", async () => {
+    const bad = Object.assign(new Error("invalid model"), { status: 400 });
+    const { turn, stream, calls } = runFlaky([
+      { throws: bad },
+      textMsg("(never reached)"),
+    ]);
+    await turn;
+
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(calls.map((c) => c.ok)).toEqual([false]);
+  });
+
+  it("reports ok:false to onModelCall when the retry fails too, then closes gracefully", async () => {
+    const { turn, events, calls, stream } = runFlaky([
+      { throws: new Error("provider down") },
+      { throws: new Error("provider down") },
+    ]);
+    await turn;
+
+    expect(stream).toHaveBeenCalledTimes(2);
+    // Both failures land in metering (the hub's error count sees them) …
+    expect(calls).toEqual([
+      expect.objectContaining({ ok: false }),
+      expect.objectContaining({ ok: false }),
+    ]);
     // … and the turn still closed the sink contract: error, then done.
     expect(events.map((e) => e.type)).toEqual(["error", "done"]);
   });

@@ -1,8 +1,18 @@
 <script module lang="ts">
 	import { defineMeta } from '@storybook/addon-svelte-csf';
 	import type { ArgTypes } from 'storybook/internal/types';
+	import type { ComponentProps } from 'svelte';
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import { cn } from '$lib/utils.js';
+
+	/** What these stories actually drive, taken FROM the components rather than
+	 *  restated: `class` off Root and `variant` off List. Storybook cannot infer
+	 *  it — `defineMeta` knows only `component: Tabs.Root`, and `variant` lives on
+	 *  List — so the snippet has to say. It used to say `Record<string, unknown>`,
+	 *  which types every `args.x` as `unknown` and fails on the way into a real
+	 *  prop; deriving keeps it honest if either component's props change. */
+	type TabsStoryArgs = Pick<ComponentProps<typeof Tabs.Root>, 'class'> &
+		Pick<ComponentProps<typeof Tabs.List>, 'variant'>;
 
 	// Locally declared across the group: Root { ref, value, class },
 	// List { ref, variant, class }, Trigger { ref, class }, Content { ref, class }.
@@ -42,7 +52,7 @@
 </script>
 
 <Story name="Life tabs">
-	{#snippet template(args: Record<string, unknown>)}
+	{#snippet template(args: TabsStoryArgs)}
 		<Tabs.Root bind:value={lifeTab} class={cn('max-w-md', args.class)}>
 			<Tabs.List variant={args.variant ?? 'default'}>
 				<Tabs.Trigger value="pendi">Pendi</Tabs.Trigger>

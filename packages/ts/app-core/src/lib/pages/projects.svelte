@@ -42,6 +42,9 @@
 	import Notice from '@pendi/ui/notice';
 	import SectionHeader from '@pendi/ui/section-header';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { STEP_ERROR } from './projects-copy.js';
+	import { DAY_BUDGET_MINUTES, LOG_MINUTES, parseMinutes } from '$lib/minutes-input.js';
 	import { runtime } from '$lib/runtime.js';
 	import { onLive } from '$lib/live.js';
 	import { isLoggedInOrLocal, auth } from '$lib/auth.svelte.js';
@@ -67,6 +70,16 @@
 	// Collaboration is a connected-mode feature (docs/ARCHITECTURE.md): the
 	// members surface and live refresh exist only against a server.
 	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
+
+	// Two number fields on this page take minutes by hand. `min`/`max`/`step` in
+	// their markup steer the spinner and constrain nothing that is typed, so the
+	// bounds are read from `minutes-input.ts` and the page REFUSES what falls
+	// outside them — it used to clamp one and discard the other, both without a
+	// word. The log field is SIGNED: see `LOG_MINUTES` for why.
+	/** Both minute fields are `<Input type="number">`, which hands back a NUMBER
+	 *  while it parses and `undefined` the moment the field is emptied — so
+	 *  "is there anything in it" is not a comparison against `''`. */
+	const filled = (v: string | number | undefined) => v != null && String(v).trim() !== '';
 
 	let ready = $state(false);
 	let selected = $state<string | null>(null);
@@ -451,8 +464,12 @@
 	// One-tap reality: log minutes and/or flip done; the server returns the
 	// recomputed detail so health and the forecast stay honest.
 	let logNote = $state('');
-	let logCustom = $state('');
+	/** `<Input type="number">` writes a number here, or `undefined` when cleared. */
+	let logCustom = $state<string | number | undefined>('');
 	let logOpenFor = $state<string | null>(null);
+	/** The typed custom amount, or why it cannot be logged. Signed: a negative
+	 *  takes minutes back off, which is how a mis-log is corrected by hand. */
+	const logMinutes = $derived(parseMinutes(logCustom, LOG_MINUTES));
 	async function logStep(
 		s: ProjectStep,
 		req: { deltaMin?: number; note?: string; done?: boolean }
@@ -603,9 +620,14 @@
 				});
 			}
 		} catch (e) {
-			toast.error("Couldn't move that step.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			// A step write is refused for reasons a person can act on ("Only the
+			// project owner can change this."), and `errorMessage` is what digs that
+			// sentence out of a `PendiApiError` while refusing the wire text — status
+			// line, route and all — that used to arrive here as `e.message`. Every
+			// catch below that used to show `e.message` reads this way now, and its
+			// fallback lives in `projects-copy.ts`. The catches that never carried a
+			// description — unchain, assign, the project save — keep their own line.
+			toast.error(errorMessage(e, STEP_ERROR.moveStart));
 		}
 	}
 
@@ -627,9 +649,7 @@
 			});
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't set the date.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.finishDate));
 		}
 	}
 
@@ -643,7 +663,11 @@
 	// minutes that date gets (0 = rest day for the step), the engine
 	// auto-fills the remaining effort around the pins.
 	let budgetCell = $state<{ step: ProjectStep; date: string } | null>(null);
-	let budgetDraft = $state('');
+	/** `<Input type="number">` writes a number here, or `undefined` when cleared. */
+	let budgetDraft = $state<string | number | undefined>('');
+	/** What the typed minutes are, or why they cannot be used. Read live so the
+	 *  modal can say so before the button is pressed. */
+	const budgetMinutes = $derived(parseMinutes(budgetDraft, DAY_BUDGET_MINUTES));
 	function openDayBudget(s: ProjectStep, date: string, minutes: number) {
 		budgetCell = { step: s, date };
 		budgetDraft = s.dayBudgets?.[date] != null ? String(s.dayBudgets[date]) : String(minutes || '');
@@ -651,23 +675,25 @@
 	async function saveDayBudget(clear = false) {
 		const cell = budgetCell;
 		if (!cell || !detail) return;
-		budgetCell = null;
 		const next: Record<string, number> = { ...(cell.step.dayBudgets ?? {}) };
 		if (clear) delete next[cell.date];
 		else {
-			const n = Math.max(0, Math.min(1440, Math.round(Number(budgetDraft))));
-			if (Number.isNaN(n)) return;
-			next[cell.date] = n;
+			// Checked BEFORE the modal closes. Closing first is what turned an
+			// unusable number into a discarded one: the pin never happened and the
+			// modal was already gone, so nothing could say so. And it refuses out of
+			// range rather than clamping — quietly turning 5000 into 1440 is the
+			// silent repair PRODUCT.md rules out.
+			if (!budgetMinutes.ok) return;
+			next[cell.date] = budgetMinutes.minutes;
 		}
+		budgetCell = null;
 		try {
 			await api.updateProjectStep(detail.project.id, cell.step.id, {
 				dayBudgets: Object.keys(next).length ? next : null
 			});
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't pin that day.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.dayMinutes));
 		}
 	}
 
@@ -715,9 +741,7 @@
 			});
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't update the breaks.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.endBreak));
 		}
 	}
 
@@ -777,9 +801,7 @@
 			await api.updateProjectStep(detail.project.id, s.id, { estimateMin });
 			await refresh();
 		} catch (e) {
-			toast.error("Couldn't resize that step.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.effort));
 		}
 	}
 
@@ -812,9 +834,7 @@
 				await refresh();
 			}
 		} catch (e) {
-			toast.error("Couldn't move that step.", {
-				description: e instanceof Error ? e.message : undefined
-			});
+			toast.error(errorMessage(e, STEP_ERROR.moveStatus));
 		}
 	}
 	async function assignStep(s: ProjectStep, userId: string | null) {
@@ -1181,25 +1201,36 @@
 																	<Input
 																		bind:value={logCustom}
 																		type="number"
-																		min="1"
+																		step="1"
 																		placeholder="minutes"
 																		class="h-7 flex-1 text-xs"
-																		aria-label="Custom minutes"
+																		aria-label="Minutes to log — a negative takes minutes back off"
 																	/>
 																	<Button
 																		variant="outline"
 																		size="sm"
 																		class="h-7 text-xs"
-																		disabled={!Number(logCustom)}
+																		disabled={!logMinutes.ok}
 																		onclick={() =>
+																			logMinutes.ok &&
 																			logStep(s, {
-																				deltaMin: Number(logCustom),
+																				deltaMin: logMinutes.minutes,
 																				note: logNote.trim() || undefined
 																			})}
 																	>
 																		Log
 																	</Button>
 																</div>
+																{#if filled(logCustom) && !logMinutes.ok}
+																	<p class="text-xs text-destructive">{logMinutes.message}</p>
+																{:else}
+																	<!-- The correction path, said out loud: without it, taking
+																	     minutes back off a mis-log would be something only the
+																	     assistant knew how to do. -->
+																	<p class="text-[11px] text-muted-foreground">
+																		A negative takes minutes back off.
+																	</p>
+																{/if}
 																<Input
 																	bind:value={logNote}
 																	placeholder="note (optional)"
@@ -1564,6 +1595,9 @@
 			aria-label="Minutes for this day"
 			placeholder="minutes (0 = rest day)"
 		/>
+		{#if filled(budgetDraft) && !budgetMinutes.ok}
+			<p class="text-xs text-destructive">{budgetMinutes.message}</p>
+		{/if}
 		<p class="text-xs text-muted-foreground">
 			This date gets exactly these minutes; the rest of the step flows around it. Zero keeps the day
 			clear of this step.
@@ -1574,7 +1608,7 @@
 					Unpin it
 				</Button>
 			{/if}
-			<Button onclick={() => saveDayBudget(false)} disabled={budgetDraft === ''}>Pin it</Button>
+			<Button onclick={() => saveDayBudget(false)} disabled={!budgetMinutes.ok}>Pin it</Button>
 		</div>
 	</div>
 </ResponsiveModal>

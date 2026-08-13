@@ -90,7 +90,7 @@ jobs:
               sleep 2
             done
             echo "::error::$name never became ready ($url)"
-            docker compose logs --tail=150 packages api web surrealdb valkey minio
+            docker compose logs --tail=150 packages-watch api web surrealdb valkey minio
             return 1
           }
           wait_for "API" "http://localhost:3000/api"
@@ -114,7 +114,7 @@ jobs:
 
       - name: Dump stack logs on failure
         if: failure()
-        run: docker compose logs --tail=200 packages api web surrealdb valkey minio
+        run: docker compose logs --tail=200 packages-watch api web surrealdb valkey minio
 
       - name: Tear down the stack
         if: always()

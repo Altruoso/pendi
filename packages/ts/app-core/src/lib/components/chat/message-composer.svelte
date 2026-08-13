@@ -13,6 +13,8 @@
 		MESSAGE_ATTACH_MIME
 	} from '$lib/message-attachments.js';
 	import { prefs } from '$lib/prefs.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import { canRecordAudio } from '$lib/voice/audio-mime.js';
 	import { VoiceRecorder, type Recording } from '$lib/voice/voice-recorder.svelte.js';
 	import VoiceNoteRecorder from '$lib/voice/voice-note-recorder.svelte';
@@ -168,7 +170,17 @@
 			staged = [...staged, { id, preview, input: null, status: 'uploading', progress: 0 }];
 			void uploadAttachment(file, (p) => patch(id, (s) => ({ ...s, progress: p })))
 				.then((input) => patch(id, (s) => ({ ...s, input, status: 'ready', progress: 1 })))
-				.catch((err: Error) => patch(id, (s) => ({ ...s, status: 'error', error: err.message })));
+				// `uploadAttachment` writes its own refusals ("That file is too large
+				// (max 25 MB)."), and those still reach the tile — `errorMessage` keeps
+				// a sentence somebody wrote. What it stops is the presign call's
+				// `PendiApiError`, whose `.message` is a status line and a route.
+				.catch((err: unknown) =>
+					patch(id, (s) => ({
+						...s,
+						status: 'error',
+						error: errorMessage(err, SOCIAL_FALLBACK.attachmentUpload)
+					}))
+				);
 		}
 	}
 
@@ -230,7 +242,13 @@
 				staged = staged.filter((s) => s.id !== id);
 				onSend({ text: '', attachments: [input], previews: [preview] });
 			})
-			.catch((err: Error) => patch(id, (s) => ({ ...s, status: 'error', error: err.message })));
+			.catch((err: unknown) =>
+				patch(id, (s) => ({
+					...s,
+					status: 'error',
+					error: errorMessage(err, SOCIAL_FALLBACK.voiceNoteUpload)
+				}))
+			);
 	}
 
 	$effect(() => {
@@ -257,11 +275,15 @@
 	}
 </script>
 
-<!-- Pads by the larger of the nav inset and the keyboard inset, so the input
-     clears the floating nav bar and lifts above the on-screen keyboard. -->
+<!-- Pads by the larger of the OS bar and the keyboard inset, so the input clears
+     the home indicator and lifts above the on-screen keyboard. The 0.5rem breath
+     is inside the bar term (not a fourth max) because the bar term goes to 0 while
+     the keyboard is up — the keys cover the home indicator — and without it the
+     input would sit flush on the keyboard whenever WebKit pans the page instead of
+     shrinking the viewport, which zeroes --kb-inset-bottom. -->
 <div
 	class="border-t pt-3"
-	style="padding-bottom: max(var(--kb-inset-bottom, 0px), var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))"
+	style="padding-bottom: max(var(--kb-inset-bottom, 0px), calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 0.5rem))"
 >
 	{#if replyingTo.length}
 		<div class="mb-2 flex flex-col gap-1">
@@ -328,8 +350,21 @@
 							</span>
 						</div>
 					{:else if s.status === 'error'}
+						<!-- The tile is 80px square, so a long reason is clipped by the
+						     tile's own `overflow-hidden`. `title` recovers the tail for a
+						     pointer, and only for a pointer — a tooltip is unreachable by
+						     touch, which is where a chat composer mostly lives.
+						     The two sentences that land here are NOT written short for the
+						     box: at 56 and 63 characters they are the longest in
+						     `SOCIAL_FALLBACK`, in its smallest container. That is the trade
+						     social-copy.ts argues for — the tile's only control is the ✕, so
+						     the sentence names THAT instead of offering a "try again" the
+						     surface cannot do, and naming it costs more words than it saves.
+						     So the clip is real on touch, and the reason to accept it is the
+						     sentence being right rather than the sentence being short. -->
 						<div
 							class="absolute inset-0 flex items-center justify-center bg-destructive/70 p-1 text-center"
+							title={s.error}
 						>
 							<span class="text-[9px] text-white">{s.error ?? 'Failed'}</span>
 						</div>

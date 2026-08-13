@@ -17,12 +17,16 @@
 	 * did not make the choice the one defaulting decision the evidence actually
 	 * asked us to spend would be made by omission.
 	 *
+	 * Every rule it enforces is read out of the wire schema by `cadence-form.ts`,
+	 * which is also where the three arms are assembled. This file is the markup.
+	 *
 	 * The word this file is named after never appears in the interface.
 	 */
-	import type { ProjectCadence, ProjectCadenceRecurrence, Weekday } from '@pendi/types';
-	import { cadenceWindowOk } from '@pendi/types';
+	import type { ProjectCadence } from '@pendi/types';
+	import { superForm, defaults } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '@pendi/ui/button';
+	import * as Form from '@pendi/ui/form';
 	import { Input } from '@pendi/ui/input';
 	import DateField from '@pendi/ui/date-field';
 	import Notice from '@pendi/ui/notice';
@@ -30,6 +34,14 @@
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import WeekdayPicker from '@pendi/ui/weekday-picker';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import {
+		CadenceForm,
+		parseCreateRequest,
+		parseUpdateRequest,
+		seedFrom,
+		type CadenceShape
+	} from './cadence-form.js';
 
 	let {
 		open = $bindable(false),
@@ -44,104 +56,73 @@
 		onSaved: () => void | Promise<void>;
 	} = $props();
 
-	type Shape = ProjectCadenceRecurrence['kind'];
 	/** Order is the guidance: the flexible form first, and preselected.
 	 *
 	 *  Each `d` describes the SHAPE the person is recording, never what Pendi
 	 *  does with it. "Pendi finds the days for you" was a flat promise of
 	 *  scheduling that docs/PROJECTS.md marks NOT IMPLEMENTED, and it sat on the
 	 *  preselected arm, so it was the first thing most people read. */
-	const SHAPES: { v: Shape; l: string; d: string }[] = [
+	const SHAPES: { v: CadenceShape; l: string; d: string }[] = [
 		{ v: 'volume', l: 'So much time, whenever it suits', d: 'An amount, with no fixed days.' },
 		{ v: 'weekdays', l: 'On certain days', d: 'You pick which days it happens.' },
 		{ v: 'interval', l: 'Every so many days', d: 'A steady gap, whatever the weekday.' }
 	];
 
-	let shape = $state<Shape>('volume');
-	let title = $state('');
-	let everyNDays = $state(3);
-	let minutesPerPeriod = $state<number | undefined>(120);
-	let periodDays = $state(14);
-	let days = $state<string[]>(['MO']);
-	let minutesPerOccurrence = $state<number | undefined>(45);
-	let from = $state<string | undefined>(undefined);
-	let to = $state<string | undefined>(undefined);
-	let saving = $state(false);
-
-	// Seed each time the modal opens, so a second edit never inherits the first.
-	$effect(() => {
-		if (!open) return;
-		const c = cadence;
-		title = c?.title ?? '';
-		from = c?.from;
-		to = c?.to;
-		const r = c?.recurrence;
-		shape = r?.kind ?? 'volume';
-		minutesPerPeriod = r?.kind === 'volume' ? r.minutesPerPeriod : 120;
-		periodDays = r?.kind === 'volume' ? r.periodDays : 14;
-		days = r?.kind === 'weekdays' ? [...r.days] : ['MO'];
-		minutesPerOccurrence =
-			r?.kind === 'weekdays' || r?.kind === 'interval' ? r.minutesPerOccurrence : 45;
-		everyNDays = r?.kind === 'interval' ? r.everyNDays : 3;
-	});
-
-	const recurrence = $derived.by((): ProjectCadenceRecurrence | null => {
-		if (shape === 'volume') {
-			if (!minutesPerPeriod || periodDays < 1) return null;
-			return { kind: 'volume', minutesPerPeriod, periodDays };
-		}
-		if (shape === 'weekdays') {
-			if (!days.length || !minutesPerOccurrence) return null;
-			return { kind: 'weekdays', days: days as Weekday[], minutesPerOccurrence };
-		}
-		if (!everyNDays || !minutesPerOccurrence) return null;
-		return { kind: 'interval', everyNDays, minutesPerOccurrence };
-	});
-
-	/** The volume must fit the period. Said here, in the form, rather than left
-	 *  for the server to reject: a fortnight does not hold a month of work, and a
-	 *  charge bigger than its window is what makes the fill spin. */
-	const overfilled = $derived(
-		shape === 'volume' && !!minutesPerPeriod && minutesPerPeriod > periodDays * 1440
-	);
-	const windowOk = $derived(cadenceWindowOk({ from, to }));
-	const valid = $derived(!!title.trim() && !!recurrence && !overfilled && windowOk);
-
-	async function save() {
-		if (!valid || !recurrence || saving) return;
-		saving = true;
-		try {
-			const common = { title: title.trim(), recurrence };
-			if (cadence) {
-				// An EXISTING window clears with an explicit `null`. The update is a
-				// merge, so an omitted key keeps the stored date — which is why these
-				// fields were once un-clearable rather than lyingly clearable. The
-				// request shape is nullable now, so the honest control is a working
-				// one. `null` only where a date was stored and has been removed;
-				// omitted when there was nothing there to erase.
-				await api.updateProjectCadence(projectId, cadence.id, {
-					...common,
-					...(from ? { from } : cadence.from ? { from: null } : {}),
-					...(to ? { to } : cadence.to ? { to: null } : {})
-				});
-			} else {
-				await api.addProjectCadence(projectId, {
-					projectId,
-					...common,
-					...(from ? { from } : {}),
-					...(to ? { to } : {})
-				});
-			}
-			open = false;
-			await onSaved();
-		} catch (e) {
-			toast.error("Couldn't save that just now.", {
-				description: e instanceof Error ? e.message : undefined
-			});
-		} finally {
-			saving = false;
-		}
+	/** A payload the wire schema refused after the form said yes. Unreachable by
+	 *  typing; reachable by a bug here, and silence is what a bug like that used
+	 *  to buy. */
+	function unsendable(error: { issues: { message: string }[] }) {
+		toast.error("Couldn't save that just now.", { description: error.issues[0]?.message });
 	}
+
+	/** The row's own values, or the add-form's defaults. Read through a function
+	 *  so the initial `defaults()` and the re-seed below can't drift. */
+	const seed = () => seedFrom(cadence);
+
+	const form = superForm(defaults(seed(), zod4(CadenceForm)), {
+		SPA: true,
+		dataType: 'json',
+		resetForm: false,
+		validators: zod4Client(CadenceForm),
+		async onUpdate({ form: f }) {
+			if (!f.valid) return;
+			try {
+				// The wire shape gets the last word on the very object being sent, so
+				// what was checked and what is posted cannot be two different things.
+				// Nothing reachable fails here — the validators refused it already —
+				// so a failure is a bug in this file, and it says so rather than
+				// posting anyway and letting the server answer in its own words.
+				if (cadence) {
+					const parsed = parseUpdateRequest(f.data, cadence);
+					if (!parsed.success) return unsendable(parsed.error);
+					await api.updateProjectCadence(projectId, cadence.id, parsed.data);
+				} else {
+					const parsed = parseCreateRequest(f.data, projectId);
+					if (!parsed.success) return unsendable(parsed.error);
+					await api.addProjectCadence(projectId, parsed.data);
+				}
+				open = false;
+				await onSaved();
+			} catch (e) {
+				toast.error(errorMessage(e, "Couldn't save that just now."));
+			}
+		}
+	});
+	const { form: formData, enhance, submitting, reset, errors } = form;
+
+	// Re-seed whenever the modal opens for a (different) row, so a second edit
+	// never inherits the first.
+	let seededFor: string | null = null;
+	$effect(() => {
+		if (!open) {
+			seededFor = null;
+			return;
+		}
+		const key = cadence?.id ?? '__new__';
+		if (seededFor === key) return;
+		seededFor = key;
+		reset({ data: seed() });
+	});
 </script>
 
 <ResponsiveModal
@@ -149,7 +130,7 @@
 	title={cadence ? 'Edit this recurring work' : 'Work that keeps coming round'}
 	description="Something with no finish line, like a standing review or a weekly tidy-up."
 >
-	<div class="space-y-4">
+	<form method="POST" use:enhance class="space-y-4">
 		<!-- Repeated inside the form on purpose: this modal is reachable without
 		     the shelf's own notice having been read, and the moment someone is
 		     filling the fields is the moment the caveat is worth most. -->
@@ -159,10 +140,21 @@
 				them.
 			</p>
 		</Notice>
-		<div class="space-y-1">
-			<label class="text-xs text-muted-foreground" for="cad-title">What is it?</label>
-			<Input id="cad-title" bind:value={title} maxlength={160} placeholder="The weekly changelog" />
-		</div>
+
+		<Form.Field {form} name="title">
+			<Form.Control>
+				{#snippet children({ props })}
+					<Form.Label class="text-xs text-muted-foreground">What is it?</Form.Label>
+					<!-- No `maxlength`: a hard stop is invisible while typing and silently
+					     truncates a paste. `ProjectCadence.title` owns the 160-character
+					     bound, `cadenceIssues` asks the wire schema for it against the
+					     trimmed title that is actually sent, and the refusal arrives under
+					     this field rather than as a submit that does nothing. -->
+					<Input {...props} bind:value={$formData.title} placeholder="The weekly changelog" />
+				{/snippet}
+			</Form.Control>
+			<Form.FieldErrors />
+		</Form.Field>
 
 		<fieldset class="space-y-2">
 			<legend class="text-xs text-muted-foreground">How it comes round</legend>
@@ -170,12 +162,12 @@
 				{#each SHAPES as s (s.v)}
 					<button
 						type="button"
-						class="flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors {shape ===
+						class="flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors {$formData.shape ===
 						s.v
 							? 'border-primary/50 bg-primary/5'
 							: 'hover:bg-muted/40'}"
-						aria-pressed={shape === s.v}
-						onclick={() => (shape = s.v)}
+						aria-pressed={$formData.shape === s.v}
+						onclick={() => ($formData.shape = s.v)}
 					>
 						<span class="min-w-0 flex-1">
 							<span class="block text-sm font-medium">{s.l}</span>
@@ -186,85 +178,141 @@
 			</div>
 		</fieldset>
 
-		{#if shape === 'volume'}
+		{#if $formData.shape === 'volume'}
 			<div class="grid gap-3 sm:grid-cols-2">
-				<div class="space-y-1">
-					<span class="text-xs text-muted-foreground">Time to spend</span>
-					<DurationField
-						bind:value={minutesPerPeriod}
-						min={5}
-						max={175200}
-						step={15}
-						aria-label="Time to spend"
-					/>
-				</div>
-				<div class="space-y-1">
-					<label class="text-xs text-muted-foreground" for="cad-period">Across every (days)</label>
-					<Input id="cad-period" type="number" min="1" max="365" bind:value={periodDays} />
-				</div>
+				<Form.Field {form} name="minutesPerPeriod">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs text-muted-foreground">Time to spend</Form.Label>
+							<div {...props}>
+								<DurationField
+									bind:value={$formData.minutesPerPeriod}
+									min={5}
+									max={175200}
+									step={15}
+									aria-label="Time to spend"
+								/>
+							</div>
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
+				<Form.Field {form} name="periodDays">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs text-muted-foreground">Across every (days)</Form.Label>
+							<Input {...props} type="number" min="1" max="365" bind:value={$formData.periodDays} />
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
 			</div>
-			{#if overfilled}
-				<p class="text-xs text-destructive">That is more time than the stretch holds.</p>
-			{/if}
-		{:else if shape === 'weekdays'}
-			<div class="space-y-1">
-				<span class="text-xs text-muted-foreground">Which days</span>
-				<WeekdayPicker bind:value={days} aria-label="Which days" />
-			</div>
-			<div class="space-y-1">
-				<span class="text-xs text-muted-foreground">Each time</span>
-				<DurationField
-					bind:value={minutesPerOccurrence}
-					min={5}
-					max={1440}
-					step={5}
-					aria-label="Each time"
-				/>
-			</div>
+		{:else if $formData.shape === 'weekdays'}
+			<Form.Field {form} name="days">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs text-muted-foreground">Which days</Form.Label>
+						<div {...props}>
+							<WeekdayPicker bind:value={$formData.days} aria-label="Which days" />
+						</div>
+					{/snippet}
+				</Form.Control>
+				<!-- An array field carries its own issues under `_errors`, which
+				     `Form.FieldErrors` does not reach — the same reason the project
+				     editor renders its `steps` errors by hand. -->
+				{#if $errors.days?._errors?.length}
+					<p class="text-xs text-destructive">{$errors.days._errors[0]}</p>
+				{/if}
+			</Form.Field>
+			<Form.Field {form} name="minutesPerOccurrence">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs text-muted-foreground">Each time</Form.Label>
+						<div {...props}>
+							<DurationField
+								bind:value={$formData.minutesPerOccurrence}
+								min={5}
+								max={1440}
+								step={5}
+								aria-label="Each time"
+							/>
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 		{:else}
 			<div class="grid gap-3 sm:grid-cols-2">
-				<div class="space-y-1">
-					<label class="text-xs text-muted-foreground" for="cad-every">Every (days)</label>
-					<Input id="cad-every" type="number" min="1" max="365" bind:value={everyNDays} />
-				</div>
-				<div class="space-y-1">
-					<span class="text-xs text-muted-foreground">Each time</span>
-					<DurationField
-						bind:value={minutesPerOccurrence}
-						min={5}
-						max={1440}
-						step={5}
-						aria-label="Each time"
-					/>
-				</div>
+				<Form.Field {form} name="everyNDays">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs text-muted-foreground">Every (days)</Form.Label>
+							<Input {...props} type="number" min="1" max="365" bind:value={$formData.everyNDays} />
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
+				<Form.Field {form} name="minutesPerOccurrence">
+					<Form.Control>
+						{#snippet children({ props })}
+							<Form.Label class="text-xs text-muted-foreground">Each time</Form.Label>
+							<div {...props}>
+								<DurationField
+									bind:value={$formData.minutesPerOccurrence}
+									min={5}
+									max={1440}
+									step={5}
+									aria-label="Each time"
+								/>
+							</div>
+						{/snippet}
+					</Form.Control>
+					<Form.FieldErrors />
+				</Form.Field>
 			</div>
 		{/if}
 
 		<!-- Clearable on an existing row too, now that the request shape is nullable
-		     and `save()` sends the erase. These were withheld while an omitted key
+		     and the save sends the erase. These were withheld while an omitted key
 		     silently kept the stored date, on the rule that no control beats a lying
 		     one; that was a symptom of the missing null, and the null is here. -->
 		<div class="grid gap-3 sm:grid-cols-2">
-			<div class="space-y-1">
-				<span class="text-xs text-muted-foreground">Starts (optional)</span>
-				<DateField bind:value={from} clearable aria-label="Starts" />
-			</div>
-			<div class="space-y-1">
-				<span class="text-xs text-muted-foreground">Stops (optional)</span>
-				<DateField bind:value={to} min={from} clearable aria-label="Stops" />
-			</div>
+			<Form.Field {form} name="from">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs text-muted-foreground">Starts (optional)</Form.Label>
+						<div {...props}>
+							<DateField bind:value={$formData.from} clearable aria-label="Starts" />
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+			<Form.Field {form} name="to">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label class="text-xs text-muted-foreground">Stops (optional)</Form.Label>
+						<div {...props}>
+							<DateField
+								bind:value={$formData.to}
+								min={$formData.from}
+								clearable
+								aria-label="Stops"
+							/>
+						</div>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 		</div>
-		{#if !windowOk}
-			<p class="text-xs text-destructive">The stop date comes before the start.</p>
-		{/if}
 		<p class="text-xs text-muted-foreground">
 			Leave both blank and it runs as long as the project does.
 		</p>
 
 		<div class="flex justify-end">
-			<Button onclick={save} disabled={!valid || saving}>
+			<Form.Button disabled={$submitting}>
 				{cadence ? 'Save' : 'Add it'}
-			</Button>
+			</Form.Button>
 		</div>
-	</div>
+	</form>
 </ResponsiveModal>

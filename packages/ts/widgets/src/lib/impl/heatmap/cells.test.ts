@@ -57,44 +57,61 @@ const REGIONS: [name: string, w: number, h: number, labels: boolean][] = [
 /** How much of its region an arrangement paints, as a fraction of the area. */
 const cover = (fit: { w: number; h: number }, w: number, h: number) => (fit.w / w) * (fit.h / h);
 
+// Both sweeps below walk ~24k arrangements. They find the FIRST violation and
+// assert once, rather than calling `expect` per arrangement: the geometry is
+// cheap and the assertions were the whole cost — eight per iteration timed the
+// legibility sweep out at 5s on a CI runner while passing on a faster laptop.
+// The cases swept are identical either way; only the assertion count changes,
+// and the message still carries the arrangement that broke.
 describe('gridFit — fits the box', () => {
 	it('never paints outside the region it was given', () => {
+		let bad: string | null = null;
 		for (const weeks of Object.values(WINDOWS)) {
-			for (let w = 80; w <= 620; w += 7) {
-				for (let h = 40; h <= 900; h += 11) {
+			for (let w = 80; w <= 620 && !bad; w += 7) {
+				for (let h = 40; h <= 900 && !bad; h += 11) {
 					for (const labels of [false, true]) {
 						const fit = gridFit(w, h, weeks, labels);
 						if (!fit) continue;
-						expect(fit.w, `${w}×${h} weeks=${weeks} labels=${labels}`).toBeLessThanOrEqual(w);
-						expect(fit.h, `${w}×${h} weeks=${weeks} labels=${labels}`).toBeLessThanOrEqual(h);
+						if (fit.w > w || fit.h > h) {
+							bad = `${w}×${h} weeks=${weeks} labels=${labels}: painted ${fit.w}×${fit.h}`;
+							break;
+						}
 					}
 				}
 			}
+			if (bad) break;
 		}
+		expect(bad).toBeNull();
 	});
 
 	it('keeps every cell legible, and every cell the same shape', () => {
+		let bad: string | null = null;
 		for (const weeks of Object.values(WINDOWS)) {
-			for (let w = 80; w <= 620; w += 7) {
-				for (let h = 40; h <= 900; h += 11) {
+			for (let w = 80; w <= 620 && !bad; w += 7) {
+				for (let h = 40; h <= 900 && !bad; h += 11) {
 					const fit = gridFit(w, h, weeks, weeks > 20);
 					if (!fit) continue;
 					const where = `${w}×${h} weeks=${weeks}`;
+					const aspect = Math.max(fit.week / fit.weekday, fit.weekday / fit.week);
 					// The seven weekdays are indivisible and capped; the week axis is free
 					// inside the aspect window, which is what lets the grid fill.
-					expect(fit.weekday, where).toBeGreaterThanOrEqual(GRID_MIN_CELL_PX);
-					expect(fit.weekday, where).toBeLessThanOrEqual(GRID_MAX_CELL_PX);
-					expect(fit.week, where).toBeGreaterThanOrEqual(GRID_MIN_CELL_PX);
-					const aspect = Math.max(fit.week / fit.weekday, fit.weekday / fit.week);
-					expect(aspect, where).toBeLessThanOrEqual(GRID_MAX_CELL_ASPECT + 0.05);
+					if (fit.weekday < GRID_MIN_CELL_PX || fit.weekday > GRID_MAX_CELL_PX)
+						bad = `${where}: weekday ${fit.weekday} outside [${GRID_MIN_CELL_PX}, ${GRID_MAX_CELL_PX}]`;
+					else if (fit.week < GRID_MIN_CELL_PX)
+						bad = `${where}: week ${fit.week} below ${GRID_MIN_CELL_PX}`;
+					else if (aspect > GRID_MAX_CELL_ASPECT + 0.05)
+						bad = `${where}: aspect ${aspect} over ${GRID_MAX_CELL_ASPECT + 0.05}`;
 					// A trim keeps the RECENT end and never shows more than there is.
-					expect(fit.weeks, where).toBeLessThanOrEqual(weeks);
-					expect(fit.weeks, where).toBeGreaterThanOrEqual(Math.min(weeks, GRID_MIN_WEEKS));
-					expect(fit.bands, where).toBeGreaterThanOrEqual(1);
-					expect(fit.perBand * fit.bands, where).toBeGreaterThanOrEqual(fit.weeks);
+					else if (fit.weeks > weeks || fit.weeks < Math.min(weeks, GRID_MIN_WEEKS))
+						bad = `${where}: showed ${fit.weeks} of ${weeks} weeks`;
+					else if (fit.bands < 1) bad = `${where}: ${fit.bands} bands`;
+					else if (fit.perBand * fit.bands < fit.weeks)
+						bad = `${where}: ${fit.bands}×${fit.perBand} cannot hold ${fit.weeks} weeks`;
 				}
 			}
+			if (bad) break;
 		}
+		expect(bad).toBeNull();
 	});
 });
 

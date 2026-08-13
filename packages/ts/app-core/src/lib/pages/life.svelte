@@ -1,18 +1,20 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { OnboardingProfile, type Pursuit, type TrackedMedia } from '@pendi/types';
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import * as Tabs from '@pendi/ui/tabs';
 	import { Button } from '@pendi/ui/button';
-	import { Check, Sparkles, Sprout, User, Focus, UtensilsCrossed } from '@lucide/svelte';
+	import { Check, Info, Sparkles, Sprout, User, Focus, UtensilsCrossed } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api } from '$lib/api.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { loadProfile, saveProfile } from '$lib/profile.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { createProfileAutosave } from '$lib/profile-form-guard.js';
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import { lifeSignal } from '$lib/life-signal.svelte.js';
@@ -74,47 +76,59 @@
 	// The Life tab autosaves. Every profile editor (commitments, amenities,
 	// practices) writes into this one shared form; a debounced quiet save then
 	// persists the whole profile after each change, so an add/edit just sticks with
-	// no "Save" button to hunt for. `seededSnap` is the last-persisted shape: we
-	// never save the initial seed or an unchanged form, and transient invalid
-	// states are skipped silently (the fields surface their own inline errors).
+	// no "Save" button to hunt for.
+	//
+	// The profile saves as ONE row, so a single invalid value anywhere holds the
+	// whole tab — and that is exactly why it can never be swallowed. An invalid
+	// form paints its errors (so the offending field says so where it happened)
+	// and raises `blockedNotice`, which names the section and stays up until the
+	// value is fixed. Saving a trimmed-down "valid part" instead would be the
+	// same data loss with a reassuring label on it.
+	//
+	// The timeline itself — debounce, the three-way decision, the one save on the
+	// wire, and the pass that must follow it when the form moved while it was out —
+	// lives in `createProfileAutosave`, where it can be driven tick by tick under
+	// test. This page only supplies the form and paints what it is told.
 	let autoState = $state<'idle' | 'saving' | 'saved'>('idle');
-	let seededSnap: string | null = null;
-	let inflight = false;
+	/** Non-null while the profile will not validate — the whole tab is unsaved,
+	 *  and this says so and says where. Outranks the Saving…/Saved flash. */
+	let blockedNotice = $state<string | null>(null);
 	let savedFlashTimer: ReturnType<typeof setTimeout> | undefined;
 
-	async function autosave() {
-		if (inflight) return;
-		const r = await form.validateForm({ update: false });
-		if (!r.valid) return;
-		const data = $state.snapshot($formData) as OnboardingProfile;
-		const snap = JSON.stringify(data);
-		if (snap === seededSnap) return;
-		inflight = true;
-		autoState = 'saving';
-		try {
-			await saveProfile(data);
-			profile = { ...data };
-			seededSnap = snap;
-			autoState = 'saved';
+	const autosave = createProfileAutosave<OnboardingProfile>({
+		read: () => {
+			const data = $state.snapshot($formData) as OnboardingProfile;
+			return { data, snapshot: JSON.stringify(data) };
+		},
+		// `update: false` on the deciding pass: on the happy path superforms writes
+		// the parsed result back into $formData, and that write reads as a fresh
+		// edit. The painting pass runs only once we know it is invalid, with
+		// `focusOnError` off — it happens mid-typing, not on a submit.
+		validate: (paint) =>
+			paint
+				? form.validateForm({ update: true, focusOnError: false })
+				: form.validateForm({ update: false }),
+		save: saveProfile,
+		onSaved: (data) => (profile = { ...data }),
+		onStatus: (s) => {
+			// One flash timer, cleared on every transition, so a "Saved" from the
+			// last save can never land on top of the next one.
 			clearTimeout(savedFlashTimer);
-			savedFlashTimer = setTimeout(() => (autoState = 'idle'), 2000);
-		} catch {
-			autoState = 'idle';
-			toast.error("Couldn't save just now. We'll keep trying.");
-		} finally {
-			inflight = false;
-		}
-	}
+			autoState = s;
+			if (s === 'saved') savedFlashTimer = setTimeout(() => (autoState = 'idle'), 2000);
+		},
+		onBlocked: (notice) => (blockedNotice = notice),
+		onError: (e) => toast.error(errorMessage(e, "Couldn't save just now. We'll keep trying."))
+	});
 
-	// Debounced trigger: re-runs whenever the shared form changes; the 800ms window
-	// coalesces a burst of edits (typing, toggles) into a single save. Gated on
-	// `seededSnap` so it never fires for the initial profile seed.
+	// Hand every shape the shared form takes to the autosave. It decides whether
+	// that shape is worth a pass and when; nothing here schedules anything.
 	$effect(() => {
-		const snap = JSON.stringify($state.snapshot($formData));
-		if (seededSnap === null) return;
-		if (snap === seededSnap) return;
-		const t = setTimeout(() => void autosave(), 800);
-		return () => clearTimeout(t);
+		autosave.notify(JSON.stringify($state.snapshot($formData)));
+	});
+	onDestroy(() => {
+		autosave.dispose();
+		clearTimeout(savedFlashTimer);
 	});
 
 	// A chat card's "Edit in form" files a life-intent: flip to the owning
@@ -174,18 +188,18 @@
 	}
 
 	// Reseed the shared profile form from the server ONLY when it's safe: never
-	// over unsaved manual edits (snapshot ≠ seededSnap) and never mid-autosave.
-	// Re-snapshotting after the reset keeps the autosave $effect from treating
-	// the reseed as a user edit.
+	// over unsaved manual edits (snapshot ≠ the last-saved shape) and never
+	// mid-save. Re-seeding after the reset settles keeps the autosave from
+	// treating the reseed as a user edit.
 	async function reseedProfile() {
 		try {
 			const fresh = await loadProfile();
-			if (!fresh || inflight) return;
+			if (!fresh || autosave.saving) return;
 			const current = JSON.stringify($state.snapshot($formData));
-			if (seededSnap !== null && current !== seededSnap) return;
+			if (autosave.lastSaved !== null && current !== autosave.lastSaved) return;
 			form.reset({ data: fresh });
 			await tick();
-			seededSnap = JSON.stringify($state.snapshot($formData));
+			autosave.seed(JSON.stringify($state.snapshot($formData)));
 			profile = fresh;
 		} catch {
 			/* stale form until the next signal — never worth a toast */
@@ -264,7 +278,7 @@
 			if (loaded) {
 				form.reset({ data: loaded });
 				await tick();
-				seededSnap = JSON.stringify($state.snapshot($formData));
+				autosave.seed(JSON.stringify($state.snapshot($formData)));
 			}
 		} catch {
 			/* the sections handle a missing profile below */
@@ -285,6 +299,15 @@
 	</Tabs.Trigger>
 	<Tabs.Trigger value="you">You</Tabs.Trigger>
 	<Tabs.Trigger value="reflect">Reflect</Tabs.Trigger>
+{/snippet}
+
+{#snippet blockedChip(notice: string)}
+	<span
+		class="flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1 text-xs text-foreground shadow-sm ring-1 ring-border"
+	>
+		<Info class="size-3.5 shrink-0 text-muted-foreground" />
+		{notice}
+	</span>
 {/snippet}
 
 <main
@@ -326,11 +349,32 @@
 			{/if}
 
 			<!-- Quiet autosave feedback — the calm replacement for a Save button.
-			     The reserved row disappears on the chat tab (that height belongs
-			     to the conversation). -->
+
+			     The Saving…/Saved flash belongs to You, where the editing happens,
+			     and its reserved row disappears on the chat tab (that height belongs
+			     to the conversation).
+
+			     The blocked notice does NOT: when a value won't validate the profile
+			     saves as one row, so NOTHING on the tab is saved, and that is true on
+			     whichever sub-tab the person happens to be standing on. The one who
+			     most needs telling is exactly the one who typed it and wandered off
+			     into the chat, so the chip follows them onto every sub-tab — it costs
+			     the conversation a line only in the state that is already wrong. It
+			     outranks the flash and turns sticky, because the section it names may
+			     be scrolled far away and the tab must never look saved while it
+			     isn't, sticking under whatever in-flow chrome the shell renders above
+			     the page (the same offset every viewport-anchored surface
+			     subtracts). -->
 			{#if tab.value !== 'pendi'}
-				<div class="mt-2 flex h-4 items-center justify-end" aria-live="polite">
-					{#if tab.value !== 'reflect' && autoState !== 'idle'}
+				<div
+					class="mt-2 flex min-h-4 items-center justify-end {blockedNotice
+						? 'sticky top-[calc(env(safe-area-inset-top)+var(--app-chrome-top,0px))] z-10'
+						: ''}"
+					aria-live="polite"
+				>
+					{#if blockedNotice}
+						{@render blockedChip(blockedNotice)}
+					{:else if tab.value === 'you' && autoState !== 'idle'}
 						<span class="flex items-center gap-1 text-xs text-muted-foreground">
 							{#if autoState === 'saving'}
 								Saving…
@@ -338,6 +382,18 @@
 								<Check class="size-3" /> Saved
 							{/if}
 						</span>
+					{/if}
+				</div>
+			{:else}
+				<!-- Always present so it can announce (a live region inserted WITH its
+				     text is a live region nothing hears), and zero-height until it has
+				     something to say, so the conversation keeps every pixel it had. -->
+				<div
+					class="flex shrink-0 items-center justify-end {blockedNotice ? 'mt-2' : ''}"
+					aria-live="polite"
+				>
+					{#if blockedNotice}
+						{@render blockedChip(blockedNotice)}
 					{/if}
 				</div>
 			{/if}

@@ -188,6 +188,50 @@ describe('TodosController delegates the lifecycle', () => {
     expect(patch.mock.calls[0][2]).toMatchObject({ remindAt: null });
   });
 
+  it('carries EVERY clear through to the repository, not just the reminder', async () => {
+    // The controller destructures the parsed request and rebuilds the patch,
+    // which is exactly where a `null` goes missing without anything failing:
+    // the write still succeeds, the response still says "Updated", and the
+    // value the person deleted is still on the row. The plate's "Unlink" item
+    // is the one that was visibly broken; the rest are the same shape.
+    const { ctrl, patch } = build();
+    await ctrl.updateTodo(
+      't1',
+      {
+        deadline: null,
+        notBefore: null,
+        notes: null,
+        estimatedMin: null,
+        goalLabel: null,
+        firstStep: null,
+        ifThen: null,
+        appeal: null,
+      },
+      'u1',
+    );
+    expect(patch.mock.calls[0][2]).toMatchObject({
+      deadline: null,
+      notBefore: null,
+      notes: null,
+      estimatedMin: null,
+      goalLabel: null,
+      firstStep: null,
+      ifThen: null,
+      appeal: null,
+    });
+  });
+
+  it('rejects a priority of null rather than pretending it clears something', async () => {
+    // An absent priority IS P2, so there is no removed state to reach — and a
+    // request shape that accepted the word would owe the person a behaviour it
+    // cannot deliver.
+    const { ctrl, patch } = build();
+    await expect(
+      ctrl.updateTodo('t1', { priority: null }, 'u1'),
+    ).rejects.toThrow();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
   it('reports no email decision when the request did not mention it', async () => {
     // `emailReminder` has a schema default, so it is never absent after parsing
     // — only the raw body can say whether the user actually restated it.

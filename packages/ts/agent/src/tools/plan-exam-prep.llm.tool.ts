@@ -1,46 +1,46 @@
+import { ClockTime, ExamCoaching, ExamSlotInput, Weekday } from "@pendi/types";
 import { z } from "zod";
 import { anchorCard, fmtDays, fmtWindow, previewCard, row } from "./cards";
 import { needsConfirmation, needsFields } from "./life-profile";
-import { CLOCK, DATE, type LlmTool } from "./types";
+import type { LlmTool } from "./types";
 
+/**
+ * The create side of the exam flow, speaking the shared field schemas rather
+ * than restating them.
+ *
+ * It cannot `pick()` from `CreateExamPlanRequest` the way `update_exam_plan`
+ * picks from its DTO: that shape carries a `.refine()` ("pass examId or
+ * describe the exam"), and `.pick()`/`.partial()`/`.omit()` on a refined schema
+ * THROW at module evaluation — which takes the API down at import and is
+ * invisible to `tsc`. So it borrows the pieces instead: `ExamSlotInput`,
+ * `ClockTime`, `Weekday`, `ExamCoaching`, every one of them the exact object
+ * the DTO uses.
+ *
+ * `windows` is the one that was not merely duplicated but WRONG. It restated
+ * the slot with `label: z.string().default("")`, so a model that named two
+ * shifts without naming them MANUFACTURED an empty label — and there is no
+ * runtime parse between here and storage (`ExamsService.create` does none; the
+ * controller's `safeParse` is on the HTTP path, not the chat one). The result
+ * was blank chips, and a sitting that {@link ConfirmExamPlanRequest.slotLabel}
+ * can only pick by a name that does not exist. `ExamSlotInput` requires a real
+ * one, at this door as at the other two.
+ */
 const Input = z
   .object({
     examId: z.string().optional(),
     label: z.string().min(1).max(80).optional(),
-    examDate: z.string().regex(DATE).optional(),
+    examDate: z.iso.date().optional(),
     /** Multiple candidate sitting windows — practice rotates across them until
      *  the slot is confirmed. Use when the exam offers several shifts/sessions. */
-    windows: z
-      .array(
-        z.object({
-          label: z.string().default(""),
-          start: z.string().regex(CLOCK),
-          end: z.string().regex(CLOCK),
-        }),
-      )
-      .min(1)
-      .optional(),
+    windows: z.array(ExamSlotInput).min(1).optional(),
     /** Single sitting window (when there's just one). */
-    slotStart: z.string().regex(CLOCK).optional(),
-    slotEnd: z.string().regex(CLOCK).optional(),
+    slotStart: ClockTime.optional(),
+    slotEnd: ClockTime.optional(),
     durationMin: z.number().int().min(15).max(480).optional(),
     cadencePerWeek: z.number().int().min(1).max(7).optional(),
     /** Explicit weekdays to self-study; overrides the cadence spread. */
-    days: z
-      .array(z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]))
-      .min(1)
-      .max(7)
-      .optional(),
-    coaching: z
-      .object({
-        days: z
-          .array(z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]))
-          .min(1)
-          .max(7),
-        start: z.string().regex(CLOCK),
-        end: z.string().regex(CLOCK),
-      })
-      .optional(),
+    days: z.array(Weekday).min(1).max(7).optional(),
+    coaching: ExamCoaching.optional(),
     /** Delegation flag — covers durationMin/cadencePerWeek/days only, never
      *  the exam date or sitting window (facts only the user knows). */
     useDefaults: z.boolean().optional(),
@@ -70,17 +70,19 @@ export const planExamPrepTool: LlmTool = {
           type: "array",
           description:
             "Multiple candidate sitting windows when the exam runs several shifts — practice rotates across them until a slot is confirmed. Prefer this over slotStart/slotEnd when more than one window exists.",
+          minItems: 1,
           items: {
             type: "object",
             properties: {
               label: {
                 type: "string",
-                description: "e.g. 'Morning', 'Slot 2'",
+                description:
+                  "Short name for the sitting, e.g. 'Morning', 'Slot 2' — required, because confirming a slot later picks it BY this name.",
               },
               start: { type: "string", description: "HH:MM" },
               end: { type: "string", description: "HH:MM" },
             },
-            required: ["start", "end"],
+            required: ["label", "start", "end"],
           },
         },
         slotStart: {
@@ -165,10 +167,13 @@ export const planExamPrepTool: LlmTool = {
     if (!req.confirm) {
       // Preview from the user's inputs; the committed card below reads the
       // normalized server plan (labeled slots + computed status).
+      // "Your slot" is the name the SERVER gives a single slotStart/slotEnd
+      // window (`configFrom`), so the preview shows the row the person will
+      // actually get rather than an unnamed one that then appears named.
       const previewSlots = req.windows?.length
         ? req.windows
         : req.slotStart && req.slotEnd
-          ? [{ label: "", start: req.slotStart, end: req.slotEnd }]
+          ? [{ label: "Your slot", start: req.slotStart, end: req.slotEnd }]
           : [];
       const previewSlotText = previewSlots.length
         ? previewSlots

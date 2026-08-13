@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import {
   Tracker,
   TrackerData,
@@ -17,6 +17,7 @@ import {
   ActivityCounterRepository,
 } from '@pendi/data';
 import { TrackerDeriveService } from './tracker-derive.service';
+import { ComparisonFanoutService } from '../tracker-comparisons/comparison-fanout.service';
 
 /**
  * User-defined trackers (a named metric + its dated series in one `data` blob),
@@ -33,11 +34,33 @@ export class TrackerService {
     private readonly groups: TrackerGroupRepository,
     private readonly counters: ActivityCounterRepository,
     private readonly derive: TrackerDeriveService,
+    @Optional() private readonly comparisons?: ComparisonFanoutService,
   ) {}
+
+  /**
+   * Every comparison this tracker feeds hears that it moved.
+   *
+   * Called after each write that changes what a member's series SAYS — a logged
+   * day, a re-pointed signal, a deleted tracker — **or what it MEANS.** That
+   * second half is not a nicety: this tracker's `unit` and `target` resolve its
+   * owner's completion criterion in every comparison it is bound to
+   * (`memberCriterion` in @pendi/types), so moving a goal here moves the
+   * denominator everybody else's chart draws this person against, and can take
+   * the whole chart between its two axes without a single number changing. See
+   * {@link Tracker.target}, which states the same widening from the form's side.
+   *
+   * Never awaited: the fan-out is a courtesy to other people's charts, and the
+   * log itself must land whether or not it succeeds. {@link
+   * ComparisonFanoutService.trackerChanged} swallows its own failures for the
+   * same reason.
+   */
+  private announce(userId: string, trackerId: string): void {
+    this.comparisons?.trackerChanged(userId, trackerId);
+  }
 
   /** Record an explicit ambient mark (commitment attended / amenity used) into the
    *  capture table. Day defaults to today; delta defaults to +1. */
-  mark(
+  async mark(
     userId: string,
     system: string,
     ref: string,
@@ -45,7 +68,29 @@ export class TrackerService {
     delta: number | undefined,
   ): Promise<void> {
     const d = day ?? new Date().toISOString().slice(0, 10);
-    return this.counters.record(userId, system, ref, d, delta ?? 1);
+    await this.counters.record(userId, system, ref, d, delta ?? 1);
+    // A mark names a SYSTEM, not a tracker: it lands in the capture table, and
+    // whichever of this user's derived trackers read that system change with
+    // it. So the fan-out asks which of their trackers those are. Off the write
+    // path entirely — the mark is already saved by the time this runs.
+    void this.announceMarkedSystem(userId, system).catch(() => undefined);
+  }
+
+  private async announceMarkedSystem(
+    userId: string,
+    system: string,
+  ): Promise<void> {
+    if (!this.comparisons) return;
+    // Ask the cheap question first: almost nobody is in a comparison, and
+    // listing somebody's whole tracker shelf to discover that is a bad trade on
+    // a path that runs every time a mark lands.
+    if (!(await this.comparisons.participates(userId))) return;
+    for (const tracker of await this.trackers.listByUser(userId)) {
+      const spec = trackerWithSignal(tracker).signal;
+      if (tracker.source === 'derived' && spec?.system === system) {
+        this.announce(userId, tracker.id);
+      }
+    }
   }
 
   async list(userId: string): Promise<Tracker[]> {
@@ -74,9 +119,39 @@ export class TrackerService {
     });
   }
 
-  /** Patch meta (MERGE), and/or REPLACE the signal spec + the series (SET) — each
-   *  with the right SurrealDB verb so a switched group/source or a dropped day
-   *  really disappears. */
+  /**
+   * Patch meta (MERGE), and/or REPLACE the signal spec + the series (SET) — each
+   * with the right SurrealDB verb so a switched group/source or a dropped day
+   * really disappears.
+   *
+   * THREE fields can be CLEARED, and all three read the same: absent leaves the
+   * stored value, an explicit `null` removes it, a value replaces it. `0` is not
+   * the eraser for `target`; it is a goal of zero and is stored as one.
+   *
+   * They do not clear by the same MECHANISM, because they do not travel by the
+   * same verb. `target` and `unit` ride the meta MERGE, where the null travels
+   * straight through, is stored, and is stripped again on read ({@link
+   * TrackerRepository.patch}). `signal` never touches that patch — it is a
+   * nested object, so it goes out as a whole-object SET, and on a SET a clear
+   * can be spelled properly: `signal = NONE` erases the key outright, in the
+   * same single write that stamps `updatedAt` ({@link
+   * TrackerRepository.setSignal}). Hence the `!== undefined` gate below rather
+   * than a truthiness one — `null` is an instruction, and dropping it here would
+   * turn "stop deriving this, I'll log it myself" into a silent no-op that still
+   * returns 200.
+   *
+   * **Clearing `signal` does not touch `source`, and changing `source` does not
+   * touch `signal`.** A patch that mentions one says nothing about the other; a
+   * service that inferred the clear would destroy a spec its caller never
+   * mentioned, breaking the very rule ("an absent key leaves the stored value")
+   * that makes every other field on this request safe to omit. The tracker
+   * editor sends both together because it is the one surface holding both
+   * controls — see {@link UpdateTrackerRequest.signal}.
+   *
+   * All three clears are LOUD, and the announce below treats them as such — a
+   * unit is what {@link sameUnit} matches a comparison member against, so
+   * removing it changes who is measured how, not just what a label reads.
+   */
   async update(
     userId: string,
     id: string,
@@ -98,11 +173,44 @@ export class TrackerService {
     if (data) {
       current = (await this.trackers.setData(userId, id, data, now)) ?? current;
     }
+    // A new series is the obvious case; a new SIGNAL is the quiet one — a
+    // derived tracker's days are computed from its spec, so re-pointing the
+    // spec rewrites every day of it at once, and REMOVING the spec rewrites
+    // them to nothing: a cleared derived tracker derives an empty series, so
+    // every comparison reading it has just lost the whole member's history at a
+    // stroke. `unit` and `target` are the
+    // quietest of all: they touch no day, and they change what every watching
+    // comparison measures this member against, up to and including which axis
+    // the whole chart is drawn on. A rename or a colour still says nothing
+    // about anybody's days and still stays silent.
+    //
+    // `!== undefined` and not a truthiness check, deliberately: `target: null`
+    // is a CLEAR, and it is the loudest of the three — this member stops being
+    // measured against their own number, and what replaces it is not nothing:
+    // the comparison's shared default takes over wherever the units allow it
+    // (`memberCriterion` rule 3). Where it cannot, the member has no criterion
+    // at all, and fraction mode is ALL-OR-NOTHING, so the whole chart falls
+    // back to value mode for everybody watching rather than that one row
+    // (`ComparisonAxis`). `target: 0` is a real goal — an abstinence goal, and
+    // the one value that refuses the shared default — and announces for the
+    // same reason.
+    if (
+      data ||
+      signal !== undefined ||
+      meta.unit !== undefined ||
+      meta.target !== undefined
+    ) {
+      this.announce(userId, id);
+    }
     return trackerWithSignal(current);
   }
 
-  remove(userId: string, id: string): Promise<void> {
-    return this.trackers.remove(userId, id);
+  async remove(userId: string, id: string): Promise<void> {
+    await this.trackers.remove(userId, id);
+    // The series a comparison was reading has just gone. Members stay bound
+    // (their row still says they picked something) and simply have nothing to
+    // show, so the chart has to be refetched to stop drawing what is gone.
+    this.announce(userId, id);
   }
 
   /** External ingestion (the `external` source). */
@@ -126,6 +234,7 @@ export class TrackerService {
       new Date().toISOString(),
     );
     if (!updated) throw new NotFoundException('Tracker not found');
+    this.announce(userId, id);
     return trackerWithSignal(updated);
   }
 

@@ -28,9 +28,13 @@
 		}
 
 		try {
-			// Never let config decide whether the front door appears: on-device mode
-			// throws synchronously here, and a slow or down API must not hold the
-			// splash on its loader forever.
+			// Never let config decide whether the front door appears. The web shell is
+			// always hosted — its initRuntime passes no createApi, so `api` is the
+			// remote client and this is a live call over the network — which means a
+			// slow answer, an unreachable host or an error response are the ways it
+			// goes wrong. The race caps the wait at 1.2s and the catch folds every
+			// other failure onto the default kit, so the splash is never held on its
+			// loader by a setting nobody has to have.
 			const brand = await Promise.race([
 				api.getBrandConfig(),
 				new Promise<null>((r) => setTimeout(() => r(null), 1200))

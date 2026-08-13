@@ -546,6 +546,97 @@ choices.
 
 ---
 
+## 9. The register rule in practice — precision, and the one break carve-out
+
+§8.1 says the register selects the vocabulary. This is how that resolves in the
+shared types, written down because the rule has two failure modes that look
+perfectly reasonable in a diff and cost the person exactly the effect §4.2
+measures.
+
+**The rule.** `precisionFor(natures)` (`packages/ts/types/src/core.ts`) maps a
+person's declared register to how precisely a block claims its time:
+`obligation` → `slot`, `leisure` → `window`, anything else → **unstated**.
+Precise scheduling costs a work-register task nothing (§3, Study 5, t < 1); it
+costs a leisure-register one real enjoyment, and a start time alone is enough to
+do it (§4.2, Study 4).
+
+**`obligation` beats `leisure` when a block carries both**, because the two are
+not competing answers to one question. Per [`GOALS.md`](GOALS.md) the three
+budget tags say _whose_ time it is, while the `leisure` tag "never moves
+minutes, it colors them" — it is the time's character. Precision follows whose
+time it is. The team dinner and the community-service shift are
+`obligation + leisure`: owed time that happens to be pleasant, and owed time is
+kept.
+
+This is not the §8.1 doubt case. "When in doubt, default to the unstructured
+treatment" governs the _absence_ of a signal, which is why no tags at all
+returns unstated rather than `slot`. A block tagged both ways is not doubt — it
+is two declarations about two different axes, and the person made both.
+
+**The rule reads `natures` and nothing else.** It must never be extended to
+infer the register from the ACTIVITY: the same show is a job for one person and
+an evening off for another, and that inference is the one move §3 directly
+forbids.
+
+**The one sanctioned carve-out is a break** — which carries no natures at all,
+and which §4.2 names outright ("give a break a home, not a timestamp"). So
+`precisionForBlock(block)` composes the two: the declared register runs FIRST,
+and only a block that declared nothing falls through to the carve-out
+(`kind === "break"` or `activityType === "break"` → `window`). **The order is
+the contract.** Someone who declares a break an obligation — a rostered break, a
+medication-with-food break — keeps their declaration, and the activity never
+overrides it. Reversing those two lines is a §3 violation, which is why they are
+one exported function rather than a convention each caller re-implements.
+
+### 9.1 The two ways this gets quietly undone
+
+1. **`precision ?? "slot"`.** `PlanBlock.precision` is optional, and **absent
+   means unstated, not `slot`.** Defaulting it resolves every block in existence
+   — every break, meal, rest and leisure block — to a precise time, which is the
+   harm §4.2 describes rather than the fix. Absent falls back to the register:
+   `block.precision ?? precisionForBlock(block)`.
+2. **Calling `precisionFor` where `precisionForBlock` belongs.** A break carries
+   no natures, so the register rule _alone_ leaves every meal unstated, and
+   whatever resolves the unstated case then hands it a clock time. The composed
+   function is the one every surface should call.
+
+Unstated is a real third state rather than a missing value: it means the person
+declared no register and the block is not a break. A surface resolving it leans
+unstructured, per §8.1 — never toward a timestamp.
+
+An explicit `precision` is the person overriding that derivation. Exactly one
+other writer exists: the engine's `placeProjectBlocks` stamps `window` on a
+session it nests inside a window-precision container, so a child is never drawn
+finer than the thing it sits in. It can only ever make a block ROUGHER, never
+sharper, so "carries a precision" still means "something asked for this to be
+softer than the register alone would give".
+
+### 9.2 Breaks: one shape for every reason to step away
+
+§4.2's constraint produced a single break model rather than a meal model with
+exceptions. `TimeKind.break` is the umbrella for stepping away from the day:
+meals are the research-backed case of it, but a coffee, a tea or a smoke is the
+same shape of time and belongs to the same kind.
+
+`BreakKind` therefore names only what changes engine behaviour, and nothing
+else:
+
+- `meal` carries the circadian food rules (eat near waking, finish well before
+  bed, the midday one anchors the afternoon);
+- `drink` can carry caffeine, which the energy curve reads;
+- `pause` is every other reason to step away — a smoke, fresh air, a stretch.
+  Deliberately unnamed as to substance: the label is the user's.
+
+Anything not a meal is placed and protected exactly the same way, and none of
+them is treated as less legitimate than the others. Breakfast, lunch and dinner
+are just the three the engine seeds (`DEFAULT_BREAKS`) — they hold no privileged
+position in the shape, so an 11am coffee or a 4pm tea is the same kind of thing,
+saved the same way, and adding one costs no schema change. A skipped break is
+kept rather than deleted: it stays configured and stays off the calendar, so
+turning it back on does not mean setting it up again.
+
+---
+
 ## Sources
 
 Little 1983 (_Env & Behav_ 15(3)) · McGregor & Little 1998 (_JPSP_ 74(2)) ·

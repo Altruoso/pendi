@@ -34,6 +34,101 @@ describe("mediaReleases notification wiring", () => {
   });
 });
 
+describe("the comparison push kind", () => {
+  /**
+   * Every kind that existed before `comparison` was added, written out rather
+   * than derived from the schema — a list derived from the thing under test
+   * cannot catch the thing under test dropping a member. Anything already on a
+   * device, in an inbox row, or mid-flight through a transport says one of
+   * these, so all of them must keep parsing forever.
+   */
+  const KINDS_BEFORE_COMPARISON = [
+    "message",
+    "friendRequest",
+    "friendAccepted",
+    "circleInvite",
+    "story",
+    "project",
+    "planTogether",
+    "reminder",
+    "planBlock",
+    "dayBrief",
+    "mediaRelease",
+    "billing",
+  ] as const;
+
+  it("is the only addition: every earlier kind survives, none was renamed", () => {
+    // The strong form of "additive only". A superset check alone would pass a
+    // rename that also kept the old value; an exact set equality against
+    // (old ∪ {comparison}) admits exactly one change and names it.
+    expect(new Set(PushNotificationData.shape.kind.options)).toEqual(
+      new Set([...KINDS_BEFORE_COMPARISON, "comparison"]),
+    );
+    for (const kind of KINDS_BEFORE_COMPARISON) {
+      expect(PushNotificationData.safeParse({ kind }).success).toBe(true);
+    }
+  });
+
+  it("keeps `billing` last, with `comparison` beside its category neighbours", () => {
+    // The enum's own comment claims this list runs in NotificationCategory's
+    // relative order with `billing` last in both. Pin the half a careless
+    // append would break, in both lists.
+    const kinds = PushNotificationData.shape.kind.options;
+    expect(kinds.at(-1)).toBe("billing");
+    expect(kinds.at(-2)).toBe("comparison");
+    expect(NotificationCategory.options.at(-1)).toBe("billing");
+    expect(NotificationCategory.options.at(-2)).toBe("comparisons");
+  });
+
+  it("carries the comparison id in entityId, the field a tap routes on", () => {
+    const parsed = PushNotificationData.parse({
+      kind: "comparison",
+      actorId: "u-2",
+      entityId: "cmp-1",
+      collapseKey: "comparison-invite-cmp-1",
+    });
+    expect(parsed.kind).toBe("comparison");
+    // `/social/compare/cmp-1` — the id a router needs is present and unrenamed.
+    expect(parsed.entityId).toBe("cmp-1");
+  });
+
+  it("still parses the pre-change comparison push, which says planTogether", () => {
+    // BACK-COMPAT, OLD PAYLOAD → NEW SCHEMA. Comparison invites shipped riding
+    // `planTogether` with the comparison id in `entityId`. Those payloads are
+    // sitting in inbox rows and on devices right now; they must keep parsing,
+    // and they still route the way they did before (to `/social`, since a
+    // comparison push carries no `circleId`) rather than becoming a dead tap.
+    const stored = {
+      kind: "planTogether",
+      actorId: "u-2",
+      entityId: "cmp-1",
+      collapseKey: "comparison-invite-cmp-1",
+    };
+    const parsed = PushNotificationData.parse(stored);
+    expect(parsed.kind).toBe("planTogether");
+    expect(parsed.entityId).toBe("cmp-1");
+    expect(parsed.circleId).toBeUndefined();
+  });
+
+  it("rejects an unknown kind — which is why no receiver may parse this", () => {
+    // BACK-COMPAT, NEW PAYLOAD → OLD CLIENT. This schema is a CLOSED enum, so a
+    // client built before `comparison` existed would hard-fail on it if it ran
+    // this parse. It does not: both routers (`deepLinkForPush` in
+    // `@pendi/app-core`, `deepLinkPath` in the web service worker) read an
+    // untyped string bag and fall through a `default` branch, so an unknown
+    // kind degrades to "no deep link" / "home" instead of throwing. This test
+    // pins the hazard that rule exists for: if a receive path ever starts
+    // parsing `PushNotificationData`, every future kind becomes a crash on
+    // every client that predates it.
+    expect(PushNotificationData.safeParse({ kind: "comparison" }).success).toBe(
+      true,
+    );
+    expect(
+      PushNotificationData.safeParse({ kind: "someFutureKind" }).success,
+    ).toBe(false);
+  });
+});
+
 describe("quiet hours", () => {
   const at = (h: number, m = 0) => h * 60 + m;
   const window = (from: string, to: string, enabled = true) => ({

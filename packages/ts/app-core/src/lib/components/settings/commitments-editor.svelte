@@ -1,14 +1,11 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
-	import type { SuperForm } from 'sveltekit-superforms';
-	import type {
-		OnboardingProfile,
-		Commitment,
-		CommitmentType,
-		Weekday,
-		TaskAppeal
-	} from '@pendi/types';
+	import { superForm, defaults, type SuperForm } from 'sveltekit-superforms';
+	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { Commitment } from '@pendi/types';
+	import type { OnboardingProfile, CommitmentType, Weekday, TaskAppeal } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
+	import * as Form from '@pendi/ui/form';
 	import * as Select from '@pendi/ui/select';
 	import { Input } from '@pendi/ui/input';
 	import TimeRangeField from '@pendi/ui/time-range-field';
@@ -56,8 +53,9 @@
 	let open = $state(false);
 	let sectionOpen = $state(false);
 	let editingId = $state<string | null>(null);
-	let draft = $state<Commitment>(blank());
 
+	/** Every key spelled out, so reopening the modal can't inherit the previous
+	 *  commitment's optional fields through the reset merge. */
 	function blank(): Commitment {
 		return {
 			id: crypto.randomUUID().slice(0, 8),
@@ -67,17 +65,47 @@
 			start: '09:00',
 			end: '17:00',
 			location: '',
-			commuteMin: 0
+			commuteMin: 0,
+			natures: undefined,
+			appeal: undefined,
+			headspaceMin: undefined
 		};
 	}
 
+	// The LIST above binds into the shared profile form; this modal is a
+	// self-contained draft with its own `Commitment` superform, and only a draft
+	// that validates is written back. The whole Life tab saves as one profile row,
+	// so a commitment that can't parse — a fractional commute typed into the
+	// stepper, a cleared label — would otherwise stop every other section saving
+	// too. Seed FIRST (`defaults(data, adapter)`): reversed, the seed is read as
+	// options and silently dropped.
+	const draftForm = superForm(defaults(blank(), zod4(Commitment)), {
+		SPA: true,
+		resetForm: false,
+		dataType: 'json',
+		validators: zod4Client(Commitment),
+		onUpdate({ form: f }) {
+			if (!f.valid) return;
+			save(f.data);
+		}
+	});
+	const { form: draft, enhance: draftEnhance } = draftForm;
+
 	function openAdd() {
-		draft = blank();
+		draftForm.reset({ data: blank() });
 		editingId = null;
 		open = true;
 	}
 	function openEdit(c: Commitment) {
-		draft = { ...c, days: [...c.days], location: c.location ?? '', commuteMin: c.commuteMin ?? 0 };
+		draftForm.reset({
+			data: {
+				...blank(),
+				...c,
+				days: [...c.days],
+				location: c.location ?? '',
+				commuteMin: c.commuteMin ?? 0
+			}
+		});
 		editingId = c.id;
 		open = true;
 	}
@@ -104,14 +132,17 @@
 		{ v: 'leisure', l: 'Leisure', d: 'restorative, not a grind' }
 	];
 	const extraNatures = $derived(
-		(draft.natures ?? ['obligation']).filter((t) => t === 'social' || t === 'leisure')
+		($draft.natures ?? ['obligation']).filter((t) => t === 'social' || t === 'leisure')
 	);
 	function setExtraNatures(tags: string[]) {
-		const kept = (draft.natures ?? ['obligation']).filter((t) => t !== 'social' && t !== 'leisure');
-		draft.natures = [...kept, ...(tags as ('social' | 'leisure')[])];
+		const kept = ($draft.natures ?? ['obligation']).filter(
+			(t) => t !== 'social' && t !== 'leisure'
+		);
+		$draft.natures = [...kept, ...(tags as ('social' | 'leisure')[])];
 	}
-	function save() {
-		const c: Commitment = { ...draft, location: draft.location?.trim() || undefined };
+	/** Only ever reached from `onUpdate` with a validated draft. */
+	function save(value: Commitment) {
+		const c: Commitment = { ...value, location: value.location?.trim() || undefined };
 		const list = $formData.commitments;
 		$formData.commitments = editingId
 			? list.map((x) => (x.id === editingId ? c : x))
@@ -294,12 +325,12 @@
 	title={editingId ? 'Edit commitment' : 'Add commitment'}
 	contentClass="sm:max-w-md"
 >
-	<div class="space-y-4">
+	<form method="POST" use:draftEnhance class="space-y-4">
 		<div class="grid grid-cols-2 gap-3">
 			<div class="space-y-1">
 				<Label>Type</Label>
-				<Select.Root type="single" bind:value={draft.type}>
-					<Select.Trigger class="w-full">{COMMITMENT_LABEL[draft.type]}</Select.Trigger>
+				<Select.Root type="single" bind:value={$draft.type}>
+					<Select.Trigger class="w-full">{COMMITMENT_LABEL[$draft.type]}</Select.Trigger>
 					<Select.Content>
 						{#each COMMITMENT_TYPES as t (t.v)}
 							<Select.Item value={t.v} label={t.l} />
@@ -307,44 +338,65 @@
 					</Select.Content>
 				</Select.Root>
 			</div>
-			<div class="space-y-1">
-				<Label for="commit-label">Label</Label>
-				<Input id="commit-label" bind:value={draft.label} placeholder="e.g. Work, Biology 101" />
-			</div>
+			<Form.Field form={draftForm} name="label" class="space-y-1">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Label</Form.Label>
+						<Input {...props} bind:value={$draft.label} placeholder="e.g. Work, Biology 101" />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 		</div>
 
 		<div class="space-y-1">
 			<Label>Which days?</Label>
 			<WeekdayPicker
-				value={draft.days}
-				onValueChange={(v) => (draft.days = v as Weekday[])}
+				value={$draft.days}
+				onValueChange={(v) => ($draft.days = v as Weekday[])}
 				quickSets
 				aria-label="Which days"
 			/>
 		</div>
 
+		<!-- TimeRangeField / DurationField carry no formsnap control props, so their
+		     fields wrap only the errors — the same split about-you-fields uses. -->
 		<div class="space-y-1">
 			<Label>When?</Label>
 			<TimeRangeField
 				startId="commit-start"
-				bind:start={draft.start}
-				bind:end={draft.end}
+				bind:start={$draft.start}
+				bind:end={$draft.end}
 				minMinutes={15}
 				maxMinutes={960}
 				hour12={prefs.current.clock === '12h'}
 				startLabel="Starts at"
 				endLabel="Ends at"
 			/>
+			<Form.Field form={draftForm} name="start" class="space-y-1">
+				<Form.FieldErrors />
+			</Form.Field>
+			<Form.Field form={draftForm} name="end" class="space-y-1">
+				<Form.FieldErrors />
+			</Form.Field>
 		</div>
 
 		<div class="grid grid-cols-2 gap-3">
-			<div class="space-y-1">
-				<Label for="commit-loc">Location (optional)</Label>
-				<Input id="commit-loc" bind:value={draft.location} placeholder="e.g. Office, Campus" />
-			</div>
+			<Form.Field form={draftForm} name="location" class="space-y-1">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Location (optional)</Form.Label>
+						<Input {...props} bind:value={$draft.location} placeholder="e.g. Office, Campus" />
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
 			<div class="space-y-1">
 				<Label for="commit-commute">Commute</Label>
-				<DurationField id="commit-commute" max={240} bind:value={draft.commuteMin} />
+				<DurationField id="commit-commute" max={240} bind:value={$draft.commuteMin} />
+				<Form.Field form={draftForm} name="commuteMin" class="space-y-1">
+					<Form.FieldErrors />
+				</Form.Field>
 			</div>
 		</div>
 
@@ -381,8 +433,8 @@
 				How is it for you? <span class="font-normal text-muted-foreground">(optional)</span>
 			</Label>
 			<SegmentedControl
-				value={draft.appeal ?? ''}
-				onValueChange={(v) => (draft.appeal = (v || undefined) as TaskAppeal | undefined)}
+				value={$draft.appeal ?? ''}
+				onValueChange={(v) => ($draft.appeal = (v || undefined) as TaskAppeal | undefined)}
 				items={[
 					{ value: 'dread', label: 'Not my thing' },
 					{ value: 'love', label: 'Love it' }
@@ -396,8 +448,8 @@
 			</p>
 		</div>
 
-		<Button type="button" class="w-full" onclick={save} disabled={!draft.label.trim()}>
+		<Button type="submit" class="w-full">
 			{editingId ? 'Save commitment' : 'Add commitment'}
 		</Button>
-	</div>
+	</form>
 </ResponsiveModal>

@@ -37,7 +37,7 @@ pendi/
 │       └── native/   @pendi/native   — Tauri + SvelteKit desktop/mobile client
 ├── packages/
 │   └── ts/
-│       ├── types/    @pendi/types    — shared Zod schemas + inferred types (tsup)
+│       ├── types/    @pendi/types    — shared Zod schemas + inferred types (tsdown)
 │       ├── client/   @pendi/client   — backend-agnostic API client
 │       ├── app-core/ @pendi/app-core — shared cross-client logic (Svelte library)
 │       └── ui/       @pendi/ui       — shared Svelte component library
@@ -102,7 +102,7 @@ The science it implements is documented in [`ENERGY_MODEL.md`](ENERGY_MODEL.md).
 - **Generator seam** (`apps/pendi/api/src/plans`): a `PlanGenerator` bound by factory —
   `HeuristicGenerator` (pure `@pendi/engine`) by default, `ClaudeGenerator` when
   `ANTHROPIC_API_KEY` is set. Claude **wraps** the engine: the energy curve + blocks are
-  computed deterministically, then Claude rewrites only the *copy/intro*; on any failure
+  computed deterministically, then Claude rewrites only the _copy/intro_; on any failure
   it falls back to the engine's text. The science never changes.
 - **Weather**: Open-Meteo (free, no key), geocoded from the profile's location label.
 - **Accounts**: **web is account-required**, handled by **Better Auth** mounted at
@@ -125,7 +125,7 @@ The science it implements is documented in [`ENERGY_MODEL.md`](ENERGY_MODEL.md).
   warning. Verified: accounts (Better Auth) + profiles survive an API restart in SurrealDB v3.
   - Uses the **`surrealdb@2.x` JS SDK** (the v1.x client could not handshake a v3 server).
   - v3 specifics handled in `connectSurreal`/`SurrealStore`: connect as root then `DEFINE
-    NAMESPACE/DATABASE IF NOT EXISTS` before selecting them; records use **`type::record()`**
+NAMESPACE/DATABASE IF NOT EXISTS` before selecting them; records use **`type::record()`**
     (v3 renamed `type::thing`); schemaless tables. The same `connectSurreal` helper backs both
     the app store and the Better Auth adapter so they share one database.
 

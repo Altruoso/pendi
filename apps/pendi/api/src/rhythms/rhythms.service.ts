@@ -47,7 +47,7 @@ export class RhythmsService {
       ...req,
       updatedAt: new Date().toISOString(),
     });
-    if (!updated) throw new NotFoundException(`Rhythm ${id} not found`);
+    if (!updated) throw new NotFoundException('That rhythm is no longer here.');
     return updated;
   }
 
@@ -56,7 +56,7 @@ export class RhythmsService {
    *  from `update`, which is a metadata edit and never counts. */
   async tick(userId: string, id: string, day?: string): Promise<Rhythm> {
     const updated = await this.rhythms.tick(userId, id, day ?? today());
-    if (!updated) throw new NotFoundException(`Rhythm ${id} not found`);
+    if (!updated) throw new NotFoundException('That rhythm is no longer here.');
     return updated;
   }
 

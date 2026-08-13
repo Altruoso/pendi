@@ -16,6 +16,8 @@
 	import { Button } from '@pendi/ui/button';
 	import { ToggleGroup, ToggleGroupItem } from '@pendi/ui/toggle-group';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
 	import { localDateStr } from '$lib/local-date.js';
 
 	let {
@@ -78,7 +80,7 @@
 				});
 				onCreated(hangout);
 			} catch (e) {
-				error = e instanceof Error ? e.message : 'Could not plan that hangout';
+				error = errorMessage(e, SOCIAL_FALLBACK.hangoutCreate);
 			}
 		}
 	});

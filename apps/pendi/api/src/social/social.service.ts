@@ -12,6 +12,7 @@ import type {
   MutualFreeWindow,
   ProposeMeetupRequest,
   SaveAvailabilityMarkRequest,
+  SavedAvailabilityMark,
 } from '@pendi/types';
 import {
   AvailabilityMarksRepository,
@@ -260,8 +261,17 @@ export class SocialService {
   // ── Manual availability marks (the hand-drawn graph) ──────────────────────
   // No computation behind these — a mark exists exactly because someone drew
   // it. Reading follows the surface: an accepted friendship shows the pair's
-  // marks; a circle shows its members'. Marking is global to the user (one
-  // mark per date), so every surface agrees on when you said you're free.
+  // marks; a circle shows its members'. Marking is global to the user — one
+  // set of windows per date, whichever surface you drew them on — so every
+  // surface agrees on when you said you're free.
+  //
+  // A date holds AS MANY windows as the user drew: "free 09:00–12:00 and again
+  // 18:00–20:00" is one day with two windows, not a second draw overwriting the
+  // first. Each one is addressed by an opaque id, and every write here is
+  // scoped by the caller's own user id, so a token seen on the shared graph
+  // addresses nothing of anyone else's. The repository re-merges the date after
+  // every write (overlapping OR touching windows become one), so what these
+  // methods hand back is the canonical day rather than what the client guessed.
 
   async availabilityMarks(
     userId: string,
@@ -290,17 +300,45 @@ export class SocialService {
     return this.marks.listByUsers(userIds, from, addDays(from, days - 1));
   }
 
+  /**
+   * Draw one free-time window: `req.id` absent adds one to the date, present
+   * re-draws that one (a move or a resize, including onto another date).
+   *
+   * Returns the date's windows AFTER the write — read back from storage, not
+   * predicted — so the bar the user just drew arrives with the id the
+   * per-window delete needs, and a draw that merged into its neighbour comes
+   * back as the one wider window it now is instead of the two the client drew.
+   *
+   * `userId` is the authenticated caller and the only owner anything is written
+   * for; the request carries no user field, so a client cannot name someone
+   * else's day, and an `id` from someone else's lane on the shared graph names
+   * nothing the repository will write through.
+   */
   async saveAvailabilityMark(
     userId: string,
     req: SaveAvailabilityMarkRequest,
-  ): Promise<void> {
-    await this.marks.upsert(userId, req.date, req.start, req.end);
+  ): Promise<SavedAvailabilityMark[]> {
+    const day = await this.marks.saveWindow(userId, req);
     // Same fan-out as computed availability: friends + circle-mates refetch.
+    void this.availabilityNotifier.availabilityChanged(userId);
+    return day;
+  }
+
+  /** Remove ONE drawn window by its opaque id (the × on a bar). Idempotent —
+   *  an id naming no window of THIS user's is a no-op rather than an error, so
+   *  a double-tap, a retry, and a bar a second tab already deleted all settle
+   *  on "it's gone". Fans out like every other write: the window vanishing from
+   *  everyone else's graph is the whole point of deleting it. */
+  async deleteAvailabilityMarkById(userId: string, id: string): Promise<void> {
+    await this.marks.removeById(userId, id);
     void this.availabilityNotifier.availabilityChanged(userId);
   }
 
-  async deleteAvailabilityMark(userId: string, date: string): Promise<void> {
-    await this.marks.remove(userId, date);
+  /** Clear a whole date — every window the user drew on it. The per-window
+   *  delete above did not replace this: "I'm not free that day after all" is
+   *  one gesture on the graph and stays one request. */
+  async clearAvailabilityMarks(userId: string, date: string): Promise<void> {
+    await this.marks.removeForDate(userId, date);
     void this.availabilityNotifier.availabilityChanged(userId);
   }
 

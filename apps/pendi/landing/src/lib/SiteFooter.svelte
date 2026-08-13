@@ -7,7 +7,7 @@
 	 * that reaches any page reaches all of them, and a reader who landed on a
 	 * comparison page can find the audience page that actually describes them.
 	 */
-	import { APP_URL, DISCORD_URL, PUBLISHER } from '$lib/site';
+	import { APP_URL, DISCORD_URL, PUBLISHER, TESTFLIGHT_URL } from '$lib/site';
 	import { AUDIENCES } from '$lib/content/audiences';
 	import { RIVALS } from '$lib/content/compare';
 </script>
@@ -61,6 +61,13 @@
 				> product.
 			</p>
 			<nav class="flex items-center gap-4" aria-label="Legal and community">
+				<a
+					href={TESTFLIGHT_URL}
+					target="_blank"
+					rel="noreferrer"
+					class="underline-offset-4 transition-colors hover:text-foreground hover:underline"
+					>iOS beta</a
+				>
 				<a
 					href={DISCORD_URL}
 					target="_blank"

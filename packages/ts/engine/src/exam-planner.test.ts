@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type {
   CreatePursuitRequest,
   ExamPlan,
@@ -397,6 +397,222 @@ describe("createExamPlanner — update", () => {
     await expect(planner.update(U, "nope", { label: "x" })).rejects.toThrow(
       "No such exam plan",
     );
+  });
+});
+
+/**
+ * The date has three states, and until now it had two.
+ *
+ * `examDate: req.examDate ?? plan.examDate` folded "I took the date off" into
+ * "I didn't mention it": clearing it saved, said "Updated", and reopened
+ * showing the date the person had just deleted. `null` is the removal.
+ */
+describe("createExamPlanner — update, the exam date's three branches", () => {
+  it("leaves the stored date alone when examDate is absent", async () => {
+    const { ports, state } = makePorts();
+    const planner = createExamPlanner(ports, presets);
+    const plan = await planner.create(U, {
+      examId: "exam-cat",
+      examDate: "2026-11-29",
+    });
+
+    const updated = await planner.update(U, plan.id, { label: "CAT 2026" });
+
+    expect(updated.examDate).toBe("2026-11-29");
+    expect(state.examPlans.get(plan.id)?.examDate).toBe("2026-11-29");
+    // A patch that says nothing about the date says nothing to the pursuit
+    // about its target date either.
+    expect(lastPursuitUpdate(state).patch).not.toHaveProperty("targetDate");
+  });
+
+  it("replaces the date when a new one is given, and re-aims the pursuit", async () => {
+    const { ports, state } = makePorts();
+    const planner = createExamPlanner(ports, presets);
+    const plan = await planner.create(U, {
+      examId: "exam-cat",
+      examDate: "2026-11-29",
+    });
+
+    const updated = await planner.update(U, plan.id, {
+      examDate: "2026-12-06",
+    });
+
+    expect(updated.examDate).toBe("2026-12-06");
+    expect(lastPursuitUpdate(state).patch.targetDate).toBe("2026-12-06");
+  });
+
+  it("REMOVES the date on an explicit null, and clears the pursuit's finish line", async () => {
+    const { ports, state } = makePorts();
+    const planner = createExamPlanner(ports, presets);
+    const plan = await planner.create(U, {
+      examId: "exam-cat",
+      examDate: "2026-11-29",
+    });
+
+    const updated = await planner.update(U, plan.id, { examDate: null });
+
+    // The KEY is gone, not merely undefined: the plan is written with CONTENT,
+    // so a key that survives is a stored value.
+    expect("examDate" in updated).toBe(false);
+    expect("examDate" in state.examPlans.get(plan.id)!).toBe(false);
+    // `null`, not absent: `UpdatePursuitRequest.targetDate` is nullable for
+    // exactly this, and a countdown to a date nobody knows is a countdown to
+    // nothing.
+    expect(lastPursuitUpdate(state).patch.targetDate).toBeNull();
+  });
+
+  it("un-confirms a confirmed plan when its date is removed", async () => {
+    const { ports, state } = makePorts();
+    const planner = createExamPlanner(ports, presets);
+    const plan = await planner.create(U, {
+      examId: "exam-cat",
+      examDate: "2026-11-29",
+    });
+    await planner.confirm(U, plan.id, {
+      examDate: "2026-11-29",
+      slotLabel: "Afternoon",
+    });
+
+    const updated = await planner.update(U, plan.id, { examDate: null });
+
+    // A confirmation is a pair — this day, that slot. Half of one is not a
+    // confirmation, so both halves go and practice rotates again.
+    expect(updated.status).toBe("tentative");
+    expect(updated.slot).toBeUndefined();
+    expect(state.examPlans.get(plan.id)?.status).toBe("tentative");
+    expect(lastPursuitUpdate(state).patch.exam?.confirmed).toBeUndefined();
+    // Every reminder this plan carried was anchored to the date that just went,
+    // including the eve-of-exam note — which would otherwise arrive announcing
+    // that a sitting with no date is tomorrow.
+    expect(state.remindersRemoved).toContainEqual({
+      kind: "exam",
+      id: plan.id,
+    });
+  });
+
+  it("re-issues the confirm-slot nudge after un-confirming, re-anchored on the typical month", async () => {
+    // The removal sweep is indiscriminate — `confirm` never dropped the slot
+    // nudge, so clearing the date takes it along with the eve-of-exam note.
+    // Without a re-issue the plan lands in tentative as the only tentative plan
+    // with nothing left asking it to confirm a slot, which is the state that
+    // nudge exists for.
+    const { ports, state } = makePorts();
+    const planner = createExamPlanner(ports, presets);
+    const plan = await planner.create(U, {
+      examId: "exam-cat",
+      examDate: "2026-11-29",
+    });
+    await planner.confirm(U, plan.id, {
+      examDate: "2026-11-29",
+      slotLabel: "Afternoon",
+    });
+
+    await planner.update(U, plan.id, { examDate: null });
+
+    const nudges = state.remindersCreated.filter((r) =>
+      /confirm your slot/i.test(r.message),
+    );
+    // The one from `create`, and the one that replaces it.
+    expect(nudges).toHaveLength(2);
+    expect(nudges[1].entityRef).toEqual({ kind: "exam", id: plan.id });
+    // Re-anchored, asserted as the EXACT instants rather than "these differ".
+    //
+    // Both are a function of the fixture clock alone: six weeks before the
+    // known date (2026-11-29) for the first, and six weeks before the preset's
+    // typical sitting month (November, so 2026-11-01) for the second, because
+    // the known date is exactly what just went away. The planner used to read
+    // the real `Date.now()` for the "already past?" clamp, which collapsed both
+    // onto "a minute from now" for the six weeks before any sitting — so a
+    // `not.toBe` comparison here rested on the millisecond ticking between two
+    // awaits, and would have started flaking on 2026-10-18.
+    expect(nudges[0].dueAt).toBe("2026-10-18T09:00:00.000Z");
+    expect(nudges[1].dueAt).toBe("2026-09-20T09:00:00.000Z");
+    // And the eve-of-exam note is NOT re-created — it named a specific tomorrow
+    // and there is no longer a day for it to be the eve of.
+    expect(
+      state.remindersCreated.filter((r) => /is tomorrow/i.test(r.message)),
+    ).toHaveLength(1);
+  });
+
+  it("gives the same instants with the real clock parked past every anchor", async () => {
+    // The planner takes a clock port precisely so its output is a function of
+    // its inputs, and it had three wall-clock reads left. December 2026 is
+    // chosen to catch all three at once, against a fixture clock of July 2026:
+    //
+    //  - both due instants above are in the PAST of it, so the "already past?"
+    //    clamp would collapse them onto `now + 60s` — equal to each other, and
+    //    a different value on every run (the flake, from 2026-10-18);
+    //  - the next November is a DIFFERENT one (2027, not 2026), so a
+    //    `nextWindowStart` reading the wall clock re-anchors a year out;
+    //  - the exam's eve is behind it, so an eve-note guard reading the wall
+    //    clock would stop writing the note that `confirm` owes.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+    try {
+      const { ports, state } = makePorts();
+      const planner = createExamPlanner(ports, presets);
+      const plan = await planner.create(U, {
+        examId: "exam-cat",
+        examDate: "2026-11-29",
+      });
+      await planner.confirm(U, plan.id, {
+        examDate: "2026-11-29",
+        slotLabel: "Afternoon",
+      });
+      await planner.update(U, plan.id, { examDate: null });
+
+      const nudges = state.remindersCreated.filter((r) =>
+        /confirm your slot/i.test(r.message),
+      );
+      expect(nudges.map((n) => n.dueAt)).toEqual([
+        "2026-10-18T09:00:00.000Z",
+        "2026-09-20T09:00:00.000Z",
+      ]);
+      // The eve-of-exam note is the planner's last wall-clock read, and it is
+      // ported too: the fixture's `now` is July, so the eve is still ahead.
+      expect(
+        state.remindersCreated.filter((r) => /is tomorrow/i.test(r.message)),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("issues no nudge for a custom exam with no typical month to anchor on", async () => {
+    // `create` writes nothing in that case either — there is no honest instant
+    // to pick, and inventing one is worse than staying quiet.
+    const { ports, state } = makePorts();
+    const planner = createExamPlanner(ports, presets);
+    const plan = await planner.create(U, {
+      label: "Thesis defence",
+      examDate: "2026-11-29",
+      slotStart: "10:00",
+    });
+    await planner.confirm(U, plan.id, {
+      examDate: "2026-11-29",
+      slotLabel: "Your slot",
+    });
+    const before = state.remindersCreated.length;
+
+    await planner.update(U, plan.id, { examDate: null });
+
+    expect(state.remindersCreated).toHaveLength(before);
+  });
+
+  it("keeps a tentative plan's confirm-slot reminder when the date is removed", async () => {
+    // That note says "admit cards should be out — confirm your slot". Without a
+    // date it is more true, not less, so removing it would take away the one
+    // nudge that still applies.
+    const { ports, state } = makePorts();
+    const planner = createExamPlanner(ports, presets);
+    const plan = await planner.create(U, {
+      examId: "exam-cat",
+      examDate: "2026-11-29",
+    });
+
+    await planner.update(U, plan.id, { examDate: null });
+
+    expect(state.remindersRemoved).toEqual([]);
   });
 });
 

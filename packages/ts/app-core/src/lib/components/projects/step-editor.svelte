@@ -19,6 +19,8 @@
 	import { Textarea } from '@pendi/ui/textarea';
 	import { ChevronDown } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { errorMessage } from '$lib/error-message.js';
+	import { EDITOR_ERROR } from './editor-copy.js';
 
 	let {
 		open = $bindable(false),
@@ -78,10 +80,13 @@
 				onSaved();
 				open = false;
 			} catch (e) {
-				toast.error("Couldn't save the step.", {
-					description:
-						e instanceof Error ? e.message : "Check it doesn't depend on itself through others."
-				});
+				// One sentence, same reasoning as the project editor. The old description
+				// guessed the reason ("Check it doesn't depend on itself through others")
+				// for every failure, network drops included; the API states it itself now
+				// — "Those dependencies would loop back on themselves, so nothing could
+				// ever start. Try pointing them one way." — and `errorMessage` surfaces
+				// that while refusing the wire text the slot used to carry.
+				toast.error(errorMessage(e, EDITOR_ERROR.saveStep));
 			}
 		}
 	});
@@ -314,7 +319,11 @@
 					<Form.Label>
 						Notes <span class="text-muted-foreground">(optional)</span>
 					</Form.Label>
-					<Textarea {...props} bind:value={$formData.note} rows={2} maxlength={500} />
+					<!-- No `maxlength`: a hard stop is invisible while typing and silently
+					     truncates a paste. `CreateProjectStepRequest.note` owns the bound,
+					     the submit above refuses while the form is invalid, and the errors
+					     below say so. -->
+					<Textarea {...props} bind:value={$formData.note} rows={2} />
 				{/snippet}
 			</Form.Control>
 			<Form.FieldErrors />

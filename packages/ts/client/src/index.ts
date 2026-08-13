@@ -81,6 +81,8 @@ import {
   FeedSubscription,
   ReaderFolder,
   ReaderState,
+  type CreateReaderFolderRequest,
+  type SubscribeFeedRequest,
   FriendEdge,
   BlockedUser,
   type CreateReportRequest,
@@ -88,6 +90,7 @@ import {
   Meetup,
   MutualFreeWindow,
   AvailabilityMark,
+  SavedAvailabilityMark,
   SaveAvailabilityMarkRequest,
   Circle,
   IncomingInvite,
@@ -100,6 +103,13 @@ import {
   type AddAvailabilityGrantRequest,
   type CreateCircleRequest,
   type CreateHangoutRequest,
+  TrackerComparison,
+  ComparisonSeriesResponse,
+  type AcceptComparisonRequest,
+  type BindComparisonTrackerRequest,
+  type CreateComparisonRequest,
+  type InviteToComparisonRequest,
+  type UpdateComparisonRequest,
   DashboardState,
   FeedRecommendation,
   FocusSession,
@@ -121,6 +131,7 @@ import {
   InAppNotification,
   MediaConfig,
   NotificationPrefs,
+  type UpdateNotificationPrefsRequest,
   NotificationQuietHours,
   NotificationQuietHoursState,
   SupportConfig,
@@ -772,8 +783,11 @@ export class PendiClient {
     return NotificationPrefs.parse(await this.json(`/notifications/prefs`));
   }
 
+  /** A PATCH in PUT's clothing: send only the categories you are changing and
+   *  the rest keep their stored answers. Typed as the patch shape rather than
+   *  the whole blob so that door is real — a full object still satisfies it. */
   async setNotificationPrefs(
-    prefs: NotificationPrefs,
+    prefs: UpdateNotificationPrefsRequest,
   ): Promise<NotificationPrefs> {
     return NotificationPrefs.parse(
       await this.put(`/notifications/prefs`, prefs),
@@ -1222,13 +1236,12 @@ export class PendiClient {
     return ReaderState.parse(await this.json(`/feeds/reader`));
   }
 
-  /** Subscribe by URL — the server validates, registers, and ingests items. */
-  async subscribeFeed(
-    url: string,
-    folderId?: string,
-  ): Promise<FeedSubscription> {
+  /** Subscribe by URL — the server validates, registers, and ingests items.
+   *  Takes the request shape rather than loose arguments so the form that fills
+   *  it and the route that accepts it are the same contract. */
+  async subscribeFeed(input: SubscribeFeedRequest): Promise<FeedSubscription> {
     return FeedSubscription.parse(
-      await this.post(`/feeds/subscriptions`, { url, folderId }),
+      await this.post(`/feeds/subscriptions`, input),
     );
   }
 
@@ -1255,12 +1268,17 @@ export class PendiClient {
     await this.postVoid(`/feeds/subscriptions/reorder`, { folderId, feedIds });
   }
 
-  async createFolder(name: string): Promise<ReaderFolder> {
-    return ReaderFolder.parse(await this.post(`/feeds/folders`, { name }));
+  async createFolder(input: CreateReaderFolderRequest): Promise<ReaderFolder> {
+    return ReaderFolder.parse(await this.post(`/feeds/folders`, input));
   }
 
-  async renameFolder(id: string, name: string): Promise<void> {
-    await this.patchVoid(`/feeds/folders/${encodeURIComponent(id)}`, { name });
+  /** A rename sends the same single field a create does — one shape, so the
+   *  two can't disagree about what a folder may be called. */
+  async renameFolder(
+    id: string,
+    input: CreateReaderFolderRequest,
+  ): Promise<void> {
+    await this.patchVoid(`/feeds/folders/${encodeURIComponent(id)}`, input);
   }
 
   async deleteFolder(id: string): Promise<void> {
@@ -2105,17 +2123,27 @@ export class PendiClient {
   }
 
   /** The hand-drawn availability graph's marks for a friend pair or a circle.
-   *  Manual only — every row exists because someone drew it. */
+   *  Manual only — every row exists because someone drew it. Several per person
+   *  per date is normal, and every server write re-merges the date, so a
+   *  person's windows normally arrive disjoint and non-touching. Render them,
+   *  don't assume it: nothing serializes two writers on one date, so a read can
+   *  land on an overlap that the next write to that date resolves.
+   *
+   *  Parsed as `SavedAvailabilityMark`, so the `id` every one of these rows
+   *  carries is a REQUIRED, NON-EMPTY field here rather than a hopeful one: a
+   *  bar the user can see but not delete is worse than a loud failure at the
+   *  boundary.
+   */
   async getAvailabilityMarks(
     scope: { friend?: string; circle?: string },
     from: string,
     days = 3,
-  ): Promise<AvailabilityMark[]> {
+  ): Promise<SavedAvailabilityMark[]> {
     const who = scope.friend
       ? `friend=${encodeURIComponent(scope.friend)}`
       : `circle=${encodeURIComponent(scope.circle ?? "")}`;
     return z
-      .array(AvailabilityMark)
+      .array(SavedAvailabilityMark)
       .parse(
         await this.json(
           `/social/availability-marks?${who}&from=${from}&days=${days}`,
@@ -2125,7 +2153,9 @@ export class PendiClient {
 
   /** Computed free time (schedule gaps within open hours) for the people the
    *  viewer may see — the matrix's base tint, sharing-gated. Same shape as the
-   *  manual marks, so the client can merge them per person. */
+   *  manual marks, so the client can merge them per person, MINUS the id:
+   *  nobody drew these, so there is nothing to move or delete. That is the one
+   *  reason `AvailabilityMark.id` is optional rather than required. */
   async getAvailabilityFree(
     scope: { friend?: string; circle?: string },
     from: string,
@@ -2143,16 +2173,35 @@ export class PendiClient {
       );
   }
 
-  /** Mark (or re-draw) when I'm free on one date. */
-  async saveAvailabilityMark(req: SaveAvailabilityMarkRequest): Promise<void> {
-    await this.json(`/social/availability-marks`, {
+  /** Draw one window of "I'm free here" on a date.
+   *
+   *  `req.id` absent draws a NEW window — a date can hold several. `req.id`
+   *  present re-draws that one (a move, a resize). Either way the server merges
+   *  the date's windows afterwards, so a draw that overlaps or touches its
+   *  neighbours comes back as one wider window.
+   */
+  async saveAvailabilityMark(
+    req: SaveAvailabilityMarkRequest,
+  ): Promise<SavedAvailabilityMark[] | null> {
+    const body = await this.json(`/social/availability-marks`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(req),
     });
+    const day = z.array(SavedAvailabilityMark).safeParse(body);
+    return day.success ? day.data : null;
   }
 
-  /** Clear my mark for one date (the × on my bar). */
+  /** Remove ONE drawn window, by the opaque id it came back with. Idempotent —
+   *  an id that names nothing of yours is not an error. */
+  async deleteAvailabilityMarkById(id: string): Promise<void> {
+    await this.json(`/social/availability-marks/id/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  /** Clear EVERY window I drew on one date (the × on my lane). Unchanged: a
+   *  date is still something you can wipe in one gesture. */
   async deleteAvailabilityMark(date: string): Promise<void> {
     await this.json(`/social/availability-marks/${encodeURIComponent(date)}`, {
       method: "DELETE",
@@ -2375,6 +2424,173 @@ export class PendiClient {
       await this.json(`/availability-grants/${encodeURIComponent(id)}`, {
         method: "DELETE",
       }),
+    );
+  }
+
+  // ── Tracker comparisons (a metric friends watch together) ────────────────
+
+  /**
+   * Every method here is a MANUAL door — creating a comparison, binding your
+   * tracker, inviting, leaving. Per AI.md no chat tool may own any of these:
+   * the form IS the capability.
+   *
+   * Note the asymmetry the routes inherit from the domain. Anything that
+   * changes the SHARED metric (`update`, `invite`, `delete`) is restricted to
+   * whoever currently looks after the comparison — its STEWARD, which is not
+   * necessarily its creator; ask the viewer's own member row (`role ===
+   * 'owner'`), never `comparison.owner`, before offering one of them. Anything
+   * a member does to their OWN row (`accept`, `bind`) is always theirs to do.
+   * Everything but the three exits answers with the whole comparison, because
+   * membership changed inside it; decline, leave and delete answer with
+   * nothing, since there is either no comparison left to send or no longer a
+   * viewer entitled to see it.
+   */
+
+  /** Every comparison the signed-in user is in, pending invitations included —
+   *  a pending row is how the invitation itself is surfaced. */
+  async listTrackerComparisons(): Promise<TrackerComparison[]> {
+    return z
+      .array(TrackerComparison)
+      .parse(await this.json(`/tracker-comparisons`));
+  }
+
+  async getTrackerComparison(id: string): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.json(`/tracker-comparisons/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /** Start one, binding your own tracker in the same act — `audienceId` is a
+   *  circle id or a friend's user id, read through `scope`. */
+  async createTrackerComparison(
+    input: CreateComparisonRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.post(`/tracker-comparisons`, input),
+    );
+  }
+
+  /** Edit the shared metric (steward only — see the block above). A merge: an
+   *  omitted key keeps what is stored, and `null` clears it — `target: null`
+   *  removes the shared goal line, while `target: 0` is a goal of zero. */
+  async updateTrackerComparison(
+    id: string,
+    patch: UpdateComparisonRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.patch(`/tracker-comparisons/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  /** Steward only — ends it for everybody. A member who wants out uses
+   *  {@link leaveTrackerComparison}. */
+  async deleteTrackerComparison(id: string): Promise<void> {
+    await this.del(`/tracker-comparisons/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Accept an invitation.
+   *
+   * `trackerId` is OPTIONAL here, and its absence is the whole of how somebody
+   * joins as a WATCHER — seeing the participants' days while contributing none
+   * of their own. Send one to join as a participant, which is also how a person
+   * invited to watch chooses to contribute instead.
+   *
+   * It used to take a rebind's body, on the reasoning that accepting was only
+   * complete once you had chosen what to compare. That stopped being true when
+   * watchers arrived: a required `trackerId` cannot express the one kind of
+   * member who has none. Whoever was invited as a PARTICIPANT must still send
+   * one and the server refuses them without it — an empty body never quietly
+   * converts somebody into a watcher. See `AcceptComparisonRequest`.
+   *
+   * Which one the viewer was invited as is on their OWN member row's `kind`,
+   * carried on the pending row itself — read that to decide whether to show a
+   * tracker picker or a plain "start watching", rather than building a form
+   * that can only be refused.
+   */
+  async acceptTrackerComparison(
+    id: string,
+    input: AcceptComparisonRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.post(
+        `/tracker-comparisons/${encodeURIComponent(id)}/accept`,
+        input,
+      ),
+    );
+  }
+
+  async declineTrackerComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/tracker-comparisons/${encodeURIComponent(id)}/decline`,
+      {},
+    );
+  }
+
+  async leaveTrackerComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/tracker-comparisons/${encodeURIComponent(id)}/leave`,
+      {},
+    );
+  }
+
+  /** Swap which of your OWN trackers counts here. Rebinding is always yours to
+   *  do — no owner approval, and nobody else's binding is yours to change. */
+  async bindTrackerComparisonTracker(
+    id: string,
+    input: BindComparisonTrackerRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.patch(
+        `/tracker-comparisons/${encodeURIComponent(id)}/tracker`,
+        input,
+      ),
+    );
+  }
+
+  /** Invite more people (steward). Ids, not emails — only someone already
+   *  inside the friendship or circle can be offered a place, and anyone on
+   *  either side of a block with the caller is skipped in silence. */
+  async inviteToTrackerComparison(
+    id: string,
+    input: InviteToComparisonRequest,
+  ): Promise<TrackerComparison> {
+    return TrackerComparison.parse(
+      await this.post(
+        `/tracker-comparisons/${encodeURIComponent(id)}/invite`,
+        input,
+      ),
+    );
+  }
+
+  /**
+   * Everything one chart needs over the inclusive local days `[from, to]`: each
+   * accepted PARTICIPANT's series, the band the axis is fitted to, and the
+   * points that sit above it. Not every member — a watcher binds nothing and
+   * has no days, so they appear in `comparison.members` and nowhere in
+   * `series`, which is why the two are joined on `userId` and never by index.
+   * `tz` is the client's `getTimezoneOffset()` in minutes,
+   * for local-day bucketing; omitted, the server buckets by its own reckoning,
+   * which shifts a day's boundary for anyone not on it.
+   *
+   * **The whole payload is PER-VIEWER — the band included.** Members hidden
+   * from the signed-in user are absent from `series` AND from the cloud the
+   * band is fitted to, so a cache holding this by (comparison, window) alone is
+   * only ever safe within one signed-in session. See `ComparisonBand`.
+   */
+  async getTrackerComparisonSeries(
+    id: string,
+    from: string,
+    to: string,
+    tz?: number,
+  ): Promise<ComparisonSeriesResponse> {
+    const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${
+      tz == null ? "" : `&tz=${tz}`
+    }`;
+    return ComparisonSeriesResponse.parse(
+      await this.json(
+        `/tracker-comparisons/${encodeURIComponent(id)}/series?${q}`,
+      ),
     );
   }
 
