@@ -15,6 +15,7 @@ import type { ToolCtx } from "./ports.js";
 import type { ChatSink } from "./events.js";
 import { PERSONA } from "./persona.js";
 import { CHAT_TOOLS, runLlmTool } from "./tools/index.js";
+import { toolFailureReason } from "./tools/tool-error.js";
 
 const MAX_LOOPS = 8;
 /** History window each turn loads for replay (callers pass it to `history`). */
@@ -357,7 +358,10 @@ export async function runChatTurn(
             content: JSON.stringify(outcome.result).slice(0, 8000),
           });
         } catch (err) {
-          const why = (err as Error).message.slice(0, 300);
+          // A legible one-liner, not the ZodError's JSON dump: the model needs
+          // the field + allowed values to make its retry DIFFER, and the user
+          // sees this same string on the tool chip.
+          const why = toolFailureReason(err, tu.input);
           sink.emit({
             type: "tool_result",
             name: tu.name,
