@@ -3,17 +3,49 @@ import { anchorCard, fmtList, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import { CLOCK, DATE, type LlmTool } from "./types";
 
+const KINDS = [
+  "work",
+  "rest",
+  "movement",
+  "break",
+  "connection",
+  "personal",
+] as const;
+const ACTS = [
+  "movement",
+  "focus",
+  "leisure",
+  "rest",
+  "break",
+  "other",
+] as const;
+
+/** The two enums overlap on movement/rest/break, so a model that mixes them up
+ *  writes an activityType into `kind` — `kind:'focus'` was the whole reason a
+ *  tester's "add my DSA prep" turn failed three times over. The value is not
+ *  nonsense, just in the wrong field: route it to `activityType` (where it IS
+ *  valid) and let `kind` fall back to its default, exactly as it would have if
+ *  the model had omitted `kind` altogether. Nothing is invented — no budget the
+ *  model never asked for — and the preview card still shows the user what they
+ *  are confirming. */
+function normalize(input: unknown): unknown {
+  if (input == null || typeof input !== "object") return input;
+  const raw = input as Record<string, unknown>;
+  const kind = raw.kind;
+  if (typeof kind !== "string") return input;
+  if ((KINDS as readonly string[]).includes(kind)) return input;
+  if (!(ACTS as readonly string[]).includes(kind)) return input;
+  const { kind: _dropped, ...rest } = raw;
+  return { ...rest, activityType: raw.activityType ?? kind };
+}
+
 const Input = z.object({
   date: z.string().regex(DATE),
   title: z.string().min(1).max(120),
   startLocal: z.string().regex(CLOCK),
   durationMin: z.number().int().min(5).max(720),
-  kind: z
-    .enum(["work", "rest", "movement", "break", "connection", "personal"])
-    .default("personal"),
-  activityType: z
-    .enum(["movement", "focus", "leisure", "rest", "break", "other"])
-    .default("other"),
+  kind: z.enum(KINDS).default("personal"),
+  activityType: z.enum(ACTS).default("other"),
   natures: z
     .array(z.enum(["personal", "social", "obligation", "leisure"]))
     .optional(),
@@ -36,13 +68,15 @@ export const addEventTool: LlmTool = {
         durationMin: { type: "integer" },
         kind: {
           type: "string",
-          enum: ["work", "rest", "movement", "break", "connection", "personal"],
+          enum: [...KINDS],
+          description:
+            "Which SLICE OF LIFE the time belongs to, the same select the event form offers: work = work & obligations, personal = personal time, connection = with people, movement, rest, break. NOT the activity's character — 'focus' and 'leisure' are activityType values, never kinds. Defaults to personal.",
         },
         activityType: {
           type: "string",
-          enum: ["movement", "focus", "leisure", "rest", "break", "other"],
+          enum: [...ACTS],
           description:
-            "The time's character: 'focus' = the mind at work, 'movement' = the body, 'leisure' = restorative play.",
+            "The time's CHARACTER, a separate axis from kind: 'focus' = the mind at work, 'movement' = the body, 'leisure' = restorative play. Study/deep work is kind 'work' or 'personal' WITH activityType 'focus'.",
         },
         appeal: {
           type: "string",
@@ -67,7 +101,7 @@ export const addEventTool: LlmTool = {
     },
   },
   async run(ctx, input) {
-    const req = Input.parse(input);
+    const req = Input.parse(normalize(input));
     // Built once, shown in both the preview and the committed card.
     const fields = [
       ...row("When", `${req.date} · ${req.startLocal}`),
