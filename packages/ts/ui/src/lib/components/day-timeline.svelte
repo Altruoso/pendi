@@ -57,6 +57,7 @@
 		sourceLabel
 	} from '$lib/internal/provenance.js';
 	import EnergyCurve from './energy-curve.svelte';
+	import InfoHint from './info-hint.svelte';
 
 	let {
 		blocks,
@@ -393,10 +394,34 @@
 		const measure = () => {
 			node.dataset.fits = node.scrollHeight <= node.clientHeight + 1 ? 'true' : 'false';
 		};
-		measure();
-		const ro = new ResizeObserver(measure);
+		// Deferred to the next frame, NEVER read straight from the action. An
+		// action runs while the class that does the clamping may not have been
+		// applied yet, and an unclamped paragraph reports scrollHeight ===
+		// clientHeight — i.e. "it fits", for every paragraph, forever. Measured
+		// live: 58 vs 39 on screen while `data-fits` still said true.
+		let raf = 0;
+		const schedule = () => {
+			cancelAnimationFrame(raf);
+			raf = requestAnimationFrame(measure);
+		};
+		schedule();
+		const ro = new ResizeObserver(schedule);
 		ro.observe(node);
-		return { destroy: () => ro.disconnect() };
+		// The CARD too, not just the paragraph. A clamped box never changes size,
+		// so re-wrapping at a new width is invisible to an observer watching only
+		// the paragraph — the one thing that must trigger a re-measure is the one
+		// thing it could not see.
+		const card = node.closest('article');
+		if (card) ro.observe(card);
+		// Web fonts land after first paint and move every line break without
+		// resizing anything the observer is watching.
+		document.fonts?.ready.then(schedule).catch(() => {});
+		return {
+			destroy() {
+				cancelAnimationFrame(raf);
+				ro.disconnect();
+			}
+		};
 	}
 	/** The strip at a container's top that its own header needs. A child never
 	 *  starts above this: a sub-goal severed from its parent is the one that
@@ -597,14 +622,12 @@
 	const LABEL_ROW_H = 20;
 	const labelRows = $derived.by(() => {
 		const all: TimelineLabel[] = [];
-		for (const w of wxSegs) {
-			all.push({
-				min: w.s,
-				Icon: WX_ICON[w.kind],
-				text: w.label,
-				cls: 'text-muted-foreground'
-			});
-		}
+		// Weather is NOT here — it lives in the time axis (see the glyph column
+		// below). It is the only marker kind that is a SPAN rather than an instant,
+		// so it repeats all day (five chips in six hours is ordinary), and it was
+		// the only one already drawn twice: the tinted band behind the blocks
+		// carries the same condition as colour and the same text as its `title`.
+		// A repeating duplicate is exactly what kept landing on block titles.
 		if (melSegs.length) {
 			all.push({
 				min: melSegs[0].s,
@@ -927,10 +950,20 @@
 	{/if}
 
 	<div class="flex gap-2">
-		<!-- Time axis: a marker every 15 minutes, labelled. -->
-		<div class="relative w-11 shrink-0" style="height:{totalPx}px" aria-hidden="true">
+		<!-- Time axis: a marker every 15 minutes, labelled — and, at its left edge,
+		     the weather. `w-14` rather than `w-11` buys the 12px that lane costs;
+		     the labels stay right-aligned and untouched.
+
+		     This column is the one vertical strip a block can never reach, which is
+		     the whole point: weather could not stop colliding with titles while it
+		     lived in the same space as the cards. `aria-hidden` moved from this
+		     wrapper onto the ticks themselves — the tick text duplicates what every
+		     block already states, but a focusable button may never sit inside an
+		     aria-hidden subtree. -->
+		<div class="relative w-14 shrink-0" style="height:{totalPx}px">
 			{#each ticks as t (t.min)}
 				<span
+					aria-hidden="true"
 					class={cn(
 						'absolute right-1.5 -translate-y-1/2 text-[10px] whitespace-nowrap tabular-nums',
 						t.isHour ? 'text-muted-foreground font-medium' : 'text-muted-foreground/45'
@@ -939,6 +972,23 @@
 				>
 					{axisLabel(t.min, t.isHour)}
 				</span>
+			{/each}
+			<!-- One glyph per stretch, at the minute it starts. Pressing it says
+			     which weather and for how long — a real tap target at a predictable
+			     x, never clipped by a card, unlike the chip sliver it replaces.
+			     `InfoHint` is a Popover with `openOnHover`, so this is a tap on a
+			     phone and a hover on a desktop without a second affordance. -->
+			{#each wxSegs as w (w.kind + w.startLocal)}
+				<div class="absolute left-0" style="top:{y(w.s)}px">
+					<InfoHint
+						icon={WX_ICON[w.kind]}
+						side="right"
+						align="start"
+						class="size-5"
+						label="{w.label}, {fmtHM(w.startLocal)} to {fmtHM(w.endLocal)}"
+						text="{w.label} · {fmtHM(w.startLocal)}–{fmtHM(w.endLocal)}"
+					/>
+				</div>
 			{/each}
 		</div>
 
