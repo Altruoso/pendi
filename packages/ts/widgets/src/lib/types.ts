@@ -555,6 +555,16 @@ export interface DayView {
 	/** Set / clear the one-off wake for this day (writes + refetches + toasts). */
 	setWake: (value: string) => Promise<void>;
 	clearWake: () => Promise<void>;
+	/**
+	 * Open the day's journal compose surface.
+	 *
+	 * Optional, and deliberately duplicated from {@link WidgetContext.openJournal}:
+	 * on a board, journaling is the day-digest widget's door. Where the timeline is
+	 * the WHOLE page (Simple Today) that widget isn't on screen, and journaling
+	 * would have no door in the app at all — so the timeline offers one too. A host
+	 * that leaves this unset simply doesn't draw the action.
+	 */
+	openJournal?: (date: string) => void;
 }
 
 /** The app-injected library capability a widget's config UI calls. The app keeps

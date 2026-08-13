@@ -45,6 +45,7 @@
 	} from '$lib/internal/containment.js';
 	import {
 		resolvePrecision,
+		roughDuration,
 		windowFor,
 		windowLabel,
 		type BlockPrecision
@@ -56,6 +57,7 @@
 		sourceLabel
 	} from '$lib/internal/provenance.js';
 	import EnergyCurve from './energy-curve.svelte';
+	import InfoHint from './info-hint.svelte';
 
 	let {
 		blocks,
@@ -350,6 +352,77 @@
 	const MAX_INDENT_SHARE = 0.3;
 	/** Shortest a block may be drawn. */
 	const MIN_BLOCK_H_PX = 32;
+	/** Everything a block spends ABOVE its prose, so `blockH` minus this is the
+	 *  height available for text: 2px of border + 8px of `py-2` + a 24px `size-6`
+	 *  icon row + the paragraph's 4px `mt-1`.
+	 *
+	 *  The CLOSING 8px of `py-2` is deliberately not charged. It is padding, not
+	 *  content — a last line settling into it is the breathing room doing its job,
+	 *  and billing for it costs a whole line: a 45-minute block measures 64px, and
+	 *  charging the far edge left 19px against a 20px line, so a paragraph that
+	 *  fits with 6px to spare was suppressed on exactly the blocks this was
+	 *  supposed to rescue. */
+	const HEADER_H_PX = 38;
+	/** One line of block prose: `text-sm` (14px) at `leading-snug` (1.375),
+	 *  rounded up. The `Start small:` and phase lines are smaller, so budgeting
+	 *  them at this height errs toward showing less — never toward slicing. */
+	const PROSE_LINE_PX = 20;
+
+	/**
+	 * All of it, or none of it — a block's prose is shown only when the WHOLE
+	 * sentence is on screen.
+	 *
+	 * The line budget above decides how many lines a card can hold, which stops
+	 * text being sliced by the card's edge. It cannot know whether the sentence
+	 * FITS in those lines, because that depends on where the words wrap, which
+	 * depends on a lane width no stylesheet can predict. So the clamp still
+	 * truncated: "Ease off with Gaming. Rest is doing…" is a sentence that stops
+	 * mid-thought, and a phone full of them reads as clutter rather than help.
+	 *
+	 * An ellipsis is a promise that there is more, with no way to collect it —
+	 * except there is: tapping the block opens the details sheet with the full
+	 * text. So the timeline stays quiet and lets the tap do the telling.
+	 *
+	 * Measured rather than estimated, and re-measured on resize, because the same
+	 * sentence fits on a desktop lane and does not on a phone. `data-fits` drives
+	 * `visibility` only — the paragraph keeps its box either way, so nothing
+	 * reflows when the answer changes and there is no layout flash on first paint.
+	 */
+	function onlyWhenWhole(node: HTMLElement) {
+		// A clamped element reports more content than it can show. +1 absorbs the
+		// sub-pixel rounding a fractional line-height leaves behind.
+		const measure = () => {
+			node.dataset.fits = node.scrollHeight <= node.clientHeight + 1 ? 'true' : 'false';
+		};
+		// Deferred to the next frame, NEVER read straight from the action. An
+		// action runs while the class that does the clamping may not have been
+		// applied yet, and an unclamped paragraph reports scrollHeight ===
+		// clientHeight — i.e. "it fits", for every paragraph, forever. Measured
+		// live: 58 vs 39 on screen while `data-fits` still said true.
+		let raf = 0;
+		const schedule = () => {
+			cancelAnimationFrame(raf);
+			raf = requestAnimationFrame(measure);
+		};
+		schedule();
+		const ro = new ResizeObserver(schedule);
+		ro.observe(node);
+		// The CARD too, not just the paragraph. A clamped box never changes size,
+		// so re-wrapping at a new width is invisible to an observer watching only
+		// the paragraph — the one thing that must trigger a re-measure is the one
+		// thing it could not see.
+		const card = node.closest('article');
+		if (card) ro.observe(card);
+		// Web fonts land after first paint and move every line break without
+		// resizing anything the observer is watching.
+		document.fonts?.ready.then(schedule).catch(() => {});
+		return {
+			destroy() {
+				cancelAnimationFrame(raf);
+				ro.disconnect();
+			}
+		};
+	}
 	/** The strip at a container's top that its own header needs. A child never
 	 *  starts above this: a sub-goal severed from its parent is the one that
 	 *  gets delayed forever (WELLBEING_EVIDENCE §5, "keep the parent visible").
@@ -549,14 +622,12 @@
 	const LABEL_ROW_H = 20;
 	const labelRows = $derived.by(() => {
 		const all: TimelineLabel[] = [];
-		for (const w of wxSegs) {
-			all.push({
-				min: w.s,
-				Icon: WX_ICON[w.kind],
-				text: w.label,
-				cls: 'text-muted-foreground'
-			});
-		}
+		// Weather is NOT here — it lives in the time axis (see the glyph column
+		// below). It is the only marker kind that is a SPAN rather than an instant,
+		// so it repeats all day (five chips in six hours is ordinary), and it was
+		// the only one already drawn twice: the tinted band behind the blocks
+		// carries the same condition as colour and the same text as its `title`.
+		// A repeating duplicate is exactly what kept landing on block titles.
 		if (melSegs.length) {
 			all.push({
 				min: melSegs[0].s,
@@ -879,10 +950,20 @@
 	{/if}
 
 	<div class="flex gap-2">
-		<!-- Time axis: a marker every 15 minutes, labelled. -->
-		<div class="relative w-11 shrink-0" style="height:{totalPx}px" aria-hidden="true">
+		<!-- Time axis: a marker every 15 minutes, labelled — and, at its left edge,
+		     the weather. `w-14` rather than `w-11` buys the 12px that lane costs;
+		     the labels stay right-aligned and untouched.
+
+		     This column is the one vertical strip a block can never reach, which is
+		     the whole point: weather could not stop colliding with titles while it
+		     lived in the same space as the cards. `aria-hidden` moved from this
+		     wrapper onto the ticks themselves — the tick text duplicates what every
+		     block already states, but a focusable button may never sit inside an
+		     aria-hidden subtree. -->
+		<div class="relative w-14 shrink-0" style="height:{totalPx}px">
 			{#each ticks as t (t.min)}
 				<span
+					aria-hidden="true"
 					class={cn(
 						'absolute right-1.5 -translate-y-1/2 text-[10px] whitespace-nowrap tabular-nums',
 						t.isHour ? 'text-muted-foreground font-medium' : 'text-muted-foreground/45'
@@ -891,6 +972,23 @@
 				>
 					{axisLabel(t.min, t.isHour)}
 				</span>
+			{/each}
+			<!-- One glyph per stretch, at the minute it starts. Pressing it says
+			     which weather and for how long — a real tap target at a predictable
+			     x, never clipped by a card, unlike the chip sliver it replaces.
+			     `InfoHint` is a Popover with `openOnHover`, so this is a tap on a
+			     phone and a hover on a desktop without a second affordance. -->
+			{#each wxSegs as w (w.kind + w.startLocal)}
+				<div class="absolute left-0" style="top:{y(w.s)}px">
+					<InfoHint
+						icon={WX_ICON[w.kind]}
+						side="right"
+						align="start"
+						class="size-5"
+						label="{w.label}, {fmtHM(w.startLocal)} to {fmtHM(w.endLocal)}"
+						text="{w.label} · {fmtHM(w.startLocal)}–{fmtHM(w.endLocal)}"
+					/>
+				</div>
 			{/each}
 		</div>
 
@@ -1044,6 +1142,24 @@
 						<!-- Room for prose: only when this block owns its column AND
 						     nothing is nested on top of it. -->
 						{@const roomy = place.cols < 2 && kids === 0}
+						<!--
+							How many lines of prose this block can actually HOLD.
+
+							`roomy` answers a different question — whether prose is
+							appropriate (a block sharing its lane, or with things nested on
+							top, deliberately stays quiet). It says nothing about size, so a
+							45-minute block passed it and rendered a two-line paragraph into
+							63px of card: header 40, one line 20, and the rest sliced by the
+							card's own `overflow-hidden`. Half a sentence with no ending is
+							worse than no sentence, and it was the FIRST thing a phone showed.
+
+							So height decides how much, the way `showPhases` above already
+							decides whether. Falls to 0 on its own for a short block, which is
+							why nothing here needs a viewport breakpoint.
+						-->
+						{@const proseLines = roomy
+							? Math.max(0, Math.floor((blockH - HEADER_H_PX) / PROSE_LINE_PX))
+							: 0}
 						<article
 							data-uid={block.uid}
 							data-depth={place.depth}
@@ -1054,7 +1170,12 @@
 									: `Falls inside ${blocks[place.parent]?.title ?? 'the block around it'}`
 								: undefined}
 							class={cn(
-								'group absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
+								// `@container`: the header row below sizes itself against THIS
+								// card, not the window. A block's width is a percentage of a lane
+								// it shares with others, so a viewport breakpoint tells it nothing
+								// — two blocks side by side on a 1280px desktop are as tight as one
+								// block on a phone, and `sm:` calls them both roomy.
+								'group @container absolute overflow-hidden rounded-lg border border-l-4 px-3 py-2 transition-colors',
 								ENERGY_BORDER[block.energy],
 								// A window block wears a dashed edge, and its TOP AND BOTTOM
 								// edges are dissolved on purpose: on a 15-minute rail with
@@ -1123,18 +1244,55 @@
 								>
 									<Icon class="size-3.5" />
 								</span>
+								<!--
+									THE TITLE COMES FIRST, and it is the one thing here that is
+									allowed to take the space it needs.
+
+									It used to sit third, `truncate`, behind a `shrink-0` clock — so
+									it was the only element in the row permitted to give way, and on
+									a phone "12:30 AM–1:15 AM" spent ~95px of a ~250px card to leave
+									the title 60 and render "Wi…". That is backwards: a card that
+									cannot say WHAT it is has failed, and the one beside it saying
+									WHEN is a fact the gutter is already printing on both of its
+									edges.
+								-->
+								<h3
+									class={cn(
+										'min-w-0 flex-1 truncate text-sm font-medium',
+										missed && 'line-through'
+									)}
+								>
+									{block.title}
+								</h3>
+								<!--
+									WHEN, at the precision the card can afford — measured against the
+									CARD (`@container` above), never the viewport, because a block's
+									width is a share of a lane it may be splitting with others.
+
+									Narrow keeps the duration and drops the rest. Duration is the one
+									fact the timeline cannot already tell you: the card's top and
+									bottom edges land on the gutter's own labelled rows, so a range
+									is the axis said a third time, while "45m" is new information.
+									Both forms are rendered and CSS chooses, so this costs no
+									measurement and no layout pass.
+								-->
 								{#if rough}
 									<!-- A window never wears a clock time. A start time alone is
 									     enough to turn the thing into an errand and cost the
 									     enjoyment it exists for (WELLBEING_EVIDENCE §4.2), so this
 									     says WHERE in the day it lives and roughly how long it
-									     takes, and holds the person to neither end. -->
+									     takes, and holds the person to neither end. Narrow drops the
+									     part-of-day, not the duration — vertical position on the
+									     timeline is already saying "evening". -->
 									<span
 										class="text-muted-foreground flex shrink-0 items-center gap-1 text-[11px] whitespace-nowrap"
 										title="Sometime in this stretch, not at a set time"
 									>
 										<Hourglass class="size-3" />
-										{windowLabel({ start: nom.s, end: nom.e }, haloSpan(i, block))}
+										<span class="@min-[20rem]:hidden">{roughDuration(nom.e - nom.s)}</span>
+										<span class="hidden @min-[20rem]:inline">
+											{windowLabel({ start: nom.s, end: nom.e }, haloSpan(i, block))}
+										</span>
 									</span>
 								{:else}
 									<!-- `shrink-0 whitespace-nowrap`, matching the window branch above:
@@ -1143,8 +1301,10 @@
 									     32px box and push the title out of sight. -->
 									<span
 										class="text-muted-foreground shrink-0 text-[11px] whitespace-nowrap tabular-nums"
-										>{hhmm(nom.s)}–{hhmm(nom.e)}</span
 									>
+										<span class="@min-[20rem]:hidden">{roughDuration(nom.e - nom.s)}</span>
+										<span class="hidden @min-[20rem]:inline">{hhmm(nom.s)}–{hhmm(nom.e)}</span>
+									</span>
 								{/if}
 								{#if src}
 									<!-- Which of your calendars this came from — ALWAYS, not only when
@@ -1152,13 +1312,13 @@
 									     real meeting arrived on both feeds and was kept as one block,
 									     which is the whole visible payoff of reconciling them.
 
-									     It shrinks at the SAME rate as the title beside it, which is the
-									     behaviour we want precisely because flex weights shrinking by
-									     content width: a short "Work" barely moves, while a four-calendar
-									     label gives up most of the width it asked for and truncates to an
-									     ellipsis — and, on the narrowest lanes, to the glyph alone, which
-									     still keeps the `title` a hover/long-press away. `min-w-0` is what
-									     lets the inner `truncate` engage at all inside a flex row. -->
+									     It still gives way before the title does: the title now holds
+									     `flex-1`, so it asks for the leftover space outright, while this
+									     keeps only `min-w-0` and shrinks by content width — a short
+									     "Work" barely moves, a four-calendar label truncates to an
+									     ellipsis and then, on the narrowest lanes, to the glyph alone,
+									     which still keeps the `title` a hover/long-press away. `min-w-0`
+									     is what lets the inner `truncate` engage at all in a flex row. -->
 									<span
 										class="text-muted-foreground/85 flex min-w-0 items-center gap-1 text-[11px]"
 										title={src.title}
@@ -1167,9 +1327,6 @@
 										<span class="truncate">{src.text}</span>
 									</span>
 								{/if}
-								<h3 class={cn('truncate text-sm font-medium', missed && 'line-through')}>
-									{block.title}
-								</h3>
 								<span class="ml-auto flex shrink-0 items-center gap-1">
 									{#if clash}
 										{@const label = conflictMarkLabel(clash, !!onResolveConflict)}
@@ -1261,18 +1418,34 @@
 									{/if}
 								</span>
 							</div>
-							{#if roomy}
-								<p class="text-foreground/75 mt-1 line-clamp-2 text-sm leading-snug">
+							{#if proseLines >= 1}
+								<!-- Clamped to what is left, not to a constant: two lines only
+								     where two lines fit, and the paragraph is the first claim on
+								     the budget because it is the one that says WHY. -->
+								<p
+									use:onlyWhenWhole
+									class={cn(
+										'text-foreground/75 mt-1 text-sm leading-snug',
+										// Whole sentence or nothing — see `onlyWhenWhole`. Tapping the
+										// block opens the details sheet, which has the full text.
+										'invisible data-[fits=true]:visible',
+										proseLines >= 2 ? 'line-clamp-2' : 'line-clamp-1'
+									)}
+								>
 									{block.recommendation}
 								</p>
-								{#if block.activation?.firstStep}
+								{#if block.activation?.firstStep && proseLines >= 3}
 									<!-- The activation scaffold: a tiny first step, shown only when
-									     the engine attached one (docs/ATTENTION_STYLE.md). -->
-									<p class="text-muted-foreground mt-0.5 line-clamp-1 text-xs italic">
+									     the engine attached one (docs/ATTENTION_STYLE.md) AND the
+									     paragraph above has already been paid for. -->
+									<p
+										use:onlyWhenWhole
+										class="text-muted-foreground invisible mt-0.5 line-clamp-1 text-xs italic data-[fits=true]:visible"
+									>
 										Start small: {block.activation.firstStep}
 									</p>
 								{/if}
-								{#if block.phases?.warmUpMin || block.phases?.wrapUpMin}
+								{#if (block.phases?.warmUpMin || block.phases?.wrapUpMin) && proseLines >= 4}
 									<p class="text-muted-foreground mt-0.5 text-[10px]">
 										{[
 											block.phases.warmUpMin ? `ease in first ${block.phases.warmUpMin}m` : '',
@@ -1346,10 +1519,31 @@
 							: ''}"
 				></div>
 			{/each}
-			<!-- The one label layer: collision-free rows, above the blocks. -->
+			<!--
+				The one label layer: collision-free rows, BENEATH the blocks.
+
+				It used to sit at `z-10`, above them, and these chips are wide — "Sunset
+				6:42 PM", "Last big meal 10:30 PM" — so on a phone they landed squarely
+				across block titles and ate the first word of each ("…ading" for Reading,
+				"…ase off" for Ease off). Weather and sun times are AMBIENT: they say what
+				the day is like around your plans. A block is the plan. Ambient context
+				may never obscure the thing it is context for.
+
+				Nothing is lost by going under. Each marker's dashed RULE is drawn
+				separately above and still crosses the full width, so the moment in time
+				is still marked; only the pill is covered, and only exactly where a card
+				sits on it. On the empty stretches — most of the timeline — it reads
+				exactly as before.
+			-->
 			{#each labelRows as row (row.key)}
+				<!-- BOUNDED on both edges. `left-0` alone let a row of nowrap chips grow
+				     past the timeline: a long marker ("Bedtime 11:00 PM → up 07:00 ·
+				     suggested") pushed the whole PAGE ~37px wide on a 390px phone, which
+				     is the horizontal body scroll nothing is allowed to cause. The chips
+				     shrink and ellipsize instead; each already carries its full text in
+				     `title`, and the icon never squashes. -->
 				<div
-					class="pointer-events-none absolute left-0 z-10 flex items-center gap-1"
+					class="pointer-events-none absolute inset-x-0 z-0 flex items-center gap-1 overflow-hidden"
 					style="top:{row.top}px"
 				>
 					{#each row.items as l, i (`${row.key}-${i}`)}
@@ -1357,14 +1551,14 @@
 						<span
 							data-slot="timeline-chip"
 							class={cn(
-								'bg-background/85 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap backdrop-blur-[2px]',
+								'bg-background/85 flex min-w-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap backdrop-blur-[2px]',
 								l.cls
 							)}
 							style={l.style ?? ''}
 							title={l.title}
 						>
-							<Icon class="size-3" />
-							{l.text}
+							<Icon class="size-3 shrink-0" />
+							<span class="truncate">{l.text}</span>
 						</span>
 					{/each}
 				</div>

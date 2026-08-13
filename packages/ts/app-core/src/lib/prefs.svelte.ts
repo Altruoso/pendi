@@ -13,6 +13,9 @@ export type Style = 'default' | 'neobrutalist';
 // `apple` = the system font (SF Pro on macOS/iOS), for a native Apple feel.
 export type AppFont = 'default' | 'atkinson' | 'opendyslexic' | 'apple' | 'grotesk';
 export type Clock = '12h' | '24h';
+/** How the Today screen is laid out — the day's timeline alone, or the
+ *  arrangeable widget board. */
+export type TodayView = 'simple' | 'advanced';
 
 // The background pref's types, shipped presets, and stored-shape guard live in
 // a plain module (no runes) so tests can verify the presets; re-exported here
@@ -37,6 +40,17 @@ export interface Prefs {
 	bionic: boolean;
 	/** Wall-clock display format for times across the app. */
 	clock: Clock;
+	/**
+	 * Today's layout. `simple` is the day's timeline on its own — the calm front
+	 * door, and the default for everyone; `advanced` is the arrangeable widget
+	 * board. Device-local on purpose: the board is already sized per device
+	 * (phone/tablet/desktop dashboards), so a phone may sensibly stay simple
+	 * while a desktop stays advanced.
+	 *
+	 * Flipping to `simple` never touches the saved board — `dashboards` state is
+	 * untouched and the arrangement comes back intact on the next flip.
+	 */
+	todayView: TodayView;
 	/** Show the quiet "pick it back up" rhythm nudge on Today. On by default;
 	 *  one snoozable line, easily turned off for people with their own plans. */
 	rhythmNudge: boolean;
@@ -104,6 +118,10 @@ export const CLOCK_LABELS: Record<Clock, string> = {
 	'12h': '12-hour',
 	'24h': '24-hour'
 };
+export const TODAY_VIEW_LABELS: Record<TodayView, string> = {
+	simple: 'Simple',
+	advanced: 'Advanced'
+};
 
 /** The locale's native convention, used as the first-run default. */
 function localeClock(): Clock {
@@ -128,6 +146,7 @@ function defaults(): Prefs {
 		appFont: 'default',
 		bionic: false,
 		clock: localeClock(),
+		todayView: 'simple',
 		rhythmNudge: true,
 		voiceBitrate: 32,
 		voiceEchoCancellation: false,

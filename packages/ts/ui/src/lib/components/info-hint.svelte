@@ -10,13 +10,14 @@
 	import { Info } from '@lucide/svelte';
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import { cn } from '$lib/utils.js';
-	import type { Snippet } from 'svelte';
+	import type { Component, Snippet } from 'svelte';
 
 	let {
 		text,
 		label = 'More information',
 		side = 'top',
 		align = 'center',
+		icon = Info,
 		class: className,
 		children
 	}: {
@@ -26,10 +27,16 @@
 		label?: string;
 		side?: 'top' | 'right' | 'bottom' | 'left';
 		align?: 'start' | 'center' | 'end';
+		/** The glyph on the trigger. Defaults to the info `i`, but any icon that
+		 *  IS the subject works — the day timeline hands it a weather icon, so the
+		 *  affordance shows what it is about before you press it. */
+		icon?: Component;
 		class?: string;
 		/** Rich body; falls back to `text` when omitted. */
 		children?: Snippet;
 	} = $props();
+
+	const Icon = $derived(icon);
 </script>
 
 <Popover.Root>
@@ -44,7 +51,7 @@
 			className
 		)}
 	>
-		<Info class="size-3.5" />
+		<Icon class="size-3.5" />
 	</Popover.Trigger>
 	<Popover.Content
 		{side}

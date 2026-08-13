@@ -20,6 +20,11 @@ export * from './shell-metrics.js';
 // The shared library-media picker (strip + grid + upload), reused by the
 // Showcase config AND the app's Settings › Appearance background picker.
 export { default as MediaLibraryPicker } from './media-library-picker.svelte';
+// The your-day timeline surface. On a board it is the your-day widget's detail
+// page (reached by tapping the tile); the app ALSO renders it standalone as the
+// whole of Simple Today, by handing it no `onClose`. One surface, two hosts —
+// the two can't drift, which is the entire reason Simple isn't its own component.
+export { default as YourDayTimeline } from './impl/your-day/detail.svelte';
 // The "This day" digest body + its pure filter, shared with the app's journal page.
 export { default as DayContext } from './impl/day-digest/day-context.svelte';
 export { default as TrackerMini } from './impl/heatmap/tracker-mini.svelte';

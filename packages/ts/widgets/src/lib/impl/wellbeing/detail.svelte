@@ -130,11 +130,11 @@
 	// "Show on timeline" / "Plan & show" close this detail and hand off to the app
 	// (which owns the timeline + the schedule mutation).
 	function focus(uid: string) {
-		onClose();
+		onClose?.();
 		ctx.focusBlock?.(uid);
 	}
 	function openProject(ref: { projectId: string; stepId?: string }) {
-		onClose();
+		onClose?.();
 		ctx.openProject?.(ref);
 	}
 	function plan(prefill: {
@@ -142,17 +142,22 @@
 		kind: import('@pendi/types').TimeKind;
 		activityType: import('@pendi/types').ActivityType;
 	}) {
-		onClose();
+		onClose?.();
 		ctx.requestPlanEvent?.(prefill);
 	}
 </script>
 
 <div style="view-transition-name: wellbeing-donut">
-	<div class="mb-3 flex items-center justify-between gap-2">
-		<Button variant="ghost" size="sm" class="gap-1.5" onclick={onClose}>
-			<ChevronLeft class="size-4" /> Overview
-		</Button>
-	</div>
+	<!-- No `onClose` = this detail IS the page (no board behind it), so the way
+	     back leads nowhere and isn't drawn. -->
+	{#if onClose}
+		{@const close = onClose}
+		<div class="mb-3 flex items-center justify-between gap-2">
+			<Button variant="ghost" size="sm" class="gap-1.5" onclick={close}>
+				<ChevronLeft class="size-4" /> Overview
+			</Button>
+		</div>
+	{/if}
 
 	<div class="rounded-xl border p-4">
 		{#if model}
