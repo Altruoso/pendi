@@ -33,6 +33,12 @@
 	// have to shrink to pay, and there they are dropped instead (rule 2: the
 	// headline whole beats three things squeezed).
 	//
+	// WHICH SKY. The caption names the PLACE beside the condition, because a
+	// temperature with no subject is the one thing the tile was missing — nothing
+	// on it said whose weather this is, and the number is only trustworthy once you
+	// can see it is your city (see {@link place}, and `WeatherSummary.place`, which
+	// carries the label the reading was actually fetched against).
+	//
 	// WHAT THE TILE NO LONGER SAYS. The tense ("Right now" / "Forecast") spent a
 	// whole line glossing a number that is already the number for the day on
 	// screen. The header names the WIDGET at every tense — a title reading "That
@@ -150,6 +156,29 @@
 		if (c === 45 || c === 48 || c === 3) return 'text-muted-foreground';
 		return 'text-primary';
 	}
+
+	/**
+	 * WHERE the reading is from, as short as the place can be said.
+	 *
+	 * A tile that says "28° · Light drizzle" and nothing else is a number with no
+	 * subject: the first thing a weather surface owes you is which sky it is
+	 * describing, and this one never said. It rides the caption, beside the
+	 * condition, because that line is already the place for what qualifies the
+	 * number ({@link captionOf}).
+	 *
+	 * The LOCALITY, not the whole label. Places arrive from the picker as
+	 * "Sector 70, Mohali, Punjab, India" — the first segment is the part that
+	 * identifies the reading, and the region and country behind it would take the
+	 * line and clip the condition to buy a country the user has not left.
+	 *
+	 * `weather.place` is the truth (the label the summary was actually fetched
+	 * against) and the profile is the fallback, for a plan cached by a client
+	 * before the field existed — same location either way, since that is where the
+	 * plan asked from.
+	 */
+	const place = $derived(
+		(weather?.place ?? ctx.profile?.location?.label ?? '').split(',')[0].trim()
+	);
 
 	const Icon = $derived(weather ? iconFor(weather) : Cloud);
 	const accent = $derived(weather ? accentFor(weather.code) : 'text-muted-foreground');
@@ -572,16 +601,25 @@
 
 	const clamp = (lo: number, hi: number, v: number) => Math.max(lo, Math.min(hi, v));
 
-	/** The caption under the temperature: the condition, plus — only on a day still
-	 *  ahead, and only where there is width for it — that it is a forecast rather
-	 *  than a reading. The tense is a property of the DATUM, not the widget's name,
-	 *  so it lives here and never in the header. */
-	const captionOf = (tier: ContentTier): string =>
-		!weather
-			? ''
-			: ahead && tierAtLeast(tier, 'card')
-				? `${weather.label} · forecast`
-				: weather.label;
+	/**
+	 * The caption under the temperature: the condition, the place it is a reading
+	 * OF, and — only on a day still ahead, and only where there is width for it —
+	 * that it is a forecast rather than a reading. The tense is a property of the
+	 * DATUM, not the widget's name, so it lives here and never in the header.
+	 *
+	 * One line, in this order, and the order is the priority: the span `truncate`s,
+	 * so what is spelled last is what a 159 px phone tile gives up first. The
+	 * condition leads because it is the reading; the place follows it because the
+	 * two belong to each other; the tense is last because the only tiers that
+	 * spell it are wide enough to hold all three anyway.
+	 */
+	const captionOf = (tier: ContentTier): string => {
+		if (!weather) return '';
+		const parts = [weather.label];
+		if (place) parts.push(place);
+		if (ahead && tierAtLeast(tier, 'card')) parts.push('forecast');
+		return parts.join(' · ');
+	};
 
 	interface Layout {
 		/** Facts beside the headline rather than under it. */

@@ -536,4 +536,47 @@ describe('WeatherService cache', () => {
     });
     expect(resilient).toEqual(good); // not undefined — last-known-good survives
   });
+
+  it('stamps the place the reading is for — fresh, cached and last-known-good', async () => {
+    const svc = new WeatherService();
+    let healthy = true;
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(
+        mockFetch(() =>
+          healthy ? { ok: true, body: forecastBody(0) } : { ok: false },
+        ) as unknown as typeof fetch,
+      );
+
+    expect((await svc.forLocationOnDate(loc, today))?.place).toBe('Mohali');
+    // The cached read is the value the first call stored, place and all — the
+    // stamp goes on before the cache, not on the way out of it.
+    expect((await svc.forLocationOnDate(loc, today))?.place).toBe('Mohali');
+
+    // A resurrected summary carries the place of the location it was fetched
+    // for, which is the same one the cache key is built from.
+    healthy = false;
+    const lkg = await svc.forLocationOnDate(loc, today, { refresh: true });
+    expect(lkg?.place).toBe('Mohali');
+  });
+
+  it('a location with no label gets no place rather than an empty one', async () => {
+    const svc = new WeatherService();
+    jest.spyOn(globalThis, 'fetch').mockImplementation(
+      mockFetch(() => ({
+        ok: true,
+        body: forecastBody(0),
+      })) as unknown as typeof fetch,
+    );
+
+    // `GeoLocation.label` is required, so this is the defensive case the service
+    // already keys its cache around (a coords-only location) — a tile must not
+    // be handed `place: ''` to render a separator for.
+    const s = await svc.forLocationOnDate(
+      { label: '', lat: 30.68, lon: 76.72 },
+      today,
+    );
+    expect(s?.label).toBe('Clear');
+    expect(s?.place).toBeUndefined();
+  });
 });

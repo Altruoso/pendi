@@ -92,6 +92,10 @@ const plan = GeneratedDayPlan.parse({
 		code: 3,
 		label: 'Partly cloudy',
 		isDaylight: true,
+		// The label a picked place actually carries, region and all — the tile trims
+		// it to the locality, and a fixture holding a bare "Lisbon" would never show
+		// that it does.
+		place: 'Lisbon, Portugal',
 		sunrise: '06:12',
 		sunset: '19:44',
 		events: [

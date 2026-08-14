@@ -202,6 +202,18 @@ export const WeatherSummary = z.object({
   sunset: z.string().optional(),
   /** Hour-resolution weather stretches, for marking on the timeline. */
   events: z.array(WeatherEvent).optional(),
+  /**
+   * The place this reading is FOR — the {@link GeoLocation} label it was fetched
+   * against, stamped by the service that resolved it.
+   *
+   * It travels WITH the summary rather than being re-derived from the profile at
+   * the point of display, because those two can disagree: a plan on screen was
+   * built against the location the profile held when it was built. Optional
+   * because a summary made before this field existed (one held in a client's
+   * cached plan) has no place in it, not because the reading might have come from
+   * nowhere.
+   */
+  place: z.string().optional(),
 });
 export type WeatherSummary = z.infer<typeof WeatherSummary>;
 
