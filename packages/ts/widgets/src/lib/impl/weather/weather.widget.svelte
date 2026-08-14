@@ -101,8 +101,14 @@
 	// present ({@link normalizeWeatherPlaces}), so a tile with no config at all is
 	// the single-place tile every board has shown until now — same layout, same
 	// reading, no pager, nothing to migrate.
+	// "Current location" survives only where the platform can answer: a build with
+	// no way to locate would otherwise carry a page that can do nothing but fail,
+	// and the config hides the affordance for the same reason. The stored config is
+	// left alone — the page comes back by itself on a build that can locate.
 	const places = $derived(
-		normalizeWeatherPlaces((ctx.config as { places?: unknown } | undefined)?.places)
+		normalizeWeatherPlaces((ctx.config as { places?: unknown } | undefined)?.places).filter(
+			(p) => p.source !== 'device' || !!ctx.currentPosition
+		)
 	);
 	let page = $state(0);
 	// A place removed in config, or a narrower box that stops paging, must not
@@ -141,8 +147,33 @@
 	 * A rejection resolves to `null`, the same value a date outside the upstream's
 	 * range gives: both mean "no reading", and the tile has one honest state for
 	 * that rather than a broken page.
+	 *
+	 * `located` is tracked separately from the reading because the two fail for
+	 * different reasons and only one of them is worth explaining: a device page
+	 * with no fix is a permission the person can grant, while a device page with a
+	 * fix and no reading is the same "no weather for this day" as anywhere else.
 	 */
 	let fetched = $state<Record<string, { loading: boolean; summary: WeatherSummary | null }>>({});
+	let located = $state<Record<string, boolean>>({});
+
+	/**
+	 * What to ask the weather for, per place.
+	 *
+	 * A custom place carries its own coordinates or label. "Current location"
+	 * carries neither until the device is asked, so the fix is taken FIRST and the
+	 * reading is fetched at those coordinates — which is also why this page can
+	 * fail in a way the others cannot, and says so.
+	 */
+	async function askFor(
+		p: WeatherPlaceRef,
+		force = false
+	): Promise<{ label?: string; lat?: number; lon?: number } | null> {
+		if (p.source === 'custom') return p.location;
+		if (p.source !== 'device' || !ctx.currentPosition) return null;
+		const fix = await ctx.currentPosition({ force });
+		return fix ? { lat: fix.lat, lon: fix.lon } : null;
+	}
+
 	$effect(() => {
 		const p = current;
 		const date = ctx.date;
@@ -150,11 +181,18 @@
 		const key = weatherPlaceKey(p, date);
 		if (fetched[key]) return;
 		fetched[key] = { loading: true, summary: null };
-		const ask = p.source === 'custom' ? p.location : {};
-		ctx
-			.weatherAt(ask, date)
-			.then((s) => (fetched[key] = { loading: false, summary: s }))
-			.catch(() => (fetched[key] = { loading: false, summary: null }));
+		void (async () => {
+			try {
+				const ask = await askFor(p);
+				located[key] = !!ask;
+				fetched[key] = {
+					loading: false,
+					summary: ask ? await ctx.weatherAt!(ask, date) : null
+				};
+			} catch {
+				fetched[key] = { loading: false, summary: null };
+			}
+		})();
 	});
 	const held = $derived(
 		current.source === 'home' ? null : fetched[weatherPlaceKey(current, ctx.date)]
@@ -202,8 +240,15 @@
 		refreshing = true;
 		const key = weatherPlaceKey(current, ctx.date);
 		try {
-			const ask = current.source === 'custom' ? current.location : {};
-			fetched[key] = { loading: false, summary: await ctx.weatherAt(ask, ctx.date) };
+			// `force` on the fix too: on "Current location" the reason to press this
+			// is usually that you have moved, and re-asking the weather for the
+			// coordinates you were at an hour ago answers the wrong question.
+			const ask = await askFor(current, true);
+			located[key] = !!ask;
+			fetched[key] = {
+				loading: false,
+				summary: ask ? await ctx.weatherAt(ask, ctx.date) : null
+			};
 		} catch {
 			fetched[key] = { loading: false, summary: null };
 		} finally {
@@ -1035,6 +1080,22 @@
 	const contentBoxOf = (box: ContentBox, pager: { h: number }): ContentBox =>
 		pager.h ? { ...box, h: Math.max(0, box.h - pager.h) } : box;
 
+	/**
+	 * What an empty page SAYS, and it is not always the same thing.
+	 *
+	 * "No weather for this day" is true of a date the upstream has no reading for.
+	 * It is a lie on a "Current location" page that never got a fix — there the
+	 * missing thing is the location, the reason is usually a permission, and the
+	 * person can do something about it. Naming the right absent thing is the
+	 * difference between a dead tile and one press.
+	 */
+	function emptyLine(wide: boolean): string {
+		if (current.source === 'device' && !located[weatherPlaceKey(current, ctx.date)]) {
+			return wide ? "Couldn't get your location" : 'No location';
+		}
+		return wide ? 'No weather for this day' : 'No weather';
+	}
+
 	/** The smallest glyph the unavailable state is worth rendering at: under this
 	 *  a tile reads as damaged rather than as empty. */
 	const EMPTY_GLYPH_MIN_PX = 20;
@@ -1275,7 +1336,7 @@
 						</div>
 						{#if box.tier !== 'nano'}
 							<span class="w-full shrink-0 truncate text-center {CAPTION_TEXT[box.tier]}"
-								>{box.wide ? 'No weather for this day' : 'No weather'}</span
+								>{emptyLine(box.wide)}</span
 							>
 						{/if}
 						<!-- There is no header at `micro` to hold the refresh and nothing else
@@ -1341,5 +1402,6 @@
 	initial={ctx.config}
 	{homeLabel}
 	searchPlaces={ctx.searchPlaces}
+	currentPosition={ctx.currentPosition}
 	onsave={(cfg) => onConfigChange?.({ ...cfg })}
 />

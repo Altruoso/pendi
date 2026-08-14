@@ -16,10 +16,10 @@ import { MAX_WEATHER_PLACES, type WeatherPlaceRef } from '../../types.js';
  *    was built from, and the one page that needs no network. A list that could
  *    omit it would let a placement be configured into never showing the weather
  *    for the day it sits on.
- *  - **`device` is dropped, for now.** The type keeps the arm because resolving a
- *    device fix is the next piece of work, but nothing creates one yet and
- *    nothing can resolve one — and a page that can never load is worse than a
- *    page that isn't offered.
+ *  - **at most one `device`.** Two copies of "wherever I am" is the same page
+ *    twice. Whether the platform can ANSWER one is not this file's question —
+ *    the tile drops it when it has no way to locate, because that depends on the
+ *    build and this depends only on the config.
  *  - **a custom place needs a label**, because the label is what is geocoded,
  *    what the reading is stamped with, and what the page is called.
  *  - **duplicates collapse**, since two identical pages are one wasted request
@@ -31,13 +31,20 @@ export function normalizeWeatherPlaces(raw: unknown): WeatherPlaceRef[] {
 	const seen = new Set<string>();
 	for (const item of list) {
 		const p = item as WeatherPlaceRef;
-		if (p?.source !== 'custom') continue;
-		const label = p.location?.label?.trim();
-		if (!label) continue;
-		const key = label.toLowerCase();
-		if (seen.has(key)) continue;
-		seen.add(key);
-		out.push({ source: 'custom', location: { ...p.location, label } });
+		if (p?.source === 'device') {
+			if (seen.has('device')) continue;
+			seen.add('device');
+			out.push({ source: 'device' });
+		} else if (p?.source === 'custom') {
+			const label = p.location?.label?.trim();
+			if (!label) continue;
+			const key = label.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push({ source: 'custom', location: { ...p.location, label } });
+		} else {
+			continue;
+		}
 		if (out.length >= MAX_WEATHER_PLACES) break;
 	}
 	return out;

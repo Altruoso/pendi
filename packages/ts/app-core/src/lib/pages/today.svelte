@@ -41,6 +41,7 @@
 	import * as Popover from '@pendi/ui/popover';
 	import { resolvePrecision, windowFor, windowLabel } from '@pendi/ui/precision';
 	import { api } from '$lib/api.js';
+	import { canLocate, devicePosition } from '$lib/device-position.js';
 	import { subscription } from '$lib/subscription.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
@@ -436,6 +437,10 @@
 			// The same geocoding the settings location field uses, so the config's
 			// picker and the profile's picker cannot disagree about what a place is.
 			searchPlaces: async (q) => (await api.placesAutocomplete(q)).candidates,
+			// Only offered where the platform can actually answer, so the tile hides
+			// the affordance instead of shipping one that can only fail. The native
+			// shells will swap the implementation behind this same seam.
+			currentPosition: canLocate() ? (opts) => devicePosition(opts) : undefined,
 			fetchAsset: (url) => runtime.assetBytes(url),
 			// The "server methodology" each widget's OWN config UI calls (the Showcase
 			// + Tree pickers): list/upload/delete + open the studio. Presign/upload and

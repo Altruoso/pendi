@@ -33,9 +33,14 @@ describe('normalizeWeatherPlaces', () => {
 		expect(normalizeWeatherPlaces([custom('Porto')])[0]).toEqual({ source: 'home' });
 	});
 
-	it('drops a device place — nothing can resolve one yet', () => {
+	it('keeps a device place, in the slot it was stored in', () => {
 		const out = normalizeWeatherPlaces([{ source: 'device' }, custom('Porto')]);
-		expect(out).toEqual([{ source: 'home' }, custom('Porto')]);
+		expect(out).toEqual([{ source: 'home' }, { source: 'device' }, custom('Porto')]);
+	});
+
+	it('keeps only one device place — "wherever I am" twice is one page twice', () => {
+		const out = normalizeWeatherPlaces([{ source: 'device' }, { source: 'device' }]);
+		expect(out).toEqual([{ source: 'home' }, { source: 'device' }]);
 	});
 
 	it('drops a custom place with no label, since the label is what is geocoded', () => {
@@ -94,6 +99,14 @@ describe('weatherPlaceKey', () => {
 			location: { label: 'Springfield', lat: 42.1, lon: -72.6 }
 		};
 		expect(weatherPlaceKey(a, '2026-08-14')).not.toBe(weatherPlaceKey(b, '2026-08-14'));
+	});
+});
+
+describe('weatherPlaceKey — the device page', () => {
+	it('is one key per date, not one per fix', () => {
+		// The page follows you, so keying it by the coordinates it last resolved to
+		// would refetch on every metre of drift and never reuse a reading.
+		expect(weatherPlaceKey({ source: 'device' }, '2026-08-14')).toBe('device@2026-08-14');
 	});
 });
 
