@@ -34,7 +34,8 @@ import {
 	ProjectStep,
 	Reminder,
 	Todo,
-	Tracker
+	Tracker,
+	WeatherSummary
 } from '@pendi/types';
 import { cycleDonutModel } from '@pendi/engine';
 import { encodeBakedTree, type BakedTree } from '@pendi/florasynth';
@@ -784,6 +785,26 @@ export function mockWidgetCtx(opts: MockCtxOptions = {}): WidgetContext {
 		updateTrackerGroup: async () => log('updateTrackerGroup')(),
 		deleteTrackerGroup: async () => log('deleteTrackerGroup')(),
 		getBalanceHistory: async () => [],
+		// A DIFFERENT sky from the fixture's home reading, and a slow one: a second
+		// place that answered instantly with the same weather would leave both the
+		// loading state and the reason for paging at all unreachable in the gallery.
+		weatherAt: async (place) => {
+			await new Promise((r) => setTimeout(r, 400));
+			return WeatherSummary.parse({
+				tempC: 31,
+				code: 0,
+				label: 'Clear',
+				isDaylight: true,
+				sunrise: '05:58',
+				sunset: '18:41',
+				place: place.label ?? 'Nearby',
+				events: [{ startLocal: '13:00', endLocal: '15:00', kind: 'gusty', label: 'Gusty midday' }]
+			});
+		},
+		searchPlaces: async (q) => [
+			{ id: 'mock-1', label: `${q}, Portugal` },
+			{ id: 'mock-2', label: `${q} City, Spain` }
+		],
 		library: {
 			list: async () => [],
 			uploadMedia: async () => {
@@ -879,6 +900,11 @@ export const mockWidgetConfig = (configured = true): Record<string, Record<strin
 	heatmap: { trackerId: tracker.id, span: 'quarter', view: 'heatmap' },
 	...(configured
 		? {
+				// Two places, so the gallery renders the pager rather than the
+				// one-page tile every board has always shown.
+				weather: {
+					places: [{ source: 'home' }, { source: 'custom', location: { label: 'Porto, Portugal' } }]
+				},
 				media: {
 					libraryItemIds: MOCK_MEDIA_IDS,
 					order: 'sequential',

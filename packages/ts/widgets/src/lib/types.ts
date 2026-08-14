@@ -34,6 +34,9 @@ import type {
 	TreeSpec,
 	UpdateTrackerRequest,
 	WeatherEvent,
+	WeatherSummary,
+	GeoLocation,
+	PlaceCandidate,
 	DayCutoff
 } from '@pendi/types';
 import type { CycleDonutModel } from '@pendi/engine';
@@ -91,6 +94,42 @@ export const MEDIA_TRANSITIONS: MediaTransition[] = ['none', 'fade', 'slide', 'z
 export interface MotivatorWidgetConfig {
 	webQuotes?: boolean;
 }
+
+/**
+ * One place on the Weather widget's list.
+ *
+ * KEYED BY `source`, never by a field per kind: "where does this page's reading
+ * come from" is the axis, and a fourth answer (a trip's destination, say) has to
+ * be a new value rather than a new column beside `home` and `device`. Only the
+ * `custom` arm carries a location, because the other two are POINTERS — home is
+ * whatever the profile says today, and device is wherever the device says it is
+ * now. Storing a copy of either would freeze a moved city or a stale fix into a
+ * placement's config, where nothing would ever correct it.
+ */
+export type WeatherPlaceRef =
+	/** The profile's location. Always present, always first, never removable. */
+	| { source: 'home' }
+	/** Wherever the device says it is. Opt-in, resolved at paint time. */
+	| { source: 'device' }
+	/** A place the person picked. `label` alone is legal — the server geocodes
+	 *  it, exactly as it does for a label-only profile. */
+	| { source: 'custom'; location: GeoLocation };
+
+/**
+ * The Weather widget's per-placement config: the places this tile pages through,
+ * in the order it pages through them.
+ *
+ * Absent means the list the tile has always shown — the profile's location and
+ * nothing else — so an existing placement reads exactly as it did before the
+ * list existed.
+ */
+export interface WeatherWidgetConfig {
+	places?: WeatherPlaceRef[];
+}
+
+/** How many places one tile may hold. Each is a network read per day viewed, and
+ *  a tile you swipe six times has stopped being a tile. */
+export const MAX_WEATHER_PLACES = 5;
 
 /**
  * A library `tree` resolved to what the widget needs to render baked geometry.
@@ -293,6 +332,35 @@ export interface WidgetContext {
 	 *  while resolving (show a loader), `null` when missing/deleted (invite a
 	 *  re-pick), or a {@link ResolvedMedia}. Reactive: re-runs when it lands. */
 	resolveMedia?: (id: string) => ResolvedMedia | null | undefined;
+	// ── Weather for somewhere that isn't home ────────────────────────────────
+	/**
+	 * The reading for a place the Weather tile holds beyond the profile's own.
+	 *
+	 * The plan already carries the home reading and the widget reads it straight
+	 * off `ctx.plan.weather` — this is only for the extra places, which have no
+	 * plan to ride in on. App-owned like every other resolver here, because the
+	 * package cannot reach the API client.
+	 *
+	 * A PROMISE, not the loader contract used above: the other resolvers read a
+	 * store the app already keeps warm, while this is a fetch per place per date
+	 * with nothing behind it. `null` is a real answer — a date outside the
+	 * upstream's range has no reading — and so is a rejection, which the caller
+	 * shows as unavailable rather than as a broken tile.
+	 */
+	weatherAt?: (
+		place: { label?: string; lat?: number; lon?: number },
+		date: string
+	) => Promise<WeatherSummary | null>;
+	/**
+	 * Type-ahead place suggestions for the Weather config's picker — the same
+	 * geocoding the settings location field uses, threaded in for the same reason.
+	 *
+	 * Optional, and its absence is a supported state rather than a broken one: the
+	 * config falls back to accepting what was typed, which is a place the server
+	 * geocodes on the way to a reading. A picker is an accelerator here, never the
+	 * gate on adding a place.
+	 */
+	searchPlaces?: (query: string) => Promise<PlaceCandidate[]>;
 	/** Resolve a library `tree` id to its baked-geometry blob + recipe — app-owned,
 	 *  same loader contract as {@link resolveMedia} (undefined → loading, null →
 	 *  missing, else a {@link ResolvedTree}). */
