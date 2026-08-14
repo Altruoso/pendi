@@ -119,6 +119,12 @@ export class WeatherService {
     } catch (err) {
       this.logger.warn(`Weather lookup failed: ${(err as Error).message}`);
     }
+    // Stamp the place the reading is FOR, so a surface showing the number can say
+    // where it came from without asking the profile — which by then may hold a
+    // different location than the one this summary was fetched against. Stamped
+    // per summary rather than per cache entry, and the cache is keyed by the same
+    // label, so a stamped value can never be handed out for another place.
+    if (value && location.label) value = { ...value, place: location.label };
     if (value === undefined && hit?.value) {
       // Upstream outage: serve the last-known-good summary instead of blank,
       // and keep it alive so the next failure window does the same — backdated

@@ -121,6 +121,7 @@ import {
   PlacesAutocompleteResponse,
   PlaceDetails,
   PresignedUpload,
+  WeatherSummary,
   Reminder,
   MyStory,
   StoryFeed,
@@ -675,6 +676,36 @@ export class PendiClient {
     const text = await res.text();
     if (!text) return null;
     return PlaceDetails.parse(JSON.parse(text));
+  }
+
+  /**
+   * The weather for a place that is not the profile's location.
+   *
+   * The day plan already carries the home reading, so this is only for the other
+   * places a person keeps on the weather tile. Coordinates when the picker gave
+   * them, and the label alongside — the label is what the reading is stamped
+   * with and what the tile shows, and on its own it is enough (the server
+   * geocodes it, exactly as it does for a label-only profile).
+   *
+   * `null` is a real answer, not a failure: dates outside Open-Meteo's range
+   * (≈3 months back, 16 days ahead) have no reading, and the tile says so.
+   */
+  async weatherAt(
+    place: { label?: string; lat?: number; lon?: number },
+    date: string,
+  ): Promise<WeatherSummary | null> {
+    const params = new URLSearchParams({ date });
+    if (place.lat != null && place.lon != null) {
+      params.set("lat", String(place.lat));
+      params.set("lon", String(place.lon));
+    }
+    if (place.label) params.set("label", place.label);
+    const res = await this.request(`/weather?${params}`, { method: "GET" });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text) return null;
+    const parsed: unknown = JSON.parse(text);
+    return parsed == null ? null : WeatherSummary.parse(parsed);
   }
 
   // ── Profile avatar (private S3; presigned upload + presigned GET) ─────────

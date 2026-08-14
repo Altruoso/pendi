@@ -1,7 +1,17 @@
 <script lang="ts">
-	// The Weather widget — the day's conditions in its own dashboard tile. Reads
-	// ctx.plan.weather (the SAME consensus-corrected summary the timeline uses; no
-	// fetch of its own).
+	// The Weather widget — the day's conditions in its own dashboard tile.
+	//
+	// ONE TILE, A LIST OF PLACES. Page one is HOME, and it is free: `ctx.plan`
+	// already carries that reading (the SAME consensus-corrected summary the
+	// timeline uses), so the tile every board has always shown does no fetching and
+	// needs no config. Places added beyond it have no plan to ride in on, so each
+	// is a lazy read through `ctx.weatherAt` — the page being looked at, once per
+	// place per date. Nothing here reaches an API client; the app owns that.
+	//
+	// The extra places are a READOUT and nothing more. The plan's own weather stays
+	// the profile location's, which is what stops a place someone added on this
+	// tile from reaching the amenity substitutions, the rhythm correlation, or the
+	// day.
 	//
 	// ONE RANKED LIST, ONE ROW BUDGET. Every size is decided by the MEASURED box
 	// the shell hands the body, never by the size token and never by a fresh
@@ -33,6 +43,12 @@
 	// have to shrink to pay, and there they are dropped instead (rule 2: the
 	// headline whole beats three things squeezed).
 	//
+	// WHICH SKY. The caption names the PLACE beside the condition, because a
+	// temperature with no subject is the one thing the tile was missing — nothing
+	// on it said whose weather this is, and the number is only trustworthy once you
+	// can see it is your city (see {@link place}, and `WeatherSummary.place`, which
+	// carries the label the reading was actually fetched against).
+	//
 	// WHAT THE TILE NO LONGER SAYS. The tense ("Right now" / "Forecast") spent a
 	// whole line glossing a number that is already the number for the day on
 	// screen. The header names the WIDGET at every tense — a title reading "That
@@ -42,9 +58,11 @@
 	// has no detail surface, so nothing else was cut — every fact still reaches the
 	// tile at the first size that can hold it.
 	import type { Component } from 'svelte';
-	import type { WidgetProps } from '../../types.js';
+	import type { WeatherPlaceRef, WidgetProps } from '../../types.js';
 	import type { WeatherSummary, WeatherEvent } from '@pendi/types';
 	import WidgetShell from '../../widget-shell.svelte';
+	import WeatherConfig from './config.svelte';
+	import { normalizeWeatherPlaces, weatherPlaceKey, weatherPlaceLabel } from './places.js';
 	import {
 		ROW_GAP_PX,
 		TAP_MIN_PX,
@@ -72,10 +90,75 @@
 		RotateCw
 	} from '@lucide/svelte';
 
-	let { ctx, editing, size }: WidgetProps = $props();
+	let { ctx, editing, size, configuring, onConfigureDone, onConfigChange }: WidgetProps = $props();
 
 	/** A lucide glyph, as a value we can put in a table. */
 	type Glyph = Component<{ class?: string; size?: number | string }>;
+
+	// ── the places this tile holds ───────────────────────────────────────────
+	//
+	// One list, in the order it pages through. Home is always index 0 and always
+	// present ({@link normalizeWeatherPlaces}), so a tile with no config at all is
+	// the single-place tile every board has shown until now — same layout, same
+	// reading, no pager, nothing to migrate.
+	const places = $derived(
+		normalizeWeatherPlaces((ctx.config as { places?: unknown } | undefined)?.places)
+	);
+	let page = $state(0);
+	// A place removed in config, or a narrower box that stops paging, must not
+	// strand the tile on a page that no longer exists.
+	$effect(() => {
+		if (page >= places.length) page = 0;
+	});
+	const current = $derived<WeatherPlaceRef>(places[page] ?? { source: 'home' });
+
+	/** What the profile calls home TODAY — not a copy taken when the place was
+	 *  added, so moving city renames the page rather than leaving it lying. */
+	const homeLabel = $derived(ctx.profile?.location?.label ?? '');
+
+	// The widget OWNS its config UI: the board's edit-mode gear flips
+	// `configuring`; we open the modal and tell the board when it closes (the
+	// same handshake Motivator and the Showcase use).
+	let configOpen = $state(false);
+	let prevConfigOpen = false;
+	$effect(() => {
+		if (configuring) configOpen = true;
+	});
+	$effect(() => {
+		if (prevConfigOpen && !configOpen) onConfigureDone?.();
+		prevConfigOpen = configOpen;
+	});
+
+	/**
+	 * Readings for the places that are not home, keyed by place AND date.
+	 *
+	 * Home never appears here: it rides in on the plan, already fetched, already
+	 * consensus-corrected. Everything else is a network read, so it is done
+	 * LAZILY — only the page being looked at, and only once per place per date.
+	 * Stepping a week across five places would otherwise be thirty-five requests
+	 * nobody asked for.
+	 *
+	 * A rejection resolves to `null`, the same value a date outside the upstream's
+	 * range gives: both mean "no reading", and the tile has one honest state for
+	 * that rather than a broken page.
+	 */
+	let fetched = $state<Record<string, { loading: boolean; summary: WeatherSummary | null }>>({});
+	$effect(() => {
+		const p = current;
+		const date = ctx.date;
+		if (p.source === 'home' || !ctx.weatherAt) return;
+		const key = weatherPlaceKey(p, date);
+		if (fetched[key]) return;
+		fetched[key] = { loading: true, summary: null };
+		const ask = p.source === 'custom' ? p.location : {};
+		ctx
+			.weatherAt(ask, date)
+			.then((s) => (fetched[key] = { loading: false, summary: s }))
+			.catch(() => (fetched[key] = { loading: false, summary: null }));
+	});
+	const held = $derived(
+		current.source === 'home' ? null : fetched[weatherPlaceKey(current, ctx.date)]
+	);
 
 	// Reload: re-poll the weather (force, bypassing the server's cache) for when
 	// the last poll is too old — the app rebuilds the plan and ctx.plan.weather
@@ -100,35 +183,66 @@
 	let refreshing = $state(false);
 	async function reload(e: MouseEvent) {
 		e.stopPropagation();
-		if (refreshing || editing || ctx.planLoading || !ctx.refreshPlan) return;
+		if (refreshing || editing || loading) return;
+		// Refresh what is ON SCREEN. On home that means the plan, whose weather is
+		// the one the day was built from; on any other page the plan has nothing to
+		// do with the reading, and re-polling it would spin the button while the
+		// page it was pressed on stayed exactly as stale as it was.
+		if (current.source === 'home') {
+			if (!ctx.refreshPlan) return;
+			refreshing = true;
+			try {
+				await ctx.refreshPlan({ force: true });
+			} finally {
+				refreshing = false;
+			}
+			return;
+		}
+		if (!ctx.weatherAt) return;
 		refreshing = true;
+		const key = weatherPlaceKey(current, ctx.date);
 		try {
-			await ctx.refreshPlan({ force: true });
+			const ask = current.source === 'custom' ? current.location : {};
+			fetched[key] = { loading: false, summary: await ctx.weatherAt(ask, ctx.date) };
+		} catch {
+			fetched[key] = { loading: false, summary: null };
 		} finally {
 			refreshing = false;
 		}
 	}
 
-	const weather = $derived(ctx.plan?.weather ?? null);
+	/** The reading on screen: the plan's on home, the fetched one anywhere else. */
+	const weather = $derived(
+		current.source === 'home' ? (ctx.plan?.weather ?? null) : (held?.summary ?? null)
+	);
+	/** Waiting for THIS page. The plan's own loading flag says nothing about a
+	 *  place that isn't in the plan, and vice versa. */
+	const loading = $derived(
+		current.source === 'home'
+			? ctx.planLoading
+			: // With nothing wired to fetch it, the page is not loading — it is
+				// unavailable, and saying so beats a skeleton that never resolves.
+				!!ctx.weatherAt && (held?.loading ?? true)
+	);
 	const todayStr = new Date().toISOString().slice(0, 10);
 	/** A day that hasn't happened yet — the one tense worth saying, because it
 	 *  changes how the number should be READ (it may still move). A past day's
 	 *  reading is simply what it was, and today's needs no marker at all. */
 	const ahead = $derived(!ctx.isToday && ctx.date > todayStr);
 	/**
-	 * Is there anything to refresh? The plan hook, and NOTHING ELSE.
+	 * Is there anything to refresh? Whether THIS page has a source, and nothing
+	 * else about it.
 	 *
 	 * It used to also require a reading (`ctx.refreshPlan && weather`), which took
 	 * the control away in the one state where forcing a re-poll is the only useful
 	 * thing left to do — a tile reading "No weather for this day" and offering no
 	 * way to ask again. Rule 7 lets a size drop a control only because it survives
-	 * at a larger size, in the detail or in config; weather declares neither a
-	 * `detail` nor `configurable` (`registry.ts`), so a STATE-gated drop has no
-	 * escape at all and simply deletes the capability. Same condition the shell's
-	 * `action` is passed under, so the header control, the `micro` one and the
-	 * unavailable tile's can't disagree.
+	 * at a larger size, in the detail or in config; weather declares no `detail`,
+	 * so a STATE-gated drop has no escape at all and simply deletes the
+	 * capability. Same condition the shell's `action` is passed under, so the
+	 * header control, the `micro` one and the unavailable tile's can't disagree.
 	 */
-	const canRefresh = $derived(!!ctx.refreshPlan);
+	const canRefresh = $derived(current.source === 'home' ? !!ctx.refreshPlan : !!ctx.weatherAt);
 
 	function iconFor(w: WeatherSummary): Glyph {
 		const c = w.code;
@@ -150,6 +264,37 @@
 		if (c === 45 || c === 48 || c === 3) return 'text-muted-foreground';
 		return 'text-primary';
 	}
+
+	/**
+	 * WHERE the reading is from, as short as the place can be said.
+	 *
+	 * A tile that says "28° · Light drizzle" and nothing else is a number with no
+	 * subject: the first thing a weather surface owes you is which sky it is
+	 * describing, and this one never said. It rides the caption, beside the
+	 * condition, because that line is already the place for what qualifies the
+	 * number ({@link captionOf}).
+	 *
+	 * The LOCALITY, not the whole label. Places arrive from the picker as
+	 * "Sector 70, Mohali, Punjab, India" — the first segment is the part that
+	 * identifies the reading, and the region and country behind it would take the
+	 * line and clip the condition to buy a country the user has not left.
+	 *
+	 * WHICH NAME WINS, and why it is not always the reading's own. A page the
+	 * person added is called what THEY called it, so an added place keeps its name
+	 * even before its reading lands, and a coordinates-only place never shows the
+	 * tile a pair of decimals as a name. Home has no such name — it is a pointer at
+	 * the profile — so there `weather.place` (the label the summary was actually
+	 * fetched against) leads, with the profile behind it for a plan cached by a
+	 * client before that field existed.
+	 */
+	const place = $derived(
+		(current.source === 'home'
+			? (weather?.place ?? homeLabel)
+			: weatherPlaceLabel(current, homeLabel) || (weather?.place ?? '')
+		)
+			.split(',')[0]
+			.trim()
+	);
 
 	const Icon = $derived(weather ? iconFor(weather) : Cloud);
 	const accent = $derived(weather ? accentFor(weather.code) : 'text-muted-foreground');
@@ -572,16 +717,25 @@
 
 	const clamp = (lo: number, hi: number, v: number) => Math.max(lo, Math.min(hi, v));
 
-	/** The caption under the temperature: the condition, plus — only on a day still
-	 *  ahead, and only where there is width for it — that it is a forecast rather
-	 *  than a reading. The tense is a property of the DATUM, not the widget's name,
-	 *  so it lives here and never in the header. */
-	const captionOf = (tier: ContentTier): string =>
-		!weather
-			? ''
-			: ahead && tierAtLeast(tier, 'card')
-				? `${weather.label} · forecast`
-				: weather.label;
+	/**
+	 * The caption under the temperature: the condition, the place it is a reading
+	 * OF, and — only on a day still ahead, and only where there is width for it —
+	 * that it is a forecast rather than a reading. The tense is a property of the
+	 * DATUM, not the widget's name, so it lives here and never in the header.
+	 *
+	 * One line, in this order, and the order is the priority: the span `truncate`s,
+	 * so what is spelled last is what a 159 px phone tile gives up first. The
+	 * condition leads because it is the reading; the place follows it because the
+	 * two belong to each other; the tense is last because the only tiers that
+	 * spell it are wide enough to hold all three anyway.
+	 */
+	const captionOf = (tier: ContentTier): string => {
+		if (!weather) return '';
+		const parts = [weather.label];
+		if (place) parts.push(place);
+		if (ahead && tierAtLeast(tier, 'card')) parts.push('forecast');
+		return parts.join(' · ');
+	};
 
 	interface Layout {
 		/** Facts beside the headline rather than under it. */
@@ -843,6 +997,44 @@
 		};
 	}
 
+	// ── the pager ────────────────────────────────────────────────────────────
+
+	/** The dot row: a `TAP_MIN_PX` target on a coarse pointer, plus the gap above
+	 *  it. A control is never shrunk past that (rule 7) — where it doesn't fit,
+	 *  the tile shows one place instead of paging badly. */
+	const PAGER_PX = TAP_MIN_PX + ROW_GAP_PX;
+	/**
+	 * The smallest tier that pages, and it is not a taste call.
+	 *
+	 * `micro` is a 159 px phone tile whose whole surplus is already spent — one
+	 * fact and the refresh, and only where the temperature had height it could not
+	 * use ({@link heroCeilingPx}). A dot row there is another {@link PAGER_PX} off
+	 * a budget with nothing in it, so the number would have to shrink to pay for a
+	 * control, which is exactly the trade rule 2 refuses. The list is not lost: it
+	 * is one size up, where the tile has a header and room for its own chrome.
+	 */
+	const PAGER_FROM: ContentTier = 'strip';
+
+	/** Does this box page, and what does it cost? Asked of the MEASURED box, like
+	 *  every other budget here — a tier flag would let a `strip` that is really a
+	 *  98 px sliver claim room it hasn't got. */
+	function pagerFor(box: ContentBox): { show: boolean; h: number } {
+		const show =
+			places.length > 1 &&
+			tierAtLeast(box.tier, PAGER_FROM) &&
+			// The dots may not eat the reading: leave at least a headline's worth
+			// behind, or the tile becomes a control with a temperature attached.
+			box.h - PAGER_PX >= HERO_MIN_PX;
+		return { show, h: show ? PAGER_PX : 0 };
+	}
+
+	/** The box the CONTENT gets once the pager has taken its row. Only `h` moves:
+	 *  the tier and the axis facts are properties of the tile, and a reserved
+	 *  control row must not be able to talk the layout into thinking the tile
+	 *  changed shape. */
+	const contentBoxOf = (box: ContentBox, pager: { h: number }): ContentBox =>
+		pager.h ? { ...box, h: Math.max(0, box.h - pager.h) } : box;
+
 	/** The smallest glyph the unavailable state is worth rendering at: under this
 	 *  a tile reads as damaged rather than as empty. */
 	const EMPTY_GLYPH_MIN_PX = 20;
@@ -893,7 +1085,7 @@
 		class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors pointer-coarse:size-9 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
 		title="Refresh the weather"
 		aria-label="Refresh the weather"
-		disabled={refreshing || editing || ctx.planLoading}
+		disabled={refreshing || editing || loading}
 		onclick={reload}
 	>
 		<RotateCw class="size-3.5 {refreshing ? 'animate-spin' : ''}" />
@@ -911,52 +1103,56 @@
 	icon={CloudSun}
 	action={canRefresh ? refresh : undefined}
 >
-	{#snippet children(box)}
+	{#snippet children(outer)}
+		{@const pager = pagerFor(outer)}
+		{@const box = contentBoxOf(outer, pager)}
 		{@const L = layoutOf(box)}
-		{#if weather}
-			<div class="flex h-full min-h-0 w-full {L.side ? 'items-stretch gap-2' : 'flex-col'}">
-				<!-- THE HEADLINE. When it has to own the height, the TEMPERATURE's own
+		<div class="flex h-full min-h-0 w-full flex-col">
+			<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+				{#if weather}
+					<div class="flex h-full min-h-0 w-full {L.side ? 'items-stretch gap-2' : 'flex-col'}">
+						<!-- THE HEADLINE. When it has to own the height, the TEMPERATURE's own
 				     span is the `flex-1` child — a leaf that takes the room and centres
 				     inside it, rather than a block hugging its content and pinning the
 				     lump to one edge (rule 6, and exactly what the underfill probe
 				     measures). When the facts already reach both edges it is a centred
 				     group instead, so the caption stays under the number it captions. -->
-				<div
-					class="flex min-h-0 min-w-0 flex-1 flex-col justify-center {L.stacked
-						? 'items-center'
-						: ''}"
-				>
-					{#if L.stacked}
-						<Icon size={L.iconPx} class="shrink-0 {accent}" />
-						<span
-							class="{L.stretch
-								? 'flex min-h-0 flex-1 items-center'
-								: 'mt-1'} font-display leading-none font-semibold tracking-tight tabular-nums"
-							style="font-size:{L.tempPx}px">{tempText}</span
-						>
-					{:else}
 						<div
-							class="flex min-w-0 gap-2 {L.stretch
-								? 'min-h-0 flex-1 items-stretch'
-								: 'items-center'} {L.left ? '' : 'justify-center'}"
+							class="flex min-h-0 min-w-0 flex-1 flex-col justify-center {L.stacked
+								? 'items-center'
+								: ''}"
 						>
-							<Icon size={L.iconPx} class="shrink-0 self-center {accent}" />
-							<span
-								class="flex items-center font-display leading-none font-semibold tracking-tight tabular-nums"
-								style="font-size:{L.tempPx}px">{tempText}</span
-							>
+							{#if L.stacked}
+								<Icon size={L.iconPx} class="shrink-0 {accent}" />
+								<span
+									class="{L.stretch
+										? 'flex min-h-0 flex-1 items-center'
+										: 'mt-1'} font-display leading-none font-semibold tracking-tight tabular-nums"
+									style="font-size:{L.tempPx}px">{tempText}</span
+								>
+							{:else}
+								<div
+									class="flex min-w-0 gap-2 {L.stretch
+										? 'min-h-0 flex-1 items-stretch'
+										: 'items-center'} {L.left ? '' : 'justify-center'}"
+								>
+									<Icon size={L.iconPx} class="shrink-0 self-center {accent}" />
+									<span
+										class="flex items-center font-display leading-none font-semibold tracking-tight tabular-nums"
+										style="font-size:{L.tempPx}px">{tempText}</span
+									>
+								</div>
+							{/if}
+							{#if L.caption}
+								<span
+									class="w-full shrink-0 truncate {L.left ? '' : 'text-center'} {CAPTION_TEXT[
+										box.tier
+									]} text-muted-foreground">{captionOf(box.tier)}</span
+								>
+							{/if}
 						</div>
-					{/if}
-					{#if L.caption}
-						<span
-							class="w-full shrink-0 truncate {L.left ? '' : 'text-center'} {CAPTION_TEXT[
-								box.tier
-							]} text-muted-foreground">{captionOf(box.tier)}</span
-						>
-					{/if}
-				</div>
 
-				<!-- THE FACTS. Length is the row budget's answer, never a tier flag; the
+						<!-- THE FACTS. Length is the row budget's answer, never a tier flag; the
 				     rows then stretch into whatever the headline left. Nothing here
 				     scrolls: what does not fit is not rendered.
 
@@ -964,128 +1160,186 @@
 				     no header to hold it) — a sibling of the list, never inside it: a
 				     control is not one of the day's facts, and a screen reader walking
 				     the list should hear three rows, not two and a button. -->
-				{#if L.facts.length || L.inlineAction}
-					<div
-						class="flex min-w-0 shrink-0 items-center gap-1.5 {L.side ? '' : 'mt-2 border-t pt-2'}"
-						style={L.side ? `width:${L.colW}px` : ''}
-					>
-						<!-- No facts AND a control is the polar case (a day with neither a
+						{#if L.facts.length || L.inlineAction}
+							<div
+								class="flex min-w-0 shrink-0 items-center gap-1.5 {L.side
+									? ''
+									: 'mt-2 border-t pt-2'}"
+								style={L.side ? `width:${L.colW}px` : ''}
+							>
+								<!-- No facts AND a control is the polar case (a day with neither a
 						     stretch nor a sunrise): the button takes the row to itself rather
 						     than sitting beside an empty list. -->
-						{#if L.facts.length}
-							<ul class="flex min-w-0 flex-1 flex-col gap-1">
-								{#each L.facts as f (f.key)}
-									{@const Glyph = f.icon}
-									<li
-										class="flex min-w-0 shrink-0 items-center gap-1.5 {L.chip
-											? 'rounded-lg bg-muted/40 px-3'
-											: ''}"
-										style="height:{L.rowH}px"
-									>
-										<Glyph class="{FACT_ICON[box.tier]} shrink-0 {f.tone}" />
-										{#if L.label === 'none'}
-											<!-- The glyph IS the name here. It still has to say so out loud:
+								{#if L.facts.length}
+									<ul class="flex min-w-0 flex-1 flex-col gap-1">
+										{#each L.facts as f (f.key)}
+											{@const Glyph = f.icon}
+											<li
+												class="flex min-w-0 shrink-0 items-center gap-1.5 {L.chip
+													? 'rounded-lg bg-muted/40 px-3'
+													: ''}"
+												style="height:{L.rowH}px"
+											>
+												<Glyph class="{FACT_ICON[box.tier]} shrink-0 {f.tone}" />
+												{#if L.label === 'none'}
+													<!-- The glyph IS the name here. It still has to say so out loud:
 											     a screen reader hears the word, and the time keeps the
 											     column's right edge. -->
-											<span class="sr-only">{f.word}</span>
-											<span class="flex-1"></span>
-										{:else}
-											<span class="min-w-0 flex-1 truncate {FACT_TEXT[box.tier]}"
-												>{L.label === 'phrase' ? f.phrase : f.word}</span
-											>
-										{/if}
-										<span class="shrink-0 tabular-nums {FACT_TEXT[box.tier]} text-muted-foreground"
-											>{f.time}</span
-										>
-									</li>
-								{/each}
-							</ul>
-						{:else}
-							<span class="flex-1"></span>
+													<span class="sr-only">{f.word}</span>
+													<span class="flex-1"></span>
+												{:else}
+													<span class="min-w-0 flex-1 truncate {FACT_TEXT[box.tier]}"
+														>{L.label === 'phrase' ? f.phrase : f.word}</span
+													>
+												{/if}
+												<span
+													class="shrink-0 tabular-nums {FACT_TEXT[box.tier]} text-muted-foreground"
+													>{f.time}</span
+												>
+											</li>
+										{/each}
+									</ul>
+								{:else}
+									<span class="flex-1"></span>
+								{/if}
+								{#if L.inlineAction}
+									{@render refresh()}
+								{/if}
+							</div>
 						{/if}
-						{#if L.inlineAction}
-							{@render refresh()}
-						{/if}
-					</div>
-				{/if}
 
-				<!-- Sunrise and sunset as a pair, chronological, only where a box has
+						<!-- Sunrise and sunset as a pair, chronological, only where a box has
 				     the room for an extra: `rich`. Below that they are two rows of the
 				     ranked list above and nothing is lost. -->
-				{#if L.footer}
-					<div class="mt-2 flex shrink-0 gap-2 border-t pt-2">
-						{#if weather.sunrise}
-							<div
-								data-slot="surface"
-								class="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5"
-							>
-								<Sunrise class="size-4 shrink-0 text-amber-500" />
-								<span class="min-w-0">
-									<span class="block text-[10px] tracking-wide text-muted-foreground uppercase"
-										>Sunrise</span
+						{#if L.footer}
+							<div class="mt-2 flex shrink-0 gap-2 border-t pt-2">
+								{#if weather.sunrise}
+									<div
+										data-slot="surface"
+										class="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5"
 									>
-									<span class="block truncate text-sm font-medium tabular-nums"
-										>{clock(weather.sunrise)}</span
+										<Sunrise class="size-4 shrink-0 text-amber-500" />
+										<span class="min-w-0">
+											<span class="block text-[10px] tracking-wide text-muted-foreground uppercase"
+												>Sunrise</span
+											>
+											<span class="block truncate text-sm font-medium tabular-nums"
+												>{clock(weather.sunrise)}</span
+											>
+										</span>
+									</div>
+								{/if}
+								{#if weather.sunset}
+									<div
+										data-slot="surface"
+										class="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5"
 									>
-								</span>
-							</div>
-						{/if}
-						{#if weather.sunset}
-							<div
-								data-slot="surface"
-								class="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5"
-							>
-								<Sunset class="size-4 shrink-0 text-orange-500" />
-								<span class="min-w-0">
-									<span class="block text-[10px] tracking-wide text-muted-foreground uppercase"
-										>Sunset</span
-									>
-									<span class="block truncate text-sm font-medium tabular-nums"
-										>{clock(weather.sunset)}</span
-									>
-								</span>
+										<Sunset class="size-4 shrink-0 text-orange-500" />
+										<span class="min-w-0">
+											<span class="block text-[10px] tracking-wide text-muted-foreground uppercase"
+												>Sunset</span
+											>
+											<span class="block truncate text-sm font-medium tabular-nums"
+												>{clock(weather.sunset)}</span
+											>
+										</span>
+									</div>
+								{/if}
 							</div>
 						{/if}
 					</div>
-				{/if}
-			</div>
-		{:else if ctx.planLoading}
-			<!-- Shaped like the layout it becomes, so nothing jumps when it lands. -->
-			<div class="flex h-full min-h-0 w-full items-center gap-2">
-				<div
-					class="shrink-0 animate-pulse rounded-full bg-muted/60"
-					style="width:{L.iconPx}px;height:{L.iconPx}px"
-				></div>
-				<div class="flex min-w-0 flex-1 flex-col gap-2">
-					<div
-						class="w-3/5 animate-pulse rounded bg-muted/60"
-						style="height:{Math.round(L.tempPx * 0.7)}px"
-					></div>
-					<div class="h-3 w-2/5 animate-pulse rounded bg-muted/60"></div>
-				</div>
-			</div>
-		{:else}
-			<!-- One short line, not a pitch — and narrower than two cells, not even
+				{:else if loading}
+					<!-- Shaped like the layout it becomes, so nothing jumps when it lands. -->
+					<div class="flex h-full min-h-0 w-full items-center gap-2">
+						<div
+							class="shrink-0 animate-pulse rounded-full bg-muted/60"
+							style="width:{L.iconPx}px;height:{L.iconPx}px"
+						></div>
+						<div class="flex min-w-0 flex-1 flex-col gap-2">
+							<div
+								class="w-3/5 animate-pulse rounded bg-muted/60"
+								style="height:{Math.round(L.tempPx * 0.7)}px"
+							></div>
+							<div class="h-3 w-2/5 animate-pulse rounded bg-muted/60"></div>
+						</div>
+					</div>
+				{:else}
+					<!-- One short line, not a pitch — and narrower than two cells, not even
 			     that. The glyph owns the height and the line sits on the bottom edge,
 			     for the same reason the headline does above: a centred pair floats in
 			     the box instead of filling it. -->
-			{@const E = emptyLayout(box)}
-			<div class="flex h-full min-h-0 w-full flex-col text-muted-foreground">
-				<div class="flex min-h-0 flex-1 items-center justify-center">
-					<CloudFog size={E.glyphPx} class="shrink-0" />
-				</div>
-				{#if box.tier !== 'nano'}
-					<span class="w-full shrink-0 truncate text-center {CAPTION_TEXT[box.tier]}"
-						>{box.wide ? 'No weather for this day' : 'No weather'}</span
-					>
-				{/if}
-				<!-- There is no header at `micro` to hold the refresh and nothing else
+					{@const E = emptyLayout(box)}
+					<div class="flex h-full min-h-0 w-full flex-col text-muted-foreground">
+						<div class="flex min-h-0 flex-1 items-center justify-center">
+							<CloudFog size={E.glyphPx} class="shrink-0" />
+						</div>
+						{#if box.tier !== 'nano'}
+							<span class="w-full shrink-0 truncate text-center {CAPTION_TEXT[box.tier]}"
+								>{box.wide ? 'No weather for this day' : 'No weather'}</span
+							>
+						{/if}
+						<!-- There is no header at `micro` to hold the refresh and nothing else
 				     on an unavailable tile to press, so the one thing the state CAN do
 				     takes a row of its own. Above `micro` the header already has it. -->
-				{#if E.action}
-					<div class="mt-1 flex shrink-0 justify-center">{@render refresh()}</div>
+						{#if E.action}
+							<div class="mt-1 flex shrink-0 justify-center">{@render refresh()}</div>
+						{/if}
+					</div>
 				{/if}
 			</div>
-		{/if}
+
+			<!-- THE PAGER. Dots are the CONTROL, not an indicator — the whole list is
+		     reachable by tapping them, on a coarse pointer and with a keyboard
+		     alike, which is what makes a swipe (a later change) an accelerator
+		     rather than the only door to a place you added.
+
+		     A sibling of the page, never inside it: a screen reader walking this
+		     tile should hear a reading and then a set of place buttons, not a
+		     reading with buttons wedged among its facts. Toggle buttons rather than
+		     ARIA tabs — tabs would owe a `tabpanel`, `aria-controls` and roving
+		     arrow keys, and a dot that lies about being a tab is worse for a screen
+		     reader than one that honestly says "Porto, pressed". -->
+
+			{#if pager.show}
+				<div
+					class="flex shrink-0 items-center justify-center gap-1"
+					style="height:{pager.h}px"
+					role="group"
+					aria-label="Places"
+				>
+					{#each places as p, i (weatherPlaceKey(p))}
+						{@const name = weatherPlaceLabel(p, homeLabel) || 'Your location'}
+						<button
+							type="button"
+							aria-pressed={i === page}
+							aria-label={name}
+							title={name}
+							class="grid h-full place-items-center px-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+							onclick={(e) => {
+								// Weather declares no detail, so nothing above this is listening
+								// today — but a control that pages the tile must not become a
+								// press ON the tile the day one is.
+								e.stopPropagation();
+								page = i;
+							}}
+						>
+							<span
+								class="block size-1.5 rounded-full transition-colors {i === page
+									? 'bg-foreground'
+									: 'bg-muted-foreground/40'}"
+							></span>
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</div>
 	{/snippet}
 </WidgetShell>
+
+<WeatherConfig
+	bind:open={configOpen}
+	initial={ctx.config}
+	{homeLabel}
+	searchPlaces={ctx.searchPlaces}
+	onsave={(cfg) => onConfigChange?.({ ...cfg })}
+/>
