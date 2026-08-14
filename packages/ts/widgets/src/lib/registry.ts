@@ -88,11 +88,12 @@ export const WIDGETS: Record<string, WidgetType> = {
 	weather: {
 		id: 'weather',
 		title: 'Weather',
-		description: "The day's conditions, with notable stretches.",
+		description: "The day's conditions, with notable stretches. Holds more than one place.",
 		icon: CloudSun,
 		allowedSizes: ALL_SIZES,
 		defaultSize: 'wide',
-		component: WeatherWidget
+		component: WeatherWidget,
+		configurable: true
 	},
 	motivator: {
 		id: 'motivator',

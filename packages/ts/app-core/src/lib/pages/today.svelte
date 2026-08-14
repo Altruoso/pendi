@@ -429,6 +429,13 @@
 			updateTrackerGroup: (id, patch) => trackerState.updateGroup(id, patch),
 			deleteTrackerGroup: (id) => trackerState.removeGroup(id),
 			getBalanceHistory: (from, to) => api.getBalanceHistory(from, to),
+			// The weather tile's extra places. The HOME reading is not fetched here —
+			// it rides in on the plan like it always has — so this only ever fires for
+			// a place someone added, and only for the page they are looking at.
+			weatherAt: (place, date) => api.weatherAt(place, date),
+			// The same geocoding the settings location field uses, so the config's
+			// picker and the profile's picker cannot disagree about what a place is.
+			searchPlaces: async (q) => (await api.placesAutocomplete(q)).candidates,
 			fetchAsset: (url) => runtime.assetBytes(url),
 			// The "server methodology" each widget's OWN config UI calls (the Showcase
 			// + Tree pickers): list/upload/delete + open the studio. Presign/upload and
