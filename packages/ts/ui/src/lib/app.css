@@ -920,6 +920,39 @@
 		   sideways on mobile. App scroll regions manage their own overflow. */
 		overflow-x: hidden;
 	}
+
+	/* On touch, a long press is a gesture the APP owns (drag a block, open a
+	   row), not an invitation to select text. Left alone, WebKit answers every
+	   one of them with the selection magnifier and a Copy / Look Up / Translate
+	   bar over the UI — so the whole surface opts out, and the places where
+	   selecting really is the point (fields you type into) opt back in.
+	   `-webkit-touch-callout` is the separate iOS switch for the long-press
+	   action sheet on links and images; `user-select` alone does not silence it.
+	   Base layer, so a `select-text` utility on any element still wins where a
+	   surface genuinely wants selectable prose. */
+	@media (hover: none) and (pointer: coarse) {
+		:root {
+			-webkit-user-select: none;
+			user-select: none;
+			-webkit-touch-callout: none;
+		}
+		input,
+		textarea,
+		[contenteditable]:not([contenteditable='false']) {
+			-webkit-user-select: text;
+			user-select: text;
+			-webkit-touch-callout: default;
+		}
+	}
+}
+
+/* The escape hatch above is only half a hatch on its own: `select-text` says
+   nothing about `-webkit-touch-callout`, which inherits, so an opted-in region
+   would be selectable with no Copy bar to act on the selection. Unlayered, so
+   it lands after the utility that pairs with it. */
+.select-text,
+.select-all {
+	-webkit-touch-callout: default;
 }
 
 /* Bionic reading: the bolded fixation prefix of each word. */
