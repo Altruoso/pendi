@@ -66,7 +66,9 @@
 		{
 			href: '/settings/appearance',
 			icon: Palette,
-			title: 'Appearance & accessibility',
+			// Short label so the row keeps one line beside its theme value on a
+			// phone; the page it opens still titles itself in full.
+			title: 'Appearance',
 			value: () => THEME_LABELS[prefs.current.theme]
 		},
 		{
@@ -176,9 +178,15 @@
 			<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
 				<s.icon class="size-[18px]" />
 			</span>
-			<p class="min-w-0 flex-1 truncate font-medium">{text(s.title)}</p>
+			<!-- The title is the row's name and is never hidden: it wraps to a second
+			     line on a narrow phone rather than truncating away its own end. The
+			     trailing value is the supplementary half, so it's the one that gives
+			     way — capped and truncated, which the Account row's email needs. -->
+			<p class="min-w-0 flex-1 font-medium text-pretty">{text(s.title)}</p>
 			{#if s.value?.()}
-				<span class="max-w-[45%] truncate text-sm text-muted-foreground">{s.value()}</span>
+				<span class="max-w-[40%] truncate text-right text-sm text-muted-foreground"
+					>{s.value()}</span
+				>
 			{/if}
 			<ChevronRight class="size-5 shrink-0 text-muted-foreground" />
 		</button>
