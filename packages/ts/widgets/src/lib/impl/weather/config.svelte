@@ -19,7 +19,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { cn } from '@pendi/ui/utils';
-	import { ArrowDown, ArrowUp, House, MapPin, Plus, Search, X } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, House, LocateFixed, MapPin, Plus, Search, X } from '@lucide/svelte';
 	import type { PlaceCandidate } from '@pendi/types';
 	import { MAX_WEATHER_PLACES, type WeatherPlaceRef } from '../../types.js';
 	import { normalizeWeatherPlaces, weatherPlaceKey } from './places.js';
@@ -29,6 +29,7 @@
 		initial = {},
 		homeLabel,
 		searchPlaces,
+		currentPosition,
 		onsave
 	}: {
 		open?: boolean;
@@ -38,6 +39,11 @@
 		 *  the list reads as places rather than as one abstract "home". */
 		homeLabel?: string;
 		searchPlaces?: (query: string) => Promise<PlaceCandidate[]>;
+		/** Absent where the platform cannot locate — the row is then not offered at
+		 *  all, rather than offered and certain to fail. */
+		currentPosition?: (opts?: {
+			force?: boolean;
+		}) => Promise<{ lat: number; lon: number; at: number } | null>;
 		onsave: (cfg: { places: WeatherPlaceRef[] }) => void;
 	} = $props();
 
@@ -45,6 +51,11 @@
 	let query = $state('');
 	let candidates = $state<PlaceCandidate[]>([]);
 	let searching = $state(false);
+	let locating = $state(false);
+	/** Shown only after an ask that came back empty — a denied prompt is a normal
+	 *  answer, and the row has to say so where it was pressed rather than adding a
+	 *  page that renders an error. */
+	let locateFailed = $state(false);
 
 	// Seed from the current config each time the modal opens — through the SAME
 	// reader the tile pages with, so what this list shows and what the tile shows
@@ -86,6 +97,30 @@
 
 	const full = $derived(places.length >= MAX_WEATHER_PLACES);
 	const canAddTyped = $derived(query.trim().length >= 2 && !full);
+	const hasDevice = $derived(places.some((p) => p.source === 'device'));
+
+	/**
+	 * Add "Current location" — but ask the device FIRST.
+	 *
+	 * The fix is thrown away; what it is for is the permission prompt and the
+	 * proof that this platform will answer. Adding the page and discovering only
+	 * on the board that the browser said no is how a config gains a row that does
+	 * nothing, on a surface with no room to explain itself.
+	 */
+	async function addCurrent() {
+		if (!currentPosition || locating || full || hasDevice) return;
+		locating = true;
+		locateFailed = false;
+		try {
+			const fix = await currentPosition({ force: true });
+			if (fix) places = [...places, { source: 'device' }];
+			else locateFailed = true;
+		} catch {
+			locateFailed = true;
+		} finally {
+			locating = false;
+		}
+	}
 
 	function add(label: string, lat?: number, lon?: number) {
 		const trimmed = label.trim();
@@ -149,6 +184,8 @@
 				>
 					{#if p.source === 'home'}
 						<House class="size-4 shrink-0 text-primary" />
+					{:else if p.source === 'device'}
+						<LocateFixed class="size-4 shrink-0 text-muted-foreground" />
 					{:else}
 						<MapPin class="size-4 shrink-0 text-muted-foreground" />
 					{/if}
@@ -157,6 +194,10 @@
 						{#if p.source === 'home'}
 							<span class="block text-xs text-muted-foreground">
 								From your profile — changes when you change it
+							</span>
+						{:else if p.source === 'device'}
+							<span class="block text-xs text-muted-foreground">
+								Wherever you are when you look — asked for, never tracked
 							</span>
 						{/if}
 					</span>
@@ -242,6 +283,27 @@
 				</Button>
 			{:else if searching}
 				<p class="px-1 text-xs text-muted-foreground">Looking…</p>
+			{/if}
+
+			<!-- Offered only where it can work and only once — "wherever I am" twice
+			     is the same page twice. It asks the device on press, so the browser's
+			     permission prompt arrives attached to the thing that wanted it. -->
+			{#if currentPosition && !hasDevice}
+				<Button
+					variant="outline"
+					size="sm"
+					class="w-full"
+					disabled={full || locating}
+					onclick={addCurrent}
+				>
+					<LocateFixed class="mr-1.5 size-4" />
+					{locating ? 'Finding you…' : 'Use my current location'}
+				</Button>
+				{#if locateFailed}
+					<p class="px-1 text-xs text-muted-foreground">
+						Couldn’t get your location. Check the permission, or search for the place instead.
+					</p>
+				{/if}
 			{/if}
 		</div>
 	</div>

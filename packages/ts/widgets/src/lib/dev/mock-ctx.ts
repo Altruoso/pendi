@@ -805,6 +805,10 @@ export function mockWidgetCtx(opts: MockCtxOptions = {}): WidgetContext {
 			{ id: 'mock-1', label: `${q}, Portugal` },
 			{ id: 'mock-2', label: `${q} City, Spain` }
 		],
+		// A fix that always lands, so the gallery reaches the "Current location"
+		// page. The DENIED path (this returning null) is the one branch a fixture
+		// cannot usefully hold both sides of — flip this to `null` to review it.
+		currentPosition: async () => ({ lat: 38.72, lon: -9.14, at: Date.now() }),
 		library: {
 			list: async () => [],
 			uploadMedia: async () => {

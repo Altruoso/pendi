@@ -7,6 +7,7 @@ import { notifications } from './notifications.svelte.js';
 import { subscription } from './subscription.svelte.js';
 import { clearOnboardingDraft } from './onboarding-draft.js';
 import { clearPendingConsent } from './consent.js';
+import { forgetDevicePosition } from './device-position.js';
 import {
 	clearVerificationClaim,
 	rememberVerificationEmail,
@@ -334,6 +335,10 @@ class AuthStore {
 			// THIS user would otherwise flush under the NEXT login and transfer the
 			// sub cross-account. Dynamic import (module-cycle rationale as adopt()).
 			void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
+			// And where the last person's device was: it is held in memory only, but
+			// logout navigates via SPA goto with no reload, so without this the next
+			// account on this device inherits a fix it never asked for.
+			forgetDevicePosition();
 		}
 	}
 

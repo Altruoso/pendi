@@ -361,6 +361,23 @@ export interface WidgetContext {
 	 * gate on adding a place.
 	 */
 	searchPlaces?: (query: string) => Promise<PlaceCandidate[]>;
+	/**
+	 * Where the device is, for the Weather tile's "Current location" page.
+	 *
+	 * App-owned because the answer comes from a different place on each platform —
+	 * the browser's geolocation on web, the native bridge in the shells — and a
+	 * widget must not have to know which. ONE SHOT, on demand: there is no watch
+	 * and nothing ambient, so a fix is only ever taken because the page asking for
+	 * it is on screen.
+	 *
+	 * `null` is the whole failure surface: denied, unavailable, timed out, or a
+	 * platform that cannot answer. Absent (the capability itself) means this build
+	 * cannot locate at all, and the affordance is hidden rather than offered and
+	 * broken — check it before rendering anything that leads here.
+	 */
+	currentPosition?: (opts?: {
+		force?: boolean;
+	}) => Promise<{ lat: number; lon: number; at: number } | null>;
 	/** Resolve a library `tree` id to its baked-geometry blob + recipe — app-owned,
 	 *  same loader contract as {@link resolveMedia} (undefined → loading, null →
 	 *  missing, else a {@link ResolvedTree}). */

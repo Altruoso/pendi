@@ -222,7 +222,10 @@
 				</li>
 				<li>
 					<strong>Weather</strong> — your approximate location is sent to a weather service (Open-Meteo)
-					to fetch the forecast for your plan.
+					to fetch the forecast for your plan, along with any other places you add to the weather widget.
+					If you add “Current location” to that widget, your device asks you for permission and the position
+					is used to fetch that reading only: it is never stored on our servers, never recorded in your
+					history, and only ever read while the widget is on screen.
 				</li>
 				<li>
 					<strong>Other people</strong> — information you choose to share socially (messages, availability,
