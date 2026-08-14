@@ -1,31 +1,35 @@
 /**
  * One-shot device position, for the surfaces that ask "where am I right now".
  *
- * Today that is the Weather tile's "Current location" page. The contract is
- * deliberately the smallest one that can serve it:
+ * Today that is the Weather tile's "Current location" page. This module owns the
+ * POLICY — one shot, cached, coarse, forgettable — and nothing about how a
+ * platform actually answers, which is {@link GeoBridge}'s job.
+ *
+ * The rules the policy is:
  *
  *  - **ASKED FOR, never ambient.** There is no watch, no polling and nothing on
  *    startup. A fix is taken because someone pressed something, which is also
- *    what keeps the browser's permission prompt attached to an action they can
- *    see the reason for.
- *  - **A failure is an answer.** Denial, timeout, airplane mode and a browser
- *    with no geolocation at all resolve to `null`, never a rejection. Every
- *    caller has a "couldn't tell" state already, and none of them should have to
- *    hold a try/catch to reach it.
- *  - **Coarse on purpose.** `enableHighAccuracy` is off: a city is the unit of a
- *    weather reading, and the precise fix costs battery and a GPS wake for
- *    resolution nothing here uses.
+ *    what keeps the permission prompt attached to an action they can see the
+ *    reason for.
+ *  - **A failure is an answer.** Denial, timeout, airplane mode and a platform
+ *    that cannot locate all resolve to `null`, never a rejection. Every caller
+ *    has a "couldn't tell" state already, and none should need a try/catch to
+ *    reach it.
+ *  - **Coarse on purpose.** A city is the unit of a weather reading; the precise
+ *    fix costs battery and a GPS wake for resolution nothing here uses.
+ *  - **Held in memory only.** Closing the app forgets where you were, which is
+ *    the right default for something nobody asked us to remember.
  *
- * The cached fix is process-local and never persisted — closing the app forgets
- * where you were, which is the right default for something nobody asked us to
- * remember.
- *
- * NATIVE. The Tauri shells will answer this through the geolocation bridge
- * rather than `navigator`, whose behaviour inside a WKWebView/Android WebView is
- * not something to assume. This module is the seam for that: the app decides
- * which implementation to hand to the widget layer, and the callers never learn
- * which one answered.
+ * WHY THE BRIDGE, rather than reaching for `navigator.geolocation` here.
+ * `navigator.geolocation` EXISTS inside WKWebView and Android's WebView whether
+ * or not the shell has wired anything to answer it — so feature-detecting the
+ * browser API offers the affordance on a phone and then hangs until it times
+ * out. Presence of the bridge is the signal instead, the same way `runtime.health`
+ * and `runtime.iap` work: the web shell injects the browser-backed one, and a
+ * shell that cannot locate injects nothing, so the UI is never offered.
  */
+
+import { runtime } from './runtime.js';
 
 export interface DevicePosition {
 	lat: number;
@@ -37,13 +41,25 @@ export interface DevicePosition {
 	accuracyM?: number;
 }
 
+/** What a shell provides to make locating possible at all. Deliberately one
+ *  method: no watching, no background, nothing this app has a use for. */
+export interface GeoBridge {
+	/** One position read. `null` for denial, timeout or unavailability — never a
+	 *  rejection, because "couldn't tell" is an answer the callers already hold a
+	 *  state for. */
+	getCurrentPosition(opts?: {
+		timeoutMs?: number;
+		maximumAgeMs?: number;
+		highAccuracy?: boolean;
+	}): Promise<DevicePosition | null>;
+}
+
 /** How long a fix stays good enough to reuse. Long enough that paging back and
  *  forth across a weather tile is one lookup; short enough that a bus ride does
  *  not leave you reading the weather you woke up in. */
 const FRESH_MS = 15 * 60 * 1000;
-/** A fix that has not arrived in this long is not coming. Ten seconds is the
- *  span a person will wait after pressing something before deciding it is
- *  broken. */
+/** A fix that has not arrived in this long is not coming. Ten seconds is about
+ *  as long as anyone waits after pressing something before deciding it broke. */
 const TIMEOUT_MS = 10_000;
 
 let cached: DevicePosition | null = null;
@@ -51,53 +67,83 @@ let cached: DevicePosition | null = null;
  *  lookup rather than racing two. */
 let inFlight: Promise<DevicePosition | null> | null = null;
 
-/** Can this platform answer at all? Callers hide the affordance rather than
- *  offering one that can only fail — a browser with no geolocation, a webview
- *  that does not implement it, SSR. */
+/** Can this build locate at all? Callers hide the affordance rather than
+ *  offering one that can only fail. */
 export function canLocate(): boolean {
-	return typeof navigator !== 'undefined' && !!navigator.geolocation;
+	return !!runtime.geo();
 }
 
 /**
- * The device's position, from cache when it is fresh.
+ * The device's position, from cache while it is fresh.
  *
- * `force` skips the cache — what the tile's refresh does, and the only way to
- * ask again inside the freshness window.
+ * `force` skips the cache — what the weather tile's refresh does, and the only
+ * way to ask again inside the freshness window.
  */
 export function devicePosition(opts: { force?: boolean } = {}): Promise<DevicePosition | null> {
-	if (!canLocate()) return Promise.resolve(null);
+	const bridge = runtime.geo();
+	if (!bridge) return Promise.resolve(null);
 	if (!opts.force && cached && Date.now() - cached.at < FRESH_MS) {
 		return Promise.resolve(cached);
 	}
 	if (inFlight) return inFlight;
-	inFlight = new Promise<DevicePosition | null>((resolve) => {
-		navigator.geolocation.getCurrentPosition(
-			(p) => {
-				cached = {
-					lat: p.coords.latitude,
-					lon: p.coords.longitude,
-					at: p.timestamp,
-					accuracyM: p.coords.accuracy ?? undefined
-				};
-				resolve(cached);
-			},
-			() => {
-				// Denied, unavailable, timed out. The LAST GOOD fix still beats
-				// nothing — a permission that was granted a minute ago and a
-				// momentary failure to get a new reading should not blank a page
-				// that was working.
-				resolve(cached);
-			},
-			{ enableHighAccuracy: false, timeout: TIMEOUT_MS, maximumAge: FRESH_MS }
-		);
-	}).finally(() => {
-		inFlight = null;
-	}) as Promise<DevicePosition | null>;
-	return inFlight;
+	inFlight = bridge
+		.getCurrentPosition({
+			timeoutMs: TIMEOUT_MS,
+			maximumAgeMs: opts.force ? 0 : FRESH_MS,
+			highAccuracy: false
+		})
+		.then((fix: DevicePosition | null) => {
+			// A momentary failure must not blank a page that was working: the LAST
+			// GOOD fix beats nothing, and it carries its own `at` so it can still age
+			// out on the next ask.
+			if (fix) cached = fix;
+			return cached;
+		})
+		.catch(() => cached)
+		.finally(() => {
+			inFlight = null;
+		});
+	// `inFlight` is nulled by the `finally` above the moment the read settles, so
+	// hold the promise rather than re-reading the field to return it.
+	const pending = inFlight;
+	return pending;
 }
 
 /** Drop the held fix. For sign-out, where nothing about the previous person
  *  should survive into the next session. */
 export function forgetDevicePosition(): void {
 	cached = null;
+}
+
+/**
+ * The browser-backed bridge, for shells whose webview really does answer
+ * `navigator.geolocation` — the web app.
+ *
+ * Exported rather than installed here so that using it is a SHELL's decision:
+ * the native shells must not get it by default, since their webviews expose the
+ * API and then never call back.
+ */
+export function browserGeoBridge(): GeoBridge | undefined {
+	if (typeof navigator === 'undefined' || !navigator.geolocation) return undefined;
+	return {
+		getCurrentPosition: (opts) =>
+			new Promise<DevicePosition | null>((resolve) => {
+				navigator.geolocation.getCurrentPosition(
+					(p) =>
+						resolve({
+							lat: p.coords.latitude,
+							lon: p.coords.longitude,
+							at: p.timestamp,
+							accuracyM: p.coords.accuracy ?? undefined
+						}),
+					// Denied, position unavailable, timed out. All three are answers.
+					() => resolve(null),
+					{
+						enableHighAccuracy: opts?.highAccuracy ?? false,
+						timeout: opts?.timeoutMs ?? TIMEOUT_MS,
+						maximumAge: opts?.maximumAgeMs ?? FRESH_MS
+					}
+				);
+			})
+	};
 }

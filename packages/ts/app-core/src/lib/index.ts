@@ -1,6 +1,17 @@
 // The shared Pendi application: stores, the centralized api layer, and (via
 // subpath exports) every page and component both shells render.
 export { initRuntime, runtime, type AppRuntime } from './runtime.js';
+// `browserGeoBridge` is exported for the SHELLS to install, never for app code to
+// call: which platforms can locate is a shell's answer, and app code asks
+// `canLocate()`.
+export {
+	browserGeoBridge,
+	canLocate,
+	devicePosition,
+	forgetDevicePosition,
+	type DevicePosition,
+	type GeoBridge
+} from './device-position.js';
 export {
 	api,
 	createRemoteApi,

@@ -7,6 +7,7 @@ import type { LockBridge } from './lock-bridge.js';
 import type { SttBridge } from './stt-bridge.js';
 import type { ShareBridge } from './share-bridge.js';
 import type { NotificationsBridge } from './notifications-bridge.js';
+import type { GeoBridge } from './device-position.js';
 import { registerNativeSheet } from '@pendi/ui/native-sheet';
 import { accentHex } from './accent.js';
 
@@ -100,6 +101,19 @@ export interface AppRuntime {
 	 * "Invite to Pendi" action (web/desktop leave it undefined and hide it).
 	 */
 	share?: ShareBridge;
+	/**
+	 * One-shot position reads, for the surfaces that ask "where am I right now"
+	 * (today: the Weather tile's "Current location" page).
+	 *
+	 * NO DEFAULT, and that is the whole point of the slot. `navigator.geolocation`
+	 * EXISTS inside WKWebView and Android's WebView whether or not the shell has
+	 * wired anything up to answer it, so feature-detecting the browser API would
+	 * offer the affordance on a phone and then leave it hanging until it timed
+	 * out. Presence is the signal, exactly as it is for {@link health} and
+	 * {@link iap}: the web shell injects the browser-backed implementation, and a
+	 * shell that cannot locate leaves this undefined so the UI is never offered.
+	 */
+	geo?: GeoBridge;
 	/**
 	 * Mobile-only override for opening the Tree Studio. The FloraSynth engine
 	 * can't run on iOS or Android (the vendored library ships only desktop
@@ -196,6 +210,9 @@ export const runtime = {
 	/** Erase on-device data (native local mode only), or undefined on web/hosted. */
 	wipeLocal: (): AppRuntime['wipeLocal'] => current.wipeLocal,
 	health: (): HealthBridge | undefined => current.health,
+	/** The shell's position source, or undefined where this build cannot locate —
+	 *  its ABSENCE is what hides "Use my current location" (see {@link GeoBridge}). */
+	geo: (): GeoBridge | undefined => current.geo,
 	/** The native store-IAP bridge, or undefined on web/desktop (its absence
 	 *  routes billing to the web checkout instead — see #97). */
 	iap: (): IapBridge | undefined => current.iap,

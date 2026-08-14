@@ -12,6 +12,7 @@
 	import { Toaster } from '@pendi/ui/sonner';
 	import {
 		initRuntime,
+		browserGeoBridge,
 		auth,
 		health,
 		prefs,
@@ -24,7 +25,13 @@
 
 	// Module scope: configured before any page mounts. The web shell is the
 	// simple case — fixed hosted API, localStorage token, window.fetch.
-	initRuntime({ apiUrl: () => PUBLIC_API_URL });
+	//
+	// `geo` is the browser's own geolocation, and it is injected HERE rather than
+	// defaulted in app-core on purpose: the native webviews expose
+	// `navigator.geolocation` and then never answer it, so a shared default would
+	// offer "Use my current location" on a phone and hang until it timed out. The
+	// shells that can locate say so; the ones that can't stay silent.
+	initRuntime({ apiUrl: () => PUBLIC_API_URL, geo: browserGeoBridge() });
 
 	let { children } = $props();
 
