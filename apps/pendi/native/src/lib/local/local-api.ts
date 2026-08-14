@@ -468,6 +468,15 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		placesAutocomplete,
 		// Open-Meteo candidates already carry coords → no details round-trip.
 		placeDetails: async () => null,
+		// The weather tile's extra places, in a mode that has no weather at all:
+		// on-device planning does not fetch a forecast (`local-tool-ctx`'s
+		// `forLocationOnDate` answers undefined for the same reason — keyless
+		// on-device weather is Phase 2), so a place added to the tile has nowhere
+		// to read from and the tile says so. A calm local answer rather than a
+		// `serverOnly` throw: the pages that call this treat null as "no reading",
+		// which is the truth here, and an added place must not be able to make a
+		// widget render an error.
+		weatherAt: async () => null,
 		// Local mode is single-device: the health bridge reads directly, so
 		// there is no server to mirror the snapshot to (and nothing to fetch).
 		saveHealthSnapshot: async () => {},
