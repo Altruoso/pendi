@@ -3300,11 +3300,6 @@ export class PendiClient {
   /**
    * Mint a card image and get back the URL that serves it.
    *
-   * **`POST /cards` does not exist on the API yet.** This signature is the
-   * settled contract the card callers are being written against, so they need
-   * not wait on the controller; calling it against a running server 404s until
-   * that lands. See docs/CARD_IMAGES.md §"Serving the bytes".
-   *
    * The one door: everything else about a card is a GET of PNG bytes at
    * `CardImageRef.url`, unauthenticated by design, because the surfaces that
    * need the picture (a Discord embed, an image proxy) carry no session and can
@@ -3318,6 +3313,17 @@ export class PendiClient {
    * parsed against THAT card's schema on the far side, which is why `spec` is
    * `unknown` here: typing it would put every card in one declaration and make
    * two authors adding two cards conflict on it.
+   *
+   * **Adding a card to that registry is not enough to make it mintable.** The
+   * API refuses any kind nobody has classified — `apps/pendi/api/src/cards/
+   * card-mint-policy.ts` — because a card's `spec` arrives from the client, so
+   * a card that names other people needs something server-side to check who is
+   * allowed to publish it. A new card is one line there: either "this spec is
+   * only ever the minter's own material", or a policy that verifies their
+   * standing. The refusal is a 400 that says so by name. The rule for a
+   * `watching` card is already made: only an accepted member of the comparison,
+   * and only drawn to their OWN spoiler frontier, so its spec must carry
+   * `comparisonId` and `viewerId` for that to be checkable.
    *
    * `appearance` is a SNAPSHOT, not a lookup — the picture is drawn in the
    * viewer's theme, and the row keeps what was rendered so an old link can never
