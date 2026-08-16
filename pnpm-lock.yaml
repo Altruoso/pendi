@@ -1230,6 +1230,9 @@ importers:
       "@pendi/client":
         specifier: workspace:*
         version: link:../client
+      "@pendi/engine":
+        specifier: workspace:*
+        version: link:../engine
       "@pendi/types":
         specifier: workspace:*
         version: link:../types

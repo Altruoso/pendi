@@ -12,6 +12,7 @@
 // affordances. If you find yourself writing "see above" or "pick one below",
 // the text isn't carrying its own weight yet.
 
+import type { AppearanceAccent } from "@pendi/types";
 import type { BotAction } from "./actions/types";
 // copy.ts imports nothing, so this edge cannot close a cycle.
 import { copy } from "./copy";
@@ -71,30 +72,53 @@ export interface BotCardImage {
   alt?: string;
 }
 
-// **Colour is a platform constant, not a card field, and that is a decision
-// rather than an omission.**
+// **Colour crosses as a NAME, on the reply, and never as a value on a card.**
 //
-// It is tempting to put an accent on `BotCard`: Discord draws an embed's left
-// edge in whatever colour you hand it, and per-card colour is one more optional
-// field. Three reasons it does not live here.
+// This file used to say colour was a platform constant full stop, and gave
+// three reasons. Two of them still hold exactly as written and are what shape
+// {@link Reply.accent}; the third has been overtaken by a record that did not
+// exist when it was written. Kept in order, because the two survivors are the
+// whole design and a reader deserves to see which one moved.
 //
-// 1. A colour VALUE on an agnostic path is the mistake limits.ts exists to
-//    undo. `oklch(0.68 0.16 55)` is a fact about Pendi's web theme, and a hex
-//    on a card would be a brand constant sitting in the road every future
-//    platform has to walk down.
-// 2. DESIGN.md's accent is a per-USER preference (`data-accent`, read from
-//    `pendi_prefs` in the app). A bot rendering a card has no such preference
-//    in hand, so anything chosen here would be a SECOND source of accent truth,
-//    free to disagree with the app the same person is looking at.
-// 3. One accent, everywhere, is what DESIGN.md asks for — Clementine, which the
-//    Discord adapter already holds as a single constant. A list whose rows each
-//    pick their own colour is a status board, and "these are comfort cues, not
-//    alarms" is the line that rules it out.
+//  1. **A colour VALUE on an agnostic path is the mistake limits.ts exists to
+//     undo.** `oklch(0.68 0.16 55)` is a fact about Pendi's web theme, and a hex
+//     on a reply would be a brand constant sitting in the road every future
+//     platform has to walk down. STILL TRUE — which is why `accent` is the
+//     `AppearanceAccent` enum and each adapter maps that name into its own
+//     palette (Discord into an embed's `color` int, a terminal into whatever it
+//     has). Core never learns what any of them look like.
+//  2. **"A bot rendering a card has no such preference in hand."** No longer
+//     true IN PRINCIPLE, and docs/CARD_IMAGES.md records why: appearance is a
+//     stored, server-side record now (`AppearancePrefs`,
+//     `appearance_prefs:⟨userId⟩`), so naming it here could not be a second
+//     source of truth — there is a real one to read. That is what unblocked the
+//     field. **It is not yet what happens**: `cards.ts`'s `appearanceFor`
+//     returns `DEFAULT_APPEARANCE` for everybody, because `PendiClient` has no
+//     appearance method and the API has no appearance controller. A gap, not a
+//     decision, and the single line that closes it is named there.
+//     The rule that replaces the old silence holds either way, and is stricter
+//     than it: **an `accent` must be the accent of the appearance the reply's
+//     picture was actually drawn in.** One value, used twice, so a card image
+//     and the chrome around it cannot disagree — which is true of a default
+//     exactly as it will be true of a preference. See cards.ts, the only
+//     producer.
+//  3. **A list whose rows each pick their own colour is a status board**, and
+//     "these are comfort cues, not alarms" is the line that rules it out. STILL
+//     TRUE, and it is why this sits on {@link Reply} and not on {@link BotCard}:
+//     an accent is a fact about the PERSON, uniform across every card in one
+//     answer, and a per-card slot is an invitation to tint rows by state.
 //
-// So the adapter holds one constant and draws every card in it. If a real need
-// for a tint ever arrives, energy and kinds-of-time are the only candidates
-// DESIGN.md names, and it arrives as a SEMANTIC enum — `energy: "high"` — that
-// each adapter maps into its own palette. Never as a colour.
+// **Absent is not "no colour" — it is "no opinion", and an adapter's own
+// constant answers it.** Every reply written before this field existed says
+// nothing, and the Discord adapter draws Clementine, which is what
+// `DEFAULT_APPEARANCE.accent` resolves to anyway. So while the producer is
+// still handing out the default, a present `accent` and an absent one draw the
+// same edge — the field is carrying the SEAM rather than a difference anybody
+// can see yet. It starts differing the day `appearanceFor` gains its reader.
+//
+// If a real need for a per-card tint ever arrives, energy and kinds-of-time are
+// the only candidates DESIGN.md names, and it arrives the same way this did — as
+// a semantic enum each adapter maps. Never as a colour.
 
 /**
  * What a card IS, relative to the reply's own words.
@@ -384,6 +408,30 @@ export interface Reply {
   form?: BotForm;
   /** Absent means private. See {@link ReplyAudience}. */
   audience?: ReplyAudience;
+  /**
+   * What colour this answer's chrome should be, said as a NAME.
+   *
+   * `AppearanceAccent` is `data-accent` — the axis of the person's own choice,
+   * stored in `AppearancePrefs` and resolved against the same stylesheet the app
+   * renders from, so there is exactly one source of accent truth and this names
+   * a value from it rather than inventing a second opinion. An adapter maps the
+   * name into its own palette; core never learns a colour. The argument in full
+   * is in the comment block above {@link BotCardRole}.
+   *
+   * **What actually arrives here today is `DEFAULT_APPEARANCE.accent` for
+   * everybody.** The stored record exists; nothing can read it yet (no client
+   * method, no controller), so `cards.ts`'s `appearanceFor` returns the default
+   * and this field carries it. The seam is real and the plumbing is finished on
+   * this side — only the lookup is missing.
+   *
+   * **Absent means "no opinion", and the adapter's own constant answers it** —
+   * which is what every reply in this package said before this field existed and
+   * still says. It is set only where a reply carries a picture drawn in a known
+   * appearance (see cards.ts), because that is the one place chrome and content
+   * can visibly disagree, and because reading a preference to tint a line of
+   * text would be a request per invocation for nothing anybody asked for.
+   */
+  accent?: AppearanceAccent;
   /** Absent means this reply is the whole answer. See {@link BotPaging}. */
   paging?: BotPaging;
   followUps?: Reply[];
@@ -778,7 +826,15 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
   // Cards before buttons, because cards are the answer and buttons are what you
   // do about it — a reader meeting "…and more:" wants the next rows before the
   // next verbs.
+  //
+  // Each tail carries the parent's `accent` as well as its `audience`, because
+  // both are facts about the ANSWER rather than about one message of it: a
+  // second message in a different colour from the first reads as a different
+  // kind of thing. Spread conditionally rather than assigned like `audience`,
+  // so a reply with no accent produces a follow-up with no such key at all —
+  // the shape every caller written before this field had.
   const tail: Reply[] = [];
+  const inherited = out.accent ? { accent: out.accent } : {};
   while (cardOverflow.length > 0) {
     const chunk = cardOverflow.slice(0, maxCards);
     cardOverflow = cardOverflow.slice(maxCards);
@@ -787,12 +843,18 @@ export function degrade(reply: Reply, caps: ReplyCapabilities): Reply {
       card: chunk[0],
       ...(chunk.length > 1 ? { cards: chunk.slice(1) } : {}),
       audience: out.audience,
+      ...inherited,
     });
   }
   while (overflow.length > 0) {
     const chunk = overflow.slice(0, actionBudget);
     overflow = overflow.slice(actionBudget);
-    tail.push({ text: MORE, actions: chunk, audience: out.audience });
+    tail.push({
+      text: MORE,
+      actions: chunk,
+      audience: out.audience,
+      ...inherited,
+    });
   }
 
   const existing = (out.followUps ?? []).map((r) => degrade(r, caps));

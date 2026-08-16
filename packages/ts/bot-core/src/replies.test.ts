@@ -930,3 +930,51 @@ describe("degrade leaves a reply's shape alone", () => {
     expect(out.card).toBeUndefined();
   });
 });
+
+describe("the accent is a fact about the answer, not about one message", () => {
+  /** Enough cards to overflow every tier, so `degrade` has to build follow-ups. */
+  const many = (accent?: Reply["accent"]): Reply => ({
+    text: "In your playlist:",
+    card: { title: "1", role: "entry" },
+    cards: Array.from({ length: 30 }, (_, i) => ({
+      title: String(i + 2),
+      role: "entry" as const,
+    })),
+    ...(accent ? { accent } : {}),
+  });
+
+  it("rides onto every follow-up degrade builds", () => {
+    // A second message in a different colour from the first reads as a
+    // different kind of thing, which is exactly what an unpropagated accent
+    // produces: page one in the person's own accent and the rest in the
+    // adapter's default.
+    const out = degrade(many("sage"), {
+      ...RICH_CAPS,
+      limits: { ...DISCORD_LIMITS, cards: 4 },
+    });
+    expect(out.followUps?.length).toBeGreaterThan(0);
+    for (const f of out.followUps ?? []) expect(f.accent).toBe("sage");
+  });
+
+  it("adds no accent key to a reply that never had one", () => {
+    // The claim the card branch makes about identity applies here too: a key
+    // that only appears after folding breaks toStrictEqual, and absent has to
+    // keep meaning "the adapter's own constant" rather than "undefined".
+    const out = degrade(many(), {
+      ...RICH_CAPS,
+      limits: { ...DISCORD_LIMITS, cards: 4 },
+    });
+    expect(Object.hasOwn(out, "accent")).toBe(false);
+    for (const f of out.followUps ?? []) {
+      expect(Object.hasOwn(f, "accent")).toBe(false);
+    }
+  });
+
+  it("survives folding to the poorest tier untouched", () => {
+    // There is nothing to fold an accent INTO at the text tier — a colour has
+    // no words — so it passes through rather than being dropped. An adapter
+    // that draws no chrome simply ignores it.
+    const out = degrade({ text: "hi", accent: "honey" }, TEXT_CAPS);
+    expect(out.accent).toBe("honey");
+  });
+});

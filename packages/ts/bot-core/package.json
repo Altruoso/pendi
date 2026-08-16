@@ -57,6 +57,7 @@
   },
   "dependencies": {
     "@pendi/client": "workspace:*",
+    "@pendi/engine": "workspace:*",
     "@pendi/types": "workspace:*",
     "zod": "catalog:"
   },

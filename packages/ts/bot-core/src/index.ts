@@ -162,3 +162,8 @@ export type { MatchResult } from "./match";
 // The platform axis lives in @pendi/types; re-exported here so an adapter
 // depends on this package alone.
 export { ChatPlatformKind } from "@pendi/types";
+// The accent axis, for the same reason: `Reply.accent` carries this enum and an
+// adapter has to map it into its own palette (an embed colour, a terminal
+// sequence, nothing at all). Re-exported so writing that mapping does not mean
+// reaching past this package for the one type it is a mapping FROM.
+export type { AppearanceAccent } from "@pendi/types";

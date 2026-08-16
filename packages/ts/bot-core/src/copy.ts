@@ -62,6 +62,39 @@ function window(ahead: number): string {
 }
 
 /**
+ * A window of days already behind, said the way a person would.
+ *
+ * The mirror of {@link window}, and it exists because that one looks FORWARD. A
+ * retrospective reading borrowed it and printed "the next 14 days" over a
+ * fortnight of medians — a future-tense header on numbers that are entirely
+ * past, beside a row saying "nothing logged in this stretch".
+ *
+ * This window ENDS today rather than starting there: one day is today, two are
+ * today and yesterday. Same off-by-one care as the forward one, in the other
+ * direction — the day you are standing in belongs to the count.
+ *
+ * **Which to reach for, because adding a mirror made every existing call site of
+ * the original a place to pick the wrong one.** That is the cost of a helper
+ * like this and it is paid once, here, rather than by each author deriving it:
+ *
+ *  - **`pastWindow` — exactly ONE caller**, `compare.metricHeader`. Its window
+ *    is built backwards from today (`from = addDays(to, -(WINDOW_DAYS - 1))`),
+ *    so everything under that header has already happened.
+ *  - **`window` — everything else.** `/free` and `/hangout` both ask what is
+ *    still to come; `getCircleAvailability` is a lookahead by construction.
+ *
+ * The test is the READ, never the sentence: ask which direction the call that
+ * produced the numbers went. Getting it backwards here is not a typo, it is a
+ * reply that describes the wrong fortnight — and it has now happened once in
+ * each direction, the second time while fixing the first.
+ */
+function pastWindow(back: number): string {
+  if (back <= 1) return "today";
+  if (back === 2) return "today and yesterday";
+  return `the last ${back} days`;
+}
+
+/**
  * The days and months the bot SAYS.
  *
  * Deliberately separate from the tables commands/when.ts parses with. That one
@@ -528,6 +561,16 @@ export const copy = {
      * is what stops four of these from reading identically.
      */
     episodeButton: (kind: string) => `+1 ${unit(kind).short}`,
+    /**
+     * What one part of a medium is CALLED, plural — "episodes", "chapters".
+     *
+     * The reader's own word rather than the storage field's: `watchedEpisodes`
+     * counts chapters too, so a manga labelled in episodes is the schema talking
+     * over the person. Exported as a word rather than only inside a sentence
+     * because a card spec wants the noun alone, and picking one back out of a
+     * rendered line would be a surface parsing its own copy.
+     */
+    partWord: (kind: string) => unit(kind).many,
     /** Kind-NEUTRAL, and it has to be: one select spans anime and manga at
      *  once, so there is no single kind in hand to name a unit from. "Mark an
      *  episode" over a row reading "+1 ch" is the bot contradicting itself in
@@ -657,17 +700,30 @@ export const copy = {
      * stopped working. Pendi's rule is that AI is an accelerator, never a gate
      * (AI.md), so an unentitled person still has every command here.
      */
-    /** Names ALL twelve ungated commands, not a sample. A person who reads a
-     *  partial list and doesn't see the one they use concludes it went too —
-     *  which is why this line grows with the registry rather than staying at
-     *  the comfortable length it had when there were eight. */
+    /** Names EVERY ungated command, not a sample. A person who reads a partial
+     *  list and doesn't see the one they use concludes it went too — which is
+     *  why this line grows with the registry rather than staying at the
+     *  comfortable length it had when there were eight. Deliberately no count:
+     *  a numeral here is a second thing to keep in step, and the last one was
+     *  already three commands stale by the time anybody read it. */
     entitlement: () =>
-      "Chatting with Pendi needs an active subscription. Everything else here — /link, /todo, /track, /playlist, /releases, /progress, /project, /day, /free, /focus, /remind and /hangout — works exactly the same without it.",
+      "Chatting with Pendi needs an active subscription. Everything else here — /link, /todo, /track, /compare, /playlist, /releases, /progress, /project, /day, /balance, /free, /hangout, /focus, /remind and /allowance — works exactly the same without it.",
     upgradeButton: "See plans",
-    /** 429 — an entitled person hit their limit. Never an upsell: they are
-     *  already paying, and selling to them here would be rude. */
+    /**
+     * 429 — an entitled person reached their limit. Never an upsell: they are
+     * already paying, and selling to them here would be rude.
+     *
+     * **It says "limit", and that is a correction rather than a preference.**
+     * This line used to say "used up this stretch's chat", which made three
+     * surfaces describe one quantity three ways — the app says "You've reached
+     * your Pendi AI limit for now", the allowance card says limit, and this said
+     * something else again. A reader who meets all three reasonably concludes
+     * they are three different quantities. It also names the door that answers
+     * the question this line provokes, which is how much is left and when it
+     * comes back.
+     */
     quota: () =>
-      "You've used up this stretch's chat with Pendi — it comes back shortly. The other commands are all still here.",
+      "You've reached your Pendi AI limit for now — /allowance shows when it frees up. The other commands are all still here.",
     /** 409 — a turn is already in flight for this person. */
     busy: () => "I'm still mid-thought on your last message — one sec.",
   },
@@ -1072,6 +1128,10 @@ export const copy = {
     weeklyWhen: (days: string, clock: string) => `Every ${days} at ${clock}`,
     noWindows: (name: string, days: number) =>
       `No stretch where ${short(name, 40)} is free together in ${window(days)}. Worth trying a wider window?`,
+    /** Free time is a LOOKAHEAD — `getCircleAvailability(circle.id, days)` asks
+     *  what is still to come — so this takes {@link window} like `noWindows`
+     *  and `windowCard` either side of it. All three describe one read and must
+     *  point the same way. */
     windowsHeader: (name: string, days: number) =>
       `When ${short(name, 40)} is free — ${window(days)}:`,
     /** One shared window. Says how many of the circle it covers, because a
@@ -1131,6 +1191,407 @@ export const copy = {
     /** A circle you are no longer in. Warm, and not an accusation. */
     notAMember: () =>
       "You're not in that circle any more. /hangout when shows the ones you are.",
+  },
+
+  // ── Pictures ────────────────────────────────────────────────────────────
+  //
+  // Shared by every command that draws one, because the thing they have to say
+  // is a fact about the PLATFORM rather than about any of them.
+  card: {
+    /**
+     * What a picture in a chat message actually is, said BEFORE anybody has a
+     * chance to move it anywhere.
+     *
+     * docs/CARD_IMAGES.md is unambiguous that this must be "said in the product
+     * copy rather than discovered": a chat platform re-hosts an embedded image
+     * on its own CDN, and that copy is public, unauthenticated and outside
+     * Pendi's control for as long as the message exists. The link Pendi minted
+     * expires; the copy the platform took does not, and nothing can retract it.
+     *
+     * **Three things it is careful NOT to do.** It does not say "be careful" —
+     * there is nothing careless about sharing a picture of your own week, and a
+     * warning tone would make an ordinary act feel like a risk. It does not say
+     * "permanently" about the LINK, which does expire — the permanence belongs
+     * to the copy, and blurring the two would be false in the reassuring
+     * direction. And it names no fix, because there is none: this is a property
+     * of posting a picture into a channel, so the honest shape is a fact stated
+     * plainly and left with the person whose picture it is.
+     *
+     * It is drawn only where a picture actually arrived. Beside a reply that
+     * degraded to words it would be a notice about nothing.
+     */
+    publishes: () =>
+      "Wherever this picture ends up, that chat keeps its own copy — the link below expires, that copy doesn't.",
+    /**
+     * The mint didn't answer, so there is no picture.
+     *
+     * Not an apology and not an error: everything the picture would have said
+     * is already in the words above it, so nothing is missing except the
+     * drawing. Said out loud all the same, because a card that silently stops
+     * appearing is a thing people assume they broke.
+     */
+    noPicture: () => "(No picture this time — it's all here in words.)",
+  },
+
+  // ── Side by side ────────────────────────────────────────────────────────
+  //
+  // One section for both comparison kinds, because to a person they are one
+  // thing: something you and somebody else are following at the same time. The
+  // types call both a comparison; the docs call both "side by side", which is
+  // the phrase that belongs to neither feature's brand and is therefore the one
+  // a shelf holding both can use.
+  //
+  // **Nothing in here ranks anybody, and that is enforced upstream rather than
+  // by tone.** There is deliberately no string for "ahead", "behind", "first",
+  // "leading", "caught up with", or a place number, and no template that takes
+  // two people's numbers at once — the functions below are each handed ONE
+  // person's position and can therefore only describe one person.
+  compare: {
+    listEmpty: () =>
+      "Nothing side by side yet. A metric you track with someone, or a title you're watching together, both start in the Pendi app — and they'll show up here once you have one.",
+    /** The lead over the shelf. Singular gets its own sentence rather than a
+     *  ternary inside one, the way `project.listHeader` does — and one is the
+     *  commonest shelf, because the first thing anybody shares is one thing. */
+    listHeader: (n: number) =>
+      n === 1 ? "Side by side — just the one:" : `Side by side — ${n} of them:`,
+    /**
+     * One row of the shelf: what it is, and who it is with.
+     *
+     * The subject leads because that is what somebody is scanning for. `with`
+     * is empty for a comparison nobody has accepted yet, and the row simply
+     * ends — "with nobody" is a sentence about being alone that the situation
+     * does not warrant.
+     */
+    listLine: (subject: string, withWhom: string, waiting: boolean) =>
+      `• ${short(subject, 60)}${withWhom ? ` — with ${withWhom}` : ""}${
+        waiting ? " · waiting on you" : ""
+      }`,
+    /** The shelf's picker. Names navigation, because navigation is what a tap
+     *  does here — the rows open something and write nothing. */
+    pickPlaceholder: "Open one",
+    /**
+     * What a shelf row IS, under its own name.
+     *
+     * The two features have two names in the product and this is the one place
+     * a person meets them side by side, so it says which is which rather than
+     * leaving a reader to infer it from whether the subject sounds like a show.
+     *
+     * **Both names are the app's, and the pair was already litigated there.**
+     * `chat-friend-info.svelte` and `circle-detail.svelte` head their sections
+     * "Tracking together" and "Watching together", adjacent, in that order —
+     * and the first carries the note that settled it: *"'track' for the
+     * arrangement, 'watch' for the one role that puts nothing in: one word for
+     * both is what made this heading ambiguous."* So the too-similar-at-a-glance
+     * objection was raised and answered where the two already sit side by side.
+     * A doc's title ("shared metric") describes the ENTITY; this is the
+     * product's word for the ARRANGEMENT, and they are not interchangeable.
+     */
+    rowKind: (title: boolean, withWhom: string) =>
+      `${title ? "Watching together" : "Tracking together"}${
+        withWhom ? ` · with ${withWhom}` : ""
+      }`,
+    /** How a person's own row is addressed. Second person everywhere, because
+     *  the bot is talking TO them and reading your own name in a list of other
+     *  people's is a small jolt every time. */
+    you: "You",
+    /**
+     * In it, and nothing to say about numbers.
+     *
+     * An accepted, bound participant the per-viewer payload simply did not
+     * carry — a real state, since the read is per-viewer and the series is
+     * capped. They belong on the list, because leaving them out would read as
+     * having left; anything said about their numbers would be a claim about
+     * numbers nobody sent.
+     */
+    memberOnly: (name: string) => `• ${short(name, 40)}`,
+    /** Invited, in, and the title is not on their playlist — so there is nothing
+     *  of theirs to point at. Not a shortfall; they may simply not have added it
+     *  yet. */
+    notOnPlaylist: (name: string) =>
+      `• ${short(name, 40)} — not on their playlist yet`,
+    /** The viewer's own binding is dangling — untracking a title and adding it
+     *  back mints a new row, and the membership then points at nothing. Said to
+     *  them and about them, so it can name the repair. */
+    yourCopyUnlinked: () =>
+      "• You — your copy isn't linked. Adding this title back to your playlist in the Pendi app links it again.",
+    notFound: (query: string) =>
+      `I don't see "${short(query, 40)}" among the things you have side by side. /compare list shows what's there.`,
+    ambiguous: (query: string) =>
+      `A few match "${short(query, 40)}" — which one?`,
+    gone: () => "That one isn't there any more — /compare list shows what is.",
+    /**
+     * Who else is in, named from the ACCEPTED members.
+     *
+     * Never from `owner`: that field is the historical creator and can credit
+     * somebody who left long ago, which is the attribution trap COMPARISONS.md
+     * spends a paragraph on. First names, for the register the rest of the
+     * product uses.
+     */
+    withWhom: (names: string[]) => {
+      if (names.length === 0) return "";
+      if (names.length === 1) return names[0];
+      if (names.length === 2) return `${names[0]} and ${names[1]}`;
+      const rest = names.length - 2;
+      return `${names[0]}, ${names[1]} and ${rest} other${rest === 1 ? "" : "s"}`;
+    },
+
+    // ── Tracking together ─────────────────────────────────────────────────
+    /** The lead over a tracker comparison. Names the window, because "typically
+     *  8" means something different over a fortnight than over a year — and
+     *  names it BACKWARDS, with {@link pastWindow}, because the window ends
+     *  today and every number under this header has already happened. */
+    metricHeader: (name: string, days: number) =>
+      `${short(name, 60)} — ${pastWindow(days)}:`,
+    /**
+     * One contributor's own days, in their OWN unit, against their OWN goal.
+     *
+     * **No percentage, in any branch.** That is the load-bearing refusal of the
+     * whole feature: mixed units are what make ranking impossible, and a
+     * printed share is exactly what would put "Sam's at 120%, you're at 40%"
+     * back on the screen. Every number here is raw and belongs to one person.
+     *
+     * "Typically" rather than "on average": the figure is a median, and the
+     * median is what keeps one enormous Saturday from moving everybody's
+     * reading. A word people use for the same idea, over a statistic that
+     * actually supports it.
+     */
+    metricLine: (
+      name: string,
+      typical: number,
+      unit: string | undefined,
+      goal: number | undefined,
+    ) => {
+      const u = unit ? ` ${unit}` : "";
+      const of = goal !== undefined ? ` of ${amount(goal)}` : "";
+      return `• ${short(name, 40)} — typically ${amount(typical)}${of}${u} a day`;
+    },
+    /** A contributor who has logged nothing in the window. An observation, and
+     *  deliberately not a prompt: absence is absence, and a missed stretch is a
+     *  normal part of a human life. */
+    metricNothing: (name: string) =>
+      `• ${short(name, 40)} — nothing logged in this stretch`,
+    /** Bound nothing yet. The difference between this and the line above is the
+     *  whole reason `hasBound` is on the wire — a surface that cannot tell them
+     *  apart quietly accuses somebody of not logging. */
+    metricUnbound: (name: string) =>
+      `• ${short(name, 40)} — hasn't picked a tracker yet`,
+
+    // ── Watching together ─────────────────────────────────────────────────
+    /** The lead over a media comparison. */
+    titleHeader: (title: string) => `${short(title, 60)} — where everyone is:`,
+    /**
+     * One person's position: the frontier first, then how much they have
+     * marked.
+     *
+     * Both halves are load-bearing and neither implies the other — five marked
+     * could be parts 1–5 or 1, 2, 3, 4 and 11 — which is why the pair is
+     * printed rather than either alone. The long noun ("Episode 5") rather than
+     * the dense one the app's rows use, because a chat message is prose and
+     * "Ep 5" reads there as an abbreviation dropped into a sentence.
+     *
+     * A denominator appears only where one is in hand. It is per-member and two
+     * members may honestly disagree about it, so nothing here treats a
+     * difference as an error or picks a winner.
+     */
+    position: (
+      name: string,
+      kind: string,
+      furthest: number,
+      watched: number,
+      total: number | undefined,
+    ) => {
+      const noun = unit(kind).one;
+      const head = `${noun[0].toUpperCase()}${noun.slice(1)} ${furthest}`;
+      const count =
+        total === undefined ? `${watched} marked` : `${watched} of ${total}`;
+      return `• ${short(name, 40)} — ${head} · ${count}`;
+    },
+    /** Bound their copy and marked nothing. The same words the playlist and the
+     *  web both use for the same state, so a person meets one sentence. */
+    positionNothing: (name: string) =>
+      `• ${short(name, 40)} — Nothing marked yet`,
+    /**
+     * A lid.
+     *
+     * Two readings, because a reader with no point of their own has no "spot"
+     * for anything to be past — telling them a number is past a place they were
+     * never given is a sentence nobody can act on.
+     *
+     * **One of the two is the app's word; the other is deliberately not.** "Past
+     * your spot" is `coverLabel`'s own lid label, so a covered row reads the
+     * same here as there. Its sibling is not: `coverLabel`'s other branch is
+     * "Show how far", a BUTTON verb, and a text row that said it would be
+     * instructing rather than describing. The app's descriptive line for that
+     * state is `positionAria`, written for a screen reader, and this borrows its
+     * sense rather than its wording.
+     *
+     * Neither says anything about the person behind it. "Past your spot" is a
+     * fact about the reader, identical on every covered row in one message, and
+     * that uniformity is what stops a lid from being a disclosure of its own.
+     */
+    covered: (name: string, reason: "past" | "unplaced") =>
+      reason === "past"
+        ? `• ${short(name, 40)} — past your spot`
+        : `• ${short(name, 40)} — hidden so nothing gets spoiled`,
+    /** The day somebody last marked something, appended to their row.
+     *
+     *  **Absolute, never "12 days ago".** Counting the days since is forbidden
+     *  outright — no chasing, no falling behind — and a relative phrase is that
+     *  count wearing a friendlier face. The date is the warm reading the field
+     *  exists for: whether the two of you are both still going. */
+    lastWatched: (day: string) => ` · last on ${day}`,
+    /** The ask. One deliberate tap, which is the whole of what the spoiler rule
+     *  asks for — the number is not withheld, it is not volunteered. */
+    revealButton: "Show how far everyone's got",
+    /** Said under a message holding a lid, so the ask is discoverable at the
+     *  text tier too. */
+    revealHint: () => "Some of that is held back until you ask.",
+    /** A member who accepted to read and shows nothing of their own. The app's
+     *  word: every button in the feature says follow, and inside a section about
+     *  watching a second watching-word carries no information. */
+    following: (name: string) => `• ${short(name, 40)} — following along`,
+    /** Invited and hasn't answered. Not late, and nobody is waiting on them. */
+    notInYet: (name: string) => `• ${short(name, 40)} — not in yet`,
+    /**
+     * An invitation waiting on the viewer.
+     *
+     * The bot shows it and does not answer it, and the reason is consent rather
+     * than effort: joining decides which of your own records you are offering
+     * and whether you are taking part or only reading, which is a form. The one
+     * branch a bot COULD do in a tap — accepting as a watcher — is the branch
+     * that shares nothing of yours, so offering only that would be a nudge
+     * toward it that nobody asked for.
+     */
+    answerInApp: (subject: string) =>
+      `${short(subject, 60)} is waiting on your answer. Joining decides what of yours goes in, so it's a question the Pendi app asks properly.`,
+    /**
+     * The door beside {@link answerInApp}.
+     *
+     * A blocked action, not an empty state — the shelf's own select row leads
+     * straight into it — so it gets the button `ctx.links.appUrl` is documented
+     * for ("the manual door EVERY command points back at"), the same way
+     * `track.createElsewhere` and `day.noProfile` do.
+     *
+     * **Its own string, though the words match `track.createButton` exactly.**
+     * That one is the TRACKER-CREATION door and docs/BOT.md records it as
+     * already quietly load-bearing — every nudge in the product borrows it, so
+     * rewording it for trackers rewords them all. Sharing a fourth caller into
+     * that knot to save eleven characters would deepen a debt the doc is asking
+     * somebody to pay off.
+     */
+    openButton: "Open Pendi",
+    /** A comparison with nobody else in it yet. First-class, never an error:
+     *  one contributor and any number of readers is a whole arrangement. */
+    aloneSoFar: () => "Nobody else is in yet.",
+
+    // ── The picture ───────────────────────────────────────────────────────
+    /** `/compare card` against a metric. There is no card for one yet, and
+     *  saying which door DOES work is more use than an apology. */
+    noMetricCard: (name: string) =>
+      `There's no picture for tracking together yet — /compare open ${short(name, 40)} shows it in words.`,
+    /** The lead over a drawn "watching together" card. */
+    cardHeader: (title: string) => `${short(title, 60)}, side by side:`,
+    /**
+     * What a drawn card is and is not, said on the reply that carries it.
+     *
+     * Two facts, and the second is the one nobody would guess: the picture is
+     * drawn to the FRONTIER OF WHOEVER ASKED, so a lid in it is a lid about
+     * this reader and nobody else's. Anyone else looking at the same picture is
+     * reading numbers gated to a spot that is not theirs — which is exactly why
+     * the sentence beside it says the chat keeps a copy.
+     */
+    cardScope: () =>
+      "It's drawn to where you are, so anything past your own spot stays covered in it.",
+  },
+
+  // ── The cycle's hours ───────────────────────────────────────────────────
+  balance: {
+    /**
+     * The lead over the rows.
+     *
+     * **Tense is fixed by the reader's own date and never by the row data**:
+     * present continuous for a day still unfolding, simple past for a revisit,
+     * plan-speak for one ahead. A picture that disagreed with the sentence
+     * beside it would be the visible half of that bug, so both take the same
+     * value.
+     */
+    header: (tense: "today" | "past" | "ahead", date: string) => {
+      if (tense === "today") return `How today's shaping up — ${date}:`;
+      if (tense === "past") return `How ${date} landed:`;
+      return `How ${date} is shaped:`;
+    },
+    /** One need's row. Both halves are the engine's own — the label and the
+     *  right-hand reading — so a bar in the app and a line here cannot come to
+     *  describe the same hours two ways. */
+    line: (label: string, reading: string) =>
+      `• ${short(label, 40)} — ${reading}`,
+    /**
+     * Nothing shaped in this cycle at all.
+     *
+     * Not a scold and not an empty state to fill: a day with no plan on it is
+     * an open day, which is the same thing `day.empty` says about the same
+     * situation and in the same voice.
+     *
+     * **Tense-neutral, and deliberately so.** `balance.header` above branches on
+     * tense precisely so the bot never speaks about a finished cycle as though
+     * it were still coming; this line is reached for the SAME three tenses and
+     * so may not carry a word that picks one. "Nothing shaped for the 3rd yet"
+     * about a day that ended a week ago is that exact bug, one function lower.
+     * Dropping it makes the sentence true in all three.
+     *
+     * It is not `day.empty` verbatim and should not be: that one says
+     * "scheduled", about the blocks on a day, and this one says "shaped", about
+     * how a cycle's hours fell across the quotas somebody tends. Two readings of
+     * one situation, which is why the claim above is the same thing in the same
+     * voice rather than the same words.
+     */
+    empty: (date: string) => `Nothing shaped for ${date}. An open day.`,
+    /** The card's own title, for the reply's words. */
+    cardTitle: (date: string) => `Your hours — ${date}`,
+  },
+
+  // ── The AI allowance ────────────────────────────────────────────────────
+  //
+  // **One word for one thing: the bound is a LIMIT.** The app says it
+  // ("You've reached your Pendi AI limit for now"), the card says it, and so
+  // does this section — three surfaces about one quantity, and a reader who met
+  // "allowance", "cap" and "limit" across them would reasonably conclude they
+  // were three quantities. `allowance` stays as the name of the THING you have
+  // (and as the card's wire kind, which may never be renamed); `limit` is the
+  // bound on it.
+  allowance: {
+    /** Metered, with room. Says the share and the window — never the token
+     *  counts, which are a unit nobody thinks in and appear nowhere else in the
+     *  product. */
+    left: (percent: number, periodDays: number) =>
+      `${percent}% of your Pendi AI limit left, over the last ${periodDays} days.`,
+    /**
+     * Spent.
+     *
+     * Warm, and never an upsell: somebody who has reached this is already
+     * paying, and selling to them here would be rude. The second sentence is
+     * the load-bearing half — the window is ROLLING, so nothing renews on a
+     * date and "over the next few days" is the only honest shape for when it
+     * comes back.
+     */
+    spent: () =>
+      "You've reached your Pendi AI limit for now. It frees up gradually over the next few days as your recent use rolls off.",
+    /** Entitled, and nothing is counting. */
+    uncapped: () => "No limit on your use.",
+    /** Nothing is metered on this deployment at all — which is not the same
+     *  statement as unlimited, and must not be drawn as one. */
+    unmetered: () => "Nothing is metered here.",
+    /**
+     * No Pendi AI on this account.
+     *
+     * Leads with what a person HAS, the way the free plan's own copy does, and
+     * closes the door nobody should have to hunt for. It is the same promise
+     * `ai.entitlement` makes at the 402: everything else here works exactly the
+     * same without it.
+     */
+    off: () => "All of Pendi's planning, no AI.",
+    upgradeButton: "See plans",
+    cardTitle: () => "Pendi AI",
   },
 
   // ── Things that go wrong everywhere ──────────────────────────────────────

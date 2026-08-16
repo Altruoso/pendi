@@ -3,7 +3,7 @@
 Platform-agnostic bot core for [Pendi](https://pendi.io) — embed Pendi commands
 in any chat bot.
 
-This package holds the whole product: nine commands, the buttons they draw, the
+This package holds the whole product: every command, the buttons they draw, the
 account-linking handshake, the session cache, and the conversational turn. It
 holds **no** platform code. An adapter's job is rendering and transport — turn a
 `Reply` into your platform's message, and hand a pressed button back — and if
@@ -743,6 +743,32 @@ Worth knowing, because they explain behaviour you might otherwise "fix":
 - **`/free` gives "they haven't connected Pendi" and "you two aren't connected"
   the same answer**, deliberately: distinguishing them would turn the bot into a
   way to discover who has a Pendi account from a platform handle.
+- **A picture is always an enrichment.** `/balance`, `/allowance` and
+  `/compare card` ask Pendi to draw a PNG and reference it by URL — never an
+  upload, because the Discord grant asks for Embed Links and explicitly not
+  Attach Files. Every one of them says the whole answer in `text` first, so a
+  mint that fails, a deployment with no renderer and a text-only surface all
+  still get a complete reply. There is nothing for an adapter to handle.
+- **Where a picture lands, the copy says the chat keeps a copy.** A platform
+  re-hosts an embedded image on its own CDN — public, unauthenticated, and
+  outside anyone's control for as long as the message exists — so the link
+  expiring retracts nothing. That is a property of posting a picture into a
+  channel rather than a defect, and it is said in the reply and in the command's
+  own argument hint rather than left to be discovered.
+- **`Reply.accent` is a NAME, not a colour.** It carries `AppearanceAccent` —
+  the `data-accent` axis — and your adapter maps it into whatever chrome it
+  draws. Absent means "no opinion", which is every reply that does not carry a
+  picture, and your own constant is the right answer for it. A hex never crosses
+  this boundary in either direction. **Today the value is always
+  `DEFAULT_APPEARANCE.accent`** (`clementine`): the per-user record exists
+  server-side but nothing can read it yet, so build your mapping for the whole
+  enum rather than for the one value you will see — the day the lookup lands,
+  every member of it starts arriving without a release on this side.
+- **A position past the viewer's own is covered at rest.** `/compare` draws
+  lids on a title two people are following and offers one deliberate tap to
+  lift them; a covered position carries no numbers at all, so a surface holding
+  one cannot print a spoiler even by accident. A card is entirely at rest and
+  takes no reveal, because a picture gets published to everyone in the room.
 
 ## Public API and stability
 
@@ -774,7 +800,7 @@ The surface includes, among others:
   `BotCard`, `BotCardImage`, `BotCardRole`, `BotImageProminence`, `BotPaging`,
   `BotChoices`,
   `BotChoiceOption`, `BotForm`, `BotFormField`, `ReplyCapabilities`,
-  `PlatformLimits`, `ReplyAudience`.
+  `PlatformLimits`, `ReplyAudience`, `AppearanceAccent`.
 - **Ports and brokers** — `MemoryPendingActionStore`, `createHttpTokenBroker`,
   `createDeviceAuthTokenBroker`, `MemoryDeviceGrantStore`, and the types
   `TokenBroker`, `LinkResolution`, `PendingActionStore`, `ReplyPort`,
@@ -784,6 +810,10 @@ The surface includes, among others:
 - **Odds and ends** — `copy` (every string the bot can say), `matchByName`, the
   time helpers (`today`, `offsetMinutesFor`, `clockAt`, `addDays`, …), and
   `SessionCache`.
+
+`AppearanceAccent` is re-exported as a **type** only — it is what
+`Reply.accent` carries, and an adapter writing the mapping into its own palette
+should not have to reach past this package for the one type it is mapping FROM.
 
 `ChatPlatformKind` is re-exported as a **value** — it is a zod schema, so
 `ChatPlatformKind.options` lists the platforms this build knows — and as the
