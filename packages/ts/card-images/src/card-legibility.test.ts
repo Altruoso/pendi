@@ -327,9 +327,21 @@ describe("what the cards can actually print", () => {
    *    time. The same probe passed again.
    *
    * `draw` returns a `CardNode` tree whose text nodes carry their content in
-   * `props.children`. Walking that reads what will actually be rasterised. There
-   * is no list to keep in step, because there is no list: change a literal in
-   * `draw` and this sees the changed literal, by construction.
+   * `props.children`. Walking that reads what will actually be rasterised, so a
+   * literal CHANGED in `draw` is seen as changed, which is what v1 and v2 both
+   * missed.
+   *
+   * **What it is NOT: exhaustive over a card.** The walk is exhaustive within a
+   * DRAWN BRANCH, and `drawnCopy` below is the list of branches — so it is
+   * exactly the "list to keep in step" that an earlier version of this docblock
+   * claimed did not exist. That claim was wrong and it hid two holes: a bad
+   * character planted in the progress card's empty-window footer, or in the
+   * watching card's "+N more" overflow footer, left the entire suite green,
+   * because no spec here selected either branch. Both are covered now.
+   *
+   * So the rule for anyone adding a branch to a `draw`: add a spec that reaches
+   * it. Nothing enforces that, and nothing can — a branch nobody names is a
+   * branch nobody checks.
    */
   function drawnStrings(node: CardNode): string[] {
     const out: string[] = [];
@@ -350,7 +362,13 @@ describe("what the cards can actually print", () => {
     drawnStrings(d.draw(spec, probeTheme));
 
   const drawnCopy: { [K in CardKind]: string[] } = {
-    progress: drawnFor(progressCard, FIXTURES.progress),
+    progress: [
+      ...drawnFor(progressCard, FIXTURES.progress),
+      // The empty window draws its own readout, caption and footer — "all N
+      // days still open" is reachable from no populated spec, and planting a
+      // bad character there left the whole suite silent.
+      ...drawnFor(progressCard, { ...FIXTURES.progress, counts: {} }),
+    ],
     balance: [
       ...drawnFor(balanceCard, FIXTURES.balance),
       // The empty branch draws its own line, which no populated spec reaches.
@@ -362,13 +380,37 @@ describe("what the cards can actually print", () => {
     watching: [
       ...drawnFor(watchingCard, FIXTURES.watching),
       ...drawnFor(watchingCard, { ...FIXTURES.watching, people: [] }),
-      // A covered place with NO day falls back to the spot phrase, which no
-      // other state above draws.
+      // A covered place with NO day falls back to a cover label, which no other
+      // state above draws — and with a viewer point present that label is the
+      // `past` one.
       ...drawnFor(watchingCard, {
         ...FIXTURES.watching,
         people: FIXTURES.watching.people.map((p) =>
           p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
         ),
+      }),
+      // No viewer point at all: every row covers for want of a spot, which is
+      // the ONLY state that draws the `unplaced` label.
+      ...drawnFor(watchingCard, {
+        ...FIXTURES.watching,
+        people: FIXTURES.watching.people
+          .filter((p) => !p.you)
+          .map((p) =>
+            p.point.kind === "covered"
+              ? { ...p, point: { kind: "covered" } }
+              : p,
+          ),
+      }),
+      // More people than the card draws, which is the only way to reach the
+      // "+N more" footer.
+      ...drawnFor(watchingCard, {
+        ...FIXTURES.watching,
+        people: Array.from({ length: 9 }, (_, i) => ({
+          name: `Person ${i}`,
+          joinedAt: `2026-07-0${i + 1}T10:00:00.000Z`,
+          point: { kind: "open" as const, furthest: i },
+          you: i === 0,
+        })),
       }),
     ],
   };
@@ -390,14 +432,18 @@ describe("what the cards can actually print", () => {
   });
 
   /**
-   * What this guard CANNOT cover, stated so nobody mistakes it for total.
+   * What this guard CANNOT cover. TWO things, and the first was missing.
    *
-   * Every string above is authored in this package. None of the runtime copy is:
-   * `WatchingCardSpec.title` is a catalog title, `people[].name` is a display
-   * name, `CycleNeedRow.label`/`.amount` are the engine's, and every card's
-   * `note` is the caller's. A Japanese media title tofus under the `-latin-`
-   * subsets and nothing here can prevent it — the fix would be a font with the
-   * coverage, not an assertion.
+   * **1. Branches no spec above reaches.** The walk sees only what the specs in
+   * `drawnCopy` cause `draw` to emit; a branch nobody names is unchecked, and
+   * two were. That is a maintenance burden, not a property.
+   *
+   * **2. Runtime copy, which is unfixable here.** Every string above is authored
+   * in this package. None of the runtime copy is: `WatchingCardSpec.title` is a
+   * catalog title, `people[].name` is a display name, `CycleNeedRow.label` and
+   * `.amount` are the engine's, and every card's `note` is the caller's. A
+   * Japanese media title tofus under the `-latin-` subsets and nothing here can
+   * prevent it — the fix would be a font with the coverage, not an assertion.
    *
    * The mechanism does work on such a string, which is what this proves; it
    * simply has nothing to be pointed at until render time.

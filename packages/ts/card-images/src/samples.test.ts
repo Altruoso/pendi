@@ -526,8 +526,23 @@ const WATCHING_CASES: {
     }),
   },
   {
+    // `CoverReason: 'unplaced'` — a watcher has no spot, so every covered row
+    // reads "Show how far" and never "Past your spot".
     name: "watcher-dawn-clementine",
     spec: WATCHING_WATCHER,
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    // `CoverReason: 'past'` — the OTHER cover label, which no other sample
+    // draws: it needs a covered place with no last-watched day AND a viewer who
+    // has a spot of their own. Without this the phrase shipped unseen.
+    name: "covered-no-day-dawn-clementine",
+    spec: {
+      ...WATCHING_SPEC,
+      people: WATCHING_SPEC.people.map((p) =>
+        p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
+      ),
+    },
     appearance: DEFAULT_APPEARANCE,
   },
   {

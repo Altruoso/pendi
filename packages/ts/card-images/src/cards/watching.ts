@@ -192,9 +192,23 @@ const MIN_BAR = 3;
 /** How many rows the picture carries before it starts saying "+N more". */
 const MAX_ROWS = 6;
 
-/** The app's own words for a place past the viewer's, from
- *  `media-comparison-view.ts` — one word for one thing, across surfaces. */
-const PAST_SPOT = "Past your spot";
+/**
+ * The app's own words for a covered place — `coverLabel()` in
+ * `media-comparison-view.ts`, which returns one of exactly two.
+ *
+ * **Two, because they answer different questions.** `CoverReason` is a fact
+ * about the VIEWER rather than about the person on the row, and its docstring
+ * gives the rule this card broke once: *"'past your spot' is meaningless said to
+ * somebody who has no spot."* A watcher binds nothing, so every row on their
+ * card was covered for want of a viewer point — and every row told them
+ * something was past a place they had never been given, directly beneath an alt
+ * sentence saying their own side was blank.
+ *
+ * `bound === null` is exactly `unplaced`: the gate assumed the very start and
+ * covered everything.
+ */
+const COVER_PAST = "Past your spot";
+const COVER_UNPLACED = "Show how far";
 
 /** Ascending by join time, ties left in the caller's order (sort is stable).
  *  Never by position — see the header. */
@@ -325,7 +339,8 @@ function reading(person: WatchingCardPerson, bound: number | null): string {
     // spot (last watched Aug 3, 2025)" is 40 characters, and in OpenDyslexic it
     // shrank the name column until "Sam" rendered as "S". `alt` has no width
     // limit and must stand alone under bot-core's floor, so it says both.
-    return day ? `Last watched ${day}` : PAST_SPOT;
+    if (day) return `Last watched ${day}`;
+    return bound === null ? COVER_UNPLACED : COVER_PAST;
   }
   if (person.point.kind === "open") return `on ${person.point.furthest}`;
   return "nothing marked yet";
@@ -474,6 +489,11 @@ export const watchingCard: CardDefinition<WatchingCardSpec> = {
           p.point.kind === "covered" && p.point.lastWatched
             ? ` (last watched ${p.point.lastWatched})`
             : "";
+        // With no viewer point there is no "your spot" to be past, so the row
+        // says only who it is and the closing clause explains once why no place
+        // is shown. Saying "past your spot" per row AND "nothing marked on your
+        // side" at the end was one sentence contradicting itself.
+        if (bound === null) return `${who}${day}`;
         return `${who} past your spot${day}`;
       }
       if (p.point.kind === "open") return `${who} on ${p.point.furthest}`;

@@ -148,11 +148,43 @@ describe("the watching card", () => {
       ),
     };
     const alt = watchingCard.alt(spec);
-    expect(alt).toContain("Alex past your spot");
+    // NOT "Alex past your spot": with no viewer point there is no spot for
+    // anything to be past, and saying so beneath "nothing marked on your side"
+    // was one sentence contradicting itself. `CoverReason` exists for exactly
+    // this distinction.
+    expect(alt).not.toContain("past your spot");
+    expect(alt).toContain("Alex");
     expect(alt).toContain("you have marked nothing yet");
     expect(alt).toContain("the others' places are not shown");
     // Alex's 6 was an `open` point in the spec and is still not printed.
     expect(positionDigits(alt)).toEqual([]);
+  });
+
+  // The card's two cover labels are the app's own `coverLabel()`, and which one
+  // it draws is a fact about the VIEWER rather than about the row.
+  it("says 'Show how far' to a viewer with no spot, never 'Past your spot'", () => {
+    const noSpot: WatchingCardSpec = {
+      ...SPEC,
+      people: SPEC.people
+        .filter((p) => !p.you)
+        .map((p) =>
+          p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
+        ),
+    };
+    const drawn = drawnReadings(noSpot);
+    expect(drawn).toContain("Show how far");
+    expect(drawn).not.toContain("Past your spot");
+
+    // …and with a spot, the other way round.
+    const withSpot: WatchingCardSpec = {
+      ...SPEC,
+      people: SPEC.people.map((p) =>
+        p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
+      ),
+    };
+    const drawnWith = drawnReadings(withSpot);
+    expect(drawnWith).toContain("Past your spot");
+    expect(drawnWith).not.toContain("Show how far");
   });
 
   // Fail closed the OTHER way, which the first version did not. A caller that
@@ -303,9 +335,10 @@ describe("the watching card", () => {
     expect(alt).not.toContain("Person 6");
   });
 
-  // A watcher binds nothing and has no place at all, so everything is past
-  // them. The card is honest rather than empty, and the numbers stay one tap
-  // away in the app — which is the "revealed on ask" mechanism itself.
+  // A watcher binds nothing and has no place at all, so the gate assumes the
+  // very start and covers everything — `CoverReason`'s `unplaced`. The card is
+  // honest rather than empty, and the numbers stay one tap away in the app,
+  // which is the "revealed on ask" mechanism itself.
   it("draws a watcher's view without any places", async () => {
     const watcher: WatchingCardSpec = {
       title: "Dungeon Meshi",
@@ -315,7 +348,9 @@ describe("the watching card", () => {
     };
     const card = await renderCard(watchingCard, watcher, DEFAULT_APPEARANCE);
     expect(positionDigits(card.alt)).toEqual([]);
-    expect(card.alt).toContain("Sam past your spot");
+    // Never the spot phrase — a watcher has no spot for anything to be past.
+    expect(card.alt).not.toContain("past your spot");
+    expect(card.alt).toContain("Sam");
     // The last-watched day still crosses, because it is not a position — it is
     // what keeps a watcher's card company rather than a redaction.
     expect(card.alt).toContain(`last watched ${LAST_WATCHED_LABEL}`);

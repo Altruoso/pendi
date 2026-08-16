@@ -39,19 +39,29 @@ describe("the balance fixture speaks the engine's grammar", () => {
    * at all, which is why "7h 20m · target 8h" was not a slightly-off fixture but
    * an impossible one.
    */
-  it("never writes a duration in minutes", () => {
+  /**
+   * Every DIGIT in an amount belongs to an `Nh` / `N½h` token, and nothing else.
+   *
+   * **Stated over what is left rather than over what matched, because the
+   * obvious form of this test cannot fail.** Extracting with `/\d+½?h/g` and
+   * then checking each result against `/^\d+½?h$/` is a tautology — a substring
+   * an unanchored pattern found always satisfies the anchored one — so the only
+   * live assertion was "at least one". Three impossible amounts passed it:
+   * `"slept 7.5h of 8h"` (extracts `5h`), `"slept 90 minutes of 8h"` (extracts
+   * `8h`, and the minutes guard missed it because `\b` does not fire inside
+   * "minutes"), and `"slept 7 3/4h of 8h"`.
+   *
+   * Removing the legal tokens and requiring no digit to survive catches all
+   * three, and needs no separate minutes rule: a bare "90" is a leftover digit
+   * whatever word follows it.
+   */
+  it("writes every number as a whole or half hour, and nothing else", () => {
     for (const row of ALL_ROWS) {
-      expect(row.amount, row.label).not.toMatch(/\d+\s*m\b/);
-    }
-  });
-
-  it("writes every duration as whole or half hours", () => {
-    for (const row of ALL_ROWS) {
-      const durations = row.amount.match(/\d+½?h/g) ?? [];
-      expect(durations.length, `${row.label}: "${row.amount}"`).toBeGreaterThan(
-        0,
-      );
-      for (const d of durations) expect(d).toMatch(/^\d+½?h$/);
+      const leftover = row.amount.replace(/\d+½?h/g, "");
+      expect(leftover, `${row.label}: "${row.amount}"`).not.toMatch(/\d/);
+      // …and there was something to strip, so an amount with no duration at all
+      // does not pass by being empty.
+      expect(row.amount, row.label).toMatch(/\d+½?h/);
     }
   });
 
@@ -63,6 +73,24 @@ describe("the balance fixture speaks the engine's grammar", () => {
    * section rather than by this model. A fixture carrying them puts two
    * different meanings in one column on adjacent rows.
    */
+  // The three amounts that beat the previous version of the rule above. Kept as
+  // a case rather than a comment, because "this guard can fail" is the one thing
+  // three rounds of this file kept getting wrong.
+  it("rejects the amounts that slipped past the old rule", () => {
+    const impossible = [
+      "slept 7.5h of 8h",
+      "slept 90 minutes of 8h",
+      "slept 7 3/4h of 8h",
+    ];
+    for (const amount of impossible) {
+      expect(amount.replace(/\d+½?h/g, ""), amount).toMatch(/\d/);
+    }
+    // …while every real amount survives it.
+    for (const row of ALL_ROWS) {
+      expect(row.amount.replace(/\d+½?h/g, ""), row.label).not.toMatch(/\d/);
+    }
+  });
+
   it("carries only the provenance this model emits", () => {
     for (const row of ALL_ROWS) {
       expect(

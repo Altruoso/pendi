@@ -42,11 +42,19 @@ import type { WatchingCardPerson, WatchingCardSpec } from "./cards/index.js";
  * `cycleDonutModel(...).needRows` for one traced cycle.
  *
  * The inputs it corresponds to, so anybody can re-derive it: age 32; quotas
- * sleep 480 / you-time 210 / social 60 / obligated-max 480; a `DayBalance` of
- * sleep 480, obligated 540, personal 180, free 120, connection 60; a
+ * sleep 480 / you-time 210 / social 60 / obligated-max 480; a `DayBalance` whose
+ * `sleepMin` is **435**, obligated 540, personal 180, free 120, connection 60; a
  * `QuotaReport` whose sleep and you-time states are `"under"` and whose
  * obligated is `"over"` with `loaded: true`; measured sleep 450; logged actuals
  * of 90 you-time and 120 social.
+ *
+ * **435, not 480, and the difference is the whole point of writing the inputs
+ * down.** `quotaReportFor` derives the sleep state from `balance.sleepMin`
+ * against the target less its 30-minute slack, so 480 forces `"ok"`, which
+ * forces `note` to `null` and contradicts the row below. The measured 450 is
+ * what reaches `value` and `amount` (`sleep = measuredSleepMin ?? plannedSleep`),
+ * so the planned figure never shows — which is exactly why an inconsistent one
+ * sat here unnoticed.
  *
  * Measured sleep and logged actuals are both present, so this is the branch
  * where "reality over allotment" has fired: the readings say "slept" and
@@ -58,10 +66,11 @@ import type { WatchingCardPerson, WatchingCardSpec } from "./cards/index.js";
  * **`src` here is VALUE provenance, and this model emits only `"measured"`,
  * `"logged"` or `null`.** `"yours"` and `"suggested"` are legitimate
  * `CycleNeedRow` values — `plans.ts` documents all four on the field and
- * `needs-bars.svelte` renders them — but they describe TARGET provenance and are
- * attached by the Balance section, not by this model. A fixture carrying them is
- * not engine-shaped, and the one that did made adjacent rows mean different
- * things in a single column.
+ * `needs-bars.svelte` renders them — but **nothing in the app sets them**:
+ * `balance-section.svelte` writes those words as prose on the target line, and
+ * only the two `.stories.svelte` files pass them as `src`. They describe TARGET
+ * provenance, so a fixture carrying them is not engine-shaped, and the one that
+ * did made adjacent rows mean different things in a single column.
  */
 export const ENGINE_NEED_ROWS: CycleNeedRow[] = [
   {
@@ -108,28 +117,38 @@ export const ENGINE_NEED_ROWS: CycleNeedRow[] = [
   },
 ];
 
-/** The same cycle with no device sync and nothing logged — the branch where
- *  "actually" disappears, the planned wording takes over, and `src` goes null. */
+/**
+ * The same cycle with no device sync and nothing logged — the branch where
+ * "actually" disappears, the planned wording takes over, and `src` goes null.
+ *
+ * **The values and the notes have to agree, and once they did not.** With
+ * nothing measured, `value` IS `balance.sleepMin`, and that same number decides
+ * the state the note comes from. A round of edits raised both rows to sit
+ * exactly on target while keeping the "under" notes, which made each row
+ * describe a cycle no input can produce: `"8h planned of 8h"` pins sleep to
+ * 465–494 (`hoursish` rounds to the half hour) while `"runs short of the
+ * target"` needs it below 450. 435 and 150 satisfy both halves.
+ */
 export const ENGINE_NEED_ROWS_UNLOGGED: CycleNeedRow[] = [
   {
     label: "Sleep",
     color: "var(--kind-rest)",
-    value: 480,
+    value: 435,
     floor: 420,
     ceil: 540,
     target: 480,
-    amount: "8h planned of 8h",
+    amount: "7½h planned of 8h",
     note: "runs short of the target",
     src: null,
   },
   {
     label: "You time",
     color: "var(--kind-personal)",
-    value: 210,
+    value: 150,
     floor: 120,
     ceil: 300,
     target: 210,
-    amount: "3½h · target 3½h",
+    amount: "2½h · target 3½h",
     note: "squeezed — guard a gap if you can",
     src: null,
   },

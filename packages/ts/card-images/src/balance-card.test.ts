@@ -147,11 +147,16 @@ describe("the balance card", () => {
   // `cycleDonutModel` emits only "measured", "logged" or null.
   //
   // "yours"/"suggested" ARE legitimate `CycleNeedRow` values: `plans.ts`
-  // documents all four on the field, and `needs-bars.svelte` renders them. They
-  // describe TARGET provenance and are attached by the Balance section, not by
-  // this model — so a fixture carrying them is not engine-shaped, and an earlier
-  // one mixed the two axes into one column where adjacent rows meant different
-  // things. The rows here are derived from the model, so they cannot.
+  // documents all four on the field and `needs-bars.svelte` renders them. But
+  // nothing in the app ever SETS them — `balance-section.svelte` writes those
+  // words as prose on the target line, and only the two `.stories.svelte` files
+  // pass them as `src`. So they describe TARGET provenance, a fixture carrying
+  // them is not engine-shaped, and an earlier one mixed the two axes into a
+  // single column where adjacent rows meant different things.
+  //
+  // The rows here are hand-written, NOT derived — deriving them was tried and
+  // reverted (see `test-fixtures.ts`), so this assertion is part of what bounds
+  // the trust rather than a consequence of it.
   it("says which number is speaking", () => {
     const alt = balanceCard.alt(SPEC);
     expect(alt).toContain("measured");
