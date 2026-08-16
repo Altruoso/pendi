@@ -149,11 +149,22 @@ POST /cards            →  CardImageRef   (authenticated; PendiClient.mintCardI
 GET  /cards/{id}.png   →  image/png      (no auth — the id IS the auth)
 ```
 
-**Neither route is built yet.** `PendiClient.mintCardImage` and the types exist
-so the callers can be written against a settled contract instead of waiting, and
-the on-device shell already answers it with `serverOnly`; the API controller is
-still to come, so a mint against a running server 404s today. Everything below
-describes what that controller must do, not what it does.
+Both routes are built — `apps/pendi/api/src/cards/`, two controllers in one
+file because the guard is the only thing separating them. The on-device shell
+answers `mintCardImage` with `serverOnly`, which is still correct: rasterising
+is a server capability.
+
+**Adding a card to `@pendi/card-images`'s registry does not make it mintable.**
+`card-mint-policy.ts` is fail-closed: a kind must be either declared self-only —
+an assertion that its spec carries nothing but the minter's own material — or
+given a policy that verifies the minter's standing, and a kind in neither is
+refused with a 400 naming that file. A card's `spec` arrives from the client, so
+a card that names other people has no other moment at which anything can be
+checked; the cost of the rule is one line per card, and the failure it prevents
+cannot be undone once a link exists. The `watching` rule is already settled:
+only an **accepted** member of the comparison may mint one, and only drawn to
+their **own** spoiler frontier — so its spec must carry `comparisonId` and
+`viewerId` for either half to be checkable.
 
 Two halves, and the asymmetry is the design. Minting is authenticated because
 that is where the owner is decided; serving is not, because the surfaces that
