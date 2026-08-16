@@ -1,4 +1,4 @@
-import { Injectable, type INestApplication } from '@nestjs/common';
+import { type INestApplication, Injectable, Scope } from '@nestjs/common';
 import {
   Cron,
   CronExpression,
@@ -34,6 +34,17 @@ class RivalSweep {
   nightly(): void {}
 }
 
+/**
+ * A `@Cron` the library will NOT mount. `ScheduleExplorer` warns and registers
+ * nothing for a provider whose dependency tree is not static, so this class
+ * declares a decorator that never becomes a job.
+ */
+@Injectable({ scope: Scope.REQUEST })
+class RequestScopedSweep {
+  @Cron(CronExpression.EVERY_HOUR)
+  hourly(): void {}
+}
+
 async function boot(
   ...providers: Array<new (...args: never[]) => object>
 ): Promise<INestApplication> {
@@ -52,7 +63,7 @@ describe('cron registration', () => {
     try {
       expect(
         declaredCrons(app)
-          .map((cron) => cron.site)
+          ?.map((cron) => cron.site)
           .sort(),
       ).toEqual([
         'NamedSweep.hourly',
@@ -74,7 +85,25 @@ describe('cron registration', () => {
     }
   });
 
-  it('fails when two jobs share a name, naming both sites', async () => {
+  it('ignores a @Cron the library declines to mount, and still boots', async () => {
+    // A request-scoped provider is not a lost job — the explorer never offered
+    // it to the scheduler. Counting it would make this check refuse a boot that
+    // is correct, with a message pointing at nothing.
+    const app = await boot(UnnamedSweeps, RequestScopedSweep);
+    try {
+      expect(
+        declaredCrons(app)
+          ?.map((cron) => cron.site)
+          .sort(),
+      ).toEqual(['UnnamedSweeps.hourly', 'UnnamedSweeps.nightly']);
+      expect(app.get(SchedulerRegistry).getCronJobs().size).toBe(2);
+      expect(() => assertEveryCronRegistered(app)).not.toThrow();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('fails when two jobs share a name, naming both sites and the fix', async () => {
     const app = await boot(NamedSweep, RivalSweep);
     try {
       // Two declarations, one surviving job: the loss this guard exists for.
@@ -88,11 +117,16 @@ describe('cron registration', () => {
       }
       expect(thrown).toBeInstanceOf(Error);
       const message = (thrown as Error).message;
-      expect(message).toContain('2 @Cron methods are declared');
-      expect(message).toContain('scheduler holds 1 jobs');
+      // What is wrong, and by how much.
+      expect(message).toContain('2 @Cron methods');
+      expect(message).toContain('only 1 of them became jobs');
+      // Which two, and under what name.
       expect(message).toContain("'sweep'");
       expect(message).toContain('NamedSweep.hourly');
       expect(message).toContain('RivalSweep.nightly');
+      // What it costs, and what to do about it.
+      expect(message).toContain('would never have run');
+      expect(message).toContain('a different name:');
     } finally {
       await app.close();
     }

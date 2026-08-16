@@ -39,6 +39,17 @@ avatars), `valkey` (persistent `valkey-data`), `rabbitmq` (the event bus, on
   `rabbitmq-data` volume; `guest` is removed). The APIs still boot without a
   broker, just without live cross-process updates. Reach the management UI
   (`:15672`) privately — see **[Internal dashboards](#internal-dashboards--private-access)**.
+- **Scheduled work is checked at boot, and the API refuses to serve without it.**
+  `@nestjs/schedule` keys its jobs by `options.name || randomUUID()`, so two
+  `@Cron`s given the same `name:` silently collapse into one at startup and the
+  loser simply never runs again — no error, nothing in any log, and no symptom
+  but the absence. `main.ts` therefore counts the declared decorators against the
+  scheduler's job table after `init()` and throws (exit 1, both colliding sites
+  named) rather than starting with a sweep missing. A container that will not
+  come up with that error is reporting a code defect, not a deploy or
+  environment problem: nothing in the compose, the env, or the volumes can cause
+  or fix it. Every `@Cron` in the API is unnamed today, which is why they all
+  register.
 
 ## 2. The three static apps
 
