@@ -447,6 +447,18 @@ export class TrackerComparisonsService {
    * Swap which of your own trackers feeds this comparison — and, if you were
    * only watching, become a participant in the same act.
    *
+   * **This is something a MEMBER does, so an unanswered invitation is refused
+   * here.** {@link ComparisonMemberRepository.bind} writes `kind: 'participant'`
+   * in the same statement as the tracker, which is right for somebody who is
+   * already in and wrong for a PENDING row: that row records what was OFFERED
+   * until it is answered, and overwriting it would take the watcher door away
+   * from somebody who was invited to watch — converting them into a member whose
+   * days are on show without them ever agreeing to be seen. Refusing costs that
+   * person nothing, because binding never touches `status`: a pending bind left
+   * them exactly as pending as it found them, out of every series and out of
+   * {@link series} itself. The one act that settles the arrangement is
+   * {@link accept}, and it carries a `trackerId` of its own.
+   *
    * Ownership is re-checked here and not just on accept: the bind is the ONLY
    * thing that decides whose series other people see.
    *
@@ -464,6 +476,11 @@ export class TrackerComparisonsService {
     req: BindComparisonTrackerRequest,
   ): Promise<TrackerComparison> {
     const ctx = await this.loadForMember(userId, id);
+    if (ctx.me.status !== 'accepted') {
+      throw new BadRequestException(
+        'Accept the invitation first — the same tracker can come with it.',
+      );
+    }
     await this.requireOwnTracker(userId, req.trackerId);
     await this.members.bind(id, userId, req.trackerId);
 

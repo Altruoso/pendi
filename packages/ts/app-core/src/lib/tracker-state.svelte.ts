@@ -27,6 +27,7 @@ import type {
 	UpdateTrackerGroupRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+import { isGone } from './api-errors.js';
 // The store's agreement with the server about what a patch MEANS — in a plain
 // module so it can be tested on its own (`tracker-patch.test.ts`).
 import { applyTrackerPatch } from './tracker-patch.js';
@@ -82,9 +83,25 @@ class TrackerStateStore {
 					const t = await api.getTracker(id);
 					this.#cache.set(id, t ?? null);
 				} catch (err) {
-					// No tracker backend in this mode: leave uncached so a later read retries,
-					// unless the server is simply required (then treat as missing).
-					if (err instanceof ServerRequiredError) this.#cache.set(id, null);
+					// Two settled ways to be missing, and everything else is a FAILURE
+					// left uncached so a later read retries.
+					//
+					// A 404 is the deleted tracker, settling to the `null` this method's
+					// contract already promises. It is the ONLY way that answer arrives
+					// on the hosted path — `tracker.controller.ts` throws
+					// `NotFoundException` for a row that is gone, so the `t ?? null`
+					// above only ever fires for an adapter that returns no row at all.
+					//
+					// The Tracker widget draws its "Set up a tracker" invitation from
+					// this `null`, and its LOADING pulse from `undefined`, so until this
+					// branch existed a widget pointing at a deleted tracker pulsed
+					// forever — and re-issued the dead request on every re-render, since
+					// nothing ever settled.
+					//
+					// The other is a mode with no tracker backend. Neither is offline or
+					// a 5xx: `null` there would replace a live heatmap with that same
+					// invitation, asking somebody to set up a tracker they already have.
+					if (err instanceof ServerRequiredError || isGone(err)) this.#cache.set(id, null);
 				} finally {
 					this.#inflight.delete(id);
 				}

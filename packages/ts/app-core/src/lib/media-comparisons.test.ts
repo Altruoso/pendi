@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediaComparison, MediaComparisonProgressResponse } from '@pendi/types';
+// The REAL error the client throws for a non-OK response, so what these tests
+// hand the store is the shape the store will actually meet — `status` and all —
+// rather than a stand-in that happens to satisfy whatever the code checks.
+import { PendiApiError } from '@pendi/client';
 
 /**
  * The positions read: when it fetches, when it deliberately does not, and what
@@ -25,9 +29,11 @@ import type { MediaComparison, MediaComparisonProgressResponse } from '@pendi/ty
 const h = vi.hoisted(() => {
 	(globalThis as Record<string, unknown>).$state = <T>(v: T): T => v;
 	return {
+		getMediaComparison: vi.fn<(id: string) => Promise<MediaComparison>>(),
 		getMediaComparisonProgress: vi.fn<(id: string) => Promise<MediaComparisonProgressResponse>>(),
 		acceptMediaComparison: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>(),
-		listMediaComparisons: vi.fn<() => Promise<MediaComparison[]>>()
+		listMediaComparisons: vi.fn<() => Promise<MediaComparison[]>>(),
+		bindMediaComparisonMedia: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>()
 	};
 });
 
@@ -36,9 +42,11 @@ class ServerRequiredError extends Error {}
 vi.mock('./api.js', () => ({
 	ServerRequiredError,
 	api: {
+		getMediaComparison: (id: string) => h.getMediaComparison(id),
 		getMediaComparisonProgress: (id: string) => h.getMediaComparisonProgress(id),
 		acceptMediaComparison: (id: string, input: unknown) => h.acceptMediaComparison(id, input),
-		listMediaComparisons: () => h.listMediaComparisons()
+		listMediaComparisons: () => h.listMediaComparisons(),
+		bindMediaComparisonMedia: (id: string, input: unknown) => h.bindMediaComparisonMedia(id, input)
 	}
 }));
 
@@ -82,8 +90,150 @@ function deferred<T>() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	h.getMediaComparison.mockResolvedValue(comparison());
 	h.getMediaComparisonProgress.mockResolvedValue(answer());
 	h.listMediaComparisons.mockResolvedValue([]);
+});
+
+/**
+ * Reading one comparison by id: the difference between GONE and FAILED.
+ *
+ * `/social/watch/<id>` is where a push about a comparison lands, and a person
+ * tapping an older one after declining it, stepping out of it, or after the
+ * steward ended it is completely ordinary. The page draws its skeleton for
+ * `undefined` and "This one isn't here any more." for `null`, so which of the
+ * two the store settles on IS what that person is told.
+ *
+ * The API answers a plain 404 for all three of those — and for a friendship that
+ * has lapsed — deliberately refusing to say which, so an id cannot be used to
+ * probe for one. Everything else that can reject is a FAILURE and must stay
+ * uncached: a comparison the person is still in must never be reported as gone
+ * because a request timed out.
+ */
+describe('reading one comparison', () => {
+	/** The third state, and the one that makes the other two mean something: the
+	 *  same call that answers `null` for a 404 and stays `undefined` on a failure
+	 *  does hand back the row when the server has it. Without this the whole
+	 *  success write could be deleted — cache and generation guard together — and
+	 *  every other test here would still pass, because each of them asserts on a
+	 *  read that failed. `/social/watch/<id>` would then hold its skeleton forever
+	 *  for a comparison that DOES exist: the same defect this file was opened for,
+	 *  arrived at from the opposite side. */
+	it('settles with the comparison when the server has it, and asks once', async () => {
+		const store = await freshStore();
+
+		expect(store.get(ID)).toBeUndefined();
+		await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+
+		store.get(ID);
+		expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
+	});
+
+	it('settles as null for a 404, so the page can say it is not here any more', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(
+			new PendiApiError(404, 'Pendi API 404 Not Found for /media-comparisons/c1', {
+				detail: 'No such comparison'
+			})
+		);
+
+		store.get(ID);
+		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
+
+		// And that is the ANSWER, not a gap: re-reading it asks nobody.
+		store.get(ID);
+		expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
+	});
+
+	/**
+	 * The other half of the same rule, and the one a fix keyed on the error CLASS
+	 * rather than on its status would get wrong: a 5xx is the same
+	 * `PendiApiError`, and it means the read failed, not that the comparison
+	 * ended.
+	 *
+	 * The retry is what proves the entry stayed uncached. `#inflight` is only
+	 * cleared in the `finally`, so a second request cannot go out until the first
+	 * has settled — and a cached answer would short-circuit `get` before it ever
+	 * asked again.
+	 */
+	it('leaves a 5xx uncached, so a later read retries instead of reporting it gone', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(
+			new PendiApiError(503, 'Pendi API 503 Service Unavailable for /media-comparisons/c1')
+		);
+
+		store.get(ID);
+		await vi.waitFor(() => {
+			expect(store.get(ID)).toBeUndefined();
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	/** Offline is not gone either. This is the shape a failed `fetch` actually
+	 *  throws, and it carries no status at all. */
+	it('leaves a network failure uncached', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		store.get(ID);
+		await vi.waitFor(() => {
+			expect(store.get(ID)).toBeUndefined();
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	/**
+	 * **404 and nothing adjacent to it.** The 4xx neighbours are refusals, and a
+	 * refusal says nothing about whether the comparison exists. 400 is no longer
+	 * hypothetical on this feature: the service answers one for a bind attempted
+	 * on an invitation nobody has answered yet, so the status now travels these
+	 * same paths with a live meaning of its own.
+	 *
+	 * This is the test that holds `isGone` to the single status it names; widen it
+	 * to any 4xx and a person still in a comparison is told it ended.
+	 */
+	it('leaves a 400 uncached — a refusal is not a disappearance', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(
+			new PendiApiError(400, 'Pendi API 400 Bad Request for /media-comparisons/c1')
+		);
+
+		store.get(ID);
+		await vi.waitFor(() => {
+			expect(store.get(ID)).toBeUndefined();
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	/**
+	 * **A refusal is not a disappearance.** The service refuses `bind` for a
+	 * member who has not answered their invitation yet, with a 400; this store
+	 * settles a row to `null` for a 404. Two different numbers on purpose —
+	 * `null` is the page saying "This one isn't here any more.", and a comparison
+	 * somebody was just refused a bind on is still there, with their invitation
+	 * still open on it.
+	 *
+	 * What keeps that true is that `bind` does not catch at all: the rejection
+	 * goes straight to the caller and no cache is touched on the way. That is the
+	 * property pinned here — a `bind` that grew a `catch` and settled the row from
+	 * it fails this test. The 400 never reaches `isGone`, so this says nothing
+	 * about that predicate's breadth; the 400 read above is what holds it to 404
+	 * alone. Same seam and same reasoning as `comparisons-store.test.ts`, which
+	 * mirrors this store.
+	 */
+	it('leaves the comparison standing when a bind is refused', async () => {
+		const store = await freshStore();
+		await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+
+		h.bindMediaComparisonMedia.mockRejectedValue(
+			new PendiApiError(400, 'Pendi API 400 Bad Request for /media-comparisons/c1/media', {
+				detail: 'Accept the invitation first — your copy can come with it.'
+			})
+		);
+		await expect(store.bind(ID, { mediaId: 'm1' })).rejects.toMatchObject({ status: 400 });
+
+		expect(store.get(ID)?.title).toBe('Frieren');
+	});
 });
 
 describe('the first read', () => {
