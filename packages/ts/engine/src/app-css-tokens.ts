@@ -18,8 +18,8 @@
 // rejected for the obvious reason and a less obvious one. app.css does not
 // state a theme's palette in one place: `light` declares twenty surface tokens
 // and inherits every kind/energy/lens hue from the bare `:root` block, and the
-// accent blocks lift three of the seven accents on dark families and leave the
-// other four alone. A transcription is therefore a manual CASCADE EVALUATION,
+// accent blocks lift five of the seven accents on dark families and leave the
+// other two alone. A transcription is therefore a manual CASCADE EVALUATION,
 // which is exactly the kind of thing a person gets right once and never again.
 //
 // So this evaluates the cascade properly rather than pattern-matching it: match
@@ -391,11 +391,14 @@ export function extractTokens(css: string): ExtractedTokens {
       dark: darkThemes.has(theme),
     });
     for (const token of ACCENT_TOKENS) delete all[token];
-    // `:root` states the Dawn+Clementine `--primary-mark` so a pre-JS first
-    // paint is correct, and a bare `:root` matches every theme — so without
-    // this the table would carry Dawn's corrected accent as though it were
-    // Sand's. Dropped for the same reason it is not carried per accent: it is
-    // a function of BOTH axes, and this map is keyed by one.
+    // A theme is computed with NO accent in the element state, so none of the
+    // `[data-theme][data-accent]` overrides match and `--primary-mark` here is
+    // always the `:root` identity, `var(--primary)` — i.e. the UNCORRECTED
+    // accent, which is exactly the value the token exists to replace. Carrying
+    // it would hand every card a mark that silently undoes the correction on
+    // the 14 pairings that need it. It cannot be fixed by picking a better
+    // sample either: the value is a function of BOTH axes and this map is keyed
+    // by one, which is the same reason `pick` does not carry it per accent.
     // `--kind-*-mark` is deliberately NOT dropped: a kind's correction depends
     // only on the theme's own paper, so a theme-keyed map states it exactly.
     for (const token of ACCENT_DERIVED_TOKENS) delete all[token];
@@ -405,7 +408,7 @@ export function extractTokens(css: string): ExtractedTokens {
   const accents: ExtractedTokens["accents"] = {};
   for (const accent of [...accentNames].sort()) {
     // A light-family theme and a dark-family one, so the `.dark:root[data-accent]`
-    // lift is captured for the three accents that take one and the other four
+    // lift is captured for the five accents that take one and the other two
     // come back identical — which is exactly what the stylesheet says.
     const pick = (state: ElementState): TokenMap => {
       const all = computeTokens(rules, state);

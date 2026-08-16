@@ -50,7 +50,7 @@
 		aria-valuetext={label}
 	>
 		<div
-			class="bg-primary h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none"
+			class="bg-primary-mark h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none"
 			style="width:{(fill * 100).toFixed(2)}%"
 		></div>
 	</div>

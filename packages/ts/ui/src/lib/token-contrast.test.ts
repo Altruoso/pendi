@@ -6,7 +6,7 @@
 //
 //   1. `--primary-mark` on any mark surface — a dot, a bar, an icon, a numeral.
 //      **3:1**, WCAG 2.2's non-text contrast bar for a graphical object (it is
-//      also the large-text bar). 12 of the 49 theme × accent pairings failed
+//      also the large-text bar). 14 of the 49 theme × accent pairings failed
 //      this on the raw accent, the shipped Dawn × Clementine default included.
 //   2. `--primary` under `--primary-foreground` — the accent as a FILL with text
 //      on it. **4.5:1**, because the dominant consumer is `button.svelte`, whose
@@ -14,8 +14,10 @@
 //      is ordinary body text and gets no large-text discount. 7 of the 14
 //      accent × family pairings failed this.
 //   3. `--kind-*-mark` on any mark surface — a kind of time drawn as a solid
-//      bar. **3:1** again, same reasoning as (1). 6 of the 42 theme × kind
-//      pairings failed, all on the two lightest themes.
+//      bar. **3:1** again, same reasoning as (1). 7 of the 42 theme × kind
+//      pairings failed, all of them on Light and Dawn. (Not "the two lightest
+//      themes" — Contrast's paper is lighter than Dawn's, at 0.913 relative
+//      luminance against 0.895, and it has no kind failure at all.)
 //
 // "Any mark surface" is `MARK_SURFACES` below, and it is not just the page —
 // see that constant for why a ground-only guarantee is not one.
@@ -47,6 +49,7 @@ import {
 	formatRgba,
 	oklabDistance,
 	quantise,
+	relativeLuminance,
 	resolveRgba,
 	stylesheetCascade,
 	type Rgba,
@@ -88,31 +91,47 @@ const KIND_MIN_DISTANCE = 0.03;
 const MARK_SURFACES = ['background', 'card', 'popover'] as const;
 
 /**
- * The mark rule: move in lightness until EVERY surface clears the floor.
+ * The mark rule: the smallest lightness move whose WORST case — every surface,
+ * with the one-byte conversion allowance of {@link worstRatio} — clears the
+ * floor.
  *
- * Applied to fixpoint rather than once per surface, because correcting away
- * from one surface can leave another binding. All of a theme's surfaces sit on
- * the same side of the mark, so this converges immediately in practice; the
- * loop is there so the rule is stated correctly rather than incidentally.
+ * Two loops, and both are load-bearing. The inner one applies the correction
+ * against each surface to fixpoint, because correcting away from one surface
+ * can leave another binding. The outer one raises the target the search is
+ * given until the ALLOWANCE is satisfied, since `ensureContrast` knows only how
+ * to hit a ratio exactly and cannot be asked for headroom directly.
  */
 function markFor(raw: Rgba, lookup: TokenLookup): Rgba {
-	let current = raw;
-	for (let pass = 0; pass < 8; pass++) {
-		const before = formatRgba(quantise(current));
-		for (const surface of MARK_SURFACES) {
-			current = ensureContrast(current, resolveRgba(`var(--${surface})`, lookup), MARK_MIN);
+	const surfaces = MARK_SURFACES.map((s) => resolveRgba(`var(--${s})`, lookup));
+	const clears = (c: Rgba) => surfaces.every((s) => worstRatio(c, s) >= MARK_MIN);
+	if (clears(raw)) return raw;
+	for (let target = MARK_MIN; target < MARK_MIN + 1; target += 0.002) {
+		let current = raw;
+		for (let pass = 0; pass < 8; pass++) {
+			const before = formatRgba(quantise(current));
+			for (const surface of surfaces) current = ensureContrast(current, surface, target);
+			if (formatRgba(quantise(current)) === before) break;
 		}
-		if (formatRgba(quantise(current)) === before) break;
+		if (clears(current)) return current;
 	}
-	return current;
+	throw new Error('no lightness clears the mark floor with a conversion allowance');
 }
 
-/** The weakest contrast a token expression has against any mark surface. */
+/**
+ * The weakest contrast a token expression has against any mark surface, with
+ * the one-byte conversion allowance applied. See {@link worstRatio}.
+ */
 function worstOnSurfaces(value: string, lookup: TokenLookup): number {
-	return Math.min(...MARK_SURFACES.map((surface) => ratio(value, `var(--${surface})`, lookup)));
+	return Math.min(
+		...MARK_SURFACES.map((surface) => worstRatioOf(value, `var(--${surface})`, lookup))
+	);
 }
 
 const ACCENTS = AppearanceAccent.options;
+/**
+ * The six kinds of time. Held apart from each other by the distinctness guard
+ * below, because they are one language and are read against each other.
+ */
 const KINDS = [
 	'kind-work',
 	'kind-rest',
@@ -121,6 +140,19 @@ const KINDS = [
 	'kind-connection',
 	'kind-personal'
 ] as const;
+
+/**
+ * Every hue that takes the mark correction: the six kinds plus the two
+ * cross-budget LENSES.
+ *
+ * `leisure` and `mind` are deliberately not kinds — DESIGN.md calls them
+ * character, not kinds of time, and their hues are chosen to sit unlike every
+ * kind. But they are drawn exactly the same way (`comparison-chart` puts all
+ * eight on one plot as series lines) and they fail exactly the same way: raw,
+ * they are the two faintest marks in the system on Dawn, at 2.68 and 2.44. So
+ * they take the same rule and the same floor.
+ */
+const MARK_HUES = [...KINDS, 'leisure', 'mind'] as const;
 
 /** The tokens `<html>` computes for one appearance, through the real cascade. */
 function lookupFor(theme: ConcreteAppearanceTheme, accent: AccentName): TokenLookup {
@@ -134,16 +166,45 @@ function lookupFor(theme: ConcreteAppearanceTheme, accent: AccentName): TokenLoo
 	return (name) => tokens[name];
 }
 
+/** One 8-bit step, the unit of disagreement between two colour converters. */
+const BYTE = 1 / 255;
+
 /**
- * Contrast between two token expressions, on the 8 bits a screen paints.
+ * Contrast after moving BOTH colours one byte toward each other.
  *
- * Quantised on both sides deliberately: `ensureContrast` searches on 8-bit
- * values because that is what ships, and measuring the float intermediates
- * instead reports a near-miss (2.9987:1) for a colour that is correct in every
- * pixel anyone can see.
+ * This is the number the floors are actually held to, and the reason is that
+ * nothing pins the browser's arithmetic to ours. Every token here is authored
+ * in `oklch()` and so is every surface; Chrome converts them with CSS Color 4
+ * gamut mapping, while `oklchToRgba` reduces chroma by binary search. The two
+ * agree closely but are not the same algorithm, and a value sized to land
+ * exactly on 3.0 would ship UNDER the floor the moment one channel rounded the
+ * other way — with this suite still green forever, because it measures our
+ * conversion and not the painted pixel.
+ *
+ * A one-byte allowance in either colour costs about 0.04 of a ratio, which is
+ * far more than the margin a bare `>= 3` leaves (the tightest pairing sat at
+ * 3.0016). Both operands move because both are converted. Contrast is monotone
+ * in luminance, so the worst case is simply each colour stepped toward the
+ * other — no need to enumerate the 729 combinations.
  */
-function ratio(a: string, b: string, lookup: TokenLookup): number {
-	return contrastRatio(quantise(resolveRgba(a, lookup)), quantise(resolveRgba(b, lookup)));
+function worstRatio(a: Rgba, b: Rgba): number {
+	const qa = quantise(a);
+	const qb = quantise(b);
+	const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
+	const step = (c: Rgba, d: number): Rgba =>
+		quantise({
+			r: clamp01(c.r + d * BYTE),
+			g: clamp01(c.g + d * BYTE),
+			b: clamp01(c.b + d * BYTE),
+			a: c.a
+		});
+	const aIsDarker = relativeLuminance(qa) < relativeLuminance(qb);
+	return contrastRatio(step(qa, aIsDarker ? 1 : -1), step(qb, aIsDarker ? -1 : 1));
+}
+
+/** {@link worstRatio} between two token expressions. */
+function worstRatioOf(a: string, b: string, lookup: TokenLookup): number {
+	return worstRatio(resolveRgba(a, lookup), resolveRgba(b, lookup));
 }
 
 const PAIRS = CONCRETE_APPEARANCE_THEMES.flatMap((theme) =>
@@ -168,7 +229,7 @@ describe('the accent as a mark on its own surface', () => {
 	 * accent already clears the floor it is handed back untouched.
 	 *
 	 * This is the property that keeps a mark the person's own accent rather than
-	 * a system-chosen approximation of it — 37 of the 49 pairings take this
+	 * a system-chosen approximation of it — 35 of the 49 pairings take this
 	 * branch. Without it, "every mark passes" could be satisfied by darkening
 	 * every accent on every theme, which would pass the sweep above and quietly
 	 * repaint the whole product.
@@ -201,19 +262,19 @@ describe('the accent as a fill, with text on it', () => {
 
 	it.each(FILLS)('--primary-foreground clears 4.5:1 on $accent / $family', ({ theme, accent }) => {
 		const lookup = lookupFor(theme, accent);
-		expect(ratio('var(--primary)', 'var(--primary-foreground)', lookup)).toBeGreaterThanOrEqual(
-			FILL_MIN
-		);
+		expect(
+			worstRatioOf('var(--primary)', 'var(--primary-foreground)', lookup)
+		).toBeGreaterThanOrEqual(FILL_MIN);
 	});
 });
 
 describe('the kind family as a bar on its own surface', () => {
 	const KIND_PAIRS = CONCRETE_APPEARANCE_THEMES.flatMap((theme) =>
-		KINDS.map((kind) => ({ theme, kind }))
+		MARK_HUES.map((kind) => ({ theme, kind }))
 	);
 
-	it('covers every theme × kind pairing', () => {
-		expect(KIND_PAIRS).toHaveLength(7 * 6);
+	it('covers every theme × kind pairing, lenses included', () => {
+		expect(KIND_PAIRS).toHaveLength(7 * 8);
 	});
 
 	it.each(KIND_PAIRS)('--$kind-mark clears 3:1 on $theme', ({ theme, kind }) => {
@@ -300,15 +361,14 @@ describe('the shipped literals still match the rule that generated them', () => 
 
 	// The kind family takes the SAME rule — that is the point of it being one
 	// function rather than two hand-tuned tables — so it is pinned the same way.
-	it.each(CONCRETE_APPEARANCE_THEMES.flatMap((theme) => KINDS.map((kind) => ({ theme, kind }))))(
-		'--$kind-mark is the rule’s answer on $theme',
-		({ theme, kind }) => {
-			const lookup = lookupFor(theme, 'clementine');
-			expectMatchesRule(
-				resolveRgba(`var(--${kind}-mark)`, lookup),
-				markFor(resolveRgba(`var(--${kind})`, lookup), lookup),
-				`${theme}/${kind}`
-			);
-		}
-	);
+	it.each(
+		CONCRETE_APPEARANCE_THEMES.flatMap((theme) => MARK_HUES.map((kind) => ({ theme, kind })))
+	)('--$kind-mark is the rule’s answer on $theme', ({ theme, kind }) => {
+		const lookup = lookupFor(theme, 'clementine');
+		expectMatchesRule(
+			resolveRgba(`var(--${kind}-mark)`, lookup),
+			markFor(resolveRgba(`var(--${kind})`, lookup), lookup),
+			`${theme}/${kind}`
+		);
+	});
 });

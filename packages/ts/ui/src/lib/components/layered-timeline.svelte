@@ -526,7 +526,7 @@
 								n.blockedBy && 'border-dashed opacity-80',
 								drag?.i === idx && 'z-20 shadow-lg',
 								onMove && 'select-none [-webkit-touch-callout:none]',
-								'hover:ring-primary/40 hover:ring-1'
+								'hover:ring-primary-mark/40 hover:ring-1'
 							)}
 							style="left:{leftPct}%; width:max({widthPct}%, 10px); top:{lane.col *
 								(BAR_H + BAR_GAP)}px; height:{BAR_H}px"

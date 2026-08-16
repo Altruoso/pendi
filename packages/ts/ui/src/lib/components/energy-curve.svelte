@@ -42,7 +42,7 @@
 </script>
 
 <svg
-	class={cn('text-primary h-full w-full', className)}
+	class={cn('text-primary-mark h-full w-full', className)}
 	viewBox="0 0 {W} {H}"
 	preserveAspectRatio="none"
 	aria-label="Your predicted energy through the day — higher to the right."

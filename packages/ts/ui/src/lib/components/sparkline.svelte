@@ -18,7 +18,7 @@
 		data,
 		variant = 'line',
 		height = 40,
-		color = 'var(--primary)',
+		color = 'var(--primary-mark)',
 		goal,
 		band,
 		markLast = false,

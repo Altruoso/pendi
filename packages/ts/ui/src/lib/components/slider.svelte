@@ -75,7 +75,7 @@
 				data-slot="slider-track"
 				class="bg-muted relative h-2 w-full grow overflow-hidden rounded-full"
 			>
-				<SliderPrimitive.Range data-slot="slider-range" class="bg-primary absolute h-full" />
+				<SliderPrimitive.Range data-slot="slider-range" class="bg-primary-mark absolute h-full" />
 			</span>
 			{#if ticks}
 				{#each ticks as t (t)}
@@ -89,7 +89,7 @@
 				<SliderPrimitive.Thumb
 					index={thumb.index}
 					data-slot="slider-thumb"
-					class="border-primary bg-background ring-ring/40 block size-5 rounded-full border-2 shadow-sm transition-colors focus-visible:ring-4 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+					class="border-primary-mark bg-background ring-ring/40 block size-5 rounded-full border-2 shadow-sm transition-colors focus-visible:ring-4 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
 				/>
 			{/each}
 		{/snippet}

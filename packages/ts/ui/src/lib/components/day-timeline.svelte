@@ -1066,13 +1066,13 @@
 								place.depth > 0 && 'shadow-sm',
 								missed && 'opacity-55',
 								block.blockedBy && 'border-dashed opacity-80',
-								block.id === currentId && 'ring-primary ring-2 ring-inset',
-								block.uid === focusedUid && 'pendi-focus-pulse ring-primary ring-2',
-								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
+								block.id === currentId && 'ring-primary-mark ring-2 ring-inset',
+								block.uid === focusedUid && 'pendi-focus-pulse ring-primary-mark ring-2',
+								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary-mark/50',
 								interactive &&
 									!fact &&
 									!imported &&
-									'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
+									'hover:ring-primary-mark/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 							)}
 							style="top:{blockTop}px; height:{blockH}px; {xStyle(place, 1)}; z-index:{drag?.id ===
 							block.id
@@ -1228,21 +1228,22 @@
 										</span>
 									{/if}
 									{#if block.outcome}
-										<!-- 11px, so the bar is 4.5:1 and the accent family does not
-										     reach it. Worse, this label does not sit on a mark surface:
-										     its own `bg-primary/10` pulls the local ground TOWARD the
-										     label, so the pair measures 2.92 on the shipped default and
-										     2.75 at worst — under even the 3:1 the mark guarantees on
-										     `--background`/`--card`/`--popover`. `--primary-mark` is
-										     used because it is strictly the better of the two tokens,
-										     but this chip is a known shortfall that a token cannot fix:
-										     it needs a foreground label or a deeper tint. -->
+										<!-- A FILLED chip, not a tinted one, and the fill is why. At
+										     11px this label owes 4.5:1, and colour is its only
+										     difference from "skipped" — there is no icon and the words
+										     are the same length. On a 10% accent tint it measured
+										     2.89:1 against the block's own kind-tinted ground, which no
+										     member of the mark family can fix: the tint pulls the
+										     ground toward the label faster than the label can move.
+										     `bg-primary text-primary-foreground` now measures 4.90 and
+										     is the same pattern the "skipped" branch on the line below
+										     already uses. -->
 										<span
 											class={cn(
 												'rounded-full px-2 py-0.5 text-[11px] font-medium',
 												missed
 													? 'bg-muted text-muted-foreground'
-													: 'bg-primary/10 text-primary-mark'
+													: 'bg-primary text-primary-foreground'
 											)}
 										>
 											{missed ? 'skipped' : 'done'}
@@ -1319,7 +1320,7 @@
 					<!-- Hover indicator for the add-rail: a line + time chip at the snapped slot. -->
 					{#if railMin != null}
 						<div
-							class="border-primary/50 pointer-events-none absolute inset-x-0 z-30 border-t border-dashed"
+							class="border-primary-mark/50 pointer-events-none absolute inset-x-0 z-30 border-t border-dashed"
 							style="top:{y(railMin)}px"
 						>
 							<span
@@ -1432,7 +1433,7 @@
 	}
 	@keyframes pendi-focus-pulse {
 		0% {
-			box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary) 55%, transparent);
+			box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary-mark) 55%, transparent);
 		}
 		70% {
 			box-shadow: 0 0 0 10px transparent;

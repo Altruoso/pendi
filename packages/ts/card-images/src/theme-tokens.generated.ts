@@ -47,6 +47,8 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
       "kind-break-mark": "var(--kind-break)",
       "kind-connection-mark": "var(--kind-connection)",
       "kind-personal-mark": "var(--kind-personal)",
+      "leisure-mark": "var(--leisure)",
+      "mind-mark": "var(--mind)",
       "chart-1": "var(--primary)",
       "chart-2": "var(--kind-movement)",
       "chart-3": "var(--kind-work)",
@@ -104,6 +106,8 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
       "kind-break-mark": "var(--kind-break)",
       "kind-connection-mark": "var(--kind-connection)",
       "kind-personal-mark": "var(--kind-personal)",
+      "leisure-mark": "var(--leisure)",
+      "mind-mark": "var(--mind)",
       "chart-1": "var(--primary)",
       "chart-2": "var(--kind-movement)",
       "chart-3": "var(--kind-work)",
@@ -157,10 +161,12 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
       mind: "oklch(0.68 0.1 195)",
       "kind-work-mark": "var(--kind-work)",
       "kind-rest-mark": "var(--kind-rest)",
-      "kind-movement-mark": "oklch(0.6265 0.1188 150.3)",
-      "kind-break-mark": "oklch(0.6513 0.1197 54.8)",
-      "kind-connection-mark": "oklch(0.6576 0.1296 20)",
-      "kind-personal-mark": "oklch(0.6372 0.0896 109.4)",
+      "kind-movement-mark": "oklch(0.6233 0.1188 150.2)",
+      "kind-break-mark": "oklch(0.6449 0.1199 54.7)",
+      "kind-connection-mark": "oklch(0.6516 0.1298 19.5)",
+      "kind-personal-mark": "oklch(0.6306 0.0896 109.5)",
+      "leisure-mark": "oklch(0.6515 0.1208 330.5)",
+      "mind-mark": "oklch(0.6249 0.0998 195.8)",
       "chart-1": "var(--primary)",
       "chart-2": "var(--kind-movement)",
       "chart-3": "var(--kind-work)",
@@ -218,6 +224,8 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
       "kind-break-mark": "var(--kind-break)",
       "kind-connection-mark": "var(--kind-connection)",
       "kind-personal-mark": "var(--kind-personal)",
+      "leisure-mark": "var(--leisure)",
+      "mind-mark": "var(--mind)",
       "chart-1": "var(--primary)",
       "chart-2": "var(--kind-movement)",
       "chart-3": "var(--kind-work)",
@@ -271,10 +279,12 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
       mind: "oklch(0.68 0.1 195)",
       "kind-work-mark": "var(--kind-work)",
       "kind-rest-mark": "var(--kind-rest)",
-      "kind-movement-mark": "oklch(0.6552 0.1193 150.1)",
-      "kind-break-mark": "oklch(0.6777 0.1201 54.8)",
-      "kind-connection-mark": "var(--kind-connection)",
+      "kind-movement-mark": "oklch(0.6488 0.1194 150.1)",
+      "kind-break-mark": "oklch(0.6714 0.1203 54.7)",
+      "kind-connection-mark": "oklch(0.679 0.1311 19.9)",
       "kind-personal-mark": "var(--kind-personal)",
+      "leisure-mark": "oklch(0.6775 0.1208 329.9)",
+      "mind-mark": "oklch(0.6507 0.0997 195.8)",
       "chart-1": "var(--primary)",
       "chart-2": "var(--kind-movement)",
       "chart-3": "var(--kind-work)",
@@ -332,6 +342,8 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
       "kind-break-mark": "var(--kind-break)",
       "kind-connection-mark": "var(--kind-connection)",
       "kind-personal-mark": "var(--kind-personal)",
+      "leisure-mark": "var(--leisure)",
+      "mind-mark": "var(--mind)",
       "chart-1": "var(--primary)",
       "chart-2": "var(--kind-movement)",
       "chart-3": "var(--kind-work)",
@@ -389,6 +401,8 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
       "kind-break-mark": "var(--kind-break)",
       "kind-connection-mark": "var(--kind-connection)",
       "kind-personal-mark": "var(--kind-personal)",
+      "leisure-mark": "var(--leisure)",
+      "mind-mark": "var(--mind)",
       "chart-1": "var(--primary)",
       "chart-2": "var(--kind-movement)",
       "chart-3": "var(--kind-work)",
@@ -426,7 +440,7 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
   };
 
 /** Each accent's `--primary` family. The dark entry carries app.css's
- *  dark-family lift, which only three of the seven accents take. */
+ *  dark-family lift, which five of the seven accents take. */
 export const ACCENT_TOKENS: Readonly<
   Record<
     AppearanceAccent,
@@ -460,7 +474,7 @@ export const ACCENT_TOKENS: Readonly<
   lavender: {
     light: {
       primary: "oklch(0.6 0.11 300)",
-      "primary-foreground": "oklch(0.1901 0.0407 301.1)",
+      "primary-foreground": "oklch(0.1769 0.0412 300.7)",
       ring: "oklch(0.6 0.11 300 / 0.55)",
     },
     dark: {
@@ -472,7 +486,7 @@ export const ACCENT_TOKENS: Readonly<
   sage: {
     light: {
       primary: "oklch(0.6 0.08 150)",
-      "primary-foreground": "oklch(0.2173 0.0393 150.2)",
+      "primary-foreground": "oklch(0.2088 0.0395 150)",
       ring: "oklch(0.6 0.08 150 / 0.55)",
     },
     dark: {
@@ -484,7 +498,7 @@ export const ACCENT_TOKENS: Readonly<
   sky: {
     light: {
       primary: "oklch(0.62 0.11 235)",
-      "primary-foreground": "oklch(0.2442 0.0406 236.4)",
+      "primary-foreground": "oklch(0.236 0.0407 236.6)",
       ring: "oklch(0.62 0.11 235 / 0.55)",
     },
     dark: {
@@ -508,7 +522,7 @@ export const ACCENT_TOKENS: Readonly<
   terracotta: {
     light: {
       primary: "oklch(0.58 0.13 40)",
-      "primary-foreground": "oklch(0.124 0.039 39.9)",
+      "primary-foreground": "oklch(0.0909 0.0373 29.2)",
       ring: "oklch(0.58 0.13 40 / 0.55)",
     },
     dark: {
@@ -607,6 +621,8 @@ export const THEME_ALIASES: TokenMap = {
   "color-kind-break-mark": "var(--kind-break-mark)",
   "color-kind-connection-mark": "var(--kind-connection-mark)",
   "color-kind-personal-mark": "var(--kind-personal-mark)",
+  "color-leisure-mark": "var(--leisure-mark)",
+  "color-mind-mark": "var(--mind-mark)",
   "color-chart-1": "var(--chart-1)",
   "color-chart-2": "var(--chart-2)",
   "color-chart-3": "var(--chart-3)",

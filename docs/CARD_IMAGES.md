@@ -89,7 +89,7 @@ combination nobody hand-tuned, and two of them bite:
   measures **1.73:1 for Honey on Sand** and 2.25:1 for Clementine on Sand,
   against WCAG's 3:1. `t.mark` is that colour moved in lightness only — same
   hue, same chroma, the smallest step that clears 3:1 — which is exactly the
-  move app.css already makes by hand when it lifts three accents on the dark
+  move app.css already makes by hand when it lifts five accents on the dark
   families. Where the raw accent already clears the bar it is returned untouched.
 - **`t.edgeColor` and `t.containerEdge` for a card's outer edge.** `--border` is
   tuned for a surface on a known background; a card image lands on a surface this

@@ -69,13 +69,23 @@
  * list where the viewer is not first, which is why every surface passes explicit
  * colours and the positional default is only ever a floor.
  */
+/**
+ * The MARK members, not the raw hues.
+ *
+ * A series line is a graphical object drawn on the chart's own surface, so it
+ * owes 3:1 there — and the raw hues do not pay it: on Dawn, `--mind` measures
+ * 2.44 and `--leisure` 2.68 against the page. The `-mark` sibling is the same
+ * hue and chroma moved in lightness only, so the palette keeps every one of the
+ * separations described above; on the ten theme × token pairings that already
+ * cleared the floor it resolves to the identical colour.
+ */
 export const COMPARISON_PALETTE = [
-	'var(--kind-work)',
-	'var(--kind-break)',
-	'var(--kind-movement)',
-	'var(--leisure)',
-	'var(--mind)',
-	'var(--kind-connection)',
-	'var(--kind-rest)',
-	'var(--kind-personal)'
+	'var(--kind-work-mark)',
+	'var(--kind-break-mark)',
+	'var(--kind-movement-mark)',
+	'var(--leisure-mark)',
+	'var(--mind-mark)',
+	'var(--kind-connection-mark)',
+	'var(--kind-rest-mark)',
+	'var(--kind-personal-mark)'
 ] as const;

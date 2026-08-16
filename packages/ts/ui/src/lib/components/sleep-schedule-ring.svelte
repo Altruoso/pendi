@@ -178,7 +178,7 @@
 			/>
 			<!-- A small moon riding mid-night, marking the crescent as sleep. -->
 			<g transform="translate({moonPos[0] - 8} {moonPos[1] - 8}) scale(0.66)" aria-hidden="true">
-				<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="var(--primary)" opacity="0.45" />
+				<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="var(--primary-mark)" opacity="0.45" />
 			</g>
 		{/if}
 

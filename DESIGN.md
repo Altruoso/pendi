@@ -47,11 +47,15 @@ orthogonal axes on `<html>` so users mix freely:
    (dusk, dark, umber) also carry the `dark` class so Tailwind `dark:` variants work.
 2. **Accent preset** → `--primary`, `--primary-foreground`, `--ring`, plus the derived
    `--primary-mark`. `data-accent="clementine|sage|terracotta|sky|lavender|honey|slate"`.
-   Every accent composes with every theme, and the pairing IS held to AA now — but by
-   two different tokens doing two different jobs, not by `--primary` alone: it was
-   measurably failing both (11 of 49 pairings below 3:1 as a mark, 7 of 14 below 4.5:1
-   as a fill, the default accent included in both). Draw a mark with `--primary-mark`
-   and a fill with `--primary`; see "Accent presets" below.
+   Every accent composes with every theme, but **do NOT assume a pairing is AA just
+   because these tokens exist.** What holds is narrower and worth stating exactly:
+   `--primary` under `--primary-foreground` is AA on all 14 accent × family pairings,
+   and `--primary-mark` clears 3:1 on all 49 theme × accent pairings. What does NOT
+   hold: **raw `--primary` drawn as a mark is still 2.72:1 on the default pairing**, so
+   it is only legible where a surface has been moved onto `--primary-mark`; `--ring` is
+   **unmeasured** and is 1.73:1 on Dawn × Clementine; and small accent TEXT owes 4.5:1,
+   which no member of the family provides. Draw a mark with `--primary-mark` and a fill
+   with `--primary`; see "Accent presets" below for where each is wired.
 3. **Style preset** → how surfaces are DRAWN: edges and elevation, never color.
    `data-style="default|neobrutalist"`, absent when default (same convention as
    `data-app-font`). This is the one structural axis; see below.
@@ -283,8 +287,10 @@ mark family exists; each line says where it landed.
   range runs down to Sand × Honey at **1.72:1** (also Dawn × Honey 2.09, Light ×
   Honey 2.32, Contrast × Clementine 2.77, Contrast × Honey 2.13, Sand × Clementine
   2.25, Sand × Sage 2.83, Sand × Sky 2.65, Dusk × Slate 2.75, Umber × Slate 2.95).
-  app.css overrides **12**, not 11: Dark × Slate clears 3:1 on the ground (2.96) and
-  not on a card, and the mark family is guaranteed on cards too.
+  app.css overrides **14**, not 11, for two reasons: the mark family is guaranteed on
+  `--card` and `--popover` too (Dark × Slate clears 3:1 on the ground at 3.35 and not
+  on a card at 2.96), and each value carries a one-byte conversion allowance (Light ×
+  Clementine and Sand × Lavender clear the bare floor and not the allowance).
 - **As a fill under `--primary-foreground`** (the job the token is actually tuned
   for): **7 of the 14 accent × family pairings fall below 4.5:1**, which is the bar,
   because the dominant consumer is `Button` — `bg-primary text-primary-foreground` at
@@ -301,7 +307,7 @@ backwards: on light paper with a near-white ink, darkening the accent improves B
 that the two fight only when `--primary-foreground` sits on the SAME side of
 `--primary` as the mark push travels — light paper with a dark ink (Honey), or dark
 paper with a near-white one (Slate, Sky, Lavender on the dark family). Of the pairings
-the mark rule moves, the fill improved on 5 and worsened on 6.
+the mark rule moves, the fill improved on 5 and worsened on 7.
 
 **Neither axis is repaired by moving `--primary`, and that is a deliberate choice.**
 `--primary` is the colour the person picked. Darkening it until white text works would
@@ -319,19 +325,52 @@ re-brand. So the things that sit against the accent move instead, by one rule:
   `@pendi/engine`, which `@pendi/card-images` also uses as `CardTheme.mark`.
 
 **Use `-mark` whenever the colour is drawn ON a surface and carries meaning by
-itself** — a dot, a bar, an icon, a rule, a big numeral. Keep `--primary` and the raw
-`--kind-*` for a FILL with text on top, which is what they are tuned for. The wired
-sites are `section-header.svelte`'s icons, `pursuit-pace.svelte`'s chart,
-`day-timeline.svelte`'s now-line and dot, and `day-plan-calendar.svelte`'s today ring.
+itself** — a dot, a bar, an icon, a rule, a plotted line, a big numeral. Keep
+`--primary` and the raw `--kind-*` for a FILL with text on top, which is what they are
+tuned for.
+
+Wired in `@pendi/ui`: `section-header`'s icons; the plotted lines in `energy-curve`,
+`pursuit-pace` and `sparkline`; `day-timeline`'s now-line, its dot, its rings on the
+current/focused/dragged block and its focus pulse; `day-plan-calendar`'s today ring;
+`layered-timeline`'s hover ring; `step-progress`, `progress` and `slider`'s fills and
+thumb; `trial-timeline`'s step dot and icon; `sleep-schedule-ring`'s moon; and every
+series in `comparison-chart` (via `COMPARISON_PALETTE`, which names the eight `-mark`
+hues). `cycle-summary`'s legend dot draws `--kind-break-mark`.
+
+**Still on the raw accent, deliberately:** filled controls with something on top
+(`switch`'s checked track, `slider`'s value bubble), translucent tint backgrounds
+(`bg-primary/10` on `pill-tabs`, `weekday-picker`, `trial-timeline`), focus rings
+(`--ring`, which is unmeasured — see above), and the small-text cases below.
+**Outside `@pendi/ui` nothing is wired yet**: `@pendi/app-core` holds roughly 129
+`text-primary` and 94 `bg-primary` occurrences, unaudited, and each needs the same
+mark-or-fill judgement made at the point of use.
 
 **The floor is met on `--background`, `--card` and `--popover`** — not the page alone.
 Every theme's card is lighter than its ground, which on a dark theme is the direction
 that costs a lightened mark its contrast (Dusk × Slate: 2.75 on the ground, 2.46 on a
-card). Guaranteeing all three costs exactly one more corrected pairing than
-guaranteeing the ground.
+card).
+
+**And it is met with a one-byte allowance**, which is the other reason the override
+list is longer than the raw failure count. These values and every surface are authored
+in `oklch()`; the browser converts them with CSS Color 4 gamut mapping while
+`ensureContrast` uses a chroma-halving search, and nothing pins the two to the same
+byte. A value sized to land exactly on 3.0 would ship under the floor if one channel
+rounded the other way — invisibly, because the suite measures our conversion and not
+the painted pixel. So each is sized to hold with both colours moved one byte toward
+each other, which costs thousandths of a lightness step.
+
+**Open: the marketing landing app has taken the other route, and now disagrees.**
+`apps/pendi/landing` is deliberately self-contained — its own `app.css`, no workspace
+deps, so Vercel can build that directory alone — and it never imports
+`@pendi/ui/styles`. It had already solved the fill axis by darkening its accent, and it
+measures 7.01:1 with a near-white ink. So after this change the marketing CTA and the
+in-app button are two different oranges with **opposite ink polarity**: a darker fill
+with light text on the landing, the true Clementine with dark text in the app. Both are
+accessible; they are not the same brand moment. Someone should decide which one
+Clementine is — this is a product call, flagged rather than taken.
 
 Cost to the accent's identity stays small, which is the point: hue and chroma are
-untouched, and **37 of the 49** accent pairings and **36 of the 42** kind pairings come
+untouched, and **35 of the 49** accent pairings and **35 of the 42** kind pairings come
 back byte-identical. Only a pairing that actually falls short is overridden.
 `token-contrast.test.ts` (in `@pendi/ui`) enumerates every one of them and measures the
 shipped token's ratio, so a NEW accent or kind inherits the guarantee instead of needing
@@ -341,11 +380,20 @@ lightness would pass every contrast number and quietly destroy the colour langua
 
 **The floor is 3:1, for graphical and large-text use only.** Small accent TEXT needs
 4.5:1 and no member of the mark family provides it — a surface that wants
-accent-coloured body copy must raise its own floor or not use the accent. Two shipped
-surfaces are knowingly short of it and are marked as such in their own source: the
-calendar's today numeral (12px, 3.19 on the default pairing) and the timeline's "done"
-chip (11px, 2.92 — its `bg-primary/10` pulls the ground toward the label, so it sits
-below even 3:1). Both need a component decision, not a token.
+accent-coloured body copy must raise its own floor or not use the accent.
+
+Where a colour-only label had no other cue, it was made a real fill rather than left
+short: the timeline's "done" chip measured 2.89:1 at 11px with colour as its ONLY
+difference from "skipped", and is now `bg-primary text-primary-foreground` at 4.90.
+
+**The accent-coloured small text that remains is a known shortfall**, at 2.72:1 on the
+default pairing: `button.svelte`'s and `badge.svelte`'s `link` variants, the active
+`tabs-trigger` and `pill-tabs` labels, `weekday-picker`'s selected day, and the
+calendar's today numeral (12px, 3.26 against its `bg-card` cell — it draws
+`--primary-mark` and clears the mark floor, but not the text one). Each keeps a
+non-colour cue — an underline, a tint, a ring, a filled pill — so none is a
+colour-only signal, which is why they are listed rather than converted. Closing them
+means dropping the accent from the text, and that is a component decision, not a token.
 
 ## Energy & kinds of time (Pendi's signature color language)
 
@@ -366,11 +414,21 @@ as neutral/past, never as failure.
 **Drawn as a solid bar, a kind hue takes the same correction the accent does.** The
 `--kind-*` values are tuned as soft block tints sitting _under_ text and beside an icon;
 asked to carry meaning alone, **6 of the 42 theme × kind pairings fell below 3:1**, all
-on the two lightest themes and including the shipped default — Dawn's `--kind-break` at
-**2.49:1**, `--kind-movement` 2.65, `--kind-connection` 2.74, `--kind-personal` 2.76,
-with Light's break at 2.77 and movement at 2.94. So each has a `--kind-*-mark` sibling,
-produced by the _same_ `ensureContrast` rule as `--primary-mark` — one rule for both
-families, never two hand-tuned tables. 36 of the 42 come back byte-identical.
+of them on **Light and Dawn** and including the shipped default — Dawn's `--kind-break`
+at **2.49:1**, `--kind-movement` 2.65, `--kind-connection` 2.74, `--kind-personal` 2.76,
+with Light's break at 2.77 and movement at 2.94. (Not "the two lightest themes": High
+contrast's paper is lighter than Dawn's — 0.913 relative luminance against 0.895 — and
+has no kind failure at all, because its whole palette was already tuned darker.) So each
+has a `--kind-*-mark` sibling, produced by the _same_ `ensureContrast` rule as
+`--primary-mark` — one rule for both families, never two hand-tuned tables. 35 of the 42
+come back byte-identical; the seventh override, Light's `--kind-connection`, clears the
+bare floor at 3.06 and not the one-byte conversion allowance.
+
+**The two cross-budget lenses take the correction too.** `--leisure` and `--mind` are
+character rather than kinds of time, but they are drawn the same way — `comparison-chart`
+plots all eight as series lines — and they fail the same way, at **2.68** and **2.44** on
+Dawn, the two faintest marks in the system. They have `--leisure-mark` and `--mind-mark`
+siblings, and `COMPARISON_PALETTE` names the mark of every member.
 
 Four of Dawn's six move at once, so the correction carries a second obligation the
 contrast numbers cannot express: **the kinds must stay tellable apart from each other.**

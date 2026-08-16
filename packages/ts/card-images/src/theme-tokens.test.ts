@@ -73,7 +73,7 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
   ${j(t.themes)};
 
 /** Each accent's \`--primary\` family. The dark entry carries app.css's
- *  dark-family lift, which only three of the seven accents take. */
+ *  dark-family lift, which five of the seven accents take. */
 export const ACCENT_TOKENS: Readonly<
   Record<AppearanceAccent, { readonly light: TokenMap; readonly dark: TokenMap }>
 > = ${j(t.accents)};
