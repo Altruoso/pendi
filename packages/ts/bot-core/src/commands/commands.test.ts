@@ -25,12 +25,20 @@ function parse(command: string, sub: string | undefined, raw: unknown) {
 }
 
 describe("the registry", () => {
-  it("registers the sixteen documented commands, in reading order", () => {
+  it("registers the sixteen commands, in reading order", () => {
+    // **Not "documented": docs/BOT.md's command table lists nine.** It was
+    // already four short of the registry before this branch (`/releases`,
+    // `/project`, `/hangout` and `/remind` are all shipped and absent from it)
+    // and is seven short now. That table is outside this package and its repair
+    // is bigger than these three commands, so it is tracked in
+    // https://github.com/Altruoso/pendi/issues/222 rather than asserted here
+    // against a document that would fail. This test is about the REGISTRY.
+    //
     // The ORDER is asserted, not just the set: docs/BOT.md and the registry's
     // own comment both say a help listing is read top to bottom by somebody who
     // does not yet know what any of it does, and that neighbours are the
     // cheapest explanation there is. `/compare` sits between the two things it
-    // spans — a shared metric is a tracker and a title followed together is a
+    // spans — tracking together is a tracker and watching together is a
     // playlist row — `/balance` beside `/day` because both are about how a
     // cycle's hours are shaped, and `/allowance` immediately before `/pendi`
     // because it is the meter for exactly that command.

@@ -28,7 +28,12 @@
 //
 // The right long-term home is beside `MediaComparisonMemberProgress` in
 // `@pendi/types`, which both packages already depend on. That is a shared-file
-// change and belongs to whoever next opens a foundation wave, not here.
+// change and belongs to whoever next opens a foundation wave, not here — so it
+// is tracked in
+// [#221](https://github.com/Altruoso/pendi/issues/221) rather than left as a
+// deferral in a comment. A comment is where an intention like this goes to rot;
+// an issue is a thing somebody is handed. `docs/WATCHING-TOGETHER.md` files its
+// own mis-sorted-index defect as #207 for the same reason.
 //
 // ── Fail closed, three times ────────────────────────────────────────────────
 //
