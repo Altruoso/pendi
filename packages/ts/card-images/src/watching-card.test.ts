@@ -160,43 +160,64 @@ describe("the watching card", () => {
     expect(positionDigits(alt)).toEqual([]);
   });
 
-  // The card's two cover labels are the app's own `coverLabel()`, and which one
-  // it draws is a fact about the VIEWER rather than about the row.
-  // The card's two cover readings are DECLARATIVE, both of them. The app's
-  // `coverLabel('unplaced')` is "Show how far", but that is a `<Button>` label
-  // there and a picture has no tap, so this surface states the fact instead.
+  /**
+   * The only two shapes that draw a cover LABEL, shared by both tests below.
+   *
+   * **Stripping `lastWatched` is what makes them reach the labels at all.** A
+   * covered row with a day renders `"Last watched …"` and never a cover label —
+   * so `WATCHING_FIXTURE`, whose only covered point carries one, draws neither
+   * constant. A test scanning it enforces nothing about either. That is exactly
+   * how the declarative-form test below came to check one of the two readings it
+   * names: its inputs never constructed the case in its own title.
+   *
+   * Hoisted rather than rebuilt per test for the same reason `SPECS` is shared
+   * in `card-legibility.test.ts` — two copies of a branch list drift, and the
+   * drift is always in the direction of testing less.
+   */
+  const strippedOfDay = (
+    people: WatchingCardSpec["people"],
+  ): WatchingCardSpec["people"] =>
+    people.map((p) =>
+      p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
+    );
+
+  /** A viewer with a spot of their own: covered rows read `COVER_PAST`. */
+  const WITH_SPOT: WatchingCardSpec = {
+    ...SPEC,
+    people: strippedOfDay(SPEC.people),
+  };
+  /** No viewer point at all: covered rows read `COVER_UNPLACED`. */
+  const NO_SPOT: WatchingCardSpec = {
+    ...SPEC,
+    people: strippedOfDay(SPEC.people.filter((p) => !p.you)),
+  };
+
+  // Which label is drawn is a fact about the VIEWER rather than about the row.
   it("says 'Not shown yet' to a viewer with no spot, never 'Past your spot'", () => {
-    const noSpot: WatchingCardSpec = {
-      ...SPEC,
-      people: SPEC.people
-        .filter((p) => !p.you)
-        .map((p) =>
-          p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
-        ),
-    };
-    const drawn = drawnReadings(noSpot);
+    const drawn = drawnReadings(NO_SPOT);
     expect(drawn).toContain("Not shown yet");
     expect(drawn).not.toContain("Past your spot");
 
     // …and with a spot, the other way round.
-    const withSpot: WatchingCardSpec = {
-      ...SPEC,
-      people: SPEC.people.map((p) =>
-        p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
-      ),
-    };
-    const drawnWith = drawnReadings(withSpot);
+    const drawnWith = drawnReadings(WITH_SPOT);
     expect(drawnWith).toContain("Past your spot");
     expect(drawnWith).not.toContain("Not shown yet");
   });
 
-  // Neither reading may instruct: the card cannot be tapped, so a verb aimed at
-  // the reader promises an affordance that is not there.
+  /**
+   * Neither reading may instruct: the card cannot be tapped, so a verb aimed at
+   * the reader promises an affordance that is not there.
+   *
+   * **Both shapes, because the property is about both constants.** An earlier
+   * version scanned `NO_SPOT` and bare `SPEC` — and bare `SPEC` draws
+   * `"Last watched …"`, not `COVER_PAST`. So rewording `COVER_PAST` into a
+   * button label left this passing, while the test's name and comment claimed it
+   * covered two. The only thing protecting that half was an exact-string pin in
+   * the sibling test above, which certifies the change rather than the property:
+   * the same edit that reworded the constant would have updated it.
+   */
   it("states both cover readings as facts, never as instructions", () => {
-    for (const spec of [
-      { ...SPEC, people: SPEC.people.filter((p) => !p.you) },
-      SPEC,
-    ]) {
+    for (const spec of [NO_SPOT, WITH_SPOT]) {
       for (const line of drawnReadings(spec)) {
         expect(line, line).not.toMatch(
           /^(show|tap|open|press|see|click|reveal|find out)\b/i,
