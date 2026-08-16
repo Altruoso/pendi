@@ -25,6 +25,14 @@ const mockFetch = fetchIcsText as jest.MockedFunction<typeof fetchIcsText>;
  * describe a state the database is not in.
  */
 
+/** Every fixture below sits on 2026-07-20, and expansion only keeps what falls
+ *  inside `WINDOW_PAST_DAYS`/`WINDOW_FUTURE_DAYS` of the wall clock. Left to the
+ *  real clock these tests parse zero events from 2026-08-20 onward — thirty days
+ *  after the fixture — and fail for reasons that have nothing to do with the
+ *  ingest path they exist to pin. So the clock is pinned two days after the
+ *  fixture, which is a lookback the window will always contain. */
+const NOW = new Date('2026-07-22T00:00:00.000Z');
+
 const ICS = [
   'BEGIN:VCALENDAR',
   'VERSION:2.0',
@@ -78,6 +86,13 @@ const make = () => {
 };
 
 describe('CalendarSourcesService ingest', () => {
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(NOW);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('replaces the whole occurrence set in one atomic call', async () => {
     const { svc, events } = make();
 
