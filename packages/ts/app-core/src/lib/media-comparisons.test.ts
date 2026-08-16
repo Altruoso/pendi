@@ -109,6 +109,24 @@ beforeEach(() => {
  * because a request timed out.
  */
 describe('reading one comparison', () => {
+	/** The third state, and the one that makes the other two mean something: the
+	 *  same call that answers `null` for a 404 and stays `undefined` on a failure
+	 *  does hand back the row when the server has it. Without this the whole
+	 *  success write could be deleted — cache and generation guard together — and
+	 *  every other test here would still pass, because each of them asserts on a
+	 *  read that failed. `/social/watch/<id>` would then hold its skeleton forever
+	 *  for a comparison that DOES exist: the same defect this file was opened for,
+	 *  arrived at from the opposite side. */
+	it('settles with the comparison when the server has it, and asks once', async () => {
+		const store = await freshStore();
+
+		expect(store.get(ID)).toBeUndefined();
+		await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+
+		store.get(ID);
+		expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
+	});
+
 	it('settles as null for a 404, so the page can say it is not here any more', async () => {
 		const store = await freshStore();
 		h.getMediaComparison.mockRejectedValue(
