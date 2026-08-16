@@ -1672,11 +1672,14 @@ describe('MediaComparisonsService', () => {
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();
-    const narrowed = toChatNudgeData(
-      w.pushes[0].payload.data as never,
-    ) as Record<string, unknown>;
+    const narrowed = toChatNudgeData(w.pushes[0].payload.data as never);
     expect(narrowed.kind).toBe('mediaComparison');
     expect(narrowed.entityId).toBe(cmp.id);
+    // Read back through an index signature for the two assertions below: the
+    // fields being checked for are ones `ChatNudgeData` does not declare, which
+    // is the point — the type says they cannot be here and this says they are
+    // not, and only the second survives a payload built with `as never`.
+    const bag = narrowed as unknown as Record<string, unknown>;
 
     // And the thing the id must not drag along with it. `actorId` is a Pendi
     // user id and the join push interpolates one into its collapse key, which is
@@ -1687,8 +1690,8 @@ describe('MediaComparisonsService', () => {
     for (const id of [OWNER, FRIEND, THIRD, WATCHER]) {
       expect(wire).not.toContain(id);
     }
-    expect(narrowed.actorId).toBeUndefined();
-    expect(narrowed.collapseKey).toBeUndefined();
+    expect(bag.actorId).toBeUndefined();
+    expect(bag.collapseKey).toBeUndefined();
     expect(narrowed.collapseTag).toEqual(expect.any(String));
   });
 
