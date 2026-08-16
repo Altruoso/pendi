@@ -186,7 +186,7 @@
 	 *
 	 * Warm amber — the same "worth a glance" register this component already uses
 	 * for the sunrise/sunset and easing-awake chips — and deliberately NOT
-	 * `destructive`, not red, and not the `bg-primary/10` the "done" chip owns.
+	 * `destructive`, not red, and not the filled accent the "done" chip owns.
 	 * A double-booking is information, not a failure: two things a person said
 	 * yes to landed on the same minutes, and Pendi is not going to rewrite either
 	 * commitment on its own. It gets its own slot rather than another edge

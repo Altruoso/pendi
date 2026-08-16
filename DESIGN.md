@@ -337,10 +337,25 @@ thumb; `trial-timeline`'s step dot and icon; `sleep-schedule-ring`'s moon; and e
 series in `comparison-chart` (via `COMPARISON_PALETTE`, which names the eight `-mark`
 hues). `cycle-summary`'s legend dot draws `--kind-break-mark`.
 
-**Still on the raw accent, deliberately:** filled controls with something on top
-(`switch`'s checked track, `slider`'s value bubble), translucent tint backgrounds
-(`bg-primary/10` on `pill-tabs`, `weekday-picker`, `trial-timeline`), focus rings
-(`--ring`, which is unmeasured — see above), and the small-text cases below.
+**Still on the raw accent, and each for a stated reason.** This list is meant to be
+exhaustive for `@pendi/ui`; if you find a raw `--primary` or raw `--kind-*`/`--energy-*`
+drawn as a mark that is not here, it is an omission, not an exemption.
+
+- **A fill with text on it**, which is the job `--primary` is tuned for: `slider`'s
+  value bubble. It cannot take the mark — `--primary-foreground` on `--primary-mark`
+  falls to 3.43 — which is why that one control draws both accents; see the note in
+  `slider.svelte`.
+- **Translucent tint backgrounds** (`bg-primary/10`, `/20` on `pill-tabs`,
+  `weekday-picker`, `trial-timeline`, `tabs-trigger`, and the timeline's hover and copy
+  affordances). These are washes, not marks; a mark token measured against a surface
+  says nothing about a 10% wash OF that colour ON that surface.
+- **`--ring`**, the focus token, which is unmeasured and short — see above. Note this is
+  the TOKEN: `info-hint`'s `focus-visible:ring-primary` drew the raw accent at full
+  alpha, which is measurable and was short, and now draws the mark.
+- **`--chart-1..5`**, whose only consumer is outside this package and draws them as
+  translucent edges and washes; see the note in `app.css`.
+- **The small-text cases below.**
+
 **Outside `@pendi/ui` nothing is wired yet**: `@pendi/app-core` holds roughly 129
 `text-primary` and 94 `bg-primary` occurrences, unaudited, and each needs the same
 mark-or-fill judgement made at the point of use.
@@ -359,15 +374,18 @@ rounded the other way — invisibly, because the suite measures our conversion a
 the painted pixel. So each is sized to hold with both colours moved one byte toward
 each other, which costs thousandths of a lightness step.
 
-**Open: the marketing landing app has taken the other route, and now disagrees.**
+**Open: the marketing landing app solved the fill axis the other way, in light mode.**
 `apps/pendi/landing` is deliberately self-contained — its own `app.css`, no workspace
 deps, so Vercel can build that directory alone — and it never imports
-`@pendi/ui/styles`. It had already solved the fill axis by darkening its accent, and it
-measures 7.01:1 with a near-white ink. So after this change the marketing CTA and the
-in-app button are two different oranges with **opposite ink polarity**: a darker fill
-with light text on the landing, the true Clementine with dark text in the app. Both are
-accessible; they are not the same brand moment. Someone should decide which one
-Clementine is — this is a product call, flagged rather than taken.
+`@pendi/ui/styles`. In LIGHT mode it took the route this work rejected: it darkened the
+accent to `oklch(0.57 0.16 55)` and kept a near-white ink, measuring 4.56:1. The app
+keeps the true Clementine at `oklch(0.68 0.16 55)` and inked it dark, at 4.90. So the
+marketing CTA and the in-app button are two different oranges with **opposite ink
+polarity** — but only in light mode. In DARK mode the two already agree: the landing
+declares `oklch(0.76 0.15 60)` over a dark ink at 7.01:1, which is the app's own
+dusk/dark Clementine and the same ratio to three figures. Both are accessible. Someone
+should decide which one Clementine is in light mode — a product call, flagged rather
+than taken.
 
 Cost to the accent's identity stays small, which is the point: hue and chroma are
 untouched, and **35 of the 49** accent pairings and **35 of the 42** kind pairings come
@@ -386,14 +404,22 @@ Where a colour-only label had no other cue, it was made a real fill rather than 
 short: the timeline's "done" chip measured 2.89:1 at 11px with colour as its ONLY
 difference from "skipped", and is now `bg-primary text-primary-foreground` at 4.90.
 
-**The accent-coloured small text that remains is a known shortfall**, at 2.72:1 on the
-default pairing: `button.svelte`'s and `badge.svelte`'s `link` variants, the active
-`tabs-trigger` and `pill-tabs` labels, `weekday-picker`'s selected day, and the
-calendar's today numeral (12px, 3.26 against its `bg-card` cell — it draws
-`--primary-mark` and clears the mark floor, but not the text one). Each keeps a
-non-colour cue — an underline, a tint, a ring, a filled pill — so none is a
-colour-only signal, which is why they are listed rather than converted. Closing them
-means dropping the accent from the text, and that is a component decision, not a token.
+**The accent-coloured small text that remains is a known shortfall.** Each is measured
+against the ground it actually sits on, because a tint under the label pulls that ground
+toward it — the same mechanism that made the "done" chip a fill. On Dawn × Clementine:
+
+| site                                               | ground          | measured      |
+| -------------------------------------------------- | --------------- | ------------- |
+| `button.svelte:19`, `badge.svelte:14` (`link`)     | page            | **2.72**      |
+| `pill-tabs.svelte:144`, `weekday-picker.svelte:90` | `bg-primary/10` | **2.50–2.64** |
+| `ui/tabs/tabs-trigger.svelte:22` (active)          | `bg-primary/20` | **2.28–2.39** |
+| `day-plan-calendar.svelte` today numeral           | `bg-card`       | **3.26**      |
+
+(The ranges are page-ground to card-ground; the numeral draws `--primary-mark` and so
+clears the 3:1 mark floor, but not the 4.5:1 text one.) Each keeps a non-colour cue — an
+underline, a tint, a ring, a filled pill — so none is a colour-only signal, which is why
+they are listed rather than converted. Closing them means dropping the accent from the
+text, and that is a component decision, not a token.
 
 ## Energy & kinds of time (Pendi's signature color language)
 
@@ -403,7 +429,10 @@ loudly. Two semantic scales, both low-chroma and theme-aware (defined as tokens,
 
 - **Energy** of a block: `low` (cool, restful), `medium` (neutral-warm), `high` (warm,
   bright). Used as a soft left-edge accent or tint on the block, so the shape of one's
-  energy across the day is legible at a glance.
+  energy across the day is legible at a glance — and legible is measured, not assumed:
+  the 4px edge (`ENERGY_BORDER`) is a graphical object and draws `--energy-*-mark`, not
+  the raw scale, which is the faintest of the three families (`--energy-medium` is
+  2.00:1 on Dawn, the faintest mark in the product).
 - **Kind of time**, all visually equal in legitimacy (holistic, not work-first):
   Work · Rest · Movement · Meal · Connection · Personal. Each has a calm hue + one
   lucide icon, one weight. Rest and movement are never visually lesser than work.
@@ -424,11 +453,21 @@ has a `--kind-*-mark` sibling, produced by the _same_ `ensureContrast` rule as
 come back byte-identical; the seventh override, Light's `--kind-connection`, clears the
 bare floor at 3.06 and not the one-byte conversion allowance.
 
-**The two cross-budget lenses take the correction too.** `--leisure` and `--mind` are
-character rather than kinds of time, but they are drawn the same way — `comparison-chart`
-plots all eight as series lines — and they fail the same way, at **2.68** and **2.44** on
-Dawn, the two faintest marks in the system. They have `--leisure-mark` and `--mind-mark`
-siblings, and `COMPARISON_PALETTE` names the mark of every member.
+**The two cross-budget lenses and the three energy levels take the correction too.**
+None of the five is a kind of time — the lenses are character, and energy is a property
+OF a block — but the rule is about the JOB, not the taxonomy, and all five are drawn as
+graphical objects carrying meaning alone: `comparison-chart` plots the six kinds and two
+lenses as series lines, and `ENERGY_BORDER` draws the energy scale as a 4px left edge on
+every block in `day-timeline`, `layered-timeline` and `day-plan-calendar`.
+
+They also fail hardest. Measured bare against Dawn's `--background`, the full ranking of
+the eleven hues starts: `--energy-medium` **2.00**, `--energy-high` 2.32, `--energy-low`
+2.37, `--mind` 2.4900, `--kind-break` 2.4902, `--kind-movement` 2.65, `--leisure` 2.74,
+`--kind-connection` 2.74, `--kind-personal` 2.77 — then `--kind-rest` 3.12 and
+`--kind-work` 3.21 clear it. So the faintest mark in the product is an energy level, and
+`--mind` and `--kind-break` are a dead heat 0.0002 apart. Every one of the eleven has a
+`-mark` sibling from the same rule; `COMPARISON_PALETTE` and `ENERGY_BORDER` name the
+marks.
 
 Four of Dawn's six move at once, so the correction carries a second obligation the
 contrast numbers cannot express: **the kinds must stay tellable apart from each other.**

@@ -1325,8 +1325,13 @@ describe('paletteColor', () => {
 		// `--kind-work-mark: var(--kind-work)` in `:root`, overridden with a
 		// literal only where a theme's paper needs one — so a text search for a
 		// literal per theme block reports a token that resolves perfectly well as
-		// missing. Asking the cascade is both stricter (it follows `var()` chains
-		// and would catch a dangling one) and immune to how app.css is formatted.
+		// missing. Asking the cascade catches a dangling `var()` chain, which the
+		// text search could not.
+		//
+		// It does NOT subsume the per-theme check, though, and the test below is
+		// the other half: every theme resolves these, so a hue that lost its own
+		// per-theme value would still resolve here — by silently inheriting
+		// `:root`'s Dawn-tuned one.
 		const css = readFileSync(
 			resolve(dirname(fileURLToPath(import.meta.url)), '../app.css'),
 			'utf8'
@@ -1346,6 +1351,31 @@ describe('paletteColor', () => {
 					`${color} should resolve on ${theme}`
 				).not.toThrow();
 			}
+		}
+	});
+
+	it('gives every palette hue its own value in every theme that restates them', () => {
+		// The half the cascade check cannot see. A hue that lost its per-theme
+		// literal still RESOLVES everywhere — it just quietly inherits `:root`'s
+		// Dawn-tuned value, so Dusk would plot a series in a hue tuned for linen
+		// paper and every test would stay green.
+		//
+		// Measured on the RAW hues rather than the `-mark` siblings, because the
+		// marks are deliberately identity in most themes and have no per-theme
+		// literal to count. The raw hues are what the marks resolve through, so
+		// this guards the same property one level down: `--kind-work` is restated
+		// in every theme block that restates the colour language, and every other
+		// member of the palette must appear exactly as often.
+		const css = readFileSync(
+			resolve(dirname(fileURLToPath(import.meta.url)), '../app.css'),
+			'utf8'
+		);
+		const blocks = css.match(/^\t--kind-work: oklch/gm)?.length ?? 0;
+		expect(blocks).toBeGreaterThan(0);
+		for (const color of COMPARISON_PALETTE) {
+			const raw = color.slice('var('.length, -'-mark)'.length);
+			const defined = css.match(new RegExp(`^\\t${raw}: oklch`, 'gm'))?.length ?? 0;
+			expect(defined, `${raw} should be declared in all ${blocks} theme blocks`).toBe(blocks);
 		}
 	});
 });

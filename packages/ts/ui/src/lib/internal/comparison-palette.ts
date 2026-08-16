@@ -49,10 +49,13 @@
  *    `--kind-rest` 300°) is about 30° apart.
  *
  * Hue angle is the pessimistic reading, because lightness and chroma separate
- * these too. Minimum pairwise OKLab ΔE over all eight slots runs 0.069 (dusk,
- * leisure/rest) to 0.082 — and the theme with the tightest ANGLES, `sand`, is
- * the best-separated of the six perceptually, which is exactly why the angle
- * figures above must not be read as the whole story in either direction.
+ * these too. Minimum pairwise OKLab ΔE over all eight slots runs **0.066**
+ * (contrast, work/mind) to **0.076** (light, leisure/rest) — measured on the
+ * `-mark` members these slots actually name. The correction costs a little of
+ * this, since it moves lightness and these are separated partly BY lightness:
+ * on Dawn the tightest pair goes 0.077 → 0.067. Still more than twice the 0.03
+ * floor `token-contrast.test.ts` holds them to, and that test now sweeps all
+ * eight together rather than only the six kinds, so the erosion cannot creep.
  *
  * **Past the eighth member the colours repeat.** That is survivable only
  * because colour is never the sole carrier of identity here: the legend names
@@ -74,10 +77,12 @@
  *
  * A series line is a graphical object drawn on the chart's own surface, so it
  * owes 3:1 there — and the raw hues do not pay it: on Dawn, `--mind` measures
- * 2.44 and `--leisure` 2.68 against the page. The `-mark` sibling is the same
- * hue and chroma moved in lightness only, so the palette keeps every one of the
- * separations described above; on the ten theme × token pairings that already
- * cleared the floor it resolves to the identical colour.
+ * 2.49 and `--leisure` 2.74 against the page, bare. The `-mark` sibling is the
+ * same hue and chroma moved in lightness only, so the palette keeps every one
+ * of the HUE-ANGLE separations described above exactly; the perceptual ΔE it
+ * costs a little, and the paragraph above states the measured figure rather
+ * than claiming otherwise. Of the 56 theme × token pairings, 11 are corrected
+ * and 45 resolve to the identical colour.
  */
 export const COMPARISON_PALETTE = [
 	'var(--kind-work-mark)',

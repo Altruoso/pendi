@@ -17,7 +17,9 @@
 //      bar. **3:1** again, same reasoning as (1). 7 of the 42 theme × kind
 //      pairings failed, all of them on Light and Dawn. (Not "the two lightest
 //      themes" — Contrast's paper is lighter than Dawn's, at 0.913 relative
-//      luminance against 0.895, and it has no kind failure at all.)
+//      luminance against 0.895, and it has no kind failure at all.) The two
+//      cross-budget lenses and the three energy levels take the same rule and
+//      the same floor; see `MARK_HUES`.
 //
 // "Any mark surface" is `MARK_SURFACES` below, and it is not just the page —
 // see that constant for why a ground-only guarantee is not one.
@@ -142,17 +144,44 @@ const KINDS = [
 ] as const;
 
 /**
- * Every hue that takes the mark correction: the six kinds plus the two
- * cross-budget LENSES.
+ * Every hue that takes the mark correction: the six kinds, the two cross-budget
+ * LENSES, and the three ENERGY levels.
  *
- * `leisure` and `mind` are deliberately not kinds — DESIGN.md calls them
- * character, not kinds of time, and their hues are chosen to sit unlike every
- * kind. But they are drawn exactly the same way (`comparison-chart` puts all
- * eight on one plot as series lines) and they fail exactly the same way: raw,
- * they are the two faintest marks in the system on Dawn, at 2.68 and 2.44. So
- * they take the same rule and the same floor.
+ * None of the five extra members is a kind of time — DESIGN.md calls the lenses
+ * character, and energy is a property OF a block rather than a category of one.
+ * They are here because the rule is about the JOB, not the taxonomy: every one
+ * is drawn as a graphical object on a surface, carrying meaning alone.
+ * `comparison-chart` plots the six kinds and two lenses as series lines, and
+ * `ENERGY_BORDER` draws the energy scale as a 4px left edge on every block in
+ * `day-timeline`, `layered-timeline` and `day-plan-calendar`.
+ *
+ * And they fail the same way, harder. Measured bare against Dawn's
+ * `--background`, the faintest members of the whole colour language are
+ * `--energy-medium` at **2.00:1**, `--energy-high` 2.32 and `--energy-low`
+ * 2.37, ahead of `--mind` 2.49 and `--kind-break` 2.49 — which sit in a dead
+ * heat, 0.0002 apart. Leaving energy out would have meant one rule reaching 8
+ * of the 11 hues and skipping the 3 worst.
  */
-const MARK_HUES = [...KINDS, 'leisure', 'mind'] as const;
+const MARK_HUES = [
+	...KINDS,
+	'leisure',
+	'mind',
+	'energy-low',
+	'energy-medium',
+	'energy-high'
+] as const;
+
+/**
+ * The eight hues `comparison-chart` plots together as series lines.
+ *
+ * Held apart as a set because they are read against each other on one plot —
+ * the same obligation the six kinds carry, over a different membership. The
+ * correction measurably erodes this: the minimum pairwise separation over the
+ * eight falls from 0.0770 to 0.0672 on Dawn (leisure against kind-rest). Still
+ * far above the floor, but unguarded it is exactly the drift that would let a
+ * future regeneration flatten a lens onto a kind.
+ */
+const PLOTTED_TOGETHER = [...KINDS, 'leisure', 'mind'] as const;
 
 /** The tokens `<html>` computes for one appearance, through the real cascade. */
 function lookupFor(theme: ConcreteAppearanceTheme, accent: AccentName): TokenLookup {
@@ -181,11 +210,12 @@ const BYTE = 1 / 255;
  * other way — with this suite still green forever, because it measures our
  * conversion and not the painted pixel.
  *
- * A one-byte allowance in either colour costs about 0.04 of a ratio, which is
- * far more than the margin a bare `>= 3` leaves (the tightest pairing sat at
- * 3.0016). Both operands move because both are converted. Contrast is monotone
- * in luminance, so the worst case is simply each colour stepped toward the
- * other — no need to enumerate the 729 combinations.
+ * Measured over the 49 x 3 mark pairs, moving ONE colour costs a mean 0.060 of
+ * a ratio (range 0.036-0.098) and moving BOTH — which is what this does, since
+ * both are converted — costs a mean 0.106 (range 0.062-0.164). Either way it
+ * dwarfs the margin a bare `>= 3` leaves: the tightest pairing sat at 3.0016.
+ * Contrast is monotone in luminance, so the worst case is simply each colour
+ * stepped toward the other — no need to enumerate the 729 combinations.
  */
 function worstRatio(a: Rgba, b: Rgba): number {
 	const qa = quantise(a);
@@ -273,8 +303,8 @@ describe('the kind family as a bar on its own surface', () => {
 		MARK_HUES.map((kind) => ({ theme, kind }))
 	);
 
-	it('covers every theme × kind pairing, lenses included', () => {
-		expect(KIND_PAIRS).toHaveLength(7 * 8);
+	it('covers every theme × hue pairing — kinds, lenses and energy', () => {
+		expect(KIND_PAIRS).toHaveLength(7 * 11);
 	});
 
 	it.each(KIND_PAIRS)('--$kind-mark clears 3:1 on $theme', ({ theme, kind }) => {
@@ -291,6 +321,25 @@ describe('the kind family as a bar on its own surface', () => {
 			formatRgba(quantise(resolveRgba(`var(--${kind})`, lookup)))
 		);
 	});
+
+	it.each(CONCRETE_APPEARANCE_THEMES)(
+		'keeps the eight plotted hues tellable apart on %s',
+		(theme: ConcreteAppearanceTheme) => {
+			const lookup = lookupFor(theme, 'clementine');
+			const marks: { kind: string; rgba: Rgba }[] = PLOTTED_TOGETHER.map((kind) => ({
+				kind,
+				rgba: quantise(resolveRgba(`var(--${kind}-mark)`, lookup))
+			}));
+			for (let i = 0; i < marks.length; i++) {
+				for (let j = i + 1; j < marks.length; j++) {
+					expect(
+						oklabDistance(marks[i].rgba, marks[j].rgba),
+						`${theme}: ${marks[i].kind} vs ${marks[j].kind}`
+					).toBeGreaterThan(KIND_MIN_DISTANCE);
+				}
+			}
+		}
+	);
 
 	it.each(CONCRETE_APPEARANCE_THEMES)(
 		'keeps the six kinds tellable apart on %s',

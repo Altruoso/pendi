@@ -91,8 +91,25 @@
 	   mind 2.44). */
 	--leisure-mark: var(--leisure);
 	--mind-mark: var(--mind);
+	/* And the ENERGY scale, which is drawn as a 4px left edge on every block
+	   (`ENERGY_BORDER`) — a graphical object on the block's own surface, the
+	   same job as a kind bar. It fails hardest of the three families: raw,
+	   `--energy-medium` is 2.00:1 on Dawn, the faintest mark in the product. */
+	--energy-low-mark: var(--energy-low);
+	--energy-medium-mark: var(--energy-medium);
+	--energy-high-mark: var(--energy-high);
 
-	/* charts / sidebar tokens, defined once to satisfy @theme inline */
+	/* charts / sidebar tokens, defined once to satisfy @theme inline.
+
+	   These stay pointed at the RAW hues, deliberately and for now. Their only
+	   consumer is `plan-glimpse.svelte` in @pendi/app-core, which draws them as
+	   `border-chart-2/70` and `bg-chart-2/5` — a translucent edge and a 5% wash,
+	   neither of which is the solid mark the `-mark` family is built for, and
+	   both of which would need measuring against their own composited ground
+	   rather than against a surface. Pendi's own charts do not use this alias
+	   layer at all: `COMPARISON_PALETTE` names the `-mark` tokens directly,
+	   precisely so no indirection can reintroduce the accent into a series.
+	   Repointing these belongs with the app-core audit, not ahead of it. */
 	--chart-1: var(--primary);
 	--chart-2: var(--kind-movement);
 	--chart-3: var(--kind-work);
@@ -162,6 +179,9 @@
 	--kind-personal-mark: oklch(0.6306 0.0896 109.5);
 	--leisure-mark: oklch(0.6515 0.1208 330.5);
 	--mind-mark: oklch(0.6249 0.0998 195.8);
+	--energy-low-mark: oklch(0.6328 0.0599 231.1);
+	--energy-medium-mark: oklch(0.6357 0.0492 95);
+	--energy-high-mark: oklch(0.6469 0.1303 54.6);
 }
 
 /* ── Theme: Dusk (dark default) — warm charcoal, calm evening ── */
@@ -238,6 +258,9 @@
 	--kind-connection-mark: oklch(0.679 0.1311 19.9);
 	--leisure-mark: oklch(0.6775 0.1208 329.9);
 	--mind-mark: oklch(0.6507 0.0997 195.8);
+	--energy-low-mark: oklch(0.6584 0.0603 230.5);
+	--energy-medium-mark: oklch(0.663 0.0491 93.6);
+	--energy-high-mark: oklch(0.6733 0.1303 54.4);
 }
 
 /* ── Theme: Dark (modern night, shadcn slate) ── */
@@ -1059,6 +1082,9 @@
 	--color-kind-personal-mark: var(--kind-personal-mark);
 	--color-leisure-mark: var(--leisure-mark);
 	--color-mind-mark: var(--mind-mark);
+	--color-energy-low-mark: var(--energy-low-mark);
+	--color-energy-medium-mark: var(--energy-medium-mark);
+	--color-energy-high-mark: var(--energy-high-mark);
 
 	--color-chart-1: var(--chart-1);
 	--color-chart-2: var(--chart-2);

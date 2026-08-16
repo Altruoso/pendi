@@ -48,6 +48,18 @@
 <div class={cn('w-full', className)}>
 	{#if showValue}
 		<div class="relative mb-1 h-6">
+			<!-- The one control that draws both accents, deliberately, and this
+			     bubble is the reason it cannot draw just one. It is a FILL with 12px
+			     text on it, so it owes 4.5:1 against `--primary-foreground`, and only
+			     `--primary` pays that — the ink is tuned against the raw accent, and
+			     on `--primary-mark` it falls to 3.43 (worst, Sand × Honey). The range
+			     below it is a bare bar with nothing on it, so it owes 3:1 against the
+			     track and only `--primary-mark` pays THAT. Two jobs, two floors, two
+			     tokens; they measure 0.031 apart in OKLab on Dawn × Clementine — at
+			     the perceptual floor, i.e. barely a difference — and 0.151 on Sand ×
+			     Honey, where they are visibly two oranges. Reported rather than
+			     reconciled: closing it means giving the bubble its own ink, which is
+			     a design decision. -->
 			<span
 				class="bg-primary text-primary-foreground pointer-events-none absolute -translate-x-1/2 rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums shadow-sm"
 				style="left: {pct}%"
