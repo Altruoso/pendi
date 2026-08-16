@@ -162,7 +162,10 @@ describe("the watching card", () => {
 
   // The card's two cover labels are the app's own `coverLabel()`, and which one
   // it draws is a fact about the VIEWER rather than about the row.
-  it("says 'Show how far' to a viewer with no spot, never 'Past your spot'", () => {
+  // The card's two cover readings are DECLARATIVE, both of them. The app's
+  // `coverLabel('unplaced')` is "Show how far", but that is a `<Button>` label
+  // there and a picture has no tap, so this surface states the fact instead.
+  it("says 'Not shown yet' to a viewer with no spot, never 'Past your spot'", () => {
     const noSpot: WatchingCardSpec = {
       ...SPEC,
       people: SPEC.people
@@ -172,7 +175,7 @@ describe("the watching card", () => {
         ),
     };
     const drawn = drawnReadings(noSpot);
-    expect(drawn).toContain("Show how far");
+    expect(drawn).toContain("Not shown yet");
     expect(drawn).not.toContain("Past your spot");
 
     // …and with a spot, the other way round.
@@ -184,7 +187,22 @@ describe("the watching card", () => {
     };
     const drawnWith = drawnReadings(withSpot);
     expect(drawnWith).toContain("Past your spot");
-    expect(drawnWith).not.toContain("Show how far");
+    expect(drawnWith).not.toContain("Not shown yet");
+  });
+
+  // Neither reading may instruct: the card cannot be tapped, so a verb aimed at
+  // the reader promises an affordance that is not there.
+  it("states both cover readings as facts, never as instructions", () => {
+    for (const spec of [
+      { ...SPEC, people: SPEC.people.filter((p) => !p.you) },
+      SPEC,
+    ]) {
+      for (const line of drawnReadings(spec)) {
+        expect(line, line).not.toMatch(
+          /^(show|tap|open|press|see|click|reveal|find out)\b/i,
+        );
+      }
+    }
   });
 
   // Fail closed the OTHER way, which the first version did not. A caller that

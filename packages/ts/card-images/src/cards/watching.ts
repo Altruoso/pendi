@@ -208,7 +208,23 @@ const MAX_ROWS = 6;
  * covered everything.
  */
 const COVER_PAST = "Past your spot";
-const COVER_UNPLACED = "Show how far";
+/**
+ * **This one deliberately diverges from `coverLabel`, and the divergence is the
+ * correct answer rather than drift.**
+ *
+ * `coverLabel('unplaced')` returns "Show how far" — and in the app that string
+ * is a `<Button>` label in `media-positions.svelte`, an affordance offering the
+ * one-tap reveal. This file's own header says a picture has no tap. Printing a
+ * button's words as a static caption instructs somebody to do a thing the
+ * surface cannot do.
+ *
+ * "Past your spot" transfers because it states a FACT, which is also why it
+ * survived review three times. The `unplaced` state needs a fact of its own, not
+ * a borrowed verb: nothing is shown for this row yet, and marking anything of
+ * your own is what changes that. The app's string is right for the app's
+ * surface; a button label is not a caption.
+ */
+const COVER_UNPLACED = "Not shown yet";
 
 /** Ascending by join time, ties left in the caller's order (sort is stable).
  *  Never by position — see the header. */

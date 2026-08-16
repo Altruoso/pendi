@@ -361,37 +361,51 @@ describe("what the cards can actually print", () => {
   const drawnFor = <S>(d: CardDefinition<S>, spec: S): string[] =>
     drawnStrings(d.draw(spec, probeTheme));
 
-  const drawnCopy: { [K in CardKind]: string[] } = {
+  /**
+   * The branch list — ONE per kind, feeding BOTH sweeps below.
+   *
+   * **It is shared because keeping two of them in step is the bug.** Round 4
+   * built a five-spec list for `draw` and left the `alt` sweep on a single
+   * populated fixture, so three `alt` branches were unguarded: the empty-state
+   * sentence, the `", and N more"` overflow clause — the twin of the very
+   * `+${hidden} more` branch that round fixed on the draw side — and the
+   * "nothing marked on your side" tail. A glyph planted in any of them left the
+   * whole suite green. One list cannot drift from itself.
+   */
+  const SPECS: {
+    [K in CardKind]: Parameters<(typeof CARD_DEFINITIONS)[K]["draw"]>[0][];
+  } = {
     progress: [
-      ...drawnFor(progressCard, FIXTURES.progress),
+      FIXTURES.progress,
       // The empty window draws its own readout, caption and footer — "all N
       // days still open" is reachable from no populated spec, and planting a
       // bad character there left the whole suite silent.
-      ...drawnFor(progressCard, { ...FIXTURES.progress, counts: {} }),
+      { ...FIXTURES.progress, counts: {} },
     ],
     balance: [
-      ...drawnFor(balanceCard, FIXTURES.balance),
+      FIXTURES.balance,
       // The empty branch draws its own line, which no populated spec reaches.
-      ...drawnFor(balanceCard, { tense: "past", rows: [] }),
-      ...drawnFor(balanceCard, { tense: "ahead", rows: [] }),
+      { tense: "past", rows: [] },
+      { tense: "ahead", rows: [] },
     ],
     // Four genuinely different bodies; one fixture selects exactly one of them.
-    allowance: ALLOWANCE_STATES.flatMap((s) => drawnFor(allowanceCard, s)),
+    allowance: ALLOWANCE_STATES,
     watching: [
-      ...drawnFor(watchingCard, FIXTURES.watching),
-      ...drawnFor(watchingCard, { ...FIXTURES.watching, people: [] }),
+      FIXTURES.watching,
+      { ...FIXTURES.watching, people: [] },
       // A covered place with NO day falls back to a cover label, which no other
-      // state above draws — and with a viewer point present that label is the
-      // `past` one.
-      ...drawnFor(watchingCard, {
+      // state draws — and with a viewer point present that label is the `past`
+      // one.
+      {
         ...FIXTURES.watching,
         people: FIXTURES.watching.people.map((p) =>
           p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
         ),
-      }),
+      },
       // No viewer point at all: every row covers for want of a spot, which is
-      // the ONLY state that draws the `unplaced` label.
-      ...drawnFor(watchingCard, {
+      // the ONLY state that draws the `unplaced` label — and the only one whose
+      // `alt` reaches the "nothing marked on your side" tail.
+      {
         ...FIXTURES.watching,
         people: FIXTURES.watching.people
           .filter((p) => !p.you)
@@ -400,10 +414,10 @@ describe("what the cards can actually print", () => {
               ? { ...p, point: { kind: "covered" } }
               : p,
           ),
-      }),
-      // More people than the card draws, which is the only way to reach the
-      // "+N more" footer.
-      ...drawnFor(watchingCard, {
+      },
+      // More people than the card draws — the only route to "+N more" on the
+      // face and to ", and N more" in the alt.
+      {
         ...FIXTURES.watching,
         people: Array.from({ length: 9 }, (_, i) => ({
           name: `Person ${i}`,
@@ -411,8 +425,15 @@ describe("what the cards can actually print", () => {
           point: { kind: "open" as const, furthest: i },
           you: i === 0,
         })),
-      }),
+      },
     ],
+  };
+
+  const drawnCopy: { [K in CardKind]: string[] } = {
+    progress: SPECS.progress.flatMap((s) => drawnFor(progressCard, s)),
+    balance: SPECS.balance.flatMap((s) => drawnFor(balanceCard, s)),
+    allowance: SPECS.allowance.flatMap((s) => drawnFor(allowanceCard, s)),
+    watching: SPECS.watching.flatMap((s) => drawnFor(watchingCard, s)),
   };
 
   it.each(kinds)("%s draws only characters the fonts carry", (kind) => {
@@ -423,20 +444,30 @@ describe("what the cards can actually print", () => {
     ).toEqual([]);
   });
 
-  // `alt` is swept too, because a text-only platform prints it and bot-core's
-  // floor makes it the complete answer — but it is a SECOND surface, not a
-  // proxy for the first.
+  // `alt` is a SECOND surface, not a proxy for the first — a text-only platform
+  // prints it and bot-core's floor makes it the complete answer — so it gets the
+  // same branch list rather than one populated spec.
   it.each(kinds)("%s describes itself in the same characters", (kind) => {
     const definition = CARD_DEFINITIONS[kind] as CardDefinition<unknown>;
-    expect(unprintable(definition.alt(FIXTURES[kind]))).toEqual([]);
+    const offending = (SPECS[kind] as unknown[]).flatMap((s) =>
+      unprintable(definition.alt(s)),
+    );
+    expect(
+      [...new Set(offending)],
+      `${kind} would describe itself with a character the fonts lack`,
+    ).toEqual([]);
   });
 
   /**
    * What this guard CANNOT cover. TWO things, and the first was missing.
    *
-   * **1. Branches no spec above reaches.** The walk sees only what the specs in
-   * `drawnCopy` cause `draw` to emit; a branch nobody names is unchecked, and
-   * two were. That is a maintenance burden, not a property.
+   * **1. Branches no spec in `SPECS` reaches — on EITHER surface.** The walk
+   * sees only what those specs cause `draw` to emit, and the `alt` sweep only
+   * what they cause `alt` to compose. A branch nobody names is unchecked on both.
+   * Two `draw` branches were missed that way, and then three `alt` branches were
+   * missed again because the two sweeps had separate lists. They share one now,
+   * which removes the drift but not the burden: adding a branch still means
+   * adding a spec, and nothing can enforce that.
    *
    * **2. Runtime copy, which is unfixable here.** Every string above is authored
    * in this package. None of the runtime copy is: `WatchingCardSpec.title` is a

@@ -527,7 +527,8 @@ const WATCHING_CASES: {
   },
   {
     // `CoverReason: 'unplaced'` — a watcher has no spot, so every covered row
-    // reads "Show how far" and never "Past your spot".
+    // reads "Not shown yet" and never "Past your spot" — the card states the
+    // fact where the app offers a button, because a picture has no tap.
     name: "watcher-dawn-clementine",
     spec: WATCHING_WATCHER,
     appearance: DEFAULT_APPEARANCE,
