@@ -30,6 +30,7 @@ import type {
 	UpdateComparisonRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+import { isGone } from './api-errors.js';
 import { auth } from './auth.svelte.js';
 import { contributingIds, newlyComparing, reconcileList } from './comparison-view.js';
 import { connectLive, onLive } from './live.js';
@@ -120,9 +121,20 @@ class ComparisonsStore {
 					// in flight when the user stepped out must not put the row back.
 					if (gen === this.#gen(id)) this.#cache.set(id, c);
 				} catch (err) {
-					// Leave a transient failure uncached so a later read retries; only a
-					// mode with no server at all is a settled "there is nothing here".
-					if (err instanceof ServerRequiredError && gen === this.#gen(id))
+					// **Two settled ways for there to be nothing here, and everything else
+					// is a FAILURE that stays uncached so a later read retries.**
+					//
+					// A 404 — the server's one answer for a comparison that was deleted,
+					// one the viewer declined or left, and one whose friendship has
+					// lapsed. Without this branch the entry stayed uncached and the page
+					// spun on its loader for the rest of the session; `null` is what
+					// makes it say "Not here anymore". Same defect, same shape and same
+					// fix as media-comparisons.svelte.ts, which mirrors this store.
+					//
+					// And a mode with no comparison backend at all. Neither is offline,
+					// a 5xx or a blip — caching `null` for one of those would announce a
+					// comparison as ended because the train went into a tunnel.
+					if ((err instanceof ServerRequiredError || isGone(err)) && gen === this.#gen(id))
 						this.#cache.set(id, null);
 				} finally {
 					this.#inflight.delete(id);

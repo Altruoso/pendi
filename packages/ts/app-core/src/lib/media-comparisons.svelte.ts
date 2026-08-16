@@ -54,6 +54,7 @@ import type {
 	UpdateMediaComparisonRequest
 } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
+import { isGone } from './api-errors.js';
 import { reconcileList } from './comparison-view.js';
 
 class MediaComparisonsStore {
@@ -114,9 +115,24 @@ class MediaComparisonsStore {
 					const c = await api.getMediaComparison(id);
 					if (gen === this.#gen(id)) this.#cache.set(id, c);
 				} catch (err) {
-					// Leave a transient failure uncached so a later read retries; only a
-					// mode with no server at all is a settled "there is nothing here".
-					if (err instanceof ServerRequiredError && gen === this.#gen(id))
+					// **Two settled ways for there to be nothing here, and everything else
+					// is a FAILURE that stays uncached so a later read retries.**
+					//
+					// A 404 is the one that carries this page's whole reason for
+					// existing. The server answers it for a comparison that was deleted,
+					// one the viewer declined or left, and one whose friendship has
+					// lapsed — the same answer for all three, on purpose. Tapping an
+					// older push for any of them lands on `/social/watch/<id>`, and
+					// until this branch existed the entry stayed uncached and the page
+					// held its skeleton for the rest of the session: the one outcome
+					// that tells a person nothing at all. `null` is what makes it say
+					// "This one isn't here any more."
+					//
+					// The other is a mode with no comparison backend at all. Neither is
+					// offline, a 5xx or a blip — caching `null` for one of those would
+					// announce a comparison as ended because the train went into a
+					// tunnel.
+					if ((err instanceof ServerRequiredError || isGone(err)) && gen === this.#gen(id))
 						this.#cache.set(id, null);
 				} finally {
 					this.#inflight.delete(id);
