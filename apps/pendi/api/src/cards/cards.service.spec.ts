@@ -597,6 +597,47 @@ describe('a watching card', () => {
     expect(w.rows.mint).not.toHaveBeenCalled();
   });
 
+  it('refuses a pending member who names only people they are allowed to name', async () => {
+    // The `accepted` refusal on its own, out of every other check's shadow.
+    //
+    // `liveMemberIds` never reads `status` — it asks the friendship or circle
+    // edge — so an invited-but-unanswered member with a live friendship to the
+    // owner IS in `live`. Refusals 1, 3 and 4 therefore all pass for them: the
+    // frontier is their own, they are live, and the people they name are
+    // accepted and visible. Only the `accepted` check refuses them, and it is
+    // the reason an invitation is not yet permission to publish a picture of
+    // the group.
+    //
+    // The sibling test below uses this person's DEFAULT `memberIds` — which is
+    // themselves — and a pending member naming themselves is already caught by
+    // check 4, since a pending row is not `nameable`. So that case would pass
+    // with this check deleted, and proves nothing about it. Naming somebody
+    // else, who is accepted and visible, is what isolates it.
+    const w = build(watchingRegistry);
+    w.friendComparison(CMP, OWNER, [FRIEND]);
+    w.rosters.get(CMP)?.push({
+      user: STRANGER,
+      status: 'pending',
+      role: 'member',
+      joinedAt: '2026-01-09T00:00:00.000Z',
+    });
+    // A live friendship with the owner, so `live` genuinely contains them.
+    w.friendEdges.set(w.pair(OWNER, STRANGER), 'accepted');
+
+    for (const names of [[OWNER], [OWNER, FRIEND], []]) {
+      await expect(
+        w.svc.mint(STRANGER, req('watching', spec(CMP, STRANGER, names)), ROOT),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    expect(w.rows.mint).not.toHaveBeenCalled();
+
+    // …and the same mint from an ACCEPTED member of the same comparison
+    // succeeds, so the refusal is about their status and not about the fixture.
+    await expect(
+      w.svc.mint(FRIEND, req('watching', spec(CMP, FRIEND, [OWNER])), ROOT),
+    ).resolves.toBeDefined();
+  });
+
   // ── Consent is re-derived, never read off the membership row ───────────────
 
   it('refuses a member whose friendship has lapsed, though the row still says accepted', async () => {

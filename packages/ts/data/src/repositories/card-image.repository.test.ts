@@ -114,13 +114,34 @@ describe("CardImageRepository", () => {
     expect(calls[0]?.sql).not.toContain("WHERE");
   });
 
-  it("sweeps by expiry with the moment bound", async () => {
+  /**
+   * The sweep's predicate, and the DIRECTION of it.
+   *
+   * Asserting "the statement says DELETE card_image and binds the moment" is
+   * not enough, and the gap is not theoretical: `DELETE card_image;` and
+   * `DELETE card_image WHERE expiresAt >= $now;` both satisfy that — the first
+   * deletes every row alive or dead, the second deletes exactly the LIVE ones
+   * and keeps the expired. Either ships green.
+   *
+   * What makes it worth this much care is the composition with the endpoint's
+   * own design: a deleted row and an expired row are deliberately
+   * indistinguishable, both answering one bare 404, so a wrong predicate has no
+   * signature anywhere. The symptom is every card link in the product dying
+   * within the hour and nothing in a log saying why. The sweeper is hourly, so
+   * the blast radius is the whole table.
+   */
+  it("sweeps rows whose expiry has PASSED, and binds the moment", async () => {
     const now = "2026-08-11T10:00:00.000Z";
     const { repo: r, calls } = repo([[]]);
     await r.deleteExpired(now);
 
+    const sql = calls[0]?.sql ?? "";
     expect(calls[0]?.params).toEqual({ now });
-    expect(calls[0]?.sql).toContain("DELETE card_image");
-    expect(calls[0]?.sql).not.toContain(now);
+    expect(sql).toContain("DELETE card_image");
+    // The predicate, and which way round it points. `<=` keeps every live row
+    // and takes every dead one; `>=` would do exactly the reverse.
+    expect(sql).toMatch(/WHERE\s+expiresAt\s*<=\s*\$now/);
+    // A bound parameter, never an interpolated timestamp.
+    expect(sql).not.toContain(now);
   });
 });
