@@ -143,9 +143,21 @@ async function bootstrap() {
   // Run the lifecycle now rather than leaving it to `listen`, so the scheduled
   // jobs are mounted and can be counted before this process accepts traffic. A
   // job that lost its name to another one registers nothing and reports
-  // nothing; booting anyway would leave a sweep silently not running, so this
-  // throws out of `bootstrap` instead and the process exits naming the sites
-  // that collided. `listen` sees an initialised app and does not re-run init.
+  // nothing, so this throws out of `bootstrap` and the process exits naming the
+  // sites that collided. `listen` sees an initialised app and does not re-run
+  // init.
+  //
+  // The two guards above fail OPEN and this one does not, which is a difference
+  // in the CONDITION and not in how much each feature matters. A missing broker
+  // or a stumbling session lookup is environmental and momentary: the next
+  // request, or the next reconnect, can succeed, so refusing to serve would
+  // throw away everything a retry was about to recover. A cron collision is
+  // neither — it is deterministic and carried by the build, present on every
+  // start of this image and no other, so no restart, wait or reconnect changes
+  // the answer and serving anyway buys a live API with a sweep that will never
+  // run. Refusing forfeits nothing that waiting would have saved. Do not
+  // downgrade this to a warning to get a red boot green; the red boot is the
+  // finding.
   await app.init();
   assertEveryCronRegistered(app);
 

@@ -49,7 +49,12 @@ avatars), `valkey` (persistent `valkey-data`), `rabbitmq` (the event bus, on
   come up with that error is reporting a code defect, not a deploy or
   environment problem: nothing in the compose, the env, or the volumes can cause
   or fix it. Every `@Cron` in the API is unnamed today, which is why they all
-  register.
+  register. The one case where a healthy API does **not** mean every job
+  registered is a `@nestjs/schedule` upgrade that moves the decorator metadata
+  this check reads: it then logs `CronRegistration` at `ERROR` saying it is no
+  longer checking anything and lets the app serve, since it guards no user
+  capability and must never be the reason nobody can log in. That log line is
+  the only notice, so treat it as the check being off until someone fixes it.
 
 ## 2. The three static apps
 

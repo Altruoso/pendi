@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -23,20 +25,27 @@ import { TodosModule } from '../todos/todos.module';
 import { assertEveryCronRegistered, declaredCrons } from './cron-registration';
 
 /**
- * That every `@Cron` this API declares actually becomes a job, assembled the
- * way a deployment assembles it.
+ * That every `@Cron` this API declares actually becomes a job.
  *
  * `cron-registration.spec.ts` next door proves the check itself on fixtures it
- * builds. What no unit test sees is the app's OWN eighteen decorators meeting
- * one scheduler: two of them taking the same `name:` costs one sweep, silently,
- * at boot. `main.ts` refuses to serve when that happens, but a boot is a late
- * place to find out, so the same assertion runs here over the real modules.
+ * builds. What no unit test sees is the app's OWN decorators meeting one
+ * scheduler: two of them taking the same `name:` costs one sweep, silently, at
+ * boot. `main.ts` refuses to serve when that happens, but a boot is a late
+ * place to find out — and a late place that a container restarts into — so the
+ * same assertion runs here.
+ *
+ * This is NOT the graph a deployment assembles. `AppModule` imports every
+ * module in the app, with a real `AuthModule` and a real `DbService` that each
+ * dial SurrealDB before a cron is mounted, and a `ConfigModule` reading the
+ * environment. So this builds only the modules the cron-bearing classes need,
+ * stubs `BETTER_AUTH`, replaces `DbService`, ignores the env file, gives
+ * `EventsModule` no broker and fakes timers. None of those five substitutions
+ * touches a `@Cron` — the decorators under test are read off the real provider
+ * classes — but the module SET is a subset, which is exactly why the assertion
+ * below is anchored to the source tree rather than to the list.
  *
  * It is an `.esm.spec.ts` because several of these modules carry controllers
- * whose guard imports better-auth; the stub module below stands in for the
- * AuthModule the real `AppModule` provides globally, and `DbService` is
- * replaced so nothing dials SurrealDB. Neither substitution touches a `@Cron`:
- * the decorators under test are read off the real provider classes.
+ * whose guard imports better-auth.
  */
 @Global()
 @Module({
@@ -45,7 +54,12 @@ import { assertEveryCronRegistered, declaredCrons } from './cron-registration';
 })
 class StubAuthModule {}
 
-/** Every module that provides a class declaring at least one `@Cron`. */
+/**
+ * Every module that provides a class declaring at least one `@Cron`. Written by
+ * hand, but not trusted: a module missing from here contributes no job to the
+ * boot below while its decorators still count in the source scan, so the
+ * assertion turns red rather than passing over the gap.
+ */
 const CRON_MODULES = [
   BillingModule,
   CalendarSourcesModule,
@@ -60,6 +74,40 @@ const CRON_MODULES = [
   TodosModule,
 ];
 
+/** `apps/pendi/api/src` — everything this API compiles into `dist`. */
+const SRC_ROOT = join(__dirname, '..');
+
+/**
+ * The only `@Cron` in the tree that is not a job: `cron-registration.ts`
+ * decorates a probe method to read back the metadata key the decorator writes
+ * under. Its class is never provided to a module, so nothing mounts it.
+ */
+const PROBE_FILE = join('scheduler', 'cron-registration.ts');
+
+/**
+ * How many `@Cron` decorators the source contains, counted from the files
+ * themselves. This is the half of the comparison that a running app cannot
+ * supply: `declaredCrons` can only see decorators on classes some module
+ * actually provided, so on its own it would agree with itself about a `@Cron`
+ * written in a module nobody imported here.
+ *
+ * A decorator this counts and the boot does not mount fails this spec, which is
+ * the point — whether it went missing because a module is absent from
+ * `CRON_MODULES`, because no module provides the class at all, or because it
+ * sits on a request-scoped provider the library declines to mount.
+ */
+function cronsDeclaredInSource(): number {
+  let found = 0;
+  for (const entry of readdirSync(SRC_ROOT, { recursive: true })) {
+    const relative = String(entry);
+    if (!relative.endsWith('.ts') || relative.endsWith('.spec.ts')) continue;
+    if (relative === PROBE_FILE) continue;
+    const source = readFileSync(join(SRC_ROOT, relative), 'utf8');
+    found += source.match(/@Cron\(/g)?.length ?? 0;
+  }
+  return found;
+}
+
 describe('the API’s own cron declarations, assembled', () => {
   beforeEach(() => {
     // `CalendarPollerService` and `ReleaseSyncService` each arm an 8s catch-up
@@ -71,7 +119,12 @@ describe('the API’s own cron declarations, assembled', () => {
     jest.useRealTimers();
   });
 
-  it('loses no job when the cron-bearing modules boot together', async () => {
+  it('mounts one job per @Cron written in the tree, losing none', async () => {
+    const inSource = cronsDeclaredInSource();
+    // A scan that walked the wrong directory would find nothing and agree with
+    // an app that mounted nothing.
+    expect(inSource).toBeGreaterThan(0);
+
     const moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
@@ -93,24 +146,9 @@ describe('the API’s own cron declarations, assembled', () => {
     const app = moduleRef.createNestApplication();
     await app.init();
     try {
-      // One job from each module above. Without this the assertion below could
-      // pass over a graph that had quietly stopped contributing any cron at
-      // all, proving nothing about the eighteen it exists to protect.
-      expect(declaredCrons(app)?.map((cron) => cron.site)).toEqual(
-        expect.arrayContaining([
-          'BillingCronService.reconcileExpiries',
-          'CalendarPollerService.tick',
-          'CardImageSweeper.sweepExpired',
-          'FeedsPoller.tick',
-          'HangoutsPoller.tick',
-          'PlanBlockNotificationsService.sweep',
-          'PurgeService.sweepOrphanedUploads',
-          'ReleaseSyncService.sync',
-          'RemindersService.deliverDue',
-          'RhythmNotificationsService.sweep',
-          'StoriesPoller.sweep',
-        ]),
-      );
+      const declared = declaredCrons(app);
+      expect(declared).not.toBeNull();
+      expect(declared ?? []).toHaveLength(inSource);
 
       expect(() => assertEveryCronRegistered(app)).not.toThrow();
     } finally {

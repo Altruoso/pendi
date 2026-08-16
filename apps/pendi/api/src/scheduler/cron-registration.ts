@@ -108,6 +108,11 @@ export function declaredCrons(app: INestApplication): DeclaredCron[] | null {
   return found;
 }
 
+/** `1 cron job` / `2 cron jobs`. A count that reads as a typo in the message is
+ *  a message the reader stops trusting at the moment it matters most. */
+const plural = (n: number, noun: string): string =>
+  `${n} ${noun}${n === 1 ? '' : 's'}`;
+
 /**
  * Refuse to serve if any declared cron job did not reach the scheduler.
  *
@@ -143,9 +148,9 @@ export function assertEveryCronRegistered(app: INestApplication): void {
 
   if (registered > declared.length) {
     throw new Error(
-      `The scheduler holds ${registered} cron jobs but only ` +
-        `${declared.length} @Cron methods are declared. This check counts ` +
-        'decorators, so a job registered by hand through ' +
+      `The scheduler holds ${plural(registered, 'cron job')}, more than the ` +
+        `${plural(declared.length, '@Cron method')} this app declares. This ` +
+        'check counts decorators, so a job registered by hand through ' +
         'SchedulerRegistry.addCronJob is one it cannot account for: declare ' +
         `it with @Cron, or teach this check about it. Declared: ${sites}.`,
     );
@@ -162,17 +167,20 @@ export function assertEveryCronRegistered(app: INestApplication): void {
   const shared = [...sitesByName].filter(([, jobs]) => jobs.length > 1);
 
   throw new Error(
-    `Scheduled work went missing at boot: ${declared.length} @Cron methods ` +
-      `are declared but only ${registered} of them became jobs. ` +
+    'Scheduled work went missing at boot: ' +
+      `${plural(declared.length, '@Cron method')} declared, only ` +
+      `${registered} became jobs. ` +
       (shared.length > 0
         ? 'These share a name, and only the last one to register survives — ' +
           'the rest would never have run: ' +
           `${shared
             .map(([name, jobs]) => `'${name}' (${jobs.join(', ')})`)
-            .join('; ')}. Give one of them a different name:, or drop name: ` +
-          'and let it take a generated one.'
+            .join('; ')}. Give one of them a different name, or drop the ` +
+          'name option so it takes a generated one.'
         : 'No two declared jobs share an explicit name, so a collision is ' +
-          'not the cause. ScheduleModule.forRoot({ cronJobs: false }) turns ' +
-          `every @Cron off and is the other way to reach this. Declared: ${sites}.`),
+          'not the cause. Two other things land here: ' +
+          'ScheduleModule.forRoot({ cronJobs: false }) mounts no @Cron at ' +
+          'all, and SchedulerRegistry.deleteCronJob removes one that was ' +
+          `already mounted. Declared: ${sites}.`),
   );
 }

@@ -118,15 +118,15 @@ describe('cron registration', () => {
       expect(thrown).toBeInstanceOf(Error);
       const message = (thrown as Error).message;
       // What is wrong, and by how much.
-      expect(message).toContain('2 @Cron methods');
-      expect(message).toContain('only 1 of them became jobs');
+      expect(message).toContain('2 @Cron methods declared');
+      expect(message).toContain('only 1 became jobs');
       // Which two, and under what name.
       expect(message).toContain("'sweep'");
       expect(message).toContain('NamedSweep.hourly');
       expect(message).toContain('RivalSweep.nightly');
       // What it costs, and what to do about it.
       expect(message).toContain('would never have run');
-      expect(message).toContain('a different name:');
+      expect(message).toContain('a different name');
     } finally {
       await app.close();
     }
