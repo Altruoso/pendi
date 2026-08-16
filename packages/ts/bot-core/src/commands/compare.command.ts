@@ -328,8 +328,11 @@ async function resolve(ctx: BotCtx, query: string): Promise<Resolved> {
  * The single renderer behind three doors — the typed `/compare open`, the shelf
  * select's row, and the reveal button — so a comparison reached by tapping and
  * one reached by typing are the same reading.
+ *
+ * Module-private, because it takes a resolved {@link Entry} and only this file
+ * can produce one. {@link renderById} is the door for everything holding an id.
  */
-export async function renderComparison(
+async function renderComparison(
   ctx: BotCtx,
   entry: Entry,
   revealed: boolean,
