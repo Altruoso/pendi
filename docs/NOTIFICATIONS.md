@@ -32,13 +32,13 @@ chat account and never installed the app has none.
 ## A category is a thing a person can silence on its own
 
 `NotificationCategory` is the list of things that can be silenced separately, and
-very nearly the list of switches a person is offered. Two entries are neither:
-`billing` has no key of its own (below), and `rhythms` has a key but no row on
-the settings screen yet, because nothing publishes a rhythm nudge — a switch that
-silences something nobody sends is a promise the product does not keep, so the
-change that starts sending them adds the row in the same breath. Two entries that
-look like one thing are split whenever silencing one would cost the user the
-other.
+very nearly the list of switches a person is offered. One entry is not: `billing`
+has no key of its own (below). `rhythms` was the other for a while — a key with
+no row, because nothing published a rhythm nudge and a switch that silences
+something nobody sends is a promise the product does not keep — and the rule that
+held it back is the one that released it: the change that started sending them
+added the row in the same breath. Two entries that look like one thing are split
+whenever silencing one would cost the user the other.
 
 - **`messages` and `circleMessages` are separate keys.** A busy circle is the
   noisiest thing the app can send, and turning it down must never take a user's
@@ -78,11 +78,27 @@ other.
   surface the user is already looking at. This category governs Pendi reaching
   OUT. Two different asks, two different defaults; neither reads the other.
 
-  Worth knowing before wiring the row: that in-app pref **already renders a
-  switch on this very screen**, labelled "Pick-it-back-up nudges", down in the
-  app-preferences block rather than among the categories. So the settings page
-  will eventually carry two rhythm switches that mean different things, and
-  whoever adds the category row owns telling them apart in the copy.
+  The settings page therefore carries **two rhythm switches that mean different
+  things** — "When a rhythm goes quiet" among the categories, and
+  "Pick-it-back-up nudges" down in the app-preferences block — and each one names
+  the other, because two similarly-titled controls with no word between them is
+  how somebody switches off the wrong one. The in-app row's pointer renders only
+  in the server-backed branch, since that is the only branch the category rows
+  exist in.
+
+  **What publishes it** is `RhythmNotificationsService`
+  (`apps/pendi/api/src/rhythms/`), and it is the one scheduled sender with **no
+  durable queue** — deliberately, not for want of a table. Each person has one
+  weekly moment (a weekday derived from their id, in the hour after their usual
+  wake), and a lapse is speakable for exactly the seven days between two of
+  those, so one moment can fall inside one lapse and no marker is needed to
+  prevent a repeat. The other two senders queue because news and appointments
+  must survive a missed sweep; this one must not, because "something went quiet"
+  ages badly and last week's version delivered a week late is worse than silence.
+  A rhythm is only spoken about once it is past its own cadence by a
+  proportional grace, so somebody keeping their own pace is never written to at
+  all — which is what keeps the whole feature on the right side of the
+  guilt-trip line `PRODUCT.md` draws.
 
 **`billing` is a category with no switch.** It is intentionally _not_ a key in
 `NotificationPrefs`: a subscription pre-charge notice is legally required, so it

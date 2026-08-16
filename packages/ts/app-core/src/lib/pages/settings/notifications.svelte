@@ -125,6 +125,31 @@
 					key: 'dayBrief',
 					title: 'Morning brief',
 					desc: 'One note each morning, once your day has taken shape.'
+				},
+				{
+					key: 'rhythms',
+					title: 'When a rhythm goes quiet',
+					// Three sentences doing three jobs, and the middle one is the reason
+					// this row can exist at all. A notification about a practice you have
+					// let slip is one wrong decision away from the guilt-trip nudge
+					// PRODUCT.md rejects outright, so the page says out loud what the
+					// publisher actually guarantees: it waits until you are past your own
+					// gap by a real margin, so somebody keeping their cadence is never
+					// written to, and one weekly moment per person caps it at one a week.
+					// Both promises are properties of the sender, not of this string —
+					// `rhythm-notifications.service.spec.ts` pins them ("says nothing
+					// about a rhythm the person is keeping", "sends nothing at any other
+					// hour of the week"), which is what keeps the sentence honest.
+					//
+					// The last sentence is the one this row OWES the page: a second
+					// rhythm switch already lives under "In Pendi" at the bottom meaning
+					// something else entirely, and two similarly-named controls with no
+					// word between them is how somebody switches off the wrong one.
+					// "Just after you wake", never "in the morning": the sender anchors to
+					// `bandOf(profile).wake`, which is the person's OWN wake time (09:00
+					// only as a fallback). "Morning" would be plainly untrue for a
+					// night-shift worker, and this is a row about being left alone.
+					desc: 'A note when something you like coming back to has gone quiet — at most one a week, just after you wake. Keeping to your own pace never triggers one. The quiet line inside Pendi is a separate switch, under "In Pendi" below.'
 				}
 			]
 		},
@@ -153,10 +178,11 @@
 		planBlocks: false,
 		dayBrief: false,
 		mediaReleases: false,
-		// Seeded at the schema default and deliberately NOT given a row below
-		// yet: nothing publishes a rhythm nudge, and a switch that silences
-		// something nobody sends is a promise the product does not keep. The
-		// change that starts sending them adds the row in the same breath.
+		// Seeded at the schema default, which is the honest placeholder for the
+		// same reason `chatNudges` below is: this is what the switch reads for the
+		// moment before the server's prefs land, and painting a Pendi-initiated
+		// category as ON before anyone consented is the retroactive enrolment a
+		// `false` default exists to prevent.
 		rhythms: false,
 		comparisons: true,
 		// A channel switch rather than a category, so it gets its own section
@@ -861,8 +887,26 @@
 			<Label class="font-medium">Pick-it-back-up nudges</Label>
 			<p class="text-sm text-muted-foreground">
 				A quiet line on Today when something you like coming back to (a hobby, a chore, a console)
-				has gone quiet. Snoozable any day; track these under Goals → Rhythms.
+				has gone quiet. Snoozable any day; track these under Life → You.
 			</p>
+			<!-- The other half of telling the two rhythm switches apart, and it only
+			     renders where the thing it points at does. The category rows above
+			     exist only in the server-backed branch, so on-device would read
+			     "above" against nothing — and there is no push in that mode for the
+			     sentence to be about anyway.
+
+			     "The one Pendi sends you", never "the one that reaches your devices":
+			     `rhythms` is not in `CHAT_NUDGE_EXCLUDED`, so it travels to a linked
+			     chat app too, and naming devices alone contradicts the Chat apps
+			     section on this same page ("this changes where a notice reaches you,
+			     not what gets sent"). This page's model is that a category says WHAT
+			     and a section says WHERE; the contrast wanted here is inside-Pendi
+			     versus sent-to-you, which is a `what`. -->
+			{#if serverBacked()}
+				<p class="mt-1 text-sm text-muted-foreground">
+					This one stays inside Pendi. "When a rhythm goes quiet" above is the one Pendi sends you.
+				</p>
+			{/if}
 		</div>
 		<Switch
 			checked={appPrefs.current.rhythmNudge}
