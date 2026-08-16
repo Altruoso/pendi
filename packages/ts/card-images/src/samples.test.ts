@@ -19,8 +19,22 @@ import {
   resolveAppearancePrefs,
 } from "@pendi/types";
 import { describe, expect, it } from "vitest";
-import { progressCard, type ProgressCardSpec } from "./cards/index.js";
+import {
+  allowanceCard,
+  type AllowanceCardSpec,
+  balanceCard,
+  type BalanceCardSpec,
+  progressCard,
+  type ProgressCardSpec,
+  watchingCard,
+  type WatchingCardSpec,
+} from "./cards/index.js";
 import { renderCard } from "./render.js";
+import {
+  ENGINE_NEED_ROWS,
+  ENGINE_NEED_ROWS_UNLOGGED,
+  WATCHING_FIXTURE,
+} from "./test-fixtures.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT = resolve(here, "../samples");
@@ -251,5 +265,310 @@ describe("the progress card", () => {
     expect(one.svg).toBe(two.svg);
     expect(pngSize(one.png).width).toBe(400);
     expect(pngSize(two.png).width).toBe(800);
+  });
+});
+
+// ── The allowance card ──────────────────────────────────────────────────────
+//
+// Its states are not a gradient, so the sample set is one per STATE rather than
+// one per palette: metered, spent, an account with no AI at all, one with no
+// ceiling, and one where nothing is counted. Behaviour lives in
+// `allowance-card.test.ts`; these exist to be looked at.
+
+const ALLOWANCE_BUDGET = 10_000_000;
+
+const metered = (used: number): AllowanceCardSpec => ({
+  entitled: true,
+  usage: {
+    tokensUsed: used,
+    tokenBudget: ALLOWANCE_BUDGET,
+    periodDays: 30,
+    exhausted: used >= ALLOWANCE_BUDGET,
+  },
+});
+
+const ALLOWANCE_CASES: {
+  name: string;
+  spec: AllowanceCardSpec;
+  appearance: AppearancePrefs;
+}[] = [
+  {
+    name: "dawn-clementine",
+    spec: metered(2_200_000),
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "spent-dusk-sage",
+    spec: metered(ALLOWANCE_BUDGET),
+    appearance: appearance({ theme: "dusk", accent: "sage" }),
+  },
+  {
+    name: "free-umber-honey",
+    spec: {
+      entitled: false,
+      usage: { tokensUsed: 0, tokenBudget: 0, periodDays: 30, exhausted: true },
+    },
+    appearance: appearance({ theme: "umber", accent: "honey" }),
+  },
+  {
+    name: "uncapped-contrast-slate",
+    spec: {
+      entitled: true,
+      usage: {
+        tokensUsed: 4_000_000,
+        tokenBudget: null,
+        periodDays: 30,
+        exhausted: false,
+      },
+    },
+    appearance: appearance({ theme: "contrast", accent: "slate" }),
+  },
+  {
+    name: "unmetered-light-sky-opendyslexic",
+    spec: { entitled: true },
+    appearance: appearance({
+      theme: "light",
+      accent: "sky",
+      appFont: "opendyslexic",
+    }),
+  },
+  {
+    name: "sand-terracotta-neobrutalist",
+    spec: metered(6_500_000),
+    appearance: appearance({
+      theme: "sand",
+      accent: "terracotta",
+      style: "neobrutalist",
+    }),
+  },
+];
+
+describe("the allowance card", () => {
+  mkdirSync(OUT, { recursive: true });
+
+  it.each(ALLOWANCE_CASES)("renders in $name", async ({
+    name,
+    spec,
+    appearance: prefs,
+  }) => {
+    const card = await renderCard(allowanceCard, spec, prefs);
+    const logical = allowanceCard.size(spec);
+    expect(pngSize(card.png)).toEqual({
+      width: logical.width * 2,
+      height: logical.height * 2,
+    });
+    expect(card.svg).toContain("<svg");
+    writeFileSync(resolve(OUT, `allowance-${name}.png`), card.png);
+    writeFileSync(resolve(OUT, `allowance-${name}.svg`), card.svg);
+  });
+});
+
+// ── The balance card ────────────────────────────────────────────────────────
+//
+// The rows are real `cycleDonutModel(...).needRows` output — see
+// `test-fixtures.ts`, which records the three ways an invented fixture got them
+// wrong. Obligations is over its ceiling on purpose: that is the state most at
+// risk of being drawn as a failure, and it must not be.
+
+const BALANCE_SPEC: BalanceCardSpec = {
+  tense: "today",
+  rows: ENGINE_NEED_ROWS,
+  note: "A heavy one — the ceiling is a note, not a verdict.",
+};
+
+const BALANCE_CASES: {
+  name: string;
+  spec: BalanceCardSpec;
+  appearance: AppearancePrefs;
+}[] = [
+  {
+    name: "dawn-clementine",
+    spec: BALANCE_SPEC,
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "dusk-sage",
+    spec: BALANCE_SPEC,
+    appearance: appearance({ theme: "dusk", accent: "sage" }),
+  },
+  {
+    // The theme where four of the six kind hues need correcting.
+    name: "sand-terracotta-neobrutalist",
+    spec: BALANCE_SPEC,
+    appearance: appearance({
+      theme: "sand",
+      accent: "terracotta",
+      style: "neobrutalist",
+    }),
+  },
+  {
+    name: "light-sky-opendyslexic",
+    spec: BALANCE_SPEC,
+    appearance: appearance({
+      theme: "light",
+      accent: "sky",
+      appFont: "opendyslexic",
+    }),
+  },
+  {
+    // A cycle already lived, and one still ahead — the tense is the only thing
+    // that changes, and it changes words rather than geometry.
+    name: "past-umber-honey",
+    spec: { tense: "past", rows: ENGINE_NEED_ROWS },
+    appearance: appearance({ theme: "umber", accent: "honey" }),
+  },
+  {
+    // Nothing measured and nothing logged — the `·` form, and every `src` null,
+    // so a reviewer can see the provenance chips genuinely disappear.
+    name: "unlogged-dawn-clementine",
+    spec: { tense: "today", rows: ENGINE_NEED_ROWS_UNLOGGED },
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "empty-dawn-clementine",
+    spec: { tense: "today", rows: [] },
+    appearance: DEFAULT_APPEARANCE,
+  },
+];
+
+describe("the balance card", () => {
+  mkdirSync(OUT, { recursive: true });
+
+  it.each(BALANCE_CASES)("renders in $name", async ({
+    name,
+    spec,
+    appearance: prefs,
+  }) => {
+    const card = await renderCard(balanceCard, spec, prefs);
+    const logical = balanceCard.size(spec);
+    expect(pngSize(card.png)).toEqual({
+      width: logical.width * 2,
+      height: logical.height * 2,
+    });
+    expect(card.svg).toContain("<svg");
+    writeFileSync(resolve(OUT, `balance-${name}.png`), card.png);
+    writeFileSync(resolve(OUT, `balance-${name}.svg`), card.svg);
+  });
+});
+
+// ── The watching card ───────────────────────────────────────────────────────
+//
+// The fixture's JOIN order (Alex, Sam, Jo, Robin) crosses its POSITION order
+// (Sam, Robin, Alex, Jo), so the drawn bars are 127px, 296px, 0px, 296px — not
+// a descending staircase. `test-fixtures.ts` records why that matters: the
+// earlier fixture had the two orders coincide, so every sample rendered the
+// podium WATCHING-TOGETHER.md forbids while the comments claimed otherwise.
+
+const WATCHING_SPEC = WATCHING_FIXTURE;
+
+/** A watcher binds nothing, so they have no point of their own and every place
+ *  is past it. The picture is honest rather than empty. */
+const WATCHING_WATCHER: WatchingCardSpec = {
+  title: "Dungeon Meshi",
+  unit: "episodes",
+  people: WATCHING_SPEC.people.filter((p) => !p.you),
+  note: "Nothing spoiled — open it when you want the numbers.",
+};
+
+const WATCHING_SOLO: WatchingCardSpec = {
+  title: "Piranesi",
+  unit: "chapters",
+  people: [
+    {
+      name: "Robin",
+      joinedAt: "2026-07-02T10:00:00.000Z",
+      point: { kind: "open", furthest: 4 },
+      you: true,
+    },
+  ],
+};
+
+const WATCHING_CASES: {
+  name: string;
+  spec: WatchingCardSpec;
+  appearance: AppearancePrefs;
+}[] = [
+  {
+    name: "dawn-clementine",
+    spec: WATCHING_SPEC,
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "dusk-sage",
+    spec: WATCHING_SPEC,
+    appearance: appearance({ theme: "dusk", accent: "sage" }),
+  },
+  {
+    name: "sand-terracotta-neobrutalist",
+    spec: WATCHING_SPEC,
+    appearance: appearance({
+      theme: "sand",
+      accent: "terracotta",
+      style: "neobrutalist",
+    }),
+  },
+  {
+    // The widest face this package ships, and the case that guards the row's
+    // longest reading: "Past your spot (last watched Aug 3, 2025)" — 40
+    // characters, against the 14 of "Past your spot" alone.
+    //
+    // A narrow readout COLUMN is what overflowed once; the two-line row replaced
+    // it, so the reading now shares a full-width line with the name and the name
+    // truncates first. The prior-year date is deliberate: it is the longest form
+    // `lastWatchedLabel` can emit, so this sample sizes against the worst case
+    // rather than a short weekday that would flatter it.
+    name: "light-sky-opendyslexic",
+    spec: WATCHING_SPEC,
+    appearance: appearance({
+      theme: "light",
+      accent: "sky",
+      appFont: "opendyslexic",
+    }),
+  },
+  {
+    // `CoverReason: 'unplaced'` — a watcher has no spot, so every covered row
+    // reads "Not shown yet" and never "Past your spot" — the card states the
+    // fact where the app offers a button, because a picture has no tap.
+    name: "watcher-dawn-clementine",
+    spec: WATCHING_WATCHER,
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    // `CoverReason: 'past'` — the OTHER cover label, which no other sample
+    // draws: it needs a covered place with no last-watched day AND a viewer who
+    // has a spot of their own. Without this the phrase shipped unseen.
+    name: "covered-no-day-dawn-clementine",
+    spec: {
+      ...WATCHING_SPEC,
+      people: WATCHING_SPEC.people.map((p) =>
+        p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
+      ),
+    },
+    appearance: DEFAULT_APPEARANCE,
+  },
+  {
+    name: "solo-dawn-clementine",
+    spec: WATCHING_SOLO,
+    appearance: DEFAULT_APPEARANCE,
+  },
+];
+
+describe("the watching card", () => {
+  mkdirSync(OUT, { recursive: true });
+
+  it.each(WATCHING_CASES)("renders in $name", async ({
+    name,
+    spec,
+    appearance: prefs,
+  }) => {
+    const card = await renderCard(watchingCard, spec, prefs);
+    const logical = watchingCard.size(spec);
+    expect(pngSize(card.png)).toEqual({
+      width: logical.width * 2,
+      height: logical.height * 2,
+    });
+    expect(card.svg).toContain("<svg");
+    writeFileSync(resolve(OUT, `watching-${name}.png`), card.png);
+    writeFileSync(resolve(OUT, `watching-${name}.svg`), card.svg);
   });
 });

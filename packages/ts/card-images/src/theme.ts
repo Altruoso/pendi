@@ -120,6 +120,34 @@ export interface CardTheme {
    * {@link ensureContrast}.
    */
   readonly mark: string;
+  /**
+   * Any **opaque** colour, moved in lightness only until it is legible as a
+   * mark on this card's own paper. {@link CardTheme.mark} is exactly
+   * `markOf('var(--primary)')`.
+   *
+   * **Opaque is a precondition, not a detail.** {@link contrastRatio} is
+   * documented for two opaque colours and ignores alpha entirely, so a
+   * translucent input is measured as though it were solid: `markOf` would hand
+   * back `rgba(255,0,0,0.3)` untouched, reporting 3.597:1 for something that
+   * composites over the card's paper at roughly 1.3:1. Nothing in this package
+   * passes one today — every `--kind-*` and `--primary` value is opaque, and
+   * app.css's translucent tokens are scrims rather than marks — but the
+   * guarantee is about the argument, not about today's callers. Composite
+   * against the background first, or do not use this.
+   *
+   * **The accent is not the only family that needs this.** The `--kind-*` hues
+   * are tuned as soft block tints inside the app, where they sit under text and
+   * beside an icon rather than carrying meaning alone; as a solid mark on
+   * `--background` **6 of the 42 theme × kind pairings fall below 3:1**, all of
+   * them on the two lightest themes and including the shipped default — Dawn's
+   * `--kind-break` measures **2.49:1**, `--kind-movement` 2.65, `--kind-connection`
+   * 2.74 and `--kind-personal` 2.76, with Light's break at 2.77 and movement at
+   * 2.94. That is the same failure, on a different family, with the same remedy,
+   * so it gets the same one function rather than a second hand-tuned table.
+   *
+   * Hue and chroma are preserved; see {@link ensureContrast}.
+   */
+  markOf(value: string): string;
   /** Font family names to put in a satori `style.fontFamily`. */
   readonly fonts: { readonly sans: string; readonly display: string };
 }
@@ -163,6 +191,17 @@ export function cardTheme(appearance: AppearancePrefs): CardTheme {
   const families = CARD_FONT_FAMILIES[appearance.appFont];
   const neobrutalist = appearance.style === "neobrutalist";
 
+  // One implementation for every family that gets drawn as a mark, so the
+  // accent and the kind hues can never be corrected by two different rules.
+  const markOf = (value: string): string =>
+    formatRgba(
+      ensureContrast(
+        resolveRgba(value, lookup),
+        resolveRgba("var(--background)", lookup),
+        MARK_MIN_CONTRAST,
+      ),
+    );
+
   return {
     appearance,
     theme,
@@ -186,13 +225,8 @@ export function cardTheme(appearance: AppearancePrefs): CardTheme {
           `color-mix(in oklab, var(--foreground) ${EDGE_FOREGROUND_MIX}%, var(--background))`,
           lookup,
         ),
-    mark: formatRgba(
-      ensureContrast(
-        resolveRgba("var(--primary)", lookup),
-        resolveRgba("var(--background)", lookup),
-        MARK_MIN_CONTRAST,
-      ),
-    ),
+    mark: markOf("var(--primary)"),
+    markOf,
     fonts: families,
   };
 }

@@ -34,10 +34,19 @@ export {
 
 // The cards themselves, and the registry a URL dispatches through.
 export {
+  type AllowanceCardSpec,
+  allowanceCard,
+  type BalanceCardSpec,
+  type BalanceCardTense,
+  balanceCard,
   CARD_DEFINITIONS,
   type CardKind,
   type ProgressCardSpec,
   progressCard,
+  type WatchingCardPerson,
+  type WatchingCardPoint,
+  type WatchingCardSpec,
+  watchingCard,
 } from "./cards/index.js";
 
 // A person's appearance, resolved into colours and faces.
@@ -53,11 +62,14 @@ export {
   contrastRatio,
   ensureContrast,
   formatRgba,
+  type Oklab,
+  oklabDistance,
   oklchToRgba,
   quantise,
   relativeLuminance,
   resolveColor,
   resolveRgba,
+  rgbaToOklab,
   type Rgba,
   type TokenLookup,
 } from "./color.js";

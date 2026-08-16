@@ -9,12 +9,34 @@
 // `kind` is a wire value — it appears in a served URL and in every cache key —
 // so it may be added to but never renamed.
 
+import { allowanceCard } from "./allowance.js";
+import { balanceCard } from "./balance.js";
 import { progressCard } from "./progress.js";
+import { watchingCard } from "./watching.js";
 
+export { type AllowanceCardSpec, allowanceCard } from "./allowance.js";
+export {
+  type BalanceCardSpec,
+  type BalanceCardTense,
+  balanceCard,
+} from "./balance.js";
 export { type ProgressCardSpec, progressCard } from "./progress.js";
+export {
+  type WatchingCardPerson,
+  type WatchingCardPoint,
+  type WatchingCardSpec,
+  watchingCard,
+} from "./watching.js";
 
 export const CARD_DEFINITIONS = {
   progress: progressCard,
+  // `balance` is the TIME balance (ProfileQuotas / QuotaReport / the Goals tab's
+  // Balance section); `allowance` is the AI meter. Both words mean TIME in this
+  // product's vocabulary, which is why the meter is not called balance — and a
+  // kind may be added to but never renamed.
+  balance: balanceCard,
+  allowance: allowanceCard,
+  watching: watchingCard,
 } as const;
 
 /** The name of a card, as it appears in a URL and a cache key. */
