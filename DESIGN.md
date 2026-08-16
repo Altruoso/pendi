@@ -45,13 +45,13 @@ orthogonal axes on `<html>` so users mix freely:
 1. **Theme preset** → neutral/surface tokens.
    `data-theme="dawn|dusk|light|dark|contrast|sand|umber"`. Dark-family themes
    (dusk, dark, umber) also carry the `dark` class so Tailwind `dark:` variants work.
-2. **Accent preset** → `--primary`, `--primary-foreground`, `--ring` only.
-   `data-accent="clementine|sage|terracotta|sky|lavender|honey|slate"`. Every accent
-   composes structurally with every theme — but do NOT assume the pairing is AA. It
-   is measurably not, on both axes: as a mark on a surface (11 of 49 pairings below
-   3:1) and as a fill under `--primary-foreground` (7 of 14 below 4.5:1), the default
-   accent included in both. See "Accent presets" below for the figures and the state
-   of the remedy.
+2. **Accent preset** → `--primary`, `--primary-foreground`, `--ring`, plus the derived
+   `--primary-mark`. `data-accent="clementine|sage|terracotta|sky|lavender|honey|slate"`.
+   Every accent composes with every theme, and the pairing IS held to AA now — but by
+   two different tokens doing two different jobs, not by `--primary` alone: it was
+   measurably failing both (11 of 49 pairings below 3:1 as a mark, 7 of 14 below 4.5:1
+   as a fill, the default accent included in both). Draw a mark with `--primary-mark`
+   and a fill with `--primary`; see "Accent presets" below.
 3. **Style preset** → how surfaces are DRAWN: edges and elevation, never color.
    `data-style="default|neobrutalist"`, absent when default (same convention as
    `data-app-font`). This is the one structural axis; see below.
@@ -264,12 +264,18 @@ morning" without shouting. All selectable:
 | Honey                    | `oklch(0.74 0.13 85)`  | sunny              |
 | Slate                    | `oklch(0.50 0.02 265)` | neutral / no-color |
 
-`--primary-foreground` is a near-white tuned warm to the accent; `--ring` is the accent
-at ~0.55 alpha. On dark themes lift accent L by ~0.08.
+`--ring` is the accent at ~0.55 alpha. On dark themes lift accent L by ~0.08 — a policy
+that now covers all seven accents; Sky and Lavender were the two it used to skip.
 
-**`--primary` is under-contrasted for BOTH of its jobs.** This paragraph corrects the
-claim above and the one under "Accent preset". Measured, not estimated, on two
-separate axes:
+**`--primary-foreground` is a dark ink tuned to the accent's own hue, not a near-white.**
+It was near-white, and that was the fill failure below. Honey always was a dark ink —
+it was the one light-family accent that passed — and every dark-family lift already
+pairs its accent with one, so this completes a pattern rather than inventing one. Each
+ink keeps its accent's hue at low chroma, so a Sky button still reads blue.
+
+**Both of `--primary`'s jobs were under-contrasted, and both are now fixed.** The
+measurements below are the state BEFORE the fix, kept because they are the reason the
+mark family exists; each line says where it landed.
 
 - **As a mark on `--background`** (an icon, a dot, a bar, a numeral): of the 49
   theme × accent pairings, **11 fall below the 3:1 floor** for a graphical object or
@@ -277,6 +283,8 @@ separate axes:
   range runs down to Sand × Honey at **1.72:1** (also Dawn × Honey 2.09, Light ×
   Honey 2.32, Contrast × Clementine 2.77, Contrast × Honey 2.13, Sand × Clementine
   2.25, Sand × Sage 2.83, Sand × Sky 2.65, Dusk × Slate 2.75, Umber × Slate 2.95).
+  app.css overrides **12**, not 11: Dark × Slate clears 3:1 on the ground (2.96) and
+  not on a card, and the mark family is guaranteed on cards too.
 - **As a fill under `--primary-foreground`** (the job the token is actually tuned
   for): **7 of the 14 accent × family pairings fall below 4.5:1**, which is the bar,
   because the dominant consumer is `Button` — `bg-primary text-primary-foreground` at
@@ -285,48 +293,59 @@ separate axes:
   Lavender 4.00, Terracotta 4.39. On the DARK family: Sky 3.45 and Lavender 4.00.
   Honey (6.32) and Slate (5.66) clear it in both.
 
-Note what the second list says about the first: the dark-family lift three lines
-above already REPAIRS this pairing wherever it is applied — Clementine goes 2.93 →
-7.01, Sage 3.71 → 6.16, Terracotta 4.39 → 5.10 — and the two accents that fail in
-both families, Sky and Lavender, are exactly the two the lift never touches. The
-policy is right and incompletely applied, on both axes.
+**The two axes do NOT pull in opposite directions on light paper.** An earlier version
+of this document said they did — that a mark wants `--primary` darker while the fill's
+contrast against a near-white ink gets worse with every step. Measured, that is
+backwards: on light paper with a near-white ink, darkening the accent improves BOTH
+(Dawn × Clementine goes mark 2.72 → 3.01 _and_ fill 2.93 → 3.24). The real rule is
+that the two fight only when `--primary-foreground` sits on the SAME side of
+`--primary` as the mark push travels — light paper with a dark ink (Honey), or dark
+paper with a near-white one (Slate, Sky, Lavender on the dark family). Of the pairings
+the mark rule moves, the fill improved on 5 and worsened on 6.
 
-So the token is not innocent of one job and guilty of the other, and on the default
-appearance the two numbers are barely different (fill 2.93, mark 2.72). Neither axis
-may be assumed AA; both must be measured at the point of use.
+**Neither axis is repaired by moving `--primary`, and that is a deliberate choice.**
+`--primary` is the colour the person picked. Darkening it until white text works would
+repaint every button, ring, link and mark in the app to fix the contrast of some text
+sitting on it — it was measured (Clementine would go L 0.68 → 0.571) and rejected as a
+re-brand. So the things that sit against the accent move instead, by one rule:
 
-**The two axes need different fixes, and only the mark axis has one today.** They
-pull in opposite directions on a light theme: the mark wants `--primary` DARKER
-against the paper, and the fill's contrast against a near-white
-`--primary-foreground` gets worse with every step of that. So the fill axis cannot be
-repaired by moving `--primary` at all — it needs `--primary-foreground` lifted away
-from near-white, or a separate declared fill/mark pair. That work is tracked and is
-NOT done; until it lands, a `bg-primary` surface carrying `text-primary-foreground`
-small text is a known gap, not a pattern to copy.
+- **The fill** lifts `--primary-foreground` — lightness only, smallest step — to
+  **4.5:1**. Landed: Clementine 2.93 → 4.90, Sage 3.71 → 4.53, Sky 3.46 → 4.54,
+  Lavender 4.00 → 4.51, Terracotta 4.39 → 4.50. Sky and Lavender additionally take the
+  dark-family lift they were always missing (→ 5.90 and 5.26).
+- **The mark** gets its own token rather than changing the accent: `--primary-mark`
+  and `--kind-*-mark`, the same colour moved in lightness only by the smallest step
+  that clears **3:1**. One rule for both families — `ensureContrast` in
+  `@pendi/engine`, which `@pendi/card-images` also uses as `CardTheme.mark`.
 
-The mark axis does have its fix. The theme and the accent are chosen independently,
-so their product is a 7 × 7 grid nobody hand-enumerated, and the remedy this document
-already sanctions is the one to use: move **lightness only**, keeping hue and chroma,
-by the smallest step that clears the floor — the same operation as the ~0.08
-dark-family lift above, applied to the pairs the stylesheet does not spell out.
-`@pendi/card-images` implements it as
-`CardTheme.mark` (see `docs/CARD_IMAGES.md`), computed rather than declared for the
-same reason `--border` is a `color-mix` rather than 49 hand-written values;
-`card-legibility.test.ts` holds every pairing to it. Measured cost to the accent's
-identity: hue drift ≤ 2.9°, chroma loss ≤ 0.007, and 38 of the 49 pairs come back
-byte-identical.
+**Use `-mark` whenever the colour is drawn ON a surface and carries meaning by
+itself** — a dot, a bar, an icon, a rule, a big numeral. Keep `--primary` and the raw
+`--kind-*` for a FILL with text on top, which is what they are tuned for. The wired
+sites are `section-header.svelte`'s icons, `pursuit-pace.svelte`'s chart,
+`day-timeline.svelte`'s now-line and dot, and `day-plan-calendar.svelte`'s today ring.
+
+**The floor is met on `--background`, `--card` and `--popover`** — not the page alone.
+Every theme's card is lighter than its ground, which on a dark theme is the direction
+that costs a lightened mark its contrast (Dusk × Slate: 2.75 on the ground, 2.46 on a
+card). Guaranteeing all three costs exactly one more corrected pairing than
+guaranteeing the ground.
+
+Cost to the accent's identity stays small, which is the point: hue and chroma are
+untouched, and **37 of the 49** accent pairings and **36 of the 42** kind pairings come
+back byte-identical. Only a pairing that actually falls short is overridden.
+`token-contrast.test.ts` (in `@pendi/ui`) enumerates every one of them and measures the
+shipped token's ratio, so a NEW accent or kind inherits the guarantee instead of needing
+a designer to re-check it. It also holds the six corrected kinds apart in OKLab
+(worst pair 0.075 against a 0.03 floor) — pushing four of Dawn's hues toward one
+lightness would pass every contrast number and quietly destroy the colour language.
 
 **The floor is 3:1, for graphical and large-text use only.** Small accent TEXT needs
-4.5:1 and `mark` does not provide it — a surface that wants accent-coloured body copy
-must raise its own floor or not use the accent.
-
-**Known and unfixed on the app side:** the same exposure exists wherever the app draws
-the accent on a surface rather than as a fill — `section-header.svelte`'s
-`text-primary` icons, `pursuit-pace.svelte`, and the `bg-primary` dots in
-`day-timeline.svelte` and `day-plan-calendar.svelte` all inherit 2.72:1 on the default
-pairing. A shared derived token is the fix and is tracked separately; until it lands,
-treat `text-primary` / `bg-primary` on a plain surface as a known gap rather than as a
-pattern to copy.
+4.5:1 and no member of the mark family provides it — a surface that wants
+accent-coloured body copy must raise its own floor or not use the accent. Two shipped
+surfaces are knowingly short of it and are marked as such in their own source: the
+calendar's today numeral (12px, 3.19 on the default pairing) and the timeline's "done"
+chip (11px, 2.92 — its `bg-primary/10` pulls the ground toward the label, so it sits
+below even 3:1). Both need a component decision, not a token.
 
 ## Energy & kinds of time (Pendi's signature color language)
 
@@ -343,6 +362,21 @@ loudly. Two semantic scales, both low-chroma and theme-aware (defined as tokens,
 
 These are comfort cues, not alarms. No saturated reds for "behind"; a missed block reads
 as neutral/past, never as failure.
+
+**Drawn as a solid bar, a kind hue takes the same correction the accent does.** The
+`--kind-*` values are tuned as soft block tints sitting _under_ text and beside an icon;
+asked to carry meaning alone, **6 of the 42 theme × kind pairings fell below 3:1**, all
+on the two lightest themes and including the shipped default — Dawn's `--kind-break` at
+**2.49:1**, `--kind-movement` 2.65, `--kind-connection` 2.74, `--kind-personal` 2.76,
+with Light's break at 2.77 and movement at 2.94. So each has a `--kind-*-mark` sibling,
+produced by the _same_ `ensureContrast` rule as `--primary-mark` — one rule for both
+families, never two hand-tuned tables. 36 of the 42 come back byte-identical.
+
+Four of Dawn's six move at once, so the correction carries a second obligation the
+contrast numbers cannot express: **the kinds must stay tellable apart from each other.**
+`token-contrast.test.ts` holds every pair to a minimum OKLab distance (worst 0.075
+against a 0.03 floor), because a palette in which break and connection have converged
+passes every ratio check and has quietly stopped being a colour language.
 
 ## Typography
 

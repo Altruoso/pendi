@@ -24,10 +24,7 @@ import {
   DARK_APPEARANCE_THEMES,
 } from "@pendi/types";
 import { describe, expect, it } from "vitest";
-import {
-  type ExtractedTokens,
-  extractTokens,
-} from "./internal/extract-tokens.js";
+import { type ExtractedTokens, extractTokens } from "@pendi/engine";
 import {
   ACCENT_TOKENS,
   FONT_STACKS,

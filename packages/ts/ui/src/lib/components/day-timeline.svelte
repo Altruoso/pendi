@@ -1228,10 +1228,21 @@
 										</span>
 									{/if}
 									{#if block.outcome}
+										<!-- 11px, so the bar is 4.5:1 and the accent family does not
+										     reach it. Worse, this label does not sit on a mark surface:
+										     its own `bg-primary/10` pulls the local ground TOWARD the
+										     label, so the pair measures 2.92 on the shipped default and
+										     2.75 at worst — under even the 3:1 the mark guarantees on
+										     `--background`/`--card`/`--popover`. `--primary-mark` is
+										     used because it is strictly the better of the two tokens,
+										     but this chip is a known shortfall that a token cannot fix:
+										     it needs a foreground label or a deeper tint. -->
 										<span
 											class={cn(
 												'rounded-full px-2 py-0.5 text-[11px] font-medium',
-												missed ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'
+												missed
+													? 'bg-muted text-muted-foreground'
+													: 'bg-primary/10 text-primary-mark'
 											)}
 										>
 											{missed ? 'skipped' : 'done'}
@@ -1372,12 +1383,15 @@
 
 			<!-- Current time line. -->
 			{#if showNowLine}
+				<!-- The now-line and its 8px dot are graphical objects carrying meaning
+				     on their own, so they take the corrected mark rather than the raw
+				     accent, which reads 2.72:1 against the page on the default pairing. -->
 				<div
-					class="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-primary"
+					class="border-primary-mark pointer-events-none absolute inset-x-0 z-10 border-t-2"
 					style="top:{y(nowMin)}px"
 					aria-label="Current time"
 				>
-					<span class="bg-primary absolute -top-[5px] -left-1 size-2 rounded-full"></span>
+					<span class="bg-primary-mark absolute -top-[5px] -left-1 size-2 rounded-full"></span>
 				</div>
 			{/if}
 		</div>

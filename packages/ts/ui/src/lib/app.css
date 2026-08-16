@@ -47,6 +47,44 @@
 	--leisure: oklch(0.68 0.12 330);
 	--mind: oklch(0.68 0.1 195);
 
+	/* ── The MARK family ──────────────────────────────────────────────────────
+	   A colour drawn ON a surface — a dot, a bar, an icon, a numeral — needs
+	   3:1 against it (WCAG 2.2 non-text, which is also the large-text bar). The
+	   colours above are not tuned for that job: --primary is tuned as a button
+	   FILL, and the --kind-* hues as soft block tints sitting under text. Asked
+	   to carry meaning alone they fall short, and because the theme and the
+	   accent are chosen independently the failing pairs are ordinary settings,
+	   not corner cases — the shipped Dawn × Clementine default among them.
+
+	   So each gets a `-mark` sibling: the SAME colour moved in lightness only —
+	   hue and chroma untouched — by the smallest step that clears the floor. One
+	   rule for both families, computed by `ensureContrast` in @pendi/engine and
+	   held to the floor for every theme × accent and theme × kind pairing by
+	   `token-contrast.test.ts`.
+
+	   **The floor is met on --background, --card AND --popover.** Correcting
+	   against the page alone is not enough, because most marks are not drawn on
+	   the page: the calendar's today ring sits on --card, and every theme's card
+	   is LIGHTER than its ground, which on a dark theme is the direction that
+	   costs a lightened mark its contrast (Dusk × Slate reads 2.75 on the ground
+	   but 2.46 on a card). Guaranteeing all three costs exactly one extra
+	   corrected pairing over guaranteeing the ground alone.
+
+	   Identity is the default, and it is the honest one: 37 of the 49 accent
+	   pairings and 36 of the 42 kind pairings already clear the floor and are
+	   handed back untouched. Only a pairing that actually falls short overrides
+	   below, so a mark is the person's own colour wherever it can be.
+
+	   The floor is for GRAPHICAL objects and large text. Small accent TEXT owes
+	   4.5:1 and no member of this family reaches it — see DESIGN.md. */
+	--primary-mark: var(--primary);
+	--kind-work-mark: var(--kind-work);
+	--kind-rest-mark: var(--kind-rest);
+	--kind-movement-mark: var(--kind-movement);
+	--kind-break-mark: var(--kind-break);
+	--kind-connection-mark: var(--kind-connection);
+	--kind-personal-mark: var(--kind-personal);
+
 	/* charts / sidebar tokens, defined once to satisfy @theme inline */
 	--chart-1: var(--primary);
 	--chart-2: var(--kind-movement);
@@ -86,6 +124,26 @@
 	--success-foreground: oklch(0.98 0.01 150);
 	--border: oklch(0.88 0.018 72);
 	--input: oklch(0.88 0.018 72);
+}
+
+/* Dawn's paper is the lightest warm surface in the system, and four of the six
+   kind hues do not clear 3:1 on it as a solid bar: break 2.49, movement 2.65,
+   connection 2.74, personal 2.77. Work and rest already clear it and keep the
+   identity above. These are the same hue and chroma, moved in lightness only.
+
+   The `:not([data-theme])` twin is not decoration: the landing app serves
+   `<html lang="en">` with no theme attribute, so it renders on this palette
+   through the bare `:root` defaults. Without the twin those defaults would hand
+   it the identity — i.e. the uncorrected hue — which is the one case a plain
+   `[data-theme='dawn']` selector cannot reach. Stated as its own rule rather
+   than folded into the theme block above, because that block leads with a bare
+   `:root` and these literals would then cascade onto every other theme. */
+:root[data-theme='dawn'],
+:root:not([data-theme]) {
+	--kind-movement-mark: oklch(0.6265 0.1188 150.3);
+	--kind-break-mark: oklch(0.6513 0.1197 54.8);
+	--kind-connection-mark: oklch(0.6576 0.1296 20);
+	--kind-personal-mark: oklch(0.6372 0.0896 109.4);
 }
 
 /* ── Theme: Dusk (dark default) — warm charcoal, calm evening ── */
@@ -149,6 +207,14 @@
 	--success-foreground: oklch(0.984 0.005 150);
 	--border: oklch(0.929 0.013 255.508);
 	--input: oklch(0.929 0.013 255.508);
+
+	/* Pure white is the least forgiving paper in the system, so two kind hues
+	   fall short of 3:1 as a bar here as well — break 2.77, movement 2.95. The
+	   other four clear it and keep the identity. Different literals from Dawn's
+	   because the surface is different: the correction is measured against the
+	   paper it will actually be drawn on, not copied across. */
+	--kind-movement-mark: oklch(0.6552 0.1193 150.1);
+	--kind-break-mark: oklch(0.6777 0.1201 54.8);
 }
 
 /* ── Theme: Dark (modern night, shadcn slate) ── */
@@ -748,31 +814,52 @@
 }
 
 /* ── Accent presets (--primary / --primary-foreground / --ring) ──
-   Clementine is the default and lives in :root so first paint is correct. */
+   Clementine is the default and lives in :root so first paint is correct.
+
+   **--primary-foreground is a dark ink on the light family, not a near-white.**
+   The dominant consumer is Button — `bg-primary text-primary-foreground` at
+   `text-sm`, i.e. 14px — so the pair owes 4.5:1, and against a near-white ink
+   five of the seven accents did not pay it: Clementine 2.93 (the default, and
+   under even the 3:1 large-text floor), Sky 3.46, Sage 3.71, Lavender 4.00,
+   Terracotta 4.39.
+
+   The accent itself does NOT move to fix this, and that is the whole design.
+   --primary is the colour the person chose; darkening it until white text
+   works would repaint every button, ring, link and mark in the app to repair
+   the contrast of some text sitting on it. So the thing that sits on the
+   accent moves instead — the same "lightness only, smallest step" rule the
+   mark family uses, applied to the ink at a 4.5:1 floor.
+
+   This is not a new vocabulary either: Honey already shipped a dark ink here
+   (it is the one light-family accent that passed), and every dark-family lift
+   below pairs its accent with one. Each ink keeps its accent's own hue at low
+   chroma, so a Sky button still reads blue and a Terracotta one still reads
+   earthy. Measured after the change: Clementine 4.90, Sage 4.53, Sky 4.54,
+   Lavender 4.51, Terracotta 4.50. */
 :root,
 :root[data-accent='clementine'] {
 	--primary: oklch(0.68 0.16 55);
-	--primary-foreground: oklch(0.99 0.012 75);
+	--primary-foreground: oklch(0.28 0.04 55.2);
 	--ring: oklch(0.68 0.16 55 / 0.55);
 }
 :root[data-accent='sage'] {
 	--primary: oklch(0.6 0.08 150);
-	--primary-foreground: oklch(0.99 0.01 150);
+	--primary-foreground: oklch(0.2173 0.0393 150.2);
 	--ring: oklch(0.6 0.08 150 / 0.55);
 }
 :root[data-accent='terracotta'] {
 	--primary: oklch(0.58 0.13 40);
-	--primary-foreground: oklch(0.99 0.012 40);
+	--primary-foreground: oklch(0.124 0.039 39.9);
 	--ring: oklch(0.58 0.13 40 / 0.55);
 }
 :root[data-accent='sky'] {
 	--primary: oklch(0.62 0.11 235);
-	--primary-foreground: oklch(0.99 0.01 235);
+	--primary-foreground: oklch(0.2442 0.0406 236.4);
 	--ring: oklch(0.62 0.11 235 / 0.55);
 }
 :root[data-accent='lavender'] {
 	--primary: oklch(0.6 0.11 300);
-	--primary-foreground: oklch(0.99 0.01 300);
+	--primary-foreground: oklch(0.1901 0.0407 301.1);
 	--ring: oklch(0.6 0.11 300 / 0.55);
 }
 :root[data-accent='honey'] {
@@ -786,7 +873,23 @@
 	--ring: oklch(0.5 0.02 265 / 0.55);
 }
 
-/* On dark families, lift accent lightness for contrast. */
+/* On dark families, lift accent lightness for contrast.
+
+   Sky and Lavender were the two accents this policy never reached, and they
+   were also the only two that failed the fill floor in BOTH families — the
+   policy was right and simply incompletely applied. They now take the same
+   shape the three below already had: the accent lifted ~0.08 in lightness
+   (hue and chroma untouched) and paired with a dark ink at its own hue.
+   Measured: Sky 3.46 → 5.90, Lavender 4.00 → 5.26, and as a mark on Dusk's
+   ground the lifted accent reads 6.31 and 5.51 respectively. */
+.dark:root[data-accent='sky'] {
+	--primary: oklch(0.7 0.11 235);
+	--primary-foreground: oklch(0.26 0.04 235);
+}
+.dark:root[data-accent='lavender'] {
+	--primary: oklch(0.68 0.11 300);
+	--primary-foreground: oklch(0.26 0.04 300);
+}
 .dark:root[data-accent='clementine'] {
 	--primary: oklch(0.76 0.15 60);
 	--primary-foreground: oklch(0.26 0.04 60);
@@ -798,6 +901,64 @@
 .dark:root[data-accent='sage'] {
 	--primary: oklch(0.68 0.09 150);
 	--primary-foreground: oklch(0.22 0.03 150);
+}
+
+/* ── --primary-mark: the 12 theme × accent pairings that need one ────────────
+   The theme and the accent are independent choices, so their product is a
+   7 × 7 grid nobody hand-tuned, and 12 cells of it put the accent below 3:1 on
+   one of the theme's own surfaces — worst Sand × Honey at 1.73, and including
+   the shipped Dawn × Clementine default at 2.72. The other 37 clear the floor
+   and are left strictly alone by the identity in `:root`; a mark is the
+   person's own accent wherever it can be, which is why this list is short and
+   specific rather than a blanket darkening of every accent.
+
+   Each value is the accent moved in LIGHTNESS ONLY — same hue, same chroma —
+   by the smallest step clearing 3:1 on that theme's --background, so Honey is
+   still honey and Sky is still sky. Generated by `ensureContrast`; every cell
+   is re-measured from the shipped token by `token-contrast.test.ts`. */
+:root[data-theme='dawn'][data-accent='clementine'],
+/* …and the attribute-less landing shell, which renders on this exact pair. */
+:root:not([data-theme]):not([data-accent]) {
+	--primary-mark: oklch(0.6547 0.1594 55.2);
+}
+:root[data-theme='dawn'][data-accent='honey'] {
+	--primary-mark: oklch(0.6441 0.1298 85.3);
+}
+:root[data-theme='light'][data-accent='honey'] {
+	--primary-mark: oklch(0.671 0.1298 84.9);
+}
+:root[data-theme='contrast'][data-accent='clementine'] {
+	--primary-mark: oklch(0.6592 0.16 54.8);
+}
+:root[data-theme='contrast'][data-accent='honey'] {
+	--primary-mark: oklch(0.6485 0.1297 84.7);
+}
+:root[data-theme='sand'][data-accent='clementine'] {
+	--primary-mark: oklch(0.6054 0.1504 54.7);
+}
+:root[data-theme='sand'][data-accent='honey'] {
+	--primary-mark: oklch(0.5971 0.1224 84.6);
+}
+:root[data-theme='sand'][data-accent='sage'] {
+	--primary-mark: oklch(0.5843 0.0788 150.5);
+}
+:root[data-theme='sand'][data-accent='sky'] {
+	--primary-mark: oklch(0.5882 0.1105 235.6);
+}
+/* The three dark-theme cells, all of them Slate — the achromatic accent, which
+   has the least room to move and so is the first to fall short on a dark
+   ground. The correction lightens here rather than darkening, and it is sized
+   against `--card`, the lightest surface a mark is drawn on, which is why Dark
+   × Slate appears at all: it clears 3:1 on the ground (2.96) and does not on a
+   card. */
+:root[data-theme='dusk'][data-accent='slate'] {
+	--primary-mark: oklch(0.5476 0.02 264.4);
+}
+:root[data-theme='dark'][data-accent='slate'] {
+	--primary-mark: oklch(0.5031 0.02 267.6);
+}
+:root[data-theme='umber'][data-accent='slate'] {
+	--primary-mark: oklch(0.5364 0.0206 261.3);
 }
 
 @theme inline {
@@ -844,6 +1005,19 @@
 	--color-kind-personal: var(--kind-personal);
 	--color-leisure: var(--leisure);
 	--color-mind: var(--mind);
+
+	/* The mark family, so `text-primary-mark` / `bg-kind-break-mark` exist as
+	   utilities. Reach for these wherever the colour is drawn ON --background
+	   and carries meaning by itself — a dot, a bar, an icon, a big numeral.
+	   `--primary` and the raw `--kind-*` stay correct for a FILL with text on
+	   top, which is what they are tuned for. */
+	--color-primary-mark: var(--primary-mark);
+	--color-kind-work-mark: var(--kind-work-mark);
+	--color-kind-rest-mark: var(--kind-rest-mark);
+	--color-kind-movement-mark: var(--kind-movement-mark);
+	--color-kind-break-mark: var(--kind-break-mark);
+	--color-kind-connection-mark: var(--kind-connection-mark);
+	--color-kind-personal-mark: var(--kind-personal-mark);
 
 	--color-chart-1: var(--chart-1);
 	--color-chart-2: var(--chart-2);

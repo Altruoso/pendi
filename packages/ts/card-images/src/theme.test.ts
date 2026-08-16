@@ -23,13 +23,31 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { stylesheetCascade } from "./internal/extract-tokens.js";
+import { stylesheetCascade } from "@pendi/engine";
 import { cardTheme } from "./theme.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cascade = stylesheetCascade(
   readFileSync(resolve(here, "../../ui/src/lib/app.css"), "utf8"),
 );
+
+/**
+ * Tokens the browser computes that the three-layer merge deliberately omits.
+ *
+ * `--primary-mark` is a function of the theme AND the accent, and the generated
+ * table has no two-axis layer to put it in: `ACCENT_TOKENS` is keyed by accent
+ * and sampled on one theme each, so carrying it would hand a card drawn on Sand
+ * the value app.css states for Dawn — wrong on five of the seven themes, and
+ * wrong silently. The extractor drops it for that reason, and this is the same
+ * decision seen from the other side.
+ *
+ * Nothing is lost by the omission: `CardTheme.markOf` derives the identical
+ * correction from the theme actually in play, and `card-legibility.test.ts`
+ * holds it to the same 3:1 floor app.css's own literals are held to. The set is
+ * exact and must stay that way — every OTHER token still has to agree, which is
+ * what makes this an omission rather than a hole.
+ */
+const NOT_CARRIED = new Set(["primary-mark"]);
 
 const COMBINATIONS: {
   theme: ConcreteAppearanceTheme;
@@ -68,6 +86,7 @@ describe("the three-layer merge", () => {
     // give the same value. This is the direction that catches a layer being
     // dropped or shadowed by the wrong neighbour.
     for (const [name, value] of Object.entries(expected)) {
+      if (NOT_CARRIED.has(name)) continue;
       expect(t.raw(name), `--${name} on ${theme}/${accent}/${style}`).toBe(
         value,
       );
