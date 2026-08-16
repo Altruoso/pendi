@@ -1607,35 +1607,50 @@ describe('MediaComparisonsService', () => {
     expect(w.pushes[0].payload.body).toBe('They are following along now.');
   });
 
-  it('sends no entityId, so no tap can deep-link a media id into the tracker comparison route', async () => {
-    // `PushNotificationData.kind` is a closed enum whose `comparison` value has
-    // a written tap contract: open `/social/compare/<entityId>`, which is the
-    // TRACKER comparison's route. Shipping the id under THAT kind would
-    // deep-link every invitation into a lookup against the wrong table — so it
-    // is omitted and all three routers fall back to `/social`.
+  it('sends the id under `mediaComparison`, the one kind that resolves it against this table', async () => {
+    // **The kind and the id are ONE assertion, and this is the inverted form of
+    // a test that used to demand no id at all.** `PushNotificationData.kind` is
+    // a closed enum with a written tap contract per value: `comparison` resolves
+    // `entityId` against `tracker_comparison` (`/social/compare/<entityId>`),
+    // and `mediaComparison` resolves it against THIS table
+    // (`/social/watch/<entityId>`). Before that second value existed the id had
+    // to be withheld, and this test demanded it was — which cost every
+    // invitation its tap, since the `/social` fallback is the people-only tab
+    // and watching-together is not surfaced there at all.
     //
-    // This pins a KNOWN BROKEN TAP rather than a preference: the view lives at
-    // `/social/watch/<comparisonId>` and is not surfaced on the `/social` root
-    // at all, so the fallback lands on the people-only tab with the invitation
-    // nowhere in sight. The push is still sent — an invitation nobody hears
-    // about is worse than one that takes two taps.
-    //
-    // **A `mediaComparison` kind now EXISTS, and that is not the trigger to
-    // delete this.** The service still publishes `kind: 'comparison'`, so the
-    // broken tap this pins is still real, and deleting the assertion on the
-    // strength of the kind existing would retire the only thing holding the id
-    // back from the wrong route. The trigger is the publish below changing to
-    // `kind: 'mediaComparison'` WITH the id — at which point this becomes an
-    // assertion that the id IS sent, under that kind, rather than nothing.
+    // So this asserts the PAIR, and the pair is what a future edit must not
+    // split. Assert the kind and not just the presence of an id: an id sent back
+    // under `comparison` would satisfy "an entityId travelled" while pointing
+    // every tap at a lookup against the wrong rows, and a miss there looks
+    // exactly like a comparison that was deleted.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();
-    expect(w.pushes[0].payload.data.entityId).toBeUndefined();
-    // `collapseKey` is the one field that DOES carry the id, and that is fine —
-    // it is a de-duplication key, never a route. It is namespaced so it can
-    // never collide with a tracker comparison's for the same id.
+    expect(w.pushes[0].payload.data.kind).toBe('mediaComparison');
+    expect(w.pushes[0].payload.data.entityId).toBe(cmp.id);
+    // `collapseKey` carries the id too, and always has — it is a de-duplication
+    // key, never a route. It stays namespaced so it can never collide with a
+    // tracker comparison's for the same id.
     expect(w.pushes[0].payload.data.collapseKey).toBe(
       `media-comparison-invite-${cmp.id}`,
+    );
+  });
+
+  it('sends the same pair when somebody joins, not just when they are invited', async () => {
+    // The join push is a second publisher of the same tap contract, and it was
+    // the one the old test did not cover — so switching only the invite would
+    // have left "Sam is following along now" landing on `/social` with nothing
+    // to show. Both must carry the kind, and each its own collapse key.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    w.pushes.length = 0;
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+    expect(w.pushes[0].payload.data.kind).toBe('mediaComparison');
+    expect(w.pushes[0].payload.data.entityId).toBe(cmp.id);
+    expect(w.pushes[0].payload.data.collapseKey).toBe(
+      `media-comparison-joined-${cmp.id}-${FRIEND}`,
     );
   });
 
