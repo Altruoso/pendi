@@ -179,8 +179,8 @@ row records that somebody once said yes, which is not the same fact as the
 relationship still existing.
 
 **What the server does not check, and what that costs.** It verifies who a card
-may name and that the spec _claims_ the minter's own frontier — it compares
-`viewerId` against the session. It does not verify the NUMBERS, because `spec`
+_says_ it names and that the spec _claims_ the minter's own frontier — it
+compares `viewerId` against the session. It does not verify the NUMBERS, because `spec`
 arrives from the client and is stored verbatim, so a client setting `viewerId`
 to itself while filling in another member's `furthest` passes. The exposure is
 bounded: a member already holds every number honestly, since the server sends
@@ -190,6 +190,19 @@ it comes with an obligation — either a spec carries identifiers only and the
 server derives what it draws, or `CardMintPolicy` grows a `verify` hook that
 re-derives the covered set. Do not ship a card whose spec carries derived
 numbers about other people until one of those holds.
+
+**And `memberIds` is a declaration, not a binding.** The rule filters
+`memberIds`; the picture is drawn from `people`, whose rows carry a display name
+and no id. Both are fields of one client-supplied object, so a spec can declare
+`memberIds: [self]` — passing every check — while `people` names somebody else.
+A member blocked by S can therefore still omit S from `memberIds`, draw a row
+labelled "S" from a position they retained before the block, and mint it. The
+bound is the same as for the numbers (a minter draws only what they already
+hold, and a fabricated row is not a disclosure), but it is less than the block
+rule's own wording promises. Closing it means making the drawn set and the
+checked set one set — an id on each `WatchingCardPerson`, with the named set
+derived from `people` — which changes a contract `@pendi/card-images` and the
+Discord bot both build against, so it is recorded rather than done in passing.
 
 Two halves, and the asymmetry is the design. Minting is authenticated because
 that is where the owner is decided; serving is not, because the surfaces that

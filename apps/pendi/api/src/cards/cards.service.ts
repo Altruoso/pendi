@@ -27,11 +27,11 @@ import {
  *
  * The service reads `@pendi/card-images`'s registry in production — that is the
  * default provider — but taking it as a dependency is what lets a test exercise
- * a kind the package has not shipped yet. That matters more than it sounds:
- * `watching` is the kind whose authorization rule is the whole reason
- * {@link WatchingCardMintPolicy} exists, and it is not in the registry today, so
- * without this seam the one rule most worth proving would have no way to be
- * reached by a test.
+ * a kind on terms it chooses. `watching` ships in the package now, so the seam
+ * is no longer what makes {@link WatchingCardMintPolicy} reachable; it is what
+ * lets `cards.service.spec.ts` drive the consent rules through a stub card
+ * without paying satori's rasterising cost on every refusal, and what will let
+ * the next card's policy be proved before that card is written.
  */
 export const CARD_REGISTRY = Symbol('CARD_REGISTRY');
 

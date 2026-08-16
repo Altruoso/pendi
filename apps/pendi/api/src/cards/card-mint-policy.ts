@@ -61,8 +61,27 @@ import {
  *
  * `progress` qualifies: a title, a window of days, and the minter's own counts
  * for their own tracker.
+ *
+ * `balance` qualifies: a tense and `cycleDonutModel(...).needRows` — the shape
+ * of the minter's own cycle, derived from their own profile, their own
+ * `DayBalance` and their own logged actuals. The rows carry minutes and a
+ * ceiling or target; they carry no second person, because the model that
+ * produces them has no second person in it.
+ *
+ * `allowance` qualifies: `entitled` off the minter's own `EntitlementDTO` and
+ * the same four `usage` fields the manual surface reads. It is the minter's own
+ * AI meter, and publishing it publishes how much of their own budget they have
+ * spent — theirs to publish, and nobody else's fact.
+ *
+ * `watching` is the counter-example and the reason this list is an assertion
+ * rather than a formality: it names other people, so it is absent here and
+ * carries {@link WatchingCardMintPolicy} instead.
  */
-export const SELF_ONLY_CARD_KINDS: ReadonlySet<string> = new Set(['progress']);
+export const SELF_ONLY_CARD_KINDS: ReadonlySet<string> = new Set([
+  'progress',
+  'balance',
+  'allowance',
+]);
 
 /**
  * The spec fields a `watching` card must carry so its minting can be checked.
@@ -140,18 +159,39 @@ export interface CardMintPolicy {
  * check 4 alone catches a perfectly live member naming someone they have
  * blocked.
  *
- * **What this verifies, and what it cannot.** It verifies WHO the card may name,
- * and that the spec CLAIMS to have been drawn to the minter's own frontier. It
- * does NOT verify the numbers. `spec` arrives from the client and is stored
- * verbatim, so a client that sets `viewerId` to itself and fills in another
- * member's `furthest` passes this gate. That is a real limit, and it is written
- * here rather than papered over because the next person to touch this file will
- * otherwise read the list above as complete. It is bounded — a member already
- * holds every number in the comparison honestly (the server sends them and the
- * CLIENT decides when to say them out loud, per docs/WATCHING-TOGETHER.md), so
- * this gate is not what stands between an attacker and data they lack; it is
- * what keeps a public, un-withdrawable URL from naming people the minter has no
- * live relationship with.
+ * **What this verifies, and what it cannot.** It verifies who the card SAYS it
+ * names, and that the spec CLAIMS to have been drawn to the minter's own
+ * frontier. It does NOT verify the numbers. `spec` arrives from the client and
+ * is stored verbatim, so a client that sets `viewerId` to itself and fills in
+ * another member's `furthest` passes this gate. That is a real limit, and it is
+ * written here rather than papered over because the next person to touch this
+ * file will otherwise read the list above as complete. It is bounded — a member
+ * already holds every number in the comparison honestly (the server sends them
+ * and the CLIENT decides when to say them out loud, per
+ * docs/WATCHING-TOGETHER.md), so this gate is not what stands between an
+ * attacker and data they lack; it is what keeps a public, un-withdrawable URL
+ * from naming people the minter has no live relationship with.
+ *
+ * **`memberIds` is a DECLARATION, and nothing here binds it to what gets drawn.
+ * This is the sharpest edge of the limit above and it is worth stating on its
+ * own, because check 4 reads as stronger than it is.** The rule filters
+ * `memberIds`; the picture is drawn from `WatchingCardSpec.people`, whose rows
+ * carry a DISPLAY NAME and no id at all. The two are separate fields of one
+ * client-supplied object, so a spec may legitimately declare `memberIds: [self]`
+ * — which passes every check above — while `people` names somebody else. The
+ * concrete case the block rule believes it prevents therefore still has a path:
+ * a live member who has been blocked by S can omit S from `memberIds`, draw a
+ * row labelled "S" with a position they retained from before the block, and
+ * mint it.
+ *
+ * The exposure has the same bound as the numbers above — a minter can only draw
+ * what they already hold, and a fabricated row is a picture anybody could have
+ * made in any drawing program rather than a disclosure. But it is NOT what
+ * check 4's own wording promises, and closing it needs the drawn set and the
+ * checked set to be the same set: an id ON each `WatchingCardPerson`, with the
+ * named set derived from `people` here instead of trusted from `memberIds`.
+ * That is a change to a contract `@pendi/card-images` and the Discord bot both
+ * build against, so it is recorded here rather than made in passing.
  *
  * **The obligation this passes to whoever builds the card.** One of two things
  * must be true, and the card author picks which:

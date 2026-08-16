@@ -163,6 +163,22 @@ describe("the allowance card", () => {
     expect(gaugeFill(card.svg, DEFAULT_APPEARANCE)).toBeUndefined();
   });
 
+  // A spec that never says `entitled` has not said "no" — it has said nothing,
+  // and this card is the one whose fields are all optional-looking enough for
+  // that to pass silently. It matters beyond tidiness: `alt` throwing is the
+  // ONLY spec validation the API's mint route has, so a card that accepted `{}`
+  // would hand out a public URL drawing a confident "no AI" at somebody whose
+  // client simply sent the wrong shape.
+  it("refuses a spec that never says whether AI is on", () => {
+    for (const bad of [{}, { note: "hello" }, "nope", 7, null, undefined]) {
+      expect(() => allowanceCard.alt(bad as never)).toThrow();
+    }
+    // And still reads a real `false` as the answer it is.
+    expect(allowanceCard.alt(FREE)).toBe(
+      "Pendi AI — All of Pendi's planning, no AI.",
+    );
+  });
+
   // ── Unlimited and unmetered are different statements ──────────────────────
 
   // Nobody counting is not the same as counting with no ceiling, and a card

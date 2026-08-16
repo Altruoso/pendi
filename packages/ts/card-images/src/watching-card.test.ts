@@ -23,6 +23,7 @@ import {
   WATCHING_BY_POSITION,
   WATCHING_FIXTURE,
   WATCHING_PEOPLE,
+  watchingSpec,
 } from "./test-fixtures.js";
 
 /**
@@ -329,7 +330,7 @@ describe("the watching card", () => {
 
   // "A single entry is a complete answer, not a half-loaded one."
   it("draws one participant as a complete answer", async () => {
-    const solo: WatchingCardSpec = {
+    const solo: WatchingCardSpec = watchingSpec({
       title: "Piranesi",
       unit: "chapters",
       people: [
@@ -340,7 +341,7 @@ describe("the watching card", () => {
           you: true,
         },
       ],
-    };
+    });
     const card = await renderCard(watchingCard, solo, DEFAULT_APPEARANCE);
     expect(pngSize(card.png).width).toBe(watchingCard.size(solo).width * 2);
     expect(card.alt).toBe("Piranesi, in chapters — you on 4.");
@@ -350,7 +351,7 @@ describe("the watching card", () => {
   // a ranking performed by omission — and the viewer is kept whenever they
   // joined, because the boundary line is theirs to anchor.
   it("keeps the viewer when they joined too late to fit", () => {
-    const many: WatchingCardSpec = {
+    const many: WatchingCardSpec = watchingSpec({
       title: "A long-running thing",
       people: [
         ...Array.from({ length: 8 }, (_, i) => ({
@@ -365,7 +366,7 @@ describe("the watching card", () => {
           you: true,
         },
       ],
-    };
+    });
     const alt = watchingCard.alt(many);
     expect(alt).toContain("you on 3");
     expect(alt).toContain("and 3 more");
@@ -379,12 +380,16 @@ describe("the watching card", () => {
   // honest rather than empty, and the numbers stay one tap away in the app,
   // which is the "revealed on ask" mechanism itself.
   it("draws a watcher's view without any places", async () => {
-    const watcher: WatchingCardSpec = {
-      title: "Dungeon Meshi",
-      unit: "episodes",
-      people: SPEC.people.filter((p) => !p.you),
-      note: "Nothing spoiled — open it when you want the numbers.",
-    };
+    const watcher: WatchingCardSpec = watchingSpec(
+      {
+        title: "Dungeon Meshi",
+        unit: "episodes",
+        people: SPEC.people.filter((p) => !p.you),
+        note: "Nothing spoiled — open it when you want the numbers.",
+      },
+      // No `you` row to read an id off — a watcher is the case that needs one.
+      "user:robin",
+    );
     const card = await renderCard(watchingCard, watcher, DEFAULT_APPEARANCE);
     expect(positionDigits(card.alt)).toEqual([]);
     // Never the spot phrase — a watcher has no spot for anything to be past.
@@ -399,7 +404,7 @@ describe("the watching card", () => {
   // as having marked nothing — the wire keeps them apart deliberately, so the
   // picture must too.
   it("tells a place of zero apart from having marked nothing", async () => {
-    const spec: WatchingCardSpec = {
+    const spec: WatchingCardSpec = watchingSpec({
       title: "Serial Experiments Lain",
       people: [
         {
@@ -414,7 +419,7 @@ describe("the watching card", () => {
           point: { kind: "unmarked" },
         },
       ],
-    };
+    });
     expect(watchingCard.alt(spec)).toBe(
       "Serial Experiments Lain — you on 0, Alex has marked nothing yet.",
     );
@@ -428,7 +433,7 @@ describe("the watching card", () => {
   // where the viewer is, and somebody who has reached it is not "tied", they
   // are simply there too.
   it("draws somebody at the viewer's own place exactly like the viewer", async () => {
-    const spec: WatchingCardSpec = {
+    const spec: WatchingCardSpec = watchingSpec({
       title: "Dungeon Meshi",
       people: [
         {
@@ -443,7 +448,7 @@ describe("the watching card", () => {
           point: { kind: "open", furthest: 14 },
         },
       ],
-    };
+    });
     const card = await renderCard(watchingCard, spec, DEFAULT_APPEARANCE);
     // No thread for either — the only dashes are the two boundary ticks, one
     // per row, and both rows draw an identical full-width bar.

@@ -34,6 +34,7 @@ import {
   ENGINE_NEED_ROWS,
   ENGINE_NEED_ROWS_UNLOGGED,
   WATCHING_FIXTURE,
+  watchingSpec,
 } from "./test-fixtures.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -463,14 +464,19 @@ const WATCHING_SPEC = WATCHING_FIXTURE;
 
 /** A watcher binds nothing, so they have no point of their own and every place
  *  is past it. The picture is honest rather than empty. */
-const WATCHING_WATCHER: WatchingCardSpec = {
-  title: "Dungeon Meshi",
-  unit: "episodes",
-  people: WATCHING_SPEC.people.filter((p) => !p.you),
-  note: "Nothing spoiled — open it when you want the numbers.",
-};
+const WATCHING_WATCHER: WatchingCardSpec = watchingSpec(
+  {
+    title: "Dungeon Meshi",
+    unit: "episodes",
+    people: WATCHING_SPEC.people.filter((p) => !p.you),
+    note: "Nothing spoiled — open it when you want the numbers.",
+  },
+  // A watcher appears in no drawn row, so their viewer id is stated rather than
+  // found — there is no `you` to read it off.
+  "user:robin",
+);
 
-const WATCHING_SOLO: WatchingCardSpec = {
+const WATCHING_SOLO: WatchingCardSpec = watchingSpec({
   title: "Piranesi",
   unit: "chapters",
   people: [
@@ -481,7 +487,7 @@ const WATCHING_SOLO: WatchingCardSpec = {
       you: true,
     },
   ],
-};
+});
 
 const WATCHING_CASES: {
   name: string;

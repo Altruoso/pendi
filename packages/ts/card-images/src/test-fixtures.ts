@@ -245,9 +245,71 @@ export const WATCHING_BY_POSITION: WatchingCardPerson[] = [
   WATCHING_PEOPLE[2],
 ];
 
-export const WATCHING_FIXTURE: WatchingCardSpec = {
+/** The comparison every watching fixture in this file is a picture of. */
+export const WATCHING_COMPARISON_ID = "media_comparison:dungeon-meshi";
+
+/**
+ * The id a fixture person is given — their display name, lowercased.
+ *
+ * A convenience for tests, and NOT a claim about the real producer: a real
+ * `userId` is an opaque record id with no relation to a display name, and two
+ * people may legitimately share a name. It is used here only because every
+ * fixture person's name is distinct, which keeps the derived ids distinct too.
+ */
+export const watchingMemberId = (person: WatchingCardPerson): string =>
+  `user:${person.name.toLowerCase().replace(/\s+/g, "-")}`;
+
+/** Everything a `watching` spec draws — the identity fields are the rest. */
+export type WatchingDrawn = Omit<
+  WatchingCardSpec,
+  "comparisonId" | "viewerId" | "memberIds"
+>;
+
+/**
+ * A complete `watching` spec from the part of it that gets drawn, with the
+ * three identity fields DERIVED from the people it names.
+ *
+ * **Derived rather than written out, because the three are not free-standing
+ * values — they are statements ABOUT `people`, and a fixture that states them
+ * by hand drifts from the array beside it silently.** `memberIds` is supposed
+ * to be everyone the picture names and `viewerId` the `you` row; a hand-written
+ * triple copied across eight call sites would be right at the first and stale
+ * at the rest, which is exactly the fixture-fidelity failure this file's own
+ * header opens by recording.
+ *
+ * `viewer` is for the watcher case: somebody bound to the comparison who is
+ * drawn in nobody's row, so there is no `you` to read an id off. Without a
+ * `you` row and without it, this throws rather than emitting an empty
+ * `viewerId` — a spec that cannot say whose view it is would be refused at mint
+ * anyway, and a fixture that silently produced one would be a test asserting
+ * against a card no route would ever serve.
+ */
+export function watchingSpec(
+  drawn: WatchingDrawn,
+  viewer?: string,
+): WatchingCardSpec {
+  const you = drawn.people.find((p) => p.you);
+  const viewerId = viewer ?? (you ? watchingMemberId(you) : undefined);
+  if (!viewerId) {
+    throw new Error(
+      "watchingSpec: no `you` row and no explicit viewer — a watching spec must say whose view it is.",
+    );
+  }
+  const memberIds = drawn.people.map(watchingMemberId);
+  // A watcher is a member of the comparison who appears in no drawn row, so
+  // their own id would otherwise be missing from the set the mint route checks.
+  if (!memberIds.includes(viewerId)) memberIds.push(viewerId);
+  return {
+    comparisonId: WATCHING_COMPARISON_ID,
+    viewerId,
+    memberIds,
+    ...drawn,
+  };
+}
+
+export const WATCHING_FIXTURE: WatchingCardSpec = watchingSpec({
   title: "Dungeon Meshi",
   unit: "episodes",
   people: WATCHING_PEOPLE,
   note: "You are all somewhere in the same story, which is the whole point.",
-};
+});

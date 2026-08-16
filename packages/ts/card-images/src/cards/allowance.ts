@@ -171,6 +171,25 @@ function share(left: number, budget: number): number {
 }
 
 function reading(spec: AllowanceCardSpec): Reading {
+  // **A spec that never says `entitled` is unreadable, not a "no".**
+  //
+  // `!spec.entitled` alone made this the ONE card in the package that accepts
+  // anything: `{}`, `{ title: "…" }` and even a bare string all came back as a
+  // confident "All of Pendi's planning, no AI." That is the same conflation the
+  // `usage` field's own docs refuse — absent is not a value — applied to the
+  // field beside it, and it costs more here than it looks.
+  //
+  // The mint route (`apps/pendi/api/src/cards/cards.service.ts`) has NO other
+  // way to validate a spec: a card owns its schema and does not export one, so
+  // the route calls `alt` and treats a throw as "that spec is not a valid card".
+  // A card whose `alt` shrugs at nonsense therefore mints a row and hands out a
+  // public URL that draws a picture nobody asked for — and the serve route is
+  // unauthenticated and answers 404 to every failure, so the only trace of the
+  // mistake would be a log line. `progress`, `balance` and `watching` all throw
+  // here already; this is what makes the guarantee true of all four.
+  if (typeof (spec as { entitled?: unknown } | null)?.entitled !== "boolean") {
+    throw new TypeError("allowance card: `entitled` must be a boolean.");
+  }
   if (!spec.entitled) return { kind: "off" };
   const u = spec.usage;
   if (!u) return { kind: "unmetered" };

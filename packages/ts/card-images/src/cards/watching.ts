@@ -126,6 +126,59 @@ export interface WatchingCardPerson {
 
 export interface WatchingCardSpec {
   /**
+   * Which comparison this is a picture of.
+   *
+   * **Identity, not content — nothing here is ever drawn.** `draw` and `alt`
+   * read `title`, `people`, `unit` and `note` and nothing else, so this field
+   * and the two below cannot change a pixel or a word. They exist for a reader
+   * that is not this package.
+   *
+   * That reader is the mint route. A card image is served from an
+   * unauthenticated URL for as long as its row lives, which makes minting the
+   * only moment at which anything about it can be checked — and this is the one
+   * card in the package that names OTHER PEOPLE. `apps/pendi/api/src/cards/card-mint-policy.ts`
+   * therefore re-derives, at mint, whether the minter is still entitled to name
+   * everyone the picture names; see docs/CARD_IMAGES.md §"The privacy story".
+   * It cannot ask that question of a spec that declines to say which comparison
+   * it is of, so a spec without this is refused.
+   *
+   * Required rather than optional on purpose. A `watching` spec missing any of
+   * these three parses fine and then 403s at mint — a runtime failure `tsc`
+   * cannot see. Making them required moves that failure to the compiler, at
+   * every site that builds one.
+   */
+  comparisonId: string;
+  /**
+   * Whose spoiler frontier this card was drawn to — the `userId` of the person
+   * the `you` row belongs to.
+   *
+   * Stated rather than left implicit precisely so the server can disagree with
+   * it. A member of the comparison is legitimately entitled to a card, but only
+   * to a card of THEIR OWN view: one computed against somebody else's frontier
+   * would show how far that person has got, and would uncover material the
+   * minter has not reached. The mint route refuses when this is not the caller's
+   * own id, which is a check it could not perform on a spec that simply assumed
+   * the minter was the viewer.
+   */
+  viewerId: string;
+  /**
+   * The `userId` of every person in {@link WatchingCardSpec.people}, in any
+   * order.
+   *
+   * **Not a duplicate of `people[].name`.** That is a display name from
+   * `PublicUser` — two people may share one, and nobody can be looked up by it.
+   * The block rule the mint route enforces is a question about identities, so
+   * without ids it has nothing to filter and passes vacuously: the server would
+   * know the minter is entitled to a picture of SOMETHING and have no way to say
+   * who is allowed to appear in it.
+   *
+   * Kept beside `people` rather than folded into it because a person's id is not
+   * a drawing input, and `RenderedCard.digest` covers the spec: threading ids
+   * through the row that carries `point` would put identity inside the thing
+   * whose only job is to describe a mark.
+   */
+  memberIds: string[];
+  /**
    * The shared display title, from `MediaComparison.title`.
    *
    * **Caller-supplied and unguardable.** It is whatever a catalog returned, so
