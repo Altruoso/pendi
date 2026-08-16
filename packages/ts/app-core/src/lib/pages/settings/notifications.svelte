@@ -145,7 +145,11 @@
 					// rhythm switch already lives under "In Pendi" at the bottom meaning
 					// something else entirely, and two similarly-named controls with no
 					// word between them is how somebody switches off the wrong one.
-					desc: 'A note when something you like coming back to has gone quiet — at most one a week, in the morning. Keeping to your own pace never triggers one. The quiet line inside Pendi is a separate switch, under "In Pendi" below.'
+					// "Just after you wake", never "in the morning": the sender anchors to
+					// `bandOf(profile).wake`, which is the person's OWN wake time (09:00
+					// only as a fallback). "Morning" would be plainly untrue for a
+					// night-shift worker, and this is a row about being left alone.
+					desc: 'A note when something you like coming back to has gone quiet — at most one a week, just after you wake. Keeping to your own pace never triggers one. The quiet line inside Pendi is a separate switch, under "In Pendi" below.'
 				}
 			]
 		},
@@ -889,11 +893,18 @@
 			     renders where the thing it points at does. The category rows above
 			     exist only in the server-backed branch, so on-device would read
 			     "above" against nothing — and there is no push in that mode for the
-			     sentence to be about anyway. -->
+			     sentence to be about anyway.
+
+			     "The one Pendi sends you", never "the one that reaches your devices":
+			     `rhythms` is not in `CHAT_NUDGE_EXCLUDED`, so it travels to a linked
+			     chat app too, and naming devices alone contradicts the Chat apps
+			     section on this same page ("this changes where a notice reaches you,
+			     not what gets sent"). This page's model is that a category says WHAT
+			     and a section says WHERE; the contrast wanted here is inside-Pendi
+			     versus sent-to-you, which is a `what`. -->
 			{#if serverBacked()}
 				<p class="mt-1 text-sm text-muted-foreground">
-					This one stays inside Pendi. "When a rhythm goes quiet" above is the one that reaches your
-					devices.
+					This one stays inside Pendi. "When a rhythm goes quiet" above is the one Pendi sends you.
 				</p>
 			{/if}
 		</div>

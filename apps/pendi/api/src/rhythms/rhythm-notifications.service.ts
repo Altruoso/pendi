@@ -96,12 +96,42 @@ const GRACE_FRACTION = 3;
  * never a second day. The spec walks a real fall-back morning and pins that both
  * hits carry the same key.
  *
- * KNOWN LIMIT, stated rather than hidden: the candidate set is
- * `usersWithDevices`, so somebody reachable ONLY through a linked chat account
- * is never considered. There is no cross-user query that would find them —
- * `RhythmRepository` is single-user by construction — and no zone to place their
- * week in either. It is a real gap, and it belongs in a change that can add the
- * lookup, not in a silent `catch`.
+ * DST has a second half, and it runs the other way: a spring-forward SKIPS a
+ * local hour, so a person whose wake sits inside the skipped hour gets no
+ * qualifying tick that week at all — America/New_York, wake 01:30, on the
+ * morning the clocks jump 02:00 → 03:00, has no local 02:00 to land in. Their
+ * moment does not arrive, and a lapse whose only window was that week is never
+ * spoken. Deliberately left alone. Every other residue in this file is resolved
+ * toward silence, and buying that one morning back means either a marker (which
+ * this design does not have) or speaking outside the moment (which is the thing
+ * the moment exists to prevent). It costs one unsaid sentence a year, to a
+ * person who is owed nothing.
+ *
+ * KNOWN LIMIT, stated rather than hidden, and stated PRECISELY because the
+ * price of the fix is the whole point: the candidate set is
+ * `DeviceTokenRepository.usersWithDevices`, so somebody reachable ONLY through
+ * a linked chat account is never considered.
+ *
+ * The single missing piece is an enumeration. `IntegrationLinkRepository` has no
+ * `usersWithLinks` — no mirror of `usersWithDevices` — so chat-linked people
+ * cannot be listed at all; `listForUser`/`listForUsers` both need the answer
+ * first. Everything else this sweep would need is already there: the
+ * `integration_link_user` index would serve exactly that query, and
+ * `IntegrationLink.timezone` is captured from the browser at approval time for
+ * precisely this population, so their week can be placed without a device (it
+ * is what `chat-nudge.port.ts` already judges their quiet hours against).
+ *
+ * That is the sharp part. `rhythms` is deliberately kept OUT of
+ * `CHAT_NUDGE_EXCLUDED` — the system says, in as many words, that a chat-linked
+ * person who opted in should hear this — and then the candidate set quietly
+ * guarantees the device-less ones never can. The two halves disagree, and only
+ * this comment says so.
+ *
+ * It is NOT fixable from here: the method belongs beside its siblings in
+ * `packages/ts/data`. Naming it this way prices the work at "mirror one existing
+ * repository method" rather than the much larger thing an earlier draft of this
+ * comment implied ("make rhythms cross-user"), which is how a small gap becomes
+ * a permanent one.
  */
 @Injectable()
 export class RhythmNotificationsService {
@@ -120,8 +150,13 @@ export class RhythmNotificationsService {
 
   /**
    * Every hour, because the moment this is looking for is one hour wide in each
-   * person's own clock and hourly is the coarsest beat that always lands in it
-   * exactly once. A finer beat would visit the same window twice for no gain.
+   * person's own clock and hourly is the coarsest beat that lands in it exactly
+   * once. A finer beat would visit the same window twice for no gain.
+   *
+   * "Exactly once" is true of every ordinary week and of neither DST morning —
+   * a fall-back offers the hour twice, a spring-forward not at all. Both are
+   * accounted for in the class docstring's residue paragraph; neither is worth
+   * a code branch.
    *
    * The lock FAILS CLOSED, unlike the plan-block sweep's. That one reasons a
    * cache outage must not switch the feature off, because every row it holds is

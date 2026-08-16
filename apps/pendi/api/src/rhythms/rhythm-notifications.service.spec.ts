@@ -357,25 +357,57 @@ describe('buildRhythmPush', () => {
     );
   });
 
+  /**
+   * The vocabulary PRODUCT.md rejects, pinned so a later "helpful" rewrite has
+   * to argue with a test rather than slip past a reviewer.
+   *
+   * The elapsed-time terms are spelled out to the WEEK and MONTH deliberately.
+   * Banning `days` alone only guards short cadences: `lastDoneLabel` in
+   * `@pendi/engine` switches to weeks at 14 days and months at 60, and `play`
+   * and `hobby` default to a 14-day gap with `other` at 19 — so the categories
+   * this feature fires on most often are exactly the ones whose elapsed string
+   * is never spelled in days at all.
+   *
+   * `?` is banned for the same reason as `!`. `CATEGORY_CTA` is a table of eight
+   * questions, and `reasonFor` composes one onto every suggestion the API
+   * already serves, so "reuse the warm line the engine wrote" is the single most
+   * available rewrite here — and it is a question that wants answering, which is
+   * the one thing a nudge for somebody's bad week must not be.
+   */
+  const REJECTED = [
+    'streak',
+    'missed',
+    'behind',
+    'due', // subsumes "overdue"
+    'still',
+    "haven't",
+    'forgot',
+    'should',
+    'days',
+    'week',
+    'month',
+    '!',
+    '?',
+  ];
+
   it('never counts, blames or hurries', () => {
-    // The vocabulary PRODUCT.md rejects, pinned so a later "helpful" rewrite
-    // has to argue with a test rather than slip past a reviewer.
     const { title, body } = buildRhythmPush('Walk');
     const all = `${title} ${body}`.toLowerCase();
-    for (const word of [
-      'streak',
-      'missed',
-      'behind',
-      'overdue',
-      'still',
-      "haven't",
-      'forgot',
-      'should',
-      'days',
-      '!',
-    ]) {
+    for (const word of REJECTED) {
       expect(all).not.toContain(word);
     }
+  });
+
+  it('rejects the engine suggestion line, which is the rewrite most likely to be tried', () => {
+    // Asserts the GUARD has teeth, not merely that today's copy is clean — the
+    // two are different claims, and only this one survives someone rewriting
+    // `buildRhythmPush`. This is `reasonFor`'s real shape for a lapsed hobby:
+    // an elapsed count in weeks and a question, both of which the list above
+    // must catch. Before `week` and `?` were added it passed unchallenged.
+    const engineLine =
+      'Beat Saber — last done 2 weeks ago. Fancy a session today?';
+    const caught = REJECTED.filter((w) => engineLine.toLowerCase().includes(w));
+    expect(caught).toEqual(expect.arrayContaining(['week', '?']));
   });
 
   it('gives doing it and not doing it equal weight', () => {
