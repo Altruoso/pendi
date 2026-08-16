@@ -10,6 +10,7 @@ import type { Reply } from "../replies";
 import type { ActionSpec } from "../spec";
 import { aiCommitAction } from "./ai-commit.action";
 import { aiDismissAction } from "./ai-dismiss.action";
+import { compareRevealAction } from "./compare-reveal.action";
 import { hangoutRsvpAction } from "./hangout-rsvp.action";
 import { linkUnlinkAction } from "./link-unlink.action";
 import { mediaTrackAction } from "./media-track.action";
@@ -37,6 +38,7 @@ export const BOT_ACTIONS: ActionSpec[] = [
   reminderDismissAction,
   projectStepAction,
   hangoutRsvpAction,
+  compareRevealAction,
   pageTurnAction,
   aiCommitAction,
   aiDismissAction,

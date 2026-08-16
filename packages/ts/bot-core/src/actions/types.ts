@@ -137,6 +137,30 @@ export type BotAction =
    * means a cursor one character over budget that silently spills to the store.
    */
   | { kind: "page.turn"; cursor: string; page: number }
+  /**
+   * Ask to see the positions a "watching together" reading is holding back.
+   *
+   * **This is the ONE tap the spoiler rule is written around.** A member's
+   * position past the viewer's own is "revealed on ask, not at rest"
+   * (docs/WATCHING-TOGETHER.md), and this is the ask — nothing is withheld from
+   * somebody who wants it, and nothing is volunteered to somebody who does not.
+   *
+   * The id, and a re-read on the far side, like every button here: the reading
+   * is recomputed against the viewer's own frontier as it is NOW, so a tap three
+   * days later reveals what is past their spot today rather than what was past
+   * it when the button was drawn.
+   *
+   * **It reveals for one reading and never for a picture.** There is
+   * deliberately no field that could carry it into `/compare card`: a card gets
+   * published, and a revealed one would put somebody else's number in front of
+   * every reader in the room.
+   *
+   * Not `page.turn` with a flag in the cursor, though the shelf's rows do use
+   * that action to OPEN one of these. Turning a page means the same view of a
+   * different slice; this is a different view of the same slice, and spelling
+   * the second as the first would make the vocabulary lie about what a tap does.
+   */
+  | { kind: "compare.reveal"; comparisonId: string }
   /** Confirm one previewed change from an AI turn. */
   | { kind: "ai.commit"; nonce: string }
   /** Settle one previewed change without applying it. */

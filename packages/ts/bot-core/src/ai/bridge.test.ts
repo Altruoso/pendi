@@ -532,10 +532,19 @@ describe("runAiTurn — the gates", () => {
     const reply = await turnThatThrows(
       new PendiAiError("AI_QUOTA_EXCEEDED", 429, "over budget"),
     );
-    expect(reply?.text).toContain("comes back shortly");
+    // The property is "no sell", and it is asserted as one rather than as a
+    // phrase. This used to pin the literal "comes back shortly", which made the
+    // test a record of one wording — it passed for the sentence it was written
+    // against and would have passed for a sentence that had quietly grown a
+    // sell, as long as those three words survived.
     expect(reply?.actions ?? []).toHaveLength(0);
-    expect(reply?.text.toLowerCase()).not.toContain("upgrade");
-    expect(reply?.text.toLowerCase()).not.toContain("subscription");
+    for (const sell of ["upgrade", "subscription", "see plans", "checkout"]) {
+      expect(reply?.text.toLowerCase(), sell).not.toContain(sell);
+    }
+    // And it says WHEN it comes back, in whatever words: "you have reached a
+    // limit" with no horizon on it is the half of the message that sends
+    // somebody looking for a way to pay, which is the sell arriving by omission.
+    expect(reply?.text).toMatch(/frees up|comes back/);
   });
 
   it("says a turn is already in flight on 409 — as the client ACTUALLY throws it", async () => {

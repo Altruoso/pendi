@@ -12,10 +12,13 @@ import type { BotCtx } from "../ctx";
 import type { Reply } from "../replies";
 import type { CommandDescriptor, CommandSpec, SubcommandSpec } from "../spec";
 import { describeCommand } from "../spec";
+import { compareCommand } from "./compare.command";
 import { dayCommand } from "./day.command";
 import { focusCommand } from "./focus.command";
 import { freeCommand } from "./free.command";
 import { hangoutCommand } from "./hangout.command";
+import { allowanceCommand } from "./allowance.command";
+import { balanceCommand } from "./balance.command";
 import { linkCommand } from "./link.command";
 import { pendiCommand } from "./pendi.command";
 import { playlistCommand } from "./playlist.command";
@@ -41,15 +44,18 @@ export const BOT_COMMANDS: CommandSpec[] = [
   linkCommand,
   todoCommand,
   trackCommand,
+  compareCommand,
   playlistCommand,
   releasesCommand,
   progressCommand,
   projectCommand,
   dayCommand,
+  balanceCommand,
   freeCommand,
   hangoutCommand,
   focusCommand,
   remindCommand,
+  allowanceCommand,
   pendiCommand,
 ];
 

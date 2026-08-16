@@ -107,6 +107,8 @@ function fieldsOf(a: BotAction): string[] {
       return [a.projectId, a.stepId, a.op];
     case "hangout.rsvp":
       return [a.hangoutId, a.going ? "1" : "0"];
+    case "compare.reveal":
+      return [a.comparisonId];
     case "page.turn":
       return [a.cursor, String(a.page)];
     case "ai.commit":
@@ -224,6 +226,7 @@ const KINDS = new Set<BotActionKind>([
   "reminder.dismiss",
   "project.step",
   "hangout.rsvp",
+  "compare.reveal",
   "page.turn",
   "ai.commit",
   "ai.dismiss",
@@ -336,6 +339,10 @@ export function decodeAction(raw: string): BotAction | null {
       if (!Number.isFinite(page) || page < 1) return null;
       return { kind: "page.turn", cursor: fields[0], page: Math.floor(page) };
     }
+    case "compare.reveal":
+      return fields[0]
+        ? { kind: "compare.reveal", comparisonId: fields[0] }
+        : null;
     case "ai.commit":
       return fields[0] ? { kind: "ai.commit", nonce: fields[0] } : null;
     case "ai.dismiss":

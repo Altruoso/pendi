@@ -11,6 +11,8 @@
 //     pl:*:*             → every bucket, every kind
 //     pl:anime           → the one-segment form buttons were drawn with before
 //                          the list grew a status filter; still every bucket
+//     cp:tc:9f3k2q…      → `/compare open …`, one shared metric
+//     cp:mc:2p8x4b…      → `/compare open …`, one title followed together
 //     rl:7:14            → `/releases back:7 ahead:14`, some page of it
 //     pj:8x2k9q…         → `/project open …`, one step a page
 //     hg:4m7p1z…         → `/hangout list …`, one plan a page
@@ -39,6 +41,11 @@
 import { copy } from "../copy";
 import type { BotCtx } from "../ctx";
 import type { Reply } from "../replies";
+import {
+  COMPARE_CURSOR,
+  parseCompareCursor,
+  renderById,
+} from "./compare.command";
 import {
   HANGOUT_LIST_CURSOR,
   parseHangoutCursor,
@@ -102,6 +109,19 @@ const PAGED_LISTS = new Map<string, PageRenderer>([
     (ctx, rest, page) => {
       const projectId = parseProjectCursor(rest);
       return projectId ? renderProjectPage(ctx, projectId, page) : null;
+    },
+  ],
+  [
+    // Two id spaces behind one command, so the cursor names WHICH — a bare id
+    // could be looked up against the wrong table, and `meta::id` collisions
+    // between two tables are free.
+    COMPARE_CURSOR,
+    (ctx, rest, _page) => {
+      const found = parseCompareCursor(rest);
+      // A comparison is one page: `page` is accepted and ignored, the way any
+      // single-page list would. Nothing here is sliced, so there is no slice for
+      // a number to select.
+      return found ? renderById(ctx, found.kind, found.id) : null;
     },
   ],
   [

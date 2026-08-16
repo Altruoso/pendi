@@ -25,20 +25,31 @@ function parse(command: string, sub: string | undefined, raw: unknown) {
 }
 
 describe("the registry", () => {
-  it("registers the thirteen documented commands", () => {
+  it("registers the sixteen documented commands, in reading order", () => {
+    // The ORDER is asserted, not just the set: docs/BOT.md and the registry's
+    // own comment both say a help listing is read top to bottom by somebody who
+    // does not yet know what any of it does, and that neighbours are the
+    // cheapest explanation there is. `/compare` sits between the two things it
+    // spans — a shared metric is a tracker and a title followed together is a
+    // playlist row — `/balance` beside `/day` because both are about how a
+    // cycle's hours are shaped, and `/allowance` immediately before `/pendi`
+    // because it is the meter for exactly that command.
     expect(BOT_COMMANDS.map((c) => c.name)).toEqual([
       "link",
       "todo",
       "track",
+      "compare",
       "playlist",
       "releases",
       "progress",
       "project",
       "day",
+      "balance",
       "free",
       "hangout",
       "focus",
       "remind",
+      "allowance",
       "pendi",
     ]);
   });

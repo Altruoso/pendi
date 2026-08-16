@@ -528,6 +528,16 @@ export const copy = {
      * is what stops four of these from reading identically.
      */
     episodeButton: (kind: string) => `+1 ${unit(kind).short}`,
+    /**
+     * What one part of a medium is CALLED, plural — "episodes", "chapters".
+     *
+     * The reader's own word rather than the storage field's: `watchedEpisodes`
+     * counts chapters too, so a manga labelled in episodes is the schema talking
+     * over the person. Exported as a word rather than only inside a sentence
+     * because a card spec wants the noun alone, and picking one back out of a
+     * rendered line would be a surface parsing its own copy.
+     */
+    partWord: (kind: string) => unit(kind).many,
     /** Kind-NEUTRAL, and it has to be: one select spans anime and manga at
      *  once, so there is no single kind in hand to name a unit from. "Mark an
      *  episode" over a row reading "+1 ch" is the bot contradicting itself in
@@ -1220,6 +1230,43 @@ export const copy = {
     /** The shelf's picker. Names navigation, because navigation is what a tap
      *  does here — the rows open something and write nothing. */
     pickPlaceholder: "Open one",
+    /**
+     * What a shelf row IS, under its own name.
+     *
+     * The two features have two names in the product and this is the one place
+     * a person meets them side by side, so it says which is which rather than
+     * leaving a reader to infer it from whether the subject sounds like a show.
+     * "Watching together" is the product's own name for the second;
+     * "shared metric" is the first's, from its own document's title.
+     */
+    rowKind: (title: boolean, withWhom: string) =>
+      `${title ? "Watching together" : "Shared metric"}${
+        withWhom ? ` · with ${withWhom}` : ""
+      }`,
+    /** How a person's own row is addressed. Second person everywhere, because
+     *  the bot is talking TO them and reading your own name in a list of other
+     *  people's is a small jolt every time. */
+    you: "You",
+    /**
+     * In it, and nothing to say about numbers.
+     *
+     * An accepted, bound participant the per-viewer payload simply did not
+     * carry — a real state, since the read is per-viewer and the series is
+     * capped. They belong on the list, because leaving them out would read as
+     * having left; anything said about their numbers would be a claim about
+     * numbers nobody sent.
+     */
+    memberOnly: (name: string) => `• ${short(name, 40)}`,
+    /** Invited, in, and the title is not on their playlist — so there is nothing
+     *  of theirs to point at. Not a shortfall; they may simply not have added it
+     *  yet. */
+    notOnPlaylist: (name: string) =>
+      `• ${short(name, 40)} — not on their playlist yet`,
+    /** The viewer's own binding is dangling — untracking a title and adding it
+     *  back mints a new row, and the membership then points at nothing. Said to
+     *  them and about them, so it can name the repair. */
+    yourCopyUnlinked: () =>
+      "• You — your copy isn't linked. Adding this title back to your playlist in the Pendi app links it again.",
     notFound: (query: string) =>
       `I don't see "${short(query, 40)}" among the things you have side by side. /compare list shows what's there.`,
     ambiguous: (query: string) =>

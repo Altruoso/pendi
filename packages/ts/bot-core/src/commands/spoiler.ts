@@ -80,6 +80,20 @@ export type GatedPosition =
        *  0 is a real part number in some numbering. */
       furthest?: number;
       /**
+       * The run's length, from THIS member's own row.
+       *
+       * Withheld unless the viewer asked, or already knows it from a point of
+       * their own. It is a mild disclosure and WATCHING-TOGETHER.md names it as
+       * one: learning that the thing you are four chapters into runs to exactly
+       * twelve is a real fact about its shape, and it arrives from somebody
+       * else's snapshot rather than from the catalog.
+       *
+       * Per member, and two members may honestly disagree — each row
+       * snapshotted the catalog when it was added. A difference is not an error
+       * and nothing here picks a winner.
+       */
+      total?: number;
+      /**
        * **Only ever the viewer's own.** A completed state about another member
        * is the one thing this feature refuses to render at all: nothing is paid
        * out for finishing, and its mere presence tells a reader three episodes
@@ -182,8 +196,23 @@ export interface Viewer {
    * no id, nobody is the viewer, so every position is covered.
    */
   userId?: string;
-  /** The viewer's own playlist row for this title, when it could be read. */
+  /** The viewer's own playlist row for this title, when they have one. */
   own?: TrackedMedia;
+  /**
+   * Whether the playlist could be READ AT ALL.
+   *
+   * **"Found nothing" and "could not look" are different answers and the gate
+   * treats them differently.** Somebody who genuinely does not track the title
+   * has no place in this story and nothing here can spoil them, so they are
+   * ungated. Somebody whose playlist read simply failed might be three episodes
+   * in, and assuming otherwise would show a watcher every frontier in the
+   * comparison because an unrelated request timed out.
+   *
+   * Required rather than defaulted, so a caller has to have an answer. A
+   * default either way is a guess this file would be making on their behalf,
+   * and one of the two directions is a leak.
+   */
+  ownKnown: boolean;
 }
 
 /**
@@ -221,15 +250,25 @@ export function gatePositions(
   // says, then their own playlist row, then — for somebody who has a place in
   // this story that nothing can locate — the very start, which covers
   // everything. Only a reader with no place at all is ungated.
-  const known = viewerId
-    ? (byUser.get(viewerId) ?? localPoint(viewerId, viewer.own))
-    : undefined;
-  const placed = viewerId ? viewerIsPlaced(c, viewerId) : false;
+  const fromComparison = viewerId ? byUser.get(viewerId) : undefined;
+  const known =
+    fromComparison ?? (viewerId ? localPoint(viewerId, viewer.own) : undefined);
+  // A place in the story even where nothing says where: an accepted
+  // participant, or ANYBODY whose playlist we could not read — the second
+  // because a failed lookup is not evidence of absence, and treating it as one
+  // is how an unrelated outage uncovers every frontier for a watcher.
+  const placed = viewerId
+    ? viewerIsPlaced(c, viewerId) || (!fromComparison && !viewer.ownKnown)
+    : false;
   const mine =
     known ?? (placed ? { userId: viewerId as string, watched: 0 } : undefined);
   const reason: CoverReason = known ? "past" : "unplaced";
 
   const out = new Map<string, GatedPosition>();
+  // What the viewer already knows the run length to be, read off the SAME point
+  // the frontier is read off — two rules in one function reading one absence in
+  // opposite directions is how a withholding becomes a coin flip.
+  const knowsTotal = mine?.total !== undefined;
   for (const p of progress) {
     const isViewer = p.userId === viewerId;
     // Asked for, or their own — either way the whole of it. An unidentified
@@ -255,6 +294,9 @@ export function gatePositions(
       isViewer,
       watched: p.watched,
       ...(p.furthest !== undefined ? { furthest: p.furthest } : {}),
+      ...((asked || knowsTotal) && p.total !== undefined
+        ? { total: p.total }
+        : {}),
       // Never anybody else's — see the field's own note.
       ...(isViewer && p.completedAt ? { completedAt: p.completedAt } : {}),
       ...(p.lastWatchedDay ? { lastWatchedDay: p.lastWatchedDay } : {}),
