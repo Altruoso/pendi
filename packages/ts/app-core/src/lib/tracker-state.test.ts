@@ -12,11 +12,24 @@ import { PendiApiError } from '@pendi/client';
  * says nothing about how a read FAILS.)
  *
  * `resolve` promises three answers: `undefined` while it is still resolving,
- * `null` when the tracker is missing or deleted, and the row otherwise. `null`
- * is the settled one, and settling matters here even though a widget renders an
- * absent tracker the same either way: an entry that never settles is re-read on
- * every re-render, so a Showcase or heatmap still pointing at a deleted tracker
- * re-issued the same dead request for as long as it stayed on screen.
+ * `null` when the tracker is missing or deleted, and the row otherwise — and the
+ * Tracker widget (internally `heatmap`) branches on exactly that difference.
+ * With an id configured, `undefined` draws a pulsing placeholder
+ * (`heatmap.widget.svelte:455`) while `null` falls through to the warm, tappable
+ * "Set up a tracker" invitation that opens the picker (`:462`, whose own comment
+ * already reads "Unconfigured or deleted").
+ *
+ * So a Tracker widget pointing at a deleted tracker used to pulse forever, and
+ * now lands on the invitation — the same shape of win as the media-comparison
+ * page's `null` branch: a UI branch that was written but unreachable. Settling
+ * also stops the dead request being re-issued on every re-render, which is the
+ * lesser half.
+ *
+ * That render is the ONLY place the two answers differ. Every other caller
+ * collapses them — `trackers-section.svelte` falls back with `?? raw`,
+ * `start-comparison-modal.svelte` tests truthiness, and the heatmap's own editor
+ * and config surfaces reach through `?.` — which is why the distinction is
+ * pinned here, on the store that decides it.
  *
  * A deleted tracker is a 404 (`tracker.controller.ts` throws `NotFoundException`
  * when the row is gone). Everything else that can reject is a FAILURE and must
