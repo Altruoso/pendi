@@ -413,6 +413,9 @@ importers:
       "@pendi/billing":
         specifier: workspace:*
         version: link:../../../packages/ts/billing
+      "@pendi/card-images":
+        specifier: workspace:*
+        version: link:../../../packages/ts/card-images
       "@pendi/data":
         specifier: workspace:*
         version: link:../../../packages/ts/data

@@ -43,6 +43,7 @@ import { StoriesModule } from './stories/stories.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AppConfigModule } from './config/config.module';
 import { BillingModule } from './billing/billing.module';
+import { CardsModule } from './cards/cards.module';
 import { CalendarFeedModule } from './calendar/calendar-feed.module';
 import { CalendarSourcesModule } from './calendar-sources/calendar-sources.module';
 import { IntegrationsModule } from './integrations/integrations.module';
@@ -103,6 +104,7 @@ import { IntegrationsModule } from './integrations/integrations.module';
     NotificationsModule,
     AppConfigModule,
     BillingModule,
+    CardsModule,
     CalendarFeedModule,
     CalendarSourcesModule,
     IntegrationsModule,

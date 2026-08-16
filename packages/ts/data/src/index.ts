@@ -125,6 +125,10 @@ export {
   type MediaComparisonRow,
   type MediaComparisonMemberRow,
 } from "./repositories/media-comparison.repository";
+export {
+  CardImageRepository,
+  type CardImageRow,
+} from "./repositories/card-image.repository";
 export { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 export {
   DayCopyRepository,
