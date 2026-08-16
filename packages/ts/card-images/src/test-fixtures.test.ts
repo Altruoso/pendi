@@ -29,6 +29,8 @@ const ALL_ROWS = [...ENGINE_NEED_ROWS, ...ENGINE_NEED_ROWS_UNLOGGED];
 
 describe("the balance fixture speaks the engine's grammar", () => {
   /**
+   * Every DIGIT in an amount belongs to an `Nh` / `N½h` token, and nothing else.
+   *
    * `hoursish` is the only thing that turns minutes into words for these rows,
    * and it snaps to the half hour:
    *
@@ -38,9 +40,6 @@ describe("the balance fixture speaks the engine's grammar", () => {
    * So every duration it can produce is `Nh` or `N½h`. It has no minutes branch
    * at all, which is why "7h 20m · target 8h" was not a slightly-off fixture but
    * an impossible one.
-   */
-  /**
-   * Every DIGIT in an amount belongs to an `Nh` / `N½h` token, and nothing else.
    *
    * **Stated over what is left rather than over what matched, because the
    * obvious form of this test cannot fail.** Extracting with `/\d+½?h/g` and
@@ -65,14 +64,6 @@ describe("the balance fixture speaks the engine's grammar", () => {
     }
   });
 
-  /**
-   * `src` is VALUE provenance and `cycleDonutModel` sets only these.
-   *
-   * `"yours"` and `"suggested"` are real `CycleNeedRow` values — `plans.ts`
-   * documents all four — but they are TARGET provenance, attached by the Balance
-   * section rather than by this model. A fixture carrying them puts two
-   * different meanings in one column on adjacent rows.
-   */
   // The three amounts that beat the previous version of the rule above. Kept as
   // a case rather than a comment, because "this guard can fail" is the one thing
   // three rounds of this file kept getting wrong.
@@ -91,6 +82,16 @@ describe("the balance fixture speaks the engine's grammar", () => {
     }
   });
 
+  /**
+   * `src` is VALUE provenance and `cycleDonutModel` sets only these.
+   *
+   * `"yours"` and `"suggested"` are real `CycleNeedRow` values — `plans.ts`
+   * documents all four — but nothing in the app SETS them:
+   * `balance-section.svelte` writes those words as prose on the target line, and
+   * only the two `.stories.svelte` files pass them as `src`. They are TARGET
+   * provenance, so a fixture carrying them puts two different meanings in one
+   * column on adjacent rows.
+   */
   it("carries only the provenance this model emits", () => {
     for (const row of ALL_ROWS) {
       expect(
@@ -133,6 +134,63 @@ describe("the balance fixture speaks the engine's grammar", () => {
   });
 });
 
+/**
+ * A note only fires when the value that produced it is actually past its
+ * threshold — checkable exactly where `value` IS the state's input.
+ *
+ * **Only the unlogged rows qualify, and that is not a convenience.** With a
+ * measurement or a logged actual, `value` is the reality and the STATE still
+ * comes from the plan (`sleep = measuredSleepMin ?? plannedSleep`, but
+ * `quota.sleep.state` reads `balance.sleepMin`), so the two are legitimately
+ * unrelated and a blanket rule would fire on correct rows. Where `src` is null
+ * there is no such split: the number on the bar is the number the state read.
+ *
+ * The thresholds are per-need and come from `quotaReportFor` in `pursuits.ts`,
+ * not from the file that prints the note — which is the whole reason this exists.
+ */
+describe("a note fires only where its own value earns it", () => {
+  const SLEEP_SLACK = 30;
+  const YOU_FLOOR = 120;
+
+  const unlogged = (label: string) =>
+    ENGINE_NEED_ROWS_UNLOGGED.find((r) => r.label === label);
+
+  it("pairs the sleep note with a value under target-minus-slack", () => {
+    const row = unlogged("Sleep");
+    expect(row).toBeDefined();
+    if (!row?.target) return;
+    const under = row.value < row.target - SLEEP_SLACK;
+    expect(Boolean(row.note), `value ${row.value}, target ${row.target}`).toBe(
+      under,
+    );
+  });
+
+  // 150 sat inside the band and still claimed to be squeezed — the row
+  // contradicting its own `floor`. This is the assertion that catches it.
+  it("pairs the you-time note with a value under the floor, not the target", () => {
+    const row = unlogged("You time");
+    expect(row).toBeDefined();
+    if (!row) return;
+    expect(row.floor, "the floor is min(120, target), never the target").toBe(
+      YOU_FLOOR,
+    );
+    expect(Boolean(row.note), `value ${row.value}, floor ${row.floor}`).toBe(
+      row.value < YOU_FLOOR,
+    );
+  });
+
+  it("would catch a value that sits in its band while claiming to be squeezed", () => {
+    const row = unlogged("You time");
+    if (!row) return;
+    // The exact shape of the sixth finding: inside the band, note attached.
+    const wrong = { ...row, value: 150 };
+    expect(wrong.value < YOU_FLOOR).toBe(false);
+    expect(Boolean(wrong.note)).toBe(true);
+    // …so the pairing above fails on it, which is what makes that test real.
+    expect(Boolean(wrong.note)).not.toBe(wrong.value < YOU_FLOOR);
+  });
+});
+
 describe("the last-watched label speaks the app's grammar", () => {
   /**
    * `lastWatchedLabel` formats with a hardcoded `'en'` `DateFormatter`:
@@ -161,9 +219,22 @@ describe("the last-watched label speaks the app's grammar", () => {
   });
 });
 
-// What this file CANNOT check, stated so nobody reads it as total: that Sleep's
-// band really is 420–540, that "squeezed — guard a gap if you can" is really the
-// under-you-time note, or that the rows arrive in this order. Those are values,
-// not grammar, and they remain trusted against a traced read of
-// `packages/ts/engine/src/cycle-donut.ts`. Deriving them is the only thing that
-// would settle them, and the cost of that is recorded in `test-fixtures.ts`.
+// What this file CANNOT check, and WHICH PRODUCER settles each of them — because
+// naming one file for all of it is what let the sixth fidelity finding through.
+//
+//   - Wordings (`"squeezed — guard a gap if you can"`, `"slept … of …"`, the
+//     `--kind-*` mapping, row order) — `packages/ts/engine/src/cycle-donut.ts`.
+//     Reading it settles what a row SAYS.
+//   - Bands (`floor`/`ceil`/`target`) — `cycle-donut.ts` too, but computed from
+//     `QUOTA_TUNING` in `catalog.ts`.
+//   - **Which state a value produces, and therefore whether a note fires at all
+//     — `packages/ts/engine/src/pursuits.ts`, NOT `cycle-donut.ts`.** The latter
+//     shows only `note: state === "under" ? … : null`; the thresholds live in
+//     `quotaReportFor`, and they differ per need (sleep is target minus a 30-min
+//     slack, you-time is `min(youTimeFloorMin, target)` and so 120 whatever the
+//     target). A fixture was wrong for a round because the selector was read and
+//     its input was not.
+//
+// The note/threshold pairing IS checked, above, for the rows where `value` is
+// the state's own input. Deriving the rest is the only thing that would settle
+// it, and the cost of that is recorded in `test-fixtures.ts`.

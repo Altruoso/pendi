@@ -121,13 +121,30 @@ export const ENGINE_NEED_ROWS: CycleNeedRow[] = [
  * The same cycle with no device sync and nothing logged — the branch where
  * "actually" disappears, the planned wording takes over, and `src` goes null.
  *
- * **The values and the notes have to agree, and once they did not.** With
- * nothing measured, `value` IS `balance.sleepMin`, and that same number decides
- * the state the note comes from. A round of edits raised both rows to sit
- * exactly on target while keeping the "under" notes, which made each row
- * describe a cycle no input can produce: `"8h planned of 8h"` pins sleep to
- * 465–494 (`hoursish` rounds to the half hour) while `"runs short of the
- * target"` needs it below 450. 435 and 150 satisfy both halves.
+ * **The values and the notes have to agree, and twice they did not.** With
+ * nothing measured or logged, `value` IS the number the state derives from — so
+ * each row's amount and its note are two statements about one figure, and a
+ * value satisfying only one of them describes a cycle no input can produce.
+ *
+ * **The two thresholds are different, which is what made this hard to see.**
+ * Both notes read `quota.<need>.state === "under"`, but that state is produced
+ * in `pursuits.ts` by two unrelated rules:
+ *
+ *  - **Sleep** — `balance.sleepMin < sleepTarget - sleepWarnSlackMin`, i.e.
+ *    below **450** for an 8h target. `hoursish` pins `"7½h planned"` to 435–464,
+ *    so **435** satisfies both.
+ *  - **You time** — `youTimePlanned < youFloor`, where
+ *    `youFloor = Math.min(youTimeFloorMin, youTimeTarget)` = **120**. It is NOT
+ *    the 210 target, and `Math.min` caps it at 120 for every profile. So
+ *    **90** — `"1½h"` — is under; 150 was inside the band, which made the row
+ *    contradict its own `floor: 120` while claiming to be squeezed.
+ *
+ * **The lesson, narrower than "read the producer".** A field derived through a
+ * SELECTOR needs the selector's INPUT traced, not the selector. `cycle-donut.ts`
+ * shows only `note: state === "under" ? … : null`; reading it settles the
+ * wording and tells you nothing about which numbers reach it. Whoever writes a
+ * fixture field has to follow the value one hop further back than the file that
+ * prints it.
  */
 export const ENGINE_NEED_ROWS_UNLOGGED: CycleNeedRow[] = [
   {
@@ -144,11 +161,11 @@ export const ENGINE_NEED_ROWS_UNLOGGED: CycleNeedRow[] = [
   {
     label: "You time",
     color: "var(--kind-personal)",
-    value: 150,
+    value: 90,
     floor: 120,
     ceil: 300,
     target: 210,
-    amount: "2½h · target 3½h",
+    amount: "1½h · target 3½h",
     note: "squeezed — guard a gap if you can",
     src: null,
   },
