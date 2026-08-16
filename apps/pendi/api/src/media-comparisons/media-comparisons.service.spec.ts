@@ -1751,3 +1751,106 @@ describe('MediaComparisonsService', () => {
     expect(w.pushes.flatMap((p) => p.ids)).toEqual([THIRD]);
   });
 });
+
+/**
+ * Every write announces itself.
+ *
+ * `media-comparison-fanout.spec.ts` proves the fan-out decides its audience
+ * correctly; this proves the service ASKS it to. The two are separate failures
+ * and only the second is silent — a write path that simply never calls it leaves
+ * a correct fan-out sitting unused, which is the exact state this feature was in
+ * before, and no test of the fan-out alone would notice.
+ *
+ * The actor is dropped from every one of these: their own client is holding the
+ * HTTP response and already knows what it did.
+ */
+describe('MediaComparisonsService — the live cue on each write', () => {
+  const idsFor = (emits: Array<{ ids: string[]; type: string }>): string[] =>
+    [...new Set(emits.flatMap((e) => e.ids))].sort();
+
+  it('announces a comparison being started, to the person invited', async () => {
+    const w = build(twoFriends());
+    await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    // The pending invitee hears it: the invitation IS the news, and this is what
+    // makes it appear in an open client at the moment the push goes out rather
+    // than on next refresh.
+    expect(idsFor(w.emits)).toEqual([FRIEND]);
+    expect(w.emits.every((e) => e.type === 'media.comparison.changed')).toBe(
+      true,
+    );
+  });
+
+  it('announces an accept, a rebind, and a leave', async () => {
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+
+    w.emits.length = 0;
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    expect(idsFor(w.emits)).toEqual([OWNER]);
+
+    w.emits.length = 0;
+    await w.svc.bind(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    expect(idsFor(w.emits)).toEqual([OWNER]);
+
+    // Leaving reaches the steward AND the leaver — whose own devices have to
+    // drop a comparison they are no longer a member of, and who is not in the
+    // membership rows any more to be found by the ordinary path.
+    w.emits.length = 0;
+    await w.svc.leave(FRIEND, cmp.id);
+    expect(idsFor(w.emits)).toEqual([FRIEND, OWNER].sort());
+  });
+
+  it('announces a deletion to people whose rows it just deleted', async () => {
+    // The ordering is the whole test: the audience is resolved BEFORE the member
+    // rows go, because afterwards there is nobody left to work out who needed
+    // telling — and a client that never hears keeps showing a comparison that no
+    // longer exists until it is reloaded.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+
+    w.emits.length = 0;
+    await w.svc.remove(OWNER, cmp.id);
+    expect(idsFor(w.emits)).toEqual([FRIEND]);
+    expect(w.emits[0]?.type).toBe('media.comparison.changed');
+    // And the rows really are gone, so this could only have come from an
+    // audience captured first.
+    expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
+  });
+
+  it('tells nobody about a display edit that changed nothing', async () => {
+    // `update` returns early on an empty patch, so there is no change to
+    // announce — and a cue with nothing behind it costs every member a refetch.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+
+    w.emits.length = 0;
+    await w.svc.update(OWNER, cmp.id, {} as never);
+    expect(w.emits).toEqual([]);
+
+    // Control: a real edit does announce, so the assertion above is the early
+    // return doing the work and not a fan-out that is never called at all.
+    await w.svc.update(OWNER, cmp.id, { title: 'Frieren' } as never);
+    expect(idsFor(w.emits)).toEqual([FRIEND]);
+  });
+
+  it('leaves an ex-friend out of the cue, exactly as it leaves them out of the read', async () => {
+    // The service reads `liveIds`/`visibleIds` THROUGH the fan-out, so this is
+    // the property that split cannot break: somebody a read would not show is
+    // somebody a cue does not reach.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+
+    w.friends.clear();
+    w.emits.length = 0;
+    await w.svc.update(OWNER, cmp.id, { title: 'Frieren' } as never);
+    expect(w.emits.flatMap((e) => e.ids)).not.toContain(FRIEND);
+  });
+});
