@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediaComparison, MediaComparisonProgressResponse } from '@pendi/types';
+// The REAL error the client throws for a non-OK response, so what these tests
+// hand the store is the shape the store will actually meet — `status` and all —
+// rather than a stand-in that happens to satisfy whatever the code checks.
+import { PendiApiError } from '@pendi/client';
 
 /**
  * The positions read: when it fetches, when it deliberately does not, and what
@@ -25,6 +29,7 @@ import type { MediaComparison, MediaComparisonProgressResponse } from '@pendi/ty
 const h = vi.hoisted(() => {
 	(globalThis as Record<string, unknown>).$state = <T>(v: T): T => v;
 	return {
+		getMediaComparison: vi.fn<(id: string) => Promise<MediaComparison>>(),
 		getMediaComparisonProgress: vi.fn<(id: string) => Promise<MediaComparisonProgressResponse>>(),
 		acceptMediaComparison: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>(),
 		listMediaComparisons: vi.fn<() => Promise<MediaComparison[]>>()
@@ -36,6 +41,7 @@ class ServerRequiredError extends Error {}
 vi.mock('./api.js', () => ({
 	ServerRequiredError,
 	api: {
+		getMediaComparison: (id: string) => h.getMediaComparison(id),
 		getMediaComparisonProgress: (id: string) => h.getMediaComparisonProgress(id),
 		acceptMediaComparison: (id: string, input: unknown) => h.acceptMediaComparison(id, input),
 		listMediaComparisons: () => h.listMediaComparisons()
@@ -82,8 +88,79 @@ function deferred<T>() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	h.getMediaComparison.mockResolvedValue(comparison());
 	h.getMediaComparisonProgress.mockResolvedValue(answer());
 	h.listMediaComparisons.mockResolvedValue([]);
+});
+
+/**
+ * Reading one comparison by id: the difference between GONE and FAILED.
+ *
+ * `/social/watch/<id>` is where a push about a comparison lands, and a person
+ * tapping an older one after declining it, stepping out of it, or after the
+ * steward ended it is completely ordinary. The page draws its skeleton for
+ * `undefined` and "This one isn't here any more." for `null`, so which of the
+ * two the store settles on IS what that person is told.
+ *
+ * The API answers a plain 404 for all three of those — and for a friendship that
+ * has lapsed — deliberately refusing to say which, so an id cannot be used to
+ * probe for one. Everything else that can reject is a FAILURE and must stay
+ * uncached: a comparison the person is still in must never be reported as gone
+ * because a request timed out.
+ */
+describe('reading one comparison', () => {
+	it('settles as null for a 404, so the page can say it is not here any more', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(
+			new PendiApiError(404, 'Pendi API 404 Not Found for /media-comparisons/c1', {
+				detail: 'No such comparison'
+			})
+		);
+
+		store.get(ID);
+		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
+
+		// And that is the ANSWER, not a gap: re-reading it asks nobody.
+		store.get(ID);
+		expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
+	});
+
+	/**
+	 * The other half of the same rule, and the one a fix keyed on the error CLASS
+	 * rather than on its status would get wrong: a 5xx is the same
+	 * `PendiApiError`, and it means the read failed, not that the comparison
+	 * ended.
+	 *
+	 * The retry is what proves the entry stayed uncached. `#inflight` is only
+	 * cleared in the `finally`, so a second request cannot go out until the first
+	 * has settled — and a cached answer would short-circuit `get` before it ever
+	 * asked again.
+	 */
+	it('leaves a 5xx uncached, so a later read retries instead of reporting it gone', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(
+			new PendiApiError(503, 'Pendi API 503 Service Unavailable for /media-comparisons/c1')
+		);
+
+		store.get(ID);
+		await vi.waitFor(() => {
+			expect(store.get(ID)).toBeUndefined();
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	/** Offline is not gone either. This is the shape a failed `fetch` actually
+	 *  throws, and it carries no status at all. */
+	it('leaves a network failure uncached', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		store.get(ID);
+		await vi.waitFor(() => {
+			expect(store.get(ID)).toBeUndefined();
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
+		});
+	});
 });
 
 describe('the first read', () => {
