@@ -21,8 +21,17 @@
      `border-transparent`, and on Sand × Honey the checked and unchecked tracks
      differ by only 1.31:1, so on that pairing neither cue read and the switch
      had no visible state. With the mark the thumb clears 3.00 on every pairing.
-     The dark family is unaffected — its accents mostly take the identity, and
-     where they do not the lighter track only helps the dark ink on it. -->
+
+     On the dark family this trades contrast rather than gaining it, and the
+     direction is worth knowing before the next accent is added. Eleven of the
+     fourteen dark pairings take the identity and do not move at all. The three
+     that do are all Slate, whose dark-family `--primary-foreground` is
+     `#f7f8fa` — near-WHITE ink, not the dark ink the other lifted accents
+     carry — so lightening the track moves it toward the thumb: dusk 5.66 →
+     4.50, umber 5.66 → 4.71, dark 5.66 → 5.43. All still well past the 3:1 a
+     graphical object owes, which is why this is the right trade, but a light
+     `--primary-foreground` means the mark push and the thumb push point the
+     same way. Measure that pairing rather than assuming this helps it. -->
 <SwitchPrimitive.Root
 	bind:ref
 	bind:checked

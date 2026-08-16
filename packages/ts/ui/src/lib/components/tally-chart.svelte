@@ -15,7 +15,7 @@
 		today,
 		goal,
 		windowDays = 7,
-		color = 'var(--kind-work)',
+		color = 'var(--kind-work-mark)',
 		compact = false,
 		class: className
 	}: {

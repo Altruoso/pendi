@@ -130,9 +130,13 @@
 			stroke-width="12"
 			stroke-linecap="round"
 		/>
+		<!-- The span arc and both handles draw the MARK, not the raw accent: they
+		     are solid strokes on this dial's `fill-card` face, which is a 3:1
+		     graphical relationship the raw accent did not pay (2.89 on the shipped
+		     default, 2.03 on Sand + Honey). -->
 		<path
 			d={arc(R, startMin, endMin)}
-			class="stroke-primary"
+			class="stroke-primary-mark"
 			fill="none"
 			stroke-width="12"
 			stroke-linecap="round"
@@ -175,7 +179,7 @@
 			aria-valuemax={DAY - 1}
 			aria-valuenow={startMin}
 			aria-valuetext={formatClock(start, hour12)}
-			class={cn('fill-card stroke-primary cursor-grab', DIAL_HANDLE_FOCUS)}
+			class={cn('fill-card stroke-primary-mark cursor-grab', DIAL_HANDLE_FOCUS)}
 			stroke-width="2.5"
 			onpointerdown={(e) => onDown('start', e)}
 			onpointermove={onMove}
@@ -194,7 +198,7 @@
 			aria-valuemax={DAY - 1}
 			aria-valuenow={endMin}
 			aria-valuetext={formatClock(end, hour12)}
-			class={cn('fill-card stroke-primary cursor-grab', DIAL_HANDLE_FOCUS)}
+			class={cn('fill-card stroke-primary-mark cursor-grab', DIAL_HANDLE_FOCUS)}
 			stroke-width="2.5"
 			onpointerdown={(e) => onDown('end', e)}
 			onpointermove={onMove}

@@ -562,7 +562,7 @@
 				min: melSegs[0].s,
 				Icon: Moon,
 				text: 'Melatonin window',
-				style: 'color: var(--kind-rest)'
+				style: 'color: var(--kind-rest-mark)'
 			});
 		}
 		for (const g of groggySegs) {
@@ -581,9 +581,9 @@
 				text: `${m.label} ${hhmm(m.min)}${m.hint ? ` ${m.hint}` : ''}${m.rest ? ' · suggested' : ''}`,
 				cls: m.sun ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
 				style: m.rest
-					? 'color: var(--kind-rest)'
+					? 'color: var(--kind-rest-mark)'
 					: m.cutoff
-						? 'color: color-mix(in oklch, var(--kind-break) 80%, var(--muted-foreground))'
+						? 'color: color-mix(in oklch, var(--kind-break-mark) 80%, var(--muted-foreground))'
 						: undefined,
 				title: m.note
 			});

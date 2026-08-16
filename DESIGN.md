@@ -333,28 +333,43 @@ Wired in `@pendi/ui`: `section-header`'s icons; the plotted lines in `energy-cur
 `pursuit-pace` and `sparkline`; `day-timeline`'s now-line, its dot, its rings on the
 current/focused/dragged block and its focus pulse; `day-plan-calendar`'s today ring;
 `layered-timeline`'s hover ring; `step-progress`, `progress` and `slider`'s fills and
-thumb; `trial-timeline`'s step dot and icon; `sleep-schedule-ring`'s moon; and every
-series in `comparison-chart` (via `COMPARISON_PALETTE`, which names the eight `-mark`
-hues). `cycle-summary`'s legend dot draws `--kind-break-mark`.
+thumb; `trial-timeline`'s step dot and icon; `switch`'s checked track; the Pendi
+wordmark on the welcome splash; `info-hint`'s focus ring; **every full-alpha accent
+stroke in `sleep-schedule-ring` and `clock-range-dial`** — the night crescent, the span
+arc, the drag handles and the endpoint dots, all of which are solid strokes on a
+`fill-card` face; and every series in `comparison-chart` (via `COMPARISON_PALETTE`,
+which names the eight `-mark` hues). `cycle-summary`'s legend dot draws
+`--kind-break-mark`, and `ENERGY_BORDER` draws the energy scale's `-mark` members.
 
-**Still on the raw accent, and each for a stated reason.** This list is meant to be
-exhaustive for `@pendi/ui`; if you find a raw `--primary` or raw `--kind-*`/`--energy-*`
-drawn as a mark that is not here, it is an omission, not an exemption.
+**Still raw inside `@pendi/ui`, and each for a stated reason.** This list covers the
+whole colour language, not just the accent — raw `--primary`, `--kind-*`, `--energy-*`,
+`--leisure` and `--mind` alike. **Nothing left below is a solid, full-alpha mark on a
+surface.** If you find one that is, it is an omission, not an exemption.
 
 - **A fill with text on it**, which is the job `--primary` is tuned for: `slider`'s
   value bubble. It cannot take the mark — `--primary-foreground` on `--primary-mark`
   falls to 3.43 — which is why that one control draws both accents; see the note in
   `slider.svelte`.
-- **Translucent tint backgrounds** (`bg-primary/10`, `/20` on `pill-tabs`,
-  `weekday-picker`, `trial-timeline`, `tabs-trigger`, and the timeline's hover and copy
-  affordances). These are washes, not marks; a mark token measured against a surface
-  says nothing about a 10% wash OF that colour ON that surface.
+- **Translucent tints and washes**, where the token never touches the surface directly:
+  `bg-primary/10` and `/20` (`pill-tabs`, `weekday-picker`, `trial-timeline`,
+  `tabs-trigger`, the timeline's hover and copy affordances), `bg-kind-*/15`
+  (`activity-style`'s chip fills), `sleep-schedule-ring`'s `stroke-primary/20` sleep
+  band, the timeline's `color-mix(… , transparent)` block edges and its `opacity-25`
+  melatonin pattern. A mark token measured against a surface says nothing about a 15%
+  wash OF that colour ON it — that is a question about the composited colour and needs
+  its own measurement.
+- **Small text**, which owes 4.5:1 that no mark provides — see the table below. This
+  includes the kind-coloured chip labels (`activity-style`'s `text-kind-*`), not only
+  the accent ones.
+- **Decorative illustration tints**: `welcome-splash` and `loader` seed their spot
+  colours from `var(--kind-…, var(--primary))`. These are washes inside a drawing that
+  carries no information alone. (The splash's WORDMARK is a different matter and does
+  draw the mark — 28px semibold is large text, so 3:1 applies.)
 - **`--ring`**, the focus token, which is unmeasured and short — see above. Note this is
   the TOKEN: `info-hint`'s `focus-visible:ring-primary` drew the raw accent at full
   alpha, which is measurable and was short, and now draws the mark.
 - **`--chart-1..5`**, whose only consumer is outside this package and draws them as
   translucent edges and washes; see the note in `app.css`.
-- **The small-text cases below.**
 
 **Outside `@pendi/ui` nothing is wired yet**: `@pendi/app-core` holds roughly 129
 `text-primary` and 94 `bg-primary` occurrences, unaudited, and each needs the same
@@ -432,7 +447,12 @@ loudly. Two semantic scales, both low-chroma and theme-aware (defined as tokens,
   energy across the day is legible at a glance — and legible is measured, not assumed:
   the 4px edge (`ENERGY_BORDER`) is a graphical object and draws `--energy-*-mark`, not
   the raw scale, which is the faintest of the three families (`--energy-medium` is
-  2.00:1 on Dawn, the faintest mark in the product).
+  2.00:1 on Dawn, the faintest mark in the product). The correction also makes the
+  scale **monotone in lightness** — low < medium < high — where the raw hues had
+  `medium` the lightest of the three at L 0.75, quietly contradicting the "high (warm,
+  bright)" reading above. The three stay well apart while doing it: pairwise separation
+  on Dawn is 0.101 / 0.099 / 0.191 against the raw 0.114 / 0.100 / 0.190, so the worst
+  erosion is 0.012 and all three sit about 3× the 0.03 floor.
 - **Kind of time**, all visually equal in legitimacy (holistic, not work-first):
   Work · Rest · Movement · Meal · Connection · Personal. Each has a calm hue + one
   lucide icon, one weight. Rest and movement are never visually lesser than work.
