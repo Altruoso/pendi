@@ -109,7 +109,7 @@ describe('pickQuietRhythm', () => {
     // land inside the speakable window once and only once.
     const lastDone = '2026-07-27'; // cadence 10, grace 4 → speakable [14, 21)
     for (let offset = 0; offset < 7; offset += 1) {
-      const hits = [];
+      const hits: string[] = [];
       for (let day = 0; day < 60; day += 1) {
         if (day % 7 !== offset) continue;
         const date = new Date(
