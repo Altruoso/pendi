@@ -285,8 +285,10 @@ Three consequences worth knowing:
   `comparisonId` addresses `tracker_comparison`: one event carrying ids from two
   tables hands every client an id it cannot tell apart, and the refetch goes to
   the wrong endpoint silently, since a miss is indistinguishable from a
-  comparison that was deleted. Nothing publishes it yet; the read that will
-  resolve its audience is `MediaComparisonMemberRepository.listByMedia`.
+  comparison that was deleted. `MediaComparisonFanoutService` publishes it from
+  both sides — every membership change, and every episode marked on a bound copy
+  — and the read that resolves the second audience is
+  `MediaComparisonMemberRepository.listByMedia`.
 - **`subscription.changed` is payload-less on purpose.** The client never
   trusts a value in the event; it refetches `GET /subscription` for the
   authoritative entitlement.

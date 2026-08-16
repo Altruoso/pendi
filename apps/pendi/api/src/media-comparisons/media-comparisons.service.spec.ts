@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { MediaComparisonMemberRow, MediaComparisonRow } from '@pendi/data';
+import { toChatNudgeData } from '@pendi/events';
 import type { TrackedMedia } from '@pendi/types';
 import { MediaComparisonFanoutService } from './media-comparison-fanout.service';
 import { MediaComparisonsService } from './media-comparisons.service';
@@ -1652,6 +1653,60 @@ describe('MediaComparisonsService', () => {
     expect(w.pushes[0].payload.data.collapseKey).toBe(
       `media-comparison-joined-${cmp.id}-${FRIEND}`,
     );
+  });
+
+  it('survives the chat narrowing with the id intact and the actor gone', async () => {
+    // **The half neither side can check alone.** The chat wire carries
+    // `ChatNudgeData`, an allowlist COPY built by the real `toChatNudgeData` —
+    // so the id this service now sends is only useful if it survives that
+    // narrowing, and the Discord renderer's guard is `entityId ? route :
+    // fallback`. Before the switch, every watching-together nudge took the
+    // fallback and no leak could be hiding behind an id that was never sent.
+    // Sending one is what puts the two halves in contact, so they are checked
+    // together here, against the real narrowing rather than a re-description of
+    // it.
+    //
+    // `nudgePath('mediaComparison', id)` → `/social/watch/:id` is proved in the
+    // bot's own suite; what this pins is that the bot is HANDED the kind and the
+    // id it needs to get there.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    const narrowed = toChatNudgeData(
+      w.pushes[0].payload.data as never,
+    ) as Record<string, unknown>;
+    expect(narrowed.kind).toBe('mediaComparison');
+    expect(narrowed.entityId).toBe(cmp.id);
+
+    // And the thing the id must not drag along with it. `actorId` is a Pendi
+    // user id and the join push interpolates one into its collapse key, which is
+    // exactly why the narrowing drops the first and digests the second. Asserted
+    // over the SERIALISED bytes and against every id in play, because "no
+    // actorId key" would pass while the value rode along inside another field.
+    const wire = JSON.stringify(narrowed);
+    for (const id of [OWNER, FRIEND, THIRD, WATCHER]) {
+      expect(wire).not.toContain(id);
+    }
+    expect(narrowed.actorId).toBeUndefined();
+    expect(narrowed.collapseKey).toBeUndefined();
+    expect(narrowed.collapseTag).toEqual(expect.any(String));
+  });
+
+  it('keeps a Pendi user id off the wire on the JOIN push, where the key contains one', async () => {
+    // The invite key names only the comparison; the JOIN key interpolates the
+    // joiner's user id. So this is the publisher where a verbatim `collapseKey`
+    // would leak, and the one the digest exists for.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    w.pushes.length = 0;
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+    expect(w.pushes[0].payload.data.collapseKey).toContain(FRIEND);
+    const narrowed = toChatNudgeData(w.pushes[0].payload.data as never);
+    expect(JSON.stringify(narrowed)).not.toContain(FRIEND);
+    // Still addressable: the digest replaced the key without costing the tap.
+    expect(narrowed.entityId).toBe(cmp.id);
   });
 
   it('refuses to start with somebody you blocked, even if the friendship survived', async () => {

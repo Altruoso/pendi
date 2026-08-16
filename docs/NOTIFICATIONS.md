@@ -277,15 +277,15 @@ needs. A kind's tap target is therefore a written contract, not an inferred one:
 - **`mediaComparison`** — open `/social/watch/<entityId>`, same fallback. A
   separate kind and not a nicety: `comparison`'s id resolves against
   `tracker_comparison`, so a media comparison's id sent under it would address
-  the wrong table. **Nothing publishes this kind yet.**
-  `media-comparisons.service.ts` still ships those invitations as `comparison`
-  with the id deliberately WITHHELD — what it had to do before this kind existed,
-  and what it will keep doing until it is switched over — so they still land on
-  the fallback and the route has no live sender. The kind and its route exist so
-  that publisher CAN be switched, not because it has been. The optional-id guard
-  outlives the switch either way: those id-less payloads are in inbox rows and on
-  devices now, and a client older than a kind falls through its `default` branch
-  by design.
+  the wrong table. `media-comparisons.service.ts` publishes it on both of its
+  notices — the invitation and the join — each carrying the comparison's id, so
+  a tap lands on the invitation itself rather than on the people-only `/social`
+  tab, which never surfaced watching-together at all. **The kind and the id move
+  together or not at all:** the kind without an id takes the fallback, and the id
+  under `comparison` addresses the wrong rows, which is why the id was withheld
+  until this kind existed. The optional-id guard outlives the switch: those
+  id-less payloads are in inbox rows and on devices now, and a client older than
+  a kind falls through its `default` branch by design.
 - **`rhythmNudge`** — open `/life?tab=you`, where rhythms are listed and edited.
   It interpolates no id on any client, because no per-rhythm route exists. A
   publisher should still send the rhythm's id in `entityId`, exactly as
