@@ -163,6 +163,35 @@ describe("/focus — the empty and busy states", () => {
       replace: false,
     });
   });
+
+  it("reads the timer against the person's clock, not the host's", async () => {
+    // Every command path passes `ctx.zone.nowMs()` into `renderFocus`, so what
+    // the card says is decided by the same clock the rest of the reply is. The
+    // host is pinned somewhere absurd on purpose: reaching for `Date.now()`
+    // here would put this session hours past its own end and the card would
+    // report a timer that had run out rather than one with time left on it.
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2031-03-04T22:15:00.000Z"));
+      const running = session({
+        startedAt: "2026-08-11T04:20:00.000Z",
+        phaseStartedAt: "2026-08-11T04:20:00.000Z",
+        phaseEndsAt: "2026-08-11T04:45:00.000Z",
+        updatedAt: "2026-08-11T04:20:00.000Z",
+      });
+      const reply = await run("status", {
+        getLiveFocus: vi.fn(async () => running),
+      });
+      // The fixture person is at 04:30Z, ten minutes into a 25-minute phase
+      // that ends at 04:45Z — which is 10:15 where they live.
+      expect(reply.card?.subtitle).toBe("15 min left");
+      expect(reply.card?.fields?.find((f) => f.label === "Ends")?.value).toBe(
+        "10:15",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("renderFocus", () => {

@@ -11,6 +11,22 @@ import type { PendiClient } from "@pendi/client";
 import type { BotCtx, RuntimeLinks } from "../ctx";
 import { MemoryPendingActionStore, type ReplyPort } from "../ports";
 import type { Reply, ReplyCapabilities } from "../replies";
+import { nowMinutes, today } from "../time";
+
+/**
+ * The one instant the fixture person is standing on: Tuesday 11 August 2026,
+ * 10:00 in Kolkata.
+ *
+ * **Every clock answer below is derived from this, never spelled beside it.**
+ * A hand-written `today: () => "2026-08-11"` next to a hand-written
+ * `nowMs: () => <some ms>` is two facts that can disagree, and the disagreement
+ * does not show up as a broken fixture — it shows up as a command refusing a
+ * time that has not happened yet, five files away.
+ */
+export const FIXTURE_NOW_MS = Date.parse("2026-08-11T04:30:00.000Z");
+
+/** The zone the fixture person is in. */
+export const FIXTURE_ZONE = "Asia/Kolkata";
 
 export const RICH_CAPS: ReplyCapabilities = {
   tier: "rich",
@@ -60,9 +76,13 @@ export function fakeClient(stub: Partial<PendiClient>): PendiClient {
 }
 
 /** A context with everything stubbed to something harmless, overridable per
- *  test. Zone is fixed so date assertions don't drift with the wall clock. */
+ *  test. `zone` answers all three of its questions — day, minute AND instant —
+ *  from {@link FIXTURE_NOW_MS}, so a handler that asks the time gets the
+ *  fixture's answer whichever of the three it asks for, and whatever the wall
+ *  clock says. */
 export function fakeCtx(over: Partial<BotCtx> = {}): BotCtx {
   const port = new RecordingReplyPort();
+  const at = new Date(FIXTURE_NOW_MS);
   return {
     platform: { kind: "discord", userId: "u1" },
     link: {
@@ -70,14 +90,15 @@ export function fakeCtx(over: Partial<BotCtx> = {}): BotCtx {
       pendiUserId: "user:1",
       token: "t",
       expiresAt: new Date(Date.now() + 900_000).toISOString(),
-      timezone: "Asia/Kolkata",
+      timezone: FIXTURE_ZONE,
     },
     api: fakeClient({}),
     caps: RICH_CAPS,
     zone: {
-      timezone: "Asia/Kolkata",
-      today: () => "2026-08-11",
-      nowMin: () => 600,
+      timezone: FIXTURE_ZONE,
+      today: () => today(FIXTURE_ZONE, at),
+      nowMin: () => nowMinutes(FIXTURE_ZONE, at),
+      nowMs: () => FIXTURE_NOW_MS,
       shouldMentionGuess: () => false,
     },
     reply: port,

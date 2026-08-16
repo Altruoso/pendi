@@ -5,7 +5,7 @@
 // exists because those two meet. A test that never checks the join would pass
 // against a command that silently offered nothing.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { MediaRelease, TrackedMedia } from "@pendi/types";
 import { pageCursorBudget } from "../actions/codec";
 import { CONSERVATIVE_LIMITS, DISCORD_LIMITS } from "../limits";
@@ -100,6 +100,40 @@ describe("the aired / coming split", () => {
     expect(fields[0]?.value).toContain("Ep 5");
     expect(fields[1]?.label).toBe("Due");
     expect(fields[1]?.value).toContain("Ep 6");
+  });
+
+  // The seam underneath the test above. The window is cut from
+  // `ctx.zone.today()`, so the aired/coming split has to be read off the same
+  // clock — it used to be read off `Date.now()`, which agreed with the fixture
+  // only for as long as the wall clock happened to sit between the two rows.
+  // Pinning the host to either side of both proves the split ignores it: a
+  // split reading the host puts both rows under one heading in each run, and
+  // the two runs disagree with each other.
+  it("splits on the person's clock, not the host's", async () => {
+    const rows = [
+      release({ externalId: "e", label: "Ep 5" }),
+      release({
+        externalId: "f",
+        label: "Ep 6",
+        releaseAt: "2026-08-17T12:00:00.000Z",
+      }),
+    ];
+    const tracked = [
+      media({ id: "media:1", externalId: "e" }),
+      media({ id: "media:2", externalId: "f" }),
+    ];
+    vi.useFakeTimers();
+    try {
+      for (const host of ["2019-02-03T01:00:00.000Z", "2031-03-04T22:15:00Z"]) {
+        vi.setSystemTime(new Date(host));
+        const reply = await run(rows, tracked);
+        expect(reply.text, `host at ${host}`).toContain(
+          "1 out now · 1 coming up",
+        );
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps `text` a heading, so no release is said twice", async () => {

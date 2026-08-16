@@ -10,11 +10,11 @@
 // Three properties the whole file is built around:
 //
 // **Everything resolves in the PERSON's zone.** The caller passes their local
-// calendar day and their minutes past local midnight (both of which
-// `ZoneContext` already computes) rather than this file reaching for a clock. A
-// bot runs on a server somewhere; "tomorrow 9am" computed in the host's zone is
-// the right words and the wrong hour, which for a reminder is the wrong day
-// roughly a third of the time.
+// calendar day, their minutes past local midnight, and the instant those two
+// name (all three of which `ZoneContext` computes) rather than this file
+// reaching for a clock. A bot runs on a server somewhere; "tomorrow 9am"
+// computed in the host's zone is the right words and the wrong hour, which for
+// a reminder is the wrong day roughly a third of the time.
 //
 // **A refusal is a real answer.** `parseWhen` never guesses. Four refusals, each
 // with its own sentence, because "I didn't understand" and "that's already gone"
@@ -45,10 +45,13 @@ import { addDays, nowMinutes, offsetMinutesFor, today } from "../time";
 /**
  * Where the person is in their own calendar, when they typed this.
  *
- * All three describe ONE moment and the caller reads them together — see
- * {@link nowFrom}, which is the only sanctioned way to build it from a
- * `ZoneContext`. Tests construct it directly, which is what makes every case
- * below deterministic without freezing a clock.
+ * All three describe ONE moment and the caller reads them together — the
+ * past-check compares an instant against `epochMs` while the echo is spelled
+ * from `date`, so a triple assembled from two clocks refuses times that have
+ * not happened yet. {@link nowFrom} is the only sanctioned way to build it from
+ * a `ZoneContext`, and it reads all three off that one object for exactly that
+ * reason. Tests construct it directly, which is what makes every case below
+ * deterministic without freezing a clock.
  */
 export interface WhenNow {
   /** Their local calendar day, `YYYY-MM-DD`. */
@@ -270,17 +273,26 @@ const CLOCK_12 = /^(\d{1,2})(?::(\d{2}))?(am|pm)$/;
 
 /** The person's "now", in the frame this file resolves against.
  *
+ *  **Every field comes off the `ZoneContext`, including the instant.** There is
+ *  no clock argument on purpose: taking `epochMs` from anywhere else is how the
+ *  three fields end up describing two different moments, and the past-check
+ *  below then refuses a time the day-and-minute pair says is still ahead.
+ *
  *  `nowMin()` is undefined exactly when the zone is a guess, and `today()` is
- *  already UTC in that case — so falling back to UTC minutes keeps the pair
- *  describing one moment rather than mixing two frames. */
-export function nowFrom(
-  zone: { timezone?: string; today(): string; nowMin(): number | undefined },
-  at: Date = new Date(),
-): WhenNow {
+ *  already UTC in that case — so falling back to UTC minutes, read off that
+ *  same instant, keeps the pair describing one moment rather than mixing two
+ *  frames. */
+export function nowFrom(zone: {
+  timezone?: string;
+  today(): string;
+  nowMin(): number | undefined;
+  nowMs(): number;
+}): WhenNow {
+  const epochMs = zone.nowMs();
   return {
     date: zone.today(),
-    minutes: zone.nowMin() ?? nowMinutes("UTC", at) ?? 0,
-    epochMs: at.getTime(),
+    minutes: zone.nowMin() ?? nowMinutes("UTC", new Date(epochMs)) ?? 0,
+    epochMs,
     ...(zone.timezone ? { zone: zone.timezone } : {}),
   };
 }
