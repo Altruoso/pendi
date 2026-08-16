@@ -54,7 +54,11 @@
 	});
 </script>
 
-<div class={cn('text-primary h-24 w-full', className)}>
+<!-- The pace line and its dots inherit this as `currentColor`, so they are marks
+     on the surface rather than a fill with text on them: `--primary-mark`, not
+     `--primary`. On the shipped Dawn + Clementine default the raw accent draws
+     this chart at 2.72:1 against the page. -->
+<div class={cn('text-primary-mark h-24 w-full', className)}>
 	{#if pts.length > 0}
 		<LayerCake
 			data={pts}

@@ -186,7 +186,7 @@
 	 *
 	 * Warm amber — the same "worth a glance" register this component already uses
 	 * for the sunrise/sunset and easing-awake chips — and deliberately NOT
-	 * `destructive`, not red, and not the `bg-primary/10` the "done" chip owns.
+	 * `destructive`, not red, and not the filled accent the "done" chip owns.
 	 * A double-booking is information, not a failure: two things a person said
 	 * yes to landed on the same minutes, and Pendi is not going to rewrite either
 	 * commitment on its own. It gets its own slot rather than another edge
@@ -562,7 +562,7 @@
 				min: melSegs[0].s,
 				Icon: Moon,
 				text: 'Melatonin window',
-				style: 'color: var(--kind-rest)'
+				style: 'color: var(--kind-rest-mark)'
 			});
 		}
 		for (const g of groggySegs) {
@@ -581,9 +581,9 @@
 				text: `${m.label} ${hhmm(m.min)}${m.hint ? ` ${m.hint}` : ''}${m.rest ? ' · suggested' : ''}`,
 				cls: m.sun ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
 				style: m.rest
-					? 'color: var(--kind-rest)'
+					? 'color: var(--kind-rest-mark)'
 					: m.cutoff
-						? 'color: color-mix(in oklch, var(--kind-break) 80%, var(--muted-foreground))'
+						? 'color: color-mix(in oklch, var(--kind-break-mark) 80%, var(--muted-foreground))'
 						: undefined,
 				title: m.note
 			});
@@ -1066,13 +1066,13 @@
 								place.depth > 0 && 'shadow-sm',
 								missed && 'opacity-55',
 								block.blockedBy && 'border-dashed opacity-80',
-								block.id === currentId && 'ring-primary ring-2 ring-inset',
-								block.uid === focusedUid && 'pendi-focus-pulse ring-primary ring-2',
-								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary/50',
+								block.id === currentId && 'ring-primary-mark ring-2 ring-inset',
+								block.uid === focusedUid && 'pendi-focus-pulse ring-primary-mark ring-2',
+								drag?.id === block.id && 'z-20 scale-[1.02] shadow-lg ring-1 ring-primary-mark/50',
 								interactive &&
 									!fact &&
 									!imported &&
-									'hover:ring-primary/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
+									'hover:ring-primary-mark/40 cursor-grab select-none [-webkit-touch-callout:none] hover:ring-1 active:cursor-grabbing'
 							)}
 							style="top:{blockTop}px; height:{blockH}px; {xStyle(place, 1)}; z-index:{drag?.id ===
 							block.id
@@ -1228,10 +1228,22 @@
 										</span>
 									{/if}
 									{#if block.outcome}
+										<!-- A FILLED chip, not a tinted one, and the fill is why. At
+										     11px this label owes 4.5:1, and colour is its only
+										     difference from "skipped" — there is no icon and the words
+										     are the same length. On a 10% accent tint it measured
+										     2.89:1 against the block's own kind-tinted ground, which no
+										     member of the mark family can fix: the tint pulls the
+										     ground toward the label faster than the label can move.
+										     `bg-primary text-primary-foreground` now measures 4.90 and
+										     is the same pattern the "skipped" branch on the line below
+										     already uses. -->
 										<span
 											class={cn(
 												'rounded-full px-2 py-0.5 text-[11px] font-medium',
-												missed ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'
+												missed
+													? 'bg-muted text-muted-foreground'
+													: 'bg-primary text-primary-foreground'
 											)}
 										>
 											{missed ? 'skipped' : 'done'}
@@ -1308,7 +1320,7 @@
 					<!-- Hover indicator for the add-rail: a line + time chip at the snapped slot. -->
 					{#if railMin != null}
 						<div
-							class="border-primary/50 pointer-events-none absolute inset-x-0 z-30 border-t border-dashed"
+							class="border-primary-mark/50 pointer-events-none absolute inset-x-0 z-30 border-t border-dashed"
 							style="top:{y(railMin)}px"
 						>
 							<span
@@ -1372,12 +1384,15 @@
 
 			<!-- Current time line. -->
 			{#if showNowLine}
+				<!-- The now-line and its 8px dot are graphical objects carrying meaning
+				     on their own, so they take the corrected mark rather than the raw
+				     accent, which reads 2.72:1 against the page on the default pairing. -->
 				<div
-					class="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-primary"
+					class="border-primary-mark pointer-events-none absolute inset-x-0 z-10 border-t-2"
 					style="top:{y(nowMin)}px"
 					aria-label="Current time"
 				>
-					<span class="bg-primary absolute -top-[5px] -left-1 size-2 rounded-full"></span>
+					<span class="bg-primary-mark absolute -top-[5px] -left-1 size-2 rounded-full"></span>
 				</div>
 			{/if}
 		</div>
@@ -1418,7 +1433,7 @@
 	}
 	@keyframes pendi-focus-pulse {
 		0% {
-			box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary) 55%, transparent);
+			box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary-mark) 55%, transparent);
 		}
 		70% {
 			box-shadow: 0 0 0 10px transparent;

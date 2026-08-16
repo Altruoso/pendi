@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { extractTokens } from "./app-css-tokens.js";
 import {
   contrastRatio,
   formatRgba,
@@ -7,7 +11,16 @@ import {
   resolveRgba,
   type TokenLookup,
 } from "./color.js";
-import { THEME_TOKENS } from "./theme-tokens.generated.js";
+
+// Read from the stylesheet itself rather than from `@pendi/card-images`'
+// generated table: that package depends on THIS one, so importing its table
+// here would invert the dependency. The parser lives beside the colour code
+// now, so app.css is directly readable.
+const APP_CSS = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../ui/src/lib/app.css",
+);
+const THEME_TOKENS = extractTokens(readFileSync(APP_CSS, "utf8")).themes;
 
 const lookup: TokenLookup = (name) =>
   ({

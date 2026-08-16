@@ -168,17 +168,25 @@
 				stroke-linecap="round"
 			/>
 		{/if}
+		<!-- Every full-alpha accent stroke in this dial — the night crescent below,
+		     the drag handles and the endpoint dots — draws the MARK. Their ground
+		     is `fill-card`, and the raw accent is a solid stroke on it, so each is
+		     a graphical object owing 3:1 there: raw it measured 2.89 on the shipped
+		     Dawn + Clementine default and 2.03 on Sand + Honey, where an 11px drag
+		     handle was very nearly invisible against its own card. The `/20` band
+		     above stays raw on purpose — a 20% wash is not a mark, and its legibility
+		     is a question about the composited colour, not about this token. -->
 		{#if span > 0}
 			<path
 				d={arc(R, sleepMin, wakeMin)}
-				class="stroke-primary"
+				class="stroke-primary-mark"
 				fill="none"
 				stroke-width="13"
 				stroke-linecap="round"
 			/>
 			<!-- A small moon riding mid-night, marking the crescent as sleep. -->
 			<g transform="translate({moonPos[0] - 8} {moonPos[1] - 8}) scale(0.66)" aria-hidden="true">
-				<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="var(--primary)" opacity="0.45" />
+				<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="var(--primary-mark)" opacity="0.45" />
 			</g>
 		{/if}
 
@@ -229,7 +237,7 @@
 					aria-valuemax={DAY - 1}
 					aria-valuenow={sleepMin}
 					aria-valuetext={formatClock(sleep, hour12)}
-					class={cn('fill-card stroke-primary cursor-grab', DIAL_HANDLE_FOCUS)}
+					class={cn('fill-card stroke-primary-mark cursor-grab', DIAL_HANDLE_FOCUS)}
 					stroke-width="2.5"
 					onkeydown={(e) => onKey('sleep', e)}
 				/>
@@ -253,7 +261,7 @@
 					aria-valuemax={DAY - 1}
 					aria-valuenow={wakeMin}
 					aria-valuetext={formatClock(wake, hour12)}
-					class={cn('fill-card stroke-primary cursor-grab', DIAL_HANDLE_FOCUS)}
+					class={cn('fill-card stroke-primary-mark cursor-grab', DIAL_HANDLE_FOCUS)}
 					stroke-width="2.5"
 					onkeydown={(e) => onKey('wake', e)}
 				/>
@@ -264,14 +272,14 @@
 				cx={sleepPos[0]}
 				cy={sleepPos[1]}
 				r="4.5"
-				class="fill-card stroke-primary"
+				class="fill-card stroke-primary-mark"
 				stroke-width="2"
 			/>
 			<circle
 				cx={wakePos[0]}
 				cy={wakePos[1]}
 				r="4.5"
-				class="fill-card stroke-primary"
+				class="fill-card stroke-primary-mark"
 				stroke-width="2"
 			/>
 		{/if}

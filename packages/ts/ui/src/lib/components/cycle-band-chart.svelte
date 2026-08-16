@@ -15,7 +15,7 @@
 		data,
 		band,
 		unit = 'h',
-		color = 'var(--kind-rest)',
+		color = 'var(--kind-rest-mark)',
 		today,
 		marked,
 		mode = 'band',

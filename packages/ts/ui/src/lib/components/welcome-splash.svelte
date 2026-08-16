@@ -465,7 +465,11 @@
 		font-size: 1.75rem;
 		font-weight: 600;
 		letter-spacing: -0.01em;
-		color: var(--primary);
+		/* 28px semibold is LARGE text, so this takes the 3:1 graphical/large-text
+		   bar — exactly what the mark family is built for. The raw accent draws it
+		   at 2.72:1 on the shipped Dawn + Clementine default, and this is the Pendi
+		   wordmark on first run. */
+		color: var(--primary-mark);
 		animation: mark-settle 330ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 	}
 

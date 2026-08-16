@@ -24,10 +24,7 @@ import {
   DARK_APPEARANCE_THEMES,
 } from "@pendi/types";
 import { describe, expect, it } from "vitest";
-import {
-  type ExtractedTokens,
-  extractTokens,
-} from "./internal/extract-tokens.js";
+import { type ExtractedTokens, extractTokens } from "@pendi/engine";
 import {
   ACCENT_TOKENS,
   FONT_STACKS,
@@ -76,7 +73,7 @@ export const THEME_TOKENS: Readonly<Record<ConcreteAppearanceTheme, TokenMap>> =
   ${j(t.themes)};
 
 /** Each accent's \`--primary\` family. The dark entry carries app.css's
- *  dark-family lift, which only three of the seven accents take. */
+ *  dark-family lift, which five of the seven accents take. */
 export const ACCENT_TOKENS: Readonly<
   Record<AppearanceAccent, { readonly light: TokenMap; readonly dark: TokenMap }>
 > = ${j(t.accents)};

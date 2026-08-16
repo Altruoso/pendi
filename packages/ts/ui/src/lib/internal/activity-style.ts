@@ -26,11 +26,20 @@ export const KIND_CLASS: Record<TimeKind, string> = {
 	personal: 'bg-kind-personal/15 text-kind-personal'
 };
 
-/** Left-edge energy accent. */
+/**
+ * Left-edge energy accent.
+ *
+ * The MARK members: a 4px edge is a graphical object carrying meaning on its
+ * own, so it owes 3:1 against the surface it is drawn on, and the raw scale
+ * does not pay it — `--energy-medium` measures 2.00:1 on Dawn, the faintest
+ * mark in the product. The `-mark` sibling is the same hue and chroma moved in
+ * lightness only, and on the 15 of 21 theme × level pairings that already
+ * cleared the floor it resolves to the identical colour.
+ */
 export const ENERGY_BORDER: Record<EnergyLevel, string> = {
-	low: 'border-l-energy-low',
-	medium: 'border-l-energy-medium',
-	high: 'border-l-energy-high'
+	low: 'border-l-energy-low-mark',
+	medium: 'border-l-energy-medium-mark',
+	high: 'border-l-energy-high-mark'
 };
 
 /** One lucide icon per kind, one weight. */

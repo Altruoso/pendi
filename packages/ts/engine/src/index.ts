@@ -46,6 +46,8 @@ export * from "./health-context.js";
 export * from "./tracker-signals.js";
 export * from "./tracker-derive.js";
 export * from "./ics-parse.js";
+export * from "./color.js";
+export * from "./app-css-tokens.js";
 export { today, todayInTz, addDays, blockSlug } from "./time.js";
 
 /**

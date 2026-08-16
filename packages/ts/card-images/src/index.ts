@@ -72,7 +72,7 @@ export {
   rgbaToOklab,
   type Rgba,
   type TokenLookup,
-} from "./color.js";
+} from "@pendi/engine";
 
 // The typefaces, and which one each `data-app-font` maps to.
 export { CARD_FONT_FAMILIES, type CardFont, loadCardFonts } from "./fonts.js";

@@ -38,7 +38,12 @@ import {
   progressCard,
   watchingCard,
 } from "./cards/index.js";
-import { contrastRatio, oklabDistance } from "./color.js";
+import {
+  contrastRatio,
+  formatRgba,
+  oklabDistance,
+  quantise,
+} from "@pendi/engine";
 import type { CardNode } from "./node.js";
 import { type CardDefinition, renderCard } from "./render.js";
 import {
@@ -563,12 +568,29 @@ describe("the kind family as a mark", () => {
     }
   });
 
-  it("moves one that does not, and only as far as it must", () => {
+  /**
+   * The proof that the correction can actually FIRE — measured on a FIXTURE.
+   *
+   * This deliberately does not name a shipped `--kind-*` token. A test that
+   * asserts a token app.css ships is below the contrast floor is a test that
+   * forbids ever fixing that token: improving the stylesheet would turn this
+   * green assertion red, for no reason anybody reading the failure would guess.
+   * app.css now ships a `--kind-break-mark` clearing 3:1 precisely because that
+   * was worth fixing.
+   *
+   * The behaviour under test belongs to `markOf`, not to the palette, so the
+   * subject is a colour chosen to fail: `oklch(0.7 0.12 55)` is what Dawn's
+   * `--kind-break` was when this failure was first measured at 2.49:1, and it
+   * still measures that on Dawn's paper. Held here as a literal, it goes on
+   * proving the corrector works no matter what the palette does next.
+   */
+  it("moves a colour that does not clear the floor, and only as far as it must", () => {
     const t = themeFor("dawn", "clementine", "default");
     const paper = t.rgba(t.token("background"));
-    const raw = t.rgba(t.token("kind-break"));
+    const FAINT_ON_DAWN = "oklch(0.7 0.12 55)";
+    const raw = t.rgba(FAINT_ON_DAWN);
     expect(contrastRatio(raw, paper)).toBeLessThan(MARK_MIN_CONTRAST);
-    const corrected = t.rgba(t.markOf("var(--kind-break)"));
+    const corrected = t.rgba(t.markOf(FAINT_ON_DAWN));
     expect(contrastRatio(corrected, paper)).toBeGreaterThanOrEqual(
       MARK_MIN_CONTRAST,
     );
@@ -629,14 +651,33 @@ describe("the accent mark", () => {
     expect(t.mark).toBe(t.token("primary"));
   });
 
-  it("moves one that does not, and only as far as it must", () => {
+  /**
+   * The same can-it-fire proof for the accent, on the same footing: a FIXTURE
+   * rather than whatever accent app.css currently ships.
+   *
+   * `oklch(0.74 0.13 85)` is Honey, the value that measured 1.73:1 on Sand and
+   * made this correction necessary — the worst pairing in the system. Naming it
+   * as a literal keeps the proof pointed at `markOf` instead of at the palette,
+   * so a future accent revision cannot break a test about the corrector.
+   */
+  it("moves a colour that does not clear the floor, and only as far as it must", () => {
     const t = themeFor("sand", "honey", "default");
-    const raw = t.rgba("var(--primary)");
-    const paper = t.rgba("var(--background)");
-    expect(contrastRatio(raw, paper)).toBeLessThan(MARK_MIN_CONTRAST);
-    expect(t.mark).not.toBe(t.token("primary"));
+    // Quantised on both sides, because that is the promise `ensureContrast`
+    // actually makes: it searches on 8-bit values, since a PNG stores 8 bits
+    // and a guarantee about a float nobody can display is not a guarantee.
+    // Measured in float this same colour reads 2.9987:1 — the near-miss that
+    // comment was written about.
+    const paper = quantise(t.rgba("var(--background)"));
+    const FAINT_ON_SAND = "oklch(0.74 0.13 85)";
+    const raw = t.rgba(FAINT_ON_SAND);
+    expect(contrastRatio(quantise(raw), paper)).toBeLessThan(MARK_MIN_CONTRAST);
+    const corrected = t.markOf(FAINT_ON_SAND);
+    expect(corrected).not.toBe(formatRgba(raw));
+    expect(
+      contrastRatio(quantise(t.rgba(corrected)), paper),
+    ).toBeGreaterThanOrEqual(MARK_MIN_CONTRAST);
     // Just over the line, not slammed to black.
-    expect(contrastRatio(t.rgba(t.mark), paper)).toBeLessThan(
+    expect(contrastRatio(quantise(t.rgba(corrected)), paper)).toBeLessThan(
       MARK_MIN_CONTRAST + 0.5,
     );
   });

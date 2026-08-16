@@ -1,20 +1,25 @@
-// Reading app.css the way a browser reads it, so a renderer with no browser
-// can still know what a theme looks like.
+// Reading app.css the way a browser reads it, so code with no browser can still
+// know what a theme looks like.
 //
 // **app.css stays the source of truth. This file is the only thing allowed to
-// know that.** Everything downstream reads the generated table
-// (`../theme-tokens.generated.ts`), never the stylesheet — and the table is
+// know that.** `@pendi/card-images` reads the generated table
+// (`theme-tokens.generated.ts`), never the stylesheet — and the table is
 // regenerated and re-checked by `theme-tokens.test.ts`, which fails the moment
 // app.css and the table disagree. That is the anti-drift mechanism in full: one
 // parser, used by both the generator and the verifier, so "the table is stale"
 // and "the test passes" cannot both be true.
 //
+// It lives in the engine because `@pendi/ui` needs the same reading for a
+// different question: `token-contrast.test.ts` evaluates the cascade to measure
+// what every theme × accent pairing ACTUALLY ships and holds it to its contrast
+// floor. Two parsers would mean the stylesheet had two meanings.
+//
 // The alternative — transcribing thirty-odd colours per theme by hand — was
 // rejected for the obvious reason and a less obvious one. app.css does not
 // state a theme's palette in one place: `light` declares twenty surface tokens
 // and inherits every kind/energy/lens hue from the bare `:root` block, and the
-// accent blocks lift three of the seven accents on dark families and leave the
-// other four alone. A transcription is therefore a manual CASCADE EVALUATION,
+// accent blocks lift five of the seven accents on dark families and leave the
+// other two alone. A transcription is therefore a manual CASCADE EVALUATION,
 // which is exactly the kind of thing a person gets right once and never again.
 //
 // So this evaluates the cascade properly rather than pattern-matching it: match
@@ -263,6 +268,29 @@ function diffTokens(base: TokenMap, next: TokenMap): TokenMap {
 /** The accent-owned tokens, which belong to `accents` and not to a theme. */
 const ACCENT_TOKENS = ["primary", "primary-foreground", "ring"] as const;
 
+/**
+ * Tokens an accent block may legitimately declare that this extractor
+ * deliberately does NOT carry.
+ *
+ * `--primary-mark` is the accent corrected to clear 3:1 on the active theme's
+ * `--background` (see `ensureContrast`). Its value is a function of the theme
+ * AND the accent, so app.css states it on compound
+ * `:root[data-theme=…][data-accent=…]` selectors — which means it reaches this
+ * guard through the `data-accent` half of the compound.
+ *
+ * It is not carried because {@link ExtractedTokens.accents} is keyed by accent
+ * alone, sampled on dawn and dusk. Storing `--primary-mark` there would hand a
+ * card drawn on Sand the value computed for Dawn — wrong on five of the seven
+ * themes, and wrong silently. `@pendi/card-images` therefore derives its own
+ * mark with `CardTheme.markOf`, which is per-theme correct by construction, and
+ * `card-legibility.test.ts` holds the two to the same floor.
+ *
+ * This list stays EXACT and short on purpose. It is not a general escape
+ * hatch: a typo like `--primary-marc`, or a genuinely new accent-owned colour,
+ * still throws the way it always did.
+ */
+const ACCENT_DERIVED_TOKENS = ["primary-mark"] as const;
+
 /** The two tokens a `data-app-font` block is allowed to move. */
 const FONT_TOKENS = ["font-sans", "font-display"] as const;
 
@@ -348,7 +376,10 @@ export function extractTokens(css: string): ExtractedTokens {
     );
   }
 
-  assertAxisOwnsOnly(rules, "data-accent", ACCENT_TOKENS);
+  assertAxisOwnsOnly(rules, "data-accent", [
+    ...ACCENT_TOKENS,
+    ...ACCENT_DERIVED_TOKENS,
+  ]);
   assertAxisOwnsOnly(rules, "data-app-font", FONT_TOKENS);
 
   const themes: Record<string, TokenMap> = {};
@@ -360,13 +391,24 @@ export function extractTokens(css: string): ExtractedTokens {
       dark: darkThemes.has(theme),
     });
     for (const token of ACCENT_TOKENS) delete all[token];
+    // A theme is computed with NO accent in the element state, so none of the
+    // `[data-theme][data-accent]` overrides match and `--primary-mark` here is
+    // always the `:root` identity, `var(--primary)` — i.e. the UNCORRECTED
+    // accent, which is exactly the value the token exists to replace. Carrying
+    // it would hand every card a mark that silently undoes the correction on
+    // the 14 pairings that need it. It cannot be fixed by picking a better
+    // sample either: the value is a function of BOTH axes and this map is keyed
+    // by one, which is the same reason `pick` does not carry it per accent.
+    // `--kind-*-mark` is deliberately NOT dropped: a kind's correction depends
+    // only on the theme's own paper, so a theme-keyed map states it exactly.
+    for (const token of ACCENT_DERIVED_TOKENS) delete all[token];
     themes[theme] = all;
   }
 
   const accents: ExtractedTokens["accents"] = {};
   for (const accent of [...accentNames].sort()) {
     // A light-family theme and a dark-family one, so the `.dark:root[data-accent]`
-    // lift is captured for the three accents that take one and the other four
+    // lift is captured for the five accents that take one and the other two
     // come back identical — which is exactly what the stylesheet says.
     const pick = (state: ElementState): TokenMap => {
       const all = computeTokens(rules, state);

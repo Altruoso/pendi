@@ -10,7 +10,7 @@
 	let {
 		weeks,
 		target,
-		color = 'var(--kind-movement)',
+		color = 'var(--kind-movement-mark)',
 		class: className
 	}: {
 		/** One row per week, oldest first (≤ ~4). */

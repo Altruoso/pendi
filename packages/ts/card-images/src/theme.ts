@@ -21,7 +21,7 @@ import {
   resolveColor,
   resolveRgba,
   type TokenLookup,
-} from "./color.js";
+} from "@pendi/engine";
 import { CARD_FONT_FAMILIES } from "./fonts.js";
 import {
   ACCENT_TOKENS,
