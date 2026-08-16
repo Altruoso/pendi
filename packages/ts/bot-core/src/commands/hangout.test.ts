@@ -129,9 +129,17 @@ describe("a guild channel is not a circle", () => {
     //
     // Nothing asserted this, and a helper added for a retrospective header
     // elsewhere was applied here by a too-broad substitution: the reply read
-    // "When Weekend Crew is free — the last 14 days:" beneath a card titled
-    // "Weekend Crew — the next 14 days". Neither the type checker nor the suite
+    // "When Sunday crew is free — the last 7 days:" beneath a card titled
+    // "Sunday crew — the next 7 days". Neither the type checker nor the suite
     // noticed, because both spellings are a valid string in a valid slot.
+    //
+    // Seven, because that is this surface's own number — `MAX_DAYS` is 7 and
+    // the API computes at most a week of circle windows. The retrospective
+    // header the helper was written for runs over fourteen, which is
+    // `compare.command.ts`'s `WINDOW_DAYS` and belongs to a different read.
+    // Worth saying inside the very test that guards the seam: an account of
+    // this bug that reached for 14 here would be making the same substitution
+    // in prose that the code made in a string.
     const reply = await run(
       "when",
       {},
@@ -156,6 +164,11 @@ describe("a guild channel is not a circle", () => {
     expect(reply.text.split("\n")[0]).toBe(
       "When Sunday crew is free — the next 7 days:",
     );
+    // The card TOO, and it needs its own assertion: the title is on
+    // `reply.card`, so a `not.toContain` over `reply.text` cannot see it, and
+    // flipping `windowCard` alone would leave this test green. The bug being
+    // guarded is a DISAGREEMENT between the two, so both have to be read.
+    expect(reply.card?.title).toBe("Sunday crew — the next 7 days");
     expect(reply.text).not.toContain("the last");
   });
 
