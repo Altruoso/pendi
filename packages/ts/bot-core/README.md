@@ -756,10 +756,14 @@ Worth knowing, because they explain behaviour you might otherwise "fix":
   channel rather than a defect, and it is said in the reply and in the command's
   own argument hint rather than left to be discovered.
 - **`Reply.accent` is a NAME, not a colour.** It carries `AppearanceAccent` —
-  the person's own `data-accent` — and your adapter maps it into whatever chrome
-  it draws. Absent means "no opinion", which is every reply that does not carry
-  a picture, and your own constant is the right answer for it. A hex never
-  crosses this boundary in either direction.
+  the `data-accent` axis — and your adapter maps it into whatever chrome it
+  draws. Absent means "no opinion", which is every reply that does not carry a
+  picture, and your own constant is the right answer for it. A hex never crosses
+  this boundary in either direction. **Today the value is always
+  `DEFAULT_APPEARANCE.accent`** (`clementine`): the per-user record exists
+  server-side but nothing can read it yet, so build your mapping for the whole
+  enum rather than for the one value you will see — the day the lookup lands,
+  every member of it starts arriving without a release on this side.
 - **A position past the viewer's own is covered at rest.** `/compare` draws
   lids on a title two people are following and offers one deliberate tap to
   lift them; a covered position carries no numbers at all, so a surface holding

@@ -27,8 +27,19 @@
 // sleep and logged you-time have already won over what was merely allotted.
 // Rebuilding four bars here from a `QuotaReport` would draw the suppressed row
 // back and break a silence somebody chose — which is a product defect, not a
-// duplication one. The engine is pure, framework-agnostic and depends on nothing
-// but types and zod; it runs identically on the server, on-device and here.
+// duplication one. The engine is pure and framework-agnostic, and runs
+// identically on the server, on-device and here.
+//
+// **What that costs, stated rather than waved away.** The engine is not
+// dependency-free: it declares `ical.js` and imports it at the top level of
+// `ics-parse.ts`, so it loads eagerly rather than on the path that parses a
+// calendar. bot-core's dist keeps the engine external, which means every bot
+// embedding this SDK from npm installs and loads the engine and ical.js whether
+// or not anybody ever runs `/balance`. That is a real weight to put on a
+// publishable SDK for one command. It is still the right trade — the
+// alternative is not "no dependency", it is four bars re-derived here and a
+// suppressed row drawn back — but the trade is between a heavier install and a
+// product defect, not between a dependency and nothing.
 
 import { z } from "zod";
 import { cycleDonutModel } from "@pendi/engine";

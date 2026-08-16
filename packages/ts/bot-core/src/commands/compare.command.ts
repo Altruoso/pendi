@@ -233,9 +233,7 @@ const card = defineSubcommand({
     if (entry.kind === "tc") {
       return { text: copy.compare.noMetricCard(entry.subject) };
     }
-    if (entry.waiting) {
-      return { text: copy.compare.answerInApp(entry.subject) };
-    }
+    if (entry.waiting) return answerInApp(ctx, entry.subject);
     return renderWatchingCard(ctx, entry.id);
   },
 });
@@ -341,12 +339,54 @@ async function renderComparison(
   // likely refuse anyway, but the reason to stop here is the one that does not
   // depend on that: somebody's daily numbers are a thing the receiver says yes
   // to, and reading them first would be taking the answer as given.
-  if (entry.waiting) {
-    return { text: copy.compare.answerInApp(entry.subject) };
-  }
+  if (entry.waiting) return answerInApp(ctx, entry.subject);
   return entry.kind === "tc"
     ? renderMetric(ctx, entry.id)
     : renderTitle(ctx, entry.id, revealed);
+}
+
+/**
+ * An invitation the bot shows and does not answer — with the door to the place
+ * that does answer it.
+ *
+ * Both entrances to a waiting row land here (`/compare open` and `/compare
+ * card`), so the sentence and its button cannot come apart. The button is the
+ * pattern `ctx.links.appUrl` exists for: this is a blocked ACTION rather than an
+ * empty state, and the shelf's own select row leads into it, so leaving it as
+ * words would name a place and hand over no way of getting there.
+ */
+/**
+ * Whether this is genuinely a comparison of one.
+ *
+ * **Counts every member, not the accepted ones**, and the difference is a state
+ * both comparison docs name specifically: a comparison is BORN with one accepted
+ * creator and one pending invitee. Counting acceptances calls that "alone", so
+ * the reply printed `• Sam — not in yet` and then `Nobody else is in yet.`
+ * directly under it — the same fact twice, the summary contradicting the row
+ * above it and calling a named person nobody.
+ *
+ * Somebody with an invitation out is not alone; they are waiting, which the row
+ * already says better than a summary could. What this line is for is the case
+ * with no second row at all.
+ */
+function alone(
+  members: readonly (ComparisonMember | MediaComparisonMember)[],
+): boolean {
+  return members.length <= 1;
+}
+
+function answerInApp(ctx: BotCtx, subject: string): Reply {
+  return {
+    text: copy.compare.answerInApp(subject),
+    actions: [
+      {
+        label: copy.compare.openButton,
+        style: "primary",
+        url: ctx.links.appUrl,
+        textFallback: `Answer it in Pendi: ${ctx.links.appUrl}`,
+      },
+    ],
+  };
 }
 
 /** The renderer a cursor and the reveal button reach, which hold an id and
@@ -402,9 +442,7 @@ async function renderMetric(ctx: BotCtx, id: string): Promise<Reply> {
   for (const m of c.members) {
     lines.push(metricLine(m, byUser.get(m.user.id), m.user.id === me));
   }
-  if (c.members.filter((m) => m.status === "accepted").length <= 1) {
-    lines.push(copy.compare.aloneSoFar());
-  }
+  if (alone(c.members)) lines.push(copy.compare.aloneSoFar());
 
   return {
     text: lines.join("\n"),
@@ -459,9 +497,7 @@ async function renderTitle(
       titleLine(m, positions.get(m.user.id), c.mediaKind, m.user.id === me),
     );
   }
-  if (c.members.filter((m) => m.status === "accepted").length <= 1) {
-    lines.push(copy.compare.aloneSoFar());
-  }
+  if (alone(c.members)) lines.push(copy.compare.aloneSoFar());
 
   const held = anyCovered(positions);
   if (held) lines.push(copy.compare.revealHint());

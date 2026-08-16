@@ -88,13 +88,20 @@ export interface BotCardImage {
 //     palette (Discord into an embed's `color` int, a terminal into whatever it
 //     has). Core never learns what any of them look like.
 //  2. **"A bot rendering a card has no such preference in hand."** No longer
-//     true, and docs/CARD_IMAGES.md records why: appearance is a stored,
-//     server-side record now (`AppearancePrefs`, `appearance_prefs:⟨userId⟩`),
-//     so naming it here is not a second source of truth — it is a READ of the
-//     one there is. The rule that replaces it is stricter than the old silence:
-//     **an `accent` must be the accent of the appearance the reply's picture was
-//     actually drawn in.** One value, used twice, so a card image and the chrome
-//     around it cannot disagree. See cards.ts, which is the only producer.
+//     true IN PRINCIPLE, and docs/CARD_IMAGES.md records why: appearance is a
+//     stored, server-side record now (`AppearancePrefs`,
+//     `appearance_prefs:⟨userId⟩`), so naming it here could not be a second
+//     source of truth — there is a real one to read. That is what unblocked the
+//     field. **It is not yet what happens**: `cards.ts`'s `appearanceFor`
+//     returns `DEFAULT_APPEARANCE` for everybody, because `PendiClient` has no
+//     appearance method and the API has no appearance controller. A gap, not a
+//     decision, and the single line that closes it is named there.
+//     The rule that replaces the old silence holds either way, and is stricter
+//     than it: **an `accent` must be the accent of the appearance the reply's
+//     picture was actually drawn in.** One value, used twice, so a card image
+//     and the chrome around it cannot disagree — which is true of a default
+//     exactly as it will be true of a preference. See cards.ts, the only
+//     producer.
 //  3. **A list whose rows each pick their own colour is a status board**, and
 //     "these are comfort cues, not alarms" is the line that rules it out. STILL
 //     TRUE, and it is why this sits on {@link Reply} and not on {@link BotCard}:
@@ -104,8 +111,10 @@ export interface BotCardImage {
 // **Absent is not "no colour" — it is "no opinion", and an adapter's own
 // constant answers it.** Every reply written before this field existed says
 // nothing, and the Discord adapter draws Clementine, which is what
-// `DEFAULT_APPEARANCE.accent` resolves to anyway. So the field changes nothing
-// for a person who has never touched their theme, and follows the one who has.
+// `DEFAULT_APPEARANCE.accent` resolves to anyway. So while the producer is
+// still handing out the default, a present `accent` and an absent one draw the
+// same edge — the field is carrying the SEAM rather than a difference anybody
+// can see yet. It starts differing the day `appearanceFor` gains its reader.
 //
 // If a real need for a per-card tint ever arrives, energy and kinds-of-time are
 // the only candidates DESIGN.md names, and it arrives the same way this did — as
@@ -402,12 +411,18 @@ export interface Reply {
   /**
    * What colour this answer's chrome should be, said as a NAME.
    *
-   * `AppearanceAccent` is `data-accent` — the person's own choice, stored in
-   * `AppearancePrefs` and resolved against the same stylesheet the app renders
-   * from, so there is exactly one source of accent truth and this is a read of
-   * it rather than a second opinion. An adapter maps the name into its own
-   * palette; core never learns a colour. The argument in full is in the comment
-   * block above {@link BotCardRole}.
+   * `AppearanceAccent` is `data-accent` — the axis of the person's own choice,
+   * stored in `AppearancePrefs` and resolved against the same stylesheet the app
+   * renders from, so there is exactly one source of accent truth and this names
+   * a value from it rather than inventing a second opinion. An adapter maps the
+   * name into its own palette; core never learns a colour. The argument in full
+   * is in the comment block above {@link BotCardRole}.
+   *
+   * **What actually arrives here today is `DEFAULT_APPEARANCE.accent` for
+   * everybody.** The stored record exists; nothing can read it yet (no client
+   * method, no controller), so `cards.ts`'s `appearanceFor` returns the default
+   * and this field carries it. The seam is real and the plumbing is finished on
+   * this side — only the lookup is missing.
    *
    * **Absent means "no opinion", and the adapter's own constant answers it** —
    * which is what every reply in this package said before this field existed and

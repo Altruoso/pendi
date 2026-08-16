@@ -422,9 +422,26 @@ describe("both kinds, one command", () => {
       what: "Water",
     });
 
+    // **The header is retrospective, and nothing else in the file said so.**
+    // The window is built backwards from today (`from = to - 13`), so every
+    // number under this heading has already happened. It first borrowed
+    // `window()`, which is the LOOKAHEAD helper `/free` and `/hangout` use, and
+    // printed "Water — the next 14 days:" over a fortnight of medians — beside
+    // a row reading "nothing logged in this stretch". Asserted whole, because
+    // the failure was one word inside an otherwise correct sentence.
+    expect(reply.text.split("\n")[0]).toBe("Water — the last 14 days:");
+
     expect(nameOrder(reply)).toEqual(["You", "Sam"]);
-    expect(reply.text).toContain("typically 6 of 8 cups a day");
-    expect(reply.text).toContain("typically 12 of 12 cups a day");
+    // **Bound to the ROW, never to the message.** The fixture reverses `series`
+    // against `members` and gives the two people different numbers precisely so
+    // an index zip would swap them — but asserting `toContain` over the whole
+    // text passes either way, because both numbers are present whoever they got
+    // attached to. Asserting the line is what makes the fixture mean anything:
+    // swap the join for `series[members.indexOf(m)]` and these two fail.
+    const mine = reply.text.split("\n").find((l) => l.includes("You")) ?? "";
+    const sam = reply.text.split("\n").find((l) => l.includes("Sam")) ?? "";
+    expect(mine).toContain("typically 6 of 8 cups a day");
+    expect(sam).toContain("typically 12 of 12 cups a day");
     // `aboveAxis` is chart geometry — a clamp — and Sam's is true here. Nothing
     // in a line of text may render it, because the only thing it could become
     // is a badge about one member.
@@ -445,7 +462,7 @@ describe("both kinds, one command", () => {
       (o) => o.description,
     );
     expect(descriptions).toEqual([
-      "Shared metric · with Sam",
+      "Tracking together · with Sam",
       "Watching together · with Alex and Sam",
     ]);
   });

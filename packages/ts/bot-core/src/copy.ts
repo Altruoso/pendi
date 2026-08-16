@@ -62,6 +62,25 @@ function window(ahead: number): string {
 }
 
 /**
+ * A window of days already behind, said the way a person would.
+ *
+ * The mirror of {@link window}, and it exists because that one looks FORWARD.
+ * Every caller of `window` is `/free` or `/hangout`, asking what is still to
+ * come; a retrospective reading borrowed it and printed "the next 14 days" over
+ * a fortnight of medians — a future-tense header on numbers that are entirely
+ * past, beside a row saying "nothing logged in this stretch".
+ *
+ * So this window ENDS today rather than starting there: one day is today, two
+ * are today and yesterday. Same off-by-one care as the forward one, in the
+ * other direction — the day you are standing in belongs to the count.
+ */
+function pastWindow(back: number): string {
+  if (back <= 1) return "today";
+  if (back === 2) return "today and yesterday";
+  return `the last ${back} days`;
+}
+
+/**
  * The days and months the bot SAYS.
  *
  * Deliberately separate from the tables commands/when.ts parses with. That one
@@ -667,10 +686,12 @@ export const copy = {
      * stopped working. Pendi's rule is that AI is an accelerator, never a gate
      * (AI.md), so an unentitled person still has every command here.
      */
-    /** Names ALL twelve ungated commands, not a sample. A person who reads a
-     *  partial list and doesn't see the one they use concludes it went too —
-     *  which is why this line grows with the registry rather than staying at
-     *  the comfortable length it had when there were eight. */
+    /** Names EVERY ungated command, not a sample. A person who reads a partial
+     *  list and doesn't see the one they use concludes it went too — which is
+     *  why this line grows with the registry rather than staying at the
+     *  comfortable length it had when there were eight. Deliberately no count:
+     *  a numeral here is a second thing to keep in step, and the last one was
+     *  already three commands stale by the time anybody read it. */
     entitlement: () =>
       "Chatting with Pendi needs an active subscription. Everything else here — /link, /todo, /track, /compare, /playlist, /releases, /progress, /project, /day, /balance, /free, /hangout, /focus, /remind and /allowance — works exactly the same without it.",
     upgradeButton: "See plans",
@@ -1094,7 +1115,7 @@ export const copy = {
     noWindows: (name: string, days: number) =>
       `No stretch where ${short(name, 40)} is free together in ${window(days)}. Worth trying a wider window?`,
     windowsHeader: (name: string, days: number) =>
-      `When ${short(name, 40)} is free — ${window(days)}:`,
+      `When ${short(name, 40)} is free — ${pastWindow(days)}:`,
     /** One shared window. Says how many of the circle it covers, because a
      *  window that suits three of eight is a different proposition from one
      *  that suits all eight. */
@@ -1209,7 +1230,7 @@ export const copy = {
   // person's position and can therefore only describe one person.
   compare: {
     listEmpty: () =>
-      "Nothing side by side yet. A metric you watch with someone, or a title you're following together, both start in the Pendi app — and they'll show up here once you have one.",
+      "Nothing side by side yet. A metric you track with someone, or a title you're watching together, both start in the Pendi app — and they'll show up here once you have one.",
     /** The lead over the shelf. Singular gets its own sentence rather than a
      *  ternary inside one, the way `project.listHeader` does — and one is the
      *  commonest shelf, because the first thing anybody shares is one thing. */
@@ -1236,11 +1257,19 @@ export const copy = {
      * The two features have two names in the product and this is the one place
      * a person meets them side by side, so it says which is which rather than
      * leaving a reader to infer it from whether the subject sounds like a show.
-     * "Watching together" is the product's own name for the second;
-     * "shared metric" is the first's, from its own document's title.
+     *
+     * **Both names are the app's, and the pair was already litigated there.**
+     * `chat-friend-info.svelte` and `circle-detail.svelte` head their sections
+     * "Tracking together" and "Watching together", adjacent, in that order —
+     * and the first carries the note that settled it: *"'track' for the
+     * arrangement, 'watch' for the one role that puts nothing in: one word for
+     * both is what made this heading ambiguous."* So the too-similar-at-a-glance
+     * objection was raised and answered where the two already sit side by side.
+     * A doc's title ("shared metric") describes the ENTITY; this is the
+     * product's word for the ARRANGEMENT, and they are not interchangeable.
      */
     rowKind: (title: boolean, withWhom: string) =>
-      `${title ? "Watching together" : "Shared metric"}${
+      `${title ? "Watching together" : "Tracking together"}${
         withWhom ? ` · with ${withWhom}` : ""
       }`,
     /** How a person's own row is addressed. Second person everywhere, because
@@ -1288,11 +1317,13 @@ export const copy = {
       return `${names[0]}, ${names[1]} and ${rest} other${rest === 1 ? "" : "s"}`;
     },
 
-    // ── A shared metric ───────────────────────────────────────────────────
+    // ── Tracking together ─────────────────────────────────────────────────
     /** The lead over a tracker comparison. Names the window, because "typically
-     *  8" means something different over a fortnight than over a year. */
+     *  8" means something different over a fortnight than over a year — and
+     *  names it BACKWARDS, with {@link pastWindow}, because the window ends
+     *  today and every number under this header has already happened. */
     metricHeader: (name: string, days: number) =>
-      `${short(name, 60)} — ${window(days)}:`,
+      `${short(name, 60)} — ${pastWindow(days)}:`,
     /**
      * One contributor's own days, in their OWN unit, against their OWN goal.
      *
@@ -1327,7 +1358,7 @@ export const copy = {
     metricUnbound: (name: string) =>
       `• ${short(name, 40)} — hasn't picked a tracker yet`,
 
-    // ── A title, followed together ────────────────────────────────────────
+    // ── Watching together ─────────────────────────────────────────────────
     /** The lead over a media comparison. */
     titleHeader: (title: string) => `${short(title, 60)} — where everyone is:`,
     /**
@@ -1366,8 +1397,15 @@ export const copy = {
      *
      * Two readings, because a reader with no point of their own has no "spot"
      * for anything to be past — telling them a number is past a place they were
-     * never given is a sentence nobody can act on. The app's own two, so a
-     * person meeting a covered row in both places meets one phrase.
+     * never given is a sentence nobody can act on.
+     *
+     * **One of the two is the app's word; the other is deliberately not.** "Past
+     * your spot" is `coverLabel`'s own lid label, so a covered row reads the
+     * same here as there. Its sibling is not: `coverLabel`'s other branch is
+     * "Show how far", a BUTTON verb, and a text row that said it would be
+     * instructing rather than describing. The app's descriptive line for that
+     * state is `positionAria`, written for a screen reader, and this borrows its
+     * sense rather than its wording.
      *
      * Neither says anything about the person behind it. "Past your spot" is a
      * fact about the reader, identical on every covered row in one message, and
@@ -1408,15 +1446,31 @@ export const copy = {
      */
     answerInApp: (subject: string) =>
       `${short(subject, 60)} is waiting on your answer. Joining decides what of yours goes in, so it's a question the Pendi app asks properly.`,
+    /**
+     * The door beside {@link answerInApp}.
+     *
+     * A blocked action, not an empty state — the shelf's own select row leads
+     * straight into it — so it gets the button `ctx.links.appUrl` is documented
+     * for ("the manual door EVERY command points back at"), the same way
+     * `track.createElsewhere` and `day.noProfile` do.
+     *
+     * **Its own string, though the words match `track.createButton` exactly.**
+     * That one is the TRACKER-CREATION door and docs/BOT.md records it as
+     * already quietly load-bearing — every nudge in the product borrows it, so
+     * rewording it for trackers rewords them all. Sharing a fourth caller into
+     * that knot to save eleven characters would deepen a debt the doc is asking
+     * somebody to pay off.
+     */
+    openButton: "Open Pendi",
     /** A comparison with nobody else in it yet. First-class, never an error:
      *  one contributor and any number of readers is a whole arrangement. */
     aloneSoFar: () => "Nobody else is in yet.",
 
     // ── The picture ───────────────────────────────────────────────────────
-    /** `/compare card` against a shared metric. There is no card for one yet,
-     *  and saying which door DOES work is more use than an apology. */
+    /** `/compare card` against a metric. There is no card for one yet, and
+     *  saying which door DOES work is more use than an apology. */
     noMetricCard: (name: string) =>
-      `There's no picture for a shared metric yet — /compare open ${short(name, 40)} shows it in words.`,
+      `There's no picture for tracking together yet — /compare open ${short(name, 40)} shows it in words.`,
     /** The lead over a drawn "watching together" card. */
     cardHeader: (title: string) => `${short(title, 60)}, side by side:`,
     /**
@@ -1459,8 +1513,16 @@ export const copy = {
      * Not a scold and not an empty state to fill: a day with no plan on it is
      * an open day, which is the same thing `day.empty` says about the same
      * situation and in the same voice.
+     *
+     * **Tense-neutral, and deliberately so.** `balance.header` above branches on
+     * tense precisely so the bot never speaks about a finished cycle as though
+     * it were still coming; this line is reached for the SAME three tenses and
+     * so may not carry a word that picks one. "Nothing shaped for the 3rd yet"
+     * about a day that ended a week ago is that exact bug, one function lower.
+     * Without it the sentence is true in all three — and matches `day.empty`
+     * word for word, which is what the paragraph above claims.
      */
-    empty: (date: string) => `Nothing shaped for ${date} yet. An open day.`,
+    empty: (date: string) => `Nothing shaped for ${date}. An open day.`,
     /** The card's own title, for the reply's words. */
     cardTitle: (date: string) => `Your hours — ${date}`,
   },
