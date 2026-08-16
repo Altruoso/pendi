@@ -180,7 +180,11 @@ export async function renderReleasesPage(
   const byKey = new Map(
     tracked.map((m) => [`${m.provider}:${m.externalId}`, m]),
   );
-  const now = Date.now();
+  // The same clock the window above was cut from. Splitting on `Date.now()`
+  // here would ask one question of two clocks: the window says which days are
+  // in view, this says which side of now each row sits on, and the two
+  // disagreeing puts a release in the list under the wrong heading.
+  const now = ctx.zone.nowMs();
   const rows: Row[] = [];
   for (const release of releases) {
     const local = localOf(release.releaseAt, zone);

@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { encodeAction } from "./actions/codec";
 import { createBotRuntime } from "./pipeline";
 import type { LinkResolution, TokenBroker } from "./ports";
-import { LINKS, RICH_CAPS, RecordingReplyPort } from "./testing/fakes";
+import {
+  FIXTURE_ZONE,
+  LINKS,
+  RICH_CAPS,
+  RecordingReplyPort,
+  fakeCtx,
+} from "./testing/fakes";
+import { nowMinutes, today } from "./time";
 
 function broker(resolution: LinkResolution, onUnlink = vi.fn()): TokenBroker {
   return {
@@ -316,5 +323,62 @@ describe("createBotRuntime — finishing once", () => {
       reply: port,
     });
     expect(port.finishes).toHaveLength(1);
+  });
+});
+
+describe("one clock, three answers", () => {
+  it("hands the handler a millisecond-true instant, never a rounded minute", async () => {
+    // The trap this exists for: deriving `nowMs()` from `nowMin()` reads as a
+    // tidy simplification and passes every date assertion in the suite, because
+    // it is only wrong BELOW the minute. `fromDuration` adds onto that instant,
+    // so "in 20 minutes" would silently land on :00 seconds for everybody — a
+    // production behaviour change bought to make a fixture agree with itself.
+    const port = new RecordingReplyPort();
+    let dueAt: unknown;
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      dueAt = JSON.parse(String(init?.body ?? "{}")).dueAt;
+      return new Response(
+        JSON.stringify({
+          id: "reminder:1",
+          message: "water",
+          dueAt,
+          email: false,
+          status: "pending",
+          createdAt: "2027-06-15T10:20:33.456Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2027-06-15T10:20:33.456Z"));
+      await runtime(LINKED, fetchImpl).handleCommand({
+        platform: { kind: "discord", userId: "u1" },
+        command: "remind",
+        subcommand: "set",
+        args: { what: "water", when: "in 20 minutes" },
+        caps: RICH_CAPS,
+        reply: port,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Exactly twenty minutes on, to the millisecond — not 10:40:00.000Z.
+    expect(dueAt).toBe("2027-06-15T10:40:33.456Z");
+  });
+
+  it("answers every question about the fixture's now from one instant", () => {
+    // The other trap: `fakeCtx` used to spell its day and its minutes by hand.
+    // A third constant written out beside them is two facts that can disagree,
+    // and the disagreement does not surface as a broken fixture — it surfaces
+    // as a command refusing a time that has not happened yet, five files away.
+    // Derived, they cannot come apart; this is what says so.
+    const { zone } = fakeCtx();
+    const at = new Date(zone.nowMs());
+    expect(zone.today()).toBe(today(FIXTURE_ZONE, at));
+    expect(zone.nowMin()).toBe(nowMinutes(FIXTURE_ZONE, at));
+    expect(zone.timezone).toBe(FIXTURE_ZONE);
   });
 });

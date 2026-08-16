@@ -9,7 +9,8 @@
 // value rather than reading a clock, which is what lets "friday at 3pm on a
 // Friday" be a test rather than something you can only observe on a Friday.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { nowMinutes, today } from "../time";
 import {
   clockOf,
   localOf,
@@ -523,14 +524,12 @@ describe("the two invariants every accepted parse must hold", () => {
 
 describe("nowFrom", () => {
   it("reads the person's frame off their ZoneContext", () => {
-    const now = nowFrom(
-      {
-        timezone: "Asia/Kolkata",
-        today: () => "2026-08-11",
-        nowMin: () => 600,
-      },
-      new Date("2026-08-11T04:30:00.000Z"),
-    );
+    const now = nowFrom({
+      timezone: "Asia/Kolkata",
+      today: () => "2026-08-11",
+      nowMin: () => 600,
+      nowMs: () => Date.parse("2026-08-11T04:30:00.000Z"),
+    });
     expect(now).toEqual({
       date: "2026-08-11",
       minutes: 600,
@@ -543,16 +542,72 @@ describe("nowFrom", () => {
     // `nowMin()` is undefined exactly when `today()` has already fallen back to
     // UTC, so the minutes have to fall back with it or the pair describes two
     // different moments.
-    const now = nowFrom(
-      {
-        timezone: undefined,
-        today: () => "2026-08-11",
-        nowMin: () => undefined,
-      },
-      new Date("2026-08-11T04:30:00.000Z"),
-    );
+    const now = nowFrom({
+      timezone: undefined,
+      today: () => "2026-08-11",
+      nowMin: () => undefined,
+      nowMs: () => Date.parse("2026-08-11T04:30:00.000Z"),
+    });
     expect(now.zone).toBeUndefined();
     expect(now.minutes).toBe(4 * 60 + 30);
+  });
+
+  // The seam this closes: `epochMs` used to come from `new Date()` while the
+  // other two came off the zone, so a caller holding a pinned zone still got a
+  // live instant, and the further the wall clock walked from the pin the wider
+  // the triple's two moments drifted apart. The system clock here is
+  // deliberately nowhere near the zone's — if `nowFrom` ever reads a host clock
+  // again, `epochMs` lands on 2031 and this fails.
+  it("takes the instant from the zone, not the host", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2031-03-04T22:15:00.000Z"));
+      const now = nowFrom({
+        timezone: "Asia/Kolkata",
+        today: () => "2026-08-11",
+        nowMin: () => 600,
+        nowMs: () => Date.parse("2026-08-11T04:30:00.000Z"),
+      });
+      expect(now.epochMs).toBe(Date.parse("2026-08-11T04:30:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Stronger than pinning a number: whatever instant the zone names, the day
+  // and the minutes it reports must be THAT instant read in THAT zone. A
+  // `nowFrom` sourcing any field from somewhere else breaks one of these three
+  // equalities, in whichever zone and at whatever hour it happens to break.
+  it("returns three readings of one instant, in any zone", () => {
+    const cases: Array<{ zone?: string; iso: string }> = [
+      { zone: "Asia/Kolkata", iso: "2026-08-11T04:30:00.000Z" },
+      { zone: "America/New_York", iso: "2026-11-01T05:30:00.000Z" },
+      { zone: "Australia/Sydney", iso: "2026-01-01T13:05:00.000Z" },
+      { zone: "Pacific/Chatham", iso: "2026-06-30T11:44:33.123Z" },
+      { zone: undefined, iso: "2026-12-31T23:59:59.999Z" },
+    ];
+    for (const { zone, iso } of cases) {
+      const ms = Date.parse(iso);
+      const at = new Date(ms);
+      const now = nowFrom({
+        ...(zone ? { timezone: zone } : {}),
+        today: () => today(zone, at),
+        nowMin: () => nowMinutes(zone, at),
+        nowMs: () => ms,
+      });
+      expect(now.epochMs, `${iso} in ${zone ?? "UTC"}`).toBe(ms);
+      expect(now.date, `${iso} in ${zone ?? "UTC"}`).toBe(today(zone, at));
+      expect(now.minutes, `${iso} in ${zone ?? "UTC"}`).toBe(
+        nowMinutes(zone ?? "UTC", at),
+      );
+      // And the three agree with each other, not merely with their source:
+      // re-deriving the pair from the instant this triple reports has to give
+      // the pair this triple reports.
+      expect(localOf(new Date(now.epochMs).toISOString(), now.zone)).toEqual({
+        date: now.date,
+        minutes: now.minutes,
+      });
+    }
   });
 });
 

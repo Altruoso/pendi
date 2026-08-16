@@ -35,11 +35,18 @@ export interface PlatformContext {
 export type LinkContext = LinkResolution;
 
 /**
- * The person's calendar, resolved once per invocation.
+ * The person's clock, resolved once per invocation.
  *
  * Handlers ask `zone.today()` rather than computing a date, so every command
  * buckets on the same day boundary — and so the fallback chain (link → profile
  * → UTC) lives in exactly one place.
+ *
+ * It answers three questions about the same moment — which day, which minute,
+ * which instant — and answering all three is the point. A handler that needed
+ * an instant used to reach past this object to `Date.now()`, which meant one
+ * command read two clocks and a test that pinned one still got the other from
+ * the wall. `nowMs()` closes that: there is no remaining reason for a handler
+ * to ask the host what time it is.
  */
 export interface ZoneContext {
   /** The IANA zone in use, or undefined when we are falling back to UTC. */
@@ -49,6 +56,11 @@ export interface ZoneContext {
   /** Minutes since local midnight, or undefined without a zone — pass straight
    *  to `generateDayPlan`'s `nowMin`. */
   nowMin(): number | undefined;
+  /** The absolute instant, in epoch milliseconds — the same moment `today()`
+   *  and `nowMin()` are naming, with no zone applied. Millisecond-true, not
+   *  derived from `nowMin()`: durations are added onto it ("in 20 minutes"), so
+   *  a minute-granular value would quietly round every one of them. */
+  nowMs(): number;
   /** True when we are guessing UTC and haven't said so yet this session. The
    *  session flips it off after one mention: a real inaccuracy is worth saying
    *  once and nagging about never. */

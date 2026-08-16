@@ -95,6 +95,15 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     };
   }
 
+  /**
+   * The one clock a handler is given.
+   *
+   * Every accessor reads the host clock when it is CALLED — the closure holds
+   * the resolved zone strings and nothing else. Hoisting a `Date` in here would
+   * be the tempting simplification and the wrong one: the object is built per
+   * invocation, but a handler can run across a day boundary, and it would then
+   * keep reporting the day the command arrived on rather than the day it is.
+   */
   function buildZone(
     platform: ChatPlatformKind,
     platformUserId: string,
@@ -106,6 +115,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
       timezone: guessed ? undefined : timezone,
       today: () => today(guessed ? undefined : timezone),
       nowMin: () => nowMinutes(guessed ? undefined : timezone),
+      nowMs: () => Date.now(),
       shouldMentionGuess: () =>
         guessed && sessions.claimZoneGuessMention(platform, platformUserId),
     };

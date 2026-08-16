@@ -67,7 +67,7 @@ const start = defineSubcommand({
       return renderFocus(
         session,
         copy.focus.started(workMin, breakMin),
-        Date.now(),
+        ctx.zone.nowMs(),
         ctx.zone.timezone,
       );
     } catch (err) {
@@ -80,7 +80,7 @@ const start = defineSubcommand({
           ? renderFocus(
               live,
               copy.focus.alreadyRunning(),
-              Date.now(),
+              ctx.zone.nowMs(),
               ctx.zone.timezone,
             )
           : { text: copy.focus.alreadyRunning() };
@@ -115,7 +115,7 @@ const stop = defineSubcommand({
   async handler(ctx): Promise<Reply> {
     const live = await ctx.api.getLiveFocus();
     if (!live) return { text: copy.focus.none() };
-    const derived = deriveFocusNow(live, Date.now());
+    const derived = deriveFocusNow(live, ctx.zone.nowMs());
     try {
       await ctx.api.stopFocus({ version: live.version, outcome: "finish" });
       return { text: copy.focus.stopped(derived.completedIntervals) };
@@ -130,7 +130,7 @@ const stop = defineSubcommand({
         return renderFocus(
           fresh,
           copy.focus.raceLost(),
-          Date.now(),
+          ctx.zone.nowMs(),
           ctx.zone.timezone,
         );
       }
@@ -138,7 +138,7 @@ const stop = defineSubcommand({
         await ctx.api.stopFocus({ version: fresh.version, outcome: "finish" });
         return {
           text: copy.focus.stopped(
-            deriveFocusNow(fresh, Date.now()).completedIntervals,
+            deriveFocusNow(fresh, ctx.zone.nowMs()).completedIntervals,
           ),
         };
       } catch (retryErr) {
@@ -148,7 +148,7 @@ const stop = defineSubcommand({
           ? renderFocus(
               latest,
               copy.focus.raceLost(),
-              Date.now(),
+              ctx.zone.nowMs(),
               ctx.zone.timezone,
             )
           : { text: copy.focus.stopped(derived.completedIntervals) };
@@ -166,7 +166,7 @@ const status = defineSubcommand({
     // An empty 200 means "nothing running" — never a 404, so this branch is
     // genuinely "no timer" rather than a swallowed error (docs/BOT.md).
     return live
-      ? renderFocus(live, undefined, Date.now(), ctx.zone.timezone)
+      ? renderFocus(live, undefined, ctx.zone.nowMs(), ctx.zone.timezone)
       : { text: copy.focus.none() };
   },
 });
@@ -190,7 +190,7 @@ async function mutate(
     return renderFocus(
       await apply(live.version),
       successText,
-      Date.now(),
+      ctx.zone.nowMs(),
       ctx.zone.timezone,
     );
   } catch (err) {
@@ -202,7 +202,7 @@ async function mutate(
       return renderFocus(
         fresh,
         copy.focus.raceLost(),
-        Date.now(),
+        ctx.zone.nowMs(),
         ctx.zone.timezone,
       );
     }
@@ -210,7 +210,7 @@ async function mutate(
       return renderFocus(
         await apply(fresh.version),
         successText,
-        Date.now(),
+        ctx.zone.nowMs(),
         ctx.zone.timezone,
       );
     } catch (retryErr) {
@@ -222,7 +222,7 @@ async function mutate(
         ? renderFocus(
             latest,
             copy.focus.raceLost(),
-            Date.now(),
+            ctx.zone.nowMs(),
             ctx.zone.timezone,
           )
         : { text: copy.focus.none() };
@@ -244,6 +244,12 @@ function isConflict(err: unknown): boolean {
  * Exported because the focus watcher re-renders the same card when the session
  * changes elsewhere — one renderer, so a bot-edited message and a
  * command-produced one can never disagree about what the timer looks like.
+ *
+ * `nowMs` defaults to the host clock rather than requiring one, because the
+ * watcher redraws on a server tick with no invocation behind it and therefore
+ * no `ZoneContext` to ask. Every call from a command passes `ctx.zone.nowMs()`
+ * instead: inside a command there IS a person's clock, and reading a second one
+ * would mean the card's "Ends" could disagree with the reply that carries it.
  */
 export function renderFocus(
   session: LiveFocusSession,
