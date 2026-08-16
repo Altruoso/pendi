@@ -1088,14 +1088,22 @@ describe('seriesColors', () => {
 		expect([...COMPARISON_PALETTE]).toEqual([...UI_COMPARISON_PALETTE]);
 	});
 
-	it('is built only from tokens the accent axis cannot touch', () => {
+	it('is built only from mark tokens the accent axis cannot touch', () => {
 		// `@pendi/ui` additionally proves every one of these is defined in EVERY
 		// theme block of app.css; here we only guard the shape, so a token that is
 		// accent-driven (or misspelled into nothing) cannot reach a member's line.
+		//
+		// The `-mark` suffix is load-bearing, not decoration. A series line is a
+		// graphical object drawn on the chart's own surface, so it owes 3:1 there,
+		// and the raw hues do not pay it — bare on Dawn, `--mind` measures 2.49 and
+		// `--leisure` 2.74. The sibling is the same hue and chroma moved in
+		// lightness only, so requiring it here costs the palette none of its
+		// separation and makes a revert to the raw hue fail loudly instead of
+		// silently dimming eight lines back under the floor.
 		expect(COMPARISON_PALETTE).toHaveLength(8);
 		for (const color of COMPARISON_PALETTE) {
 			expect(color).not.toMatch(/--chart-\d|--primary|--ring/);
-			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)\)$/);
+			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)-mark\)$/);
 		}
 	});
 
