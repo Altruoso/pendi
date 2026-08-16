@@ -13,6 +13,7 @@ import type {
 	ChatPlatformKind,
 	IntegrationLink
 } from '@pendi/types';
+import { isGone } from './api-errors.js';
 
 /** How each platform is written for a person. The link row stores the enum; only
  *  this map (and an adapter) ever spells a brand — adding Slack is a value here,
@@ -53,10 +54,12 @@ export interface ApprovalPort {
 /** A 404 means the code is spent, expired, or was never real — the server
  *  deliberately does not distinguish them, because an endpoint that did would be
  *  an oracle for guessing codes. All three have the same answer for the person
- *  reading the page: ask the bot for a fresh link. */
-function isMissing(err: unknown): boolean {
-	return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === 404;
-}
+ *  reading the page: ask the bot for a fresh link.
+ *
+ *  The test itself is {@link isGone}, shared with the stores that ask the same
+ *  question of the same client. This module keeps only the sentence about what a
+ *  404 MEANS here, which is the part that is local to approvals. */
+const isMissing = isGone;
 
 /**
  * Read a pending code so the page can name what is asking.

@@ -1194,6 +1194,59 @@ describe('MediaComparisonsService', () => {
     expect(row?.media).toBe('m-friend');
   });
 
+  it('leaves a watcher invitation offering the watcher door after a bind is turned down', async () => {
+    // The whole point of recording the kind on the PENDING row: it says what
+    // was offered until the person answers it. Binding is not an answer — it
+    // never touches `status` — so letting it write `kind: 'participant'` would
+    // close the door they were actually offered without them agreeing to have
+    // their position shown, by a step they took before deciding anything.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ inviteAs: 'watcher' }) as never,
+    );
+
+    await expect(
+      w.svc.bind(FRIEND, cmp.id, { mediaId: 'm-friend' } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const row = w.members.get(memberKey(cmp.id, FRIEND));
+    expect(row?.kind).toBe('watcher');
+    expect(row?.status).toBe('pending');
+    expect(row?.media).toBeUndefined();
+
+    // …and the door that was offered still opens, which is the property the
+    // refusal exists to keep.
+    await w.svc.accept(FRIEND, cmp.id, {} as never);
+    const answered = w.members.get(memberKey(cmp.id, FRIEND));
+    expect(answered?.kind).toBe('watcher');
+    expect(answered?.status).toBe('accepted');
+  });
+
+  it('turns down a bind on an invitation to participate too, and names the step that settles it', async () => {
+    // One rule for every unanswered invitation, not one per kind. Binding
+    // cannot accept anybody, so a pending bind that "worked" left this person
+    // exactly where it found them — invited, absent from the progress list, and
+    // believing otherwise. The refusal points at the door that does the whole
+    // thing in one act.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+
+    const message = await refusal(
+      w.svc.bind(FRIEND, cmp.id, { mediaId: 'm-friend' } as never),
+    );
+    expect(message).toBe(
+      'Accept the invitation first — your copy can come with it.',
+    );
+    expect(w.members.get(memberKey(cmp.id, FRIEND))?.media).toBeUndefined();
+
+    // And that door does take the copy, so the refusal is directions rather
+    // than a wall.
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    const answered = w.members.get(memberKey(cmp.id, FRIEND));
+    expect(answered?.status).toBe('accepted');
+    expect(answered?.media).toBe('m-friend');
+  });
+
   it('lets a watcher who already accepted become a participant later', async () => {
     const w = build(twoFriends());
     const cmp = await w.svc.create(
@@ -1343,6 +1396,30 @@ describe('MediaComparisonsService', () => {
     // upgraded the kind alongside it.
     const row = w.members.get(memberKey(cmp.id, FRIEND));
     w.members.set(memberKey(cmp.id, FRIEND), { ...row!, media: 'm-friend' });
+
+    expect(
+      (await w.svc.progress(OWNER, cmp.id)).progress.map((p) => p.userId),
+    ).toEqual([OWNER]);
+  });
+
+  it('keeps an unanswered invitation out of the progress even though it carries a copy', async () => {
+    // The accepted filter, on its own. Every other test in the row passes here
+    // by construction — the kind is `participant`, the copy is bound and is a
+    // copy of THIS title, the friendship is live and nobody is blocked — so the
+    // only thing that can leave this member out is the status, and it must.
+    //
+    // Nothing writes this row any more — the guard on `bind` closed the route
+    // that could, so this is defence in depth rather than a live case. Whether
+    // one is STORED anywhere is a question about production data that this file
+    // cannot answer, and the filter does not rest on the answer: it is the last
+    // thing standing between a stored inconsistency and somebody's position
+    // going in front of people who never asked for it.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    const row = w.members.get(memberKey(cmp.id, FRIEND))!;
+    expect(row.status).toBe('pending');
+    expect(row.kind).toBe('participant');
+    w.members.set(memberKey(cmp.id, FRIEND), { ...row, media: 'm-friend' });
 
     expect(
       (await w.svc.progress(OWNER, cmp.id)).progress.map((p) => p.userId),

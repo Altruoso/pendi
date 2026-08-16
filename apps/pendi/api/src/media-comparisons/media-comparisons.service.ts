@@ -491,6 +491,19 @@ export class MediaComparisonsService {
    * convenience: untracking a title and adding it back mints a NEW row id, so a
    * binding can genuinely dangle, and re-binding is the repair.
    *
+   * **This is something a MEMBER does, so an unanswered invitation is refused
+   * here.** {@link MediaComparisonMemberRepository.bind} writes
+   * `kind: 'participant'` in the same statement as the media row, which is right
+   * for somebody who is already in and wrong for a PENDING row: that row records
+   * what was OFFERED until it is answered, and overwriting it would take the
+   * watcher door away from somebody who was invited to watch — converting them
+   * into a member whose position is on show without them ever agreeing to be
+   * seen. Refusing costs that person nothing, because binding never touches
+   * `status`: a pending bind left them exactly as pending as it found them, out
+   * of the progress list and out of {@link progress} itself. The one act that
+   * settles the arrangement is {@link accept}, and it carries a `mediaId` of its
+   * own.
+   *
    * Ownership AND the title are re-checked here and not just on accept: the bind
    * is the only thing that decides whose progress the others see, and a row for
    * a different title would quietly make this comparison about two different
@@ -508,6 +521,11 @@ export class MediaComparisonsService {
     req: BindMediaComparisonRequest,
   ): Promise<MediaComparison> {
     const ctx = await this.loadForMember(userId, id);
+    if (ctx.me.status !== 'accepted') {
+      throw new BadRequestException(
+        'Accept the invitation first — your copy can come with it.',
+      );
+    }
     await this.requireOwnMedia(userId, req.mediaId, ctx.comparison);
     await this.members.bind(id, userId, req.mediaId);
 
