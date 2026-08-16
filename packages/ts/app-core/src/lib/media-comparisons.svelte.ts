@@ -25,9 +25,10 @@
 //    the `mediaComparison.changed` an earlier draft of this comment predicted —
 //    for this one. Reusing the tracker's event was never an option: the two ids
 //    come from different tables, so an id that collided would make one feature's
-//    event refetch the other feature's row. Until something subscribes,
-//    everything here refreshes on the viewer's own writes and on mount, and the
-//    API still has to publish the event before subscribing to it does anything.
+//    event refetch the other feature's row. The API publishes it now — on every
+//    membership change, and on the two writes that move a position, a mark and
+//    an untrack — so the missing half is exactly this one: until something here
+//    subscribes, everything refreshes on the viewer's own writes and on mount.
 //
 //    Wiring it means a `start()` here like comparisons.svelte.ts's, composed
 //    from what this store already has: `#invalidateProgress(id)` for a position

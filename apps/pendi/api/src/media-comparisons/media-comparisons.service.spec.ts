@@ -4,7 +4,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { MediaComparisonMemberRow, MediaComparisonRow } from '@pendi/data';
+import { toChatNudgeData } from '@pendi/events';
 import type { TrackedMedia } from '@pendi/types';
+import { MediaComparisonFanoutService } from './media-comparison-fanout.service';
 import { MediaComparisonsService } from './media-comparisons.service';
 
 /**
@@ -298,6 +300,38 @@ function build(seed: Seed = {}) {
     }),
   };
 
+  /** Every realtime frame that reached the socket, in order — the `type` kept
+   *  alongside the ids because half of what these tests pin is that this feature
+   *  never publishes `comparison.changed`, whose id addresses the other table. */
+  const emits: Array<{
+    ids: string[];
+    type: string;
+    comparisonId: string;
+  }> = [];
+  const realtime = {
+    emitToUsers: jest.fn(
+      (ids: Iterable<string>, ev: { type: string; comparisonId: string }) => {
+        emits.push({
+          ids: [...ids],
+          type: ev.type,
+          comparisonId: ev.comparisonId,
+        });
+      },
+    ),
+  };
+  // A REAL fan-out over the same fakes the reads use, not a stub. Its whole job
+  // is deciding who may hear a thing, and it decides that with the same two
+  // functions `loadForMember` filters a read with — so a stub here would let the
+  // two drift and every consent test below would be pinning only half of it.
+  const fanout = new MediaComparisonFanoutService(
+    comparisonsRepo as never,
+    membersRepo as never,
+    friendshipsRepo as never,
+    circleMembersRepo as never,
+    blocks as never,
+    realtime as never,
+  );
+
   const svc = new MediaComparisonsService(
     comparisonsRepo as never,
     membersRepo as never,
@@ -308,11 +342,13 @@ function build(seed: Seed = {}) {
     userResolver as never,
     users as never,
     blocks as never,
+    fanout,
     notifications as never,
   );
 
   return {
     svc,
+    fanout,
     comparisons,
     members,
     friends,
@@ -321,6 +357,7 @@ function build(seed: Seed = {}) {
     trackedRepo,
     countersRepo,
     pushes,
+    emits,
     blockPairs,
     /** Block after the fact, the way a real one lands: mid-comparison. */
     block: (a: string, b: string) => blockPairs.add(pairKey(a, b)),
@@ -1571,36 +1608,108 @@ describe('MediaComparisonsService', () => {
     expect(w.pushes[0].payload.body).toBe('They are following along now.');
   });
 
-  it('sends no entityId, so no tap can deep-link a media id into the tracker comparison route', async () => {
-    // `PushNotificationData.kind` is a closed enum whose `comparison` value has
-    // a written tap contract: open `/social/compare/<entityId>`, which is the
-    // TRACKER comparison's route. Shipping the id under THAT kind would
-    // deep-link every invitation into a lookup against the wrong table — so it
-    // is omitted and all three routers fall back to `/social`.
+  it('sends the id under `mediaComparison`, the one kind that resolves it against this table', async () => {
+    // **The kind and the id are ONE assertion, and this is the inverted form of
+    // a test that used to demand no id at all.** `PushNotificationData.kind` is
+    // a closed enum with a written tap contract per value: `comparison` resolves
+    // `entityId` against `tracker_comparison` (`/social/compare/<entityId>`),
+    // and `mediaComparison` resolves it against THIS table
+    // (`/social/watch/<entityId>`). Before that second value existed the id had
+    // to be withheld, and this test demanded it was — which cost every
+    // invitation its tap, since the `/social` fallback is the people-only tab
+    // and watching-together is not surfaced there at all.
     //
-    // This pins a KNOWN BROKEN TAP rather than a preference: the view lives at
-    // `/social/watch/<comparisonId>` and is not surfaced on the `/social` root
-    // at all, so the fallback lands on the people-only tab with the invitation
-    // nowhere in sight. The push is still sent — an invitation nobody hears
-    // about is worse than one that takes two taps.
-    //
-    // **A `mediaComparison` kind now EXISTS, and that is not the trigger to
-    // delete this.** The service still publishes `kind: 'comparison'`, so the
-    // broken tap this pins is still real, and deleting the assertion on the
-    // strength of the kind existing would retire the only thing holding the id
-    // back from the wrong route. The trigger is the publish below changing to
-    // `kind: 'mediaComparison'` WITH the id — at which point this becomes an
-    // assertion that the id IS sent, under that kind, rather than nothing.
+    // So this asserts the PAIR, and the pair is what a future edit must not
+    // split. Assert the kind and not just the presence of an id: an id sent back
+    // under `comparison` would satisfy "an entityId travelled" while pointing
+    // every tap at a lookup against the wrong rows, and a miss there looks
+    // exactly like a comparison that was deleted.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();
-    expect(w.pushes[0].payload.data.entityId).toBeUndefined();
-    // `collapseKey` is the one field that DOES carry the id, and that is fine —
-    // it is a de-duplication key, never a route. It is namespaced so it can
-    // never collide with a tracker comparison's for the same id.
+    expect(w.pushes[0].payload.data.kind).toBe('mediaComparison');
+    expect(w.pushes[0].payload.data.entityId).toBe(cmp.id);
+    // `collapseKey` carries the id too, and always has — it is a de-duplication
+    // key, never a route. It stays namespaced so it can never collide with a
+    // tracker comparison's for the same id.
     expect(w.pushes[0].payload.data.collapseKey).toBe(
       `media-comparison-invite-${cmp.id}`,
     );
+  });
+
+  it('sends the same pair when somebody joins, not just when they are invited', async () => {
+    // The join push is a second publisher of the same tap contract, and it was
+    // the one the old test did not cover — so switching only the invite would
+    // have left "Sam is following along now" landing on `/social` with nothing
+    // to show. Both must carry the kind, and each its own collapse key.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    w.pushes.length = 0;
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+    expect(w.pushes[0].payload.data.kind).toBe('mediaComparison');
+    expect(w.pushes[0].payload.data.entityId).toBe(cmp.id);
+    expect(w.pushes[0].payload.data.collapseKey).toBe(
+      `media-comparison-joined-${cmp.id}-${FRIEND}`,
+    );
+  });
+
+  it('survives the chat narrowing with the id intact and the actor gone', async () => {
+    // **The half neither side can check alone.** The chat wire carries
+    // `ChatNudgeData`, an allowlist COPY built by the real `toChatNudgeData` —
+    // so the id this service now sends is only useful if it survives that
+    // narrowing, and the Discord renderer's guard is `entityId ? route :
+    // fallback`. Before the switch, every watching-together nudge took the
+    // fallback and no leak could be hiding behind an id that was never sent.
+    // Sending one is what puts the two halves in contact, so they are checked
+    // together here, against the real narrowing rather than a re-description of
+    // it.
+    //
+    // `nudgePath('mediaComparison', id)` → `/social/watch/:id` is proved in the
+    // bot's own suite; what this pins is that the bot is HANDED the kind and the
+    // id it needs to get there.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    const narrowed = toChatNudgeData(w.pushes[0].payload.data as never);
+    expect(narrowed.kind).toBe('mediaComparison');
+    expect(narrowed.entityId).toBe(cmp.id);
+    // Read back through an index signature for the two assertions below: the
+    // fields being checked for are ones `ChatNudgeData` does not declare, which
+    // is the point — the type says they cannot be here and this says they are
+    // not, and only the second survives a payload built with `as never`.
+    const bag = narrowed as unknown as Record<string, unknown>;
+
+    // And the thing the id must not drag along with it. `actorId` is a Pendi
+    // user id and the join push interpolates one into its collapse key, which is
+    // exactly why the narrowing drops the first and digests the second. Asserted
+    // over the SERIALISED bytes and against every id in play, because "no
+    // actorId key" would pass while the value rode along inside another field.
+    const wire = JSON.stringify(narrowed);
+    for (const id of [OWNER, FRIEND, THIRD, WATCHER]) {
+      expect(wire).not.toContain(id);
+    }
+    expect(bag.actorId).toBeUndefined();
+    expect(bag.collapseKey).toBeUndefined();
+    expect(narrowed.collapseTag).toEqual(expect.any(String));
+  });
+
+  it('keeps a Pendi user id off the wire on the JOIN push, where the key contains one', async () => {
+    // The invite key names only the comparison; the JOIN key interpolates the
+    // joiner's user id. So this is the publisher where a verbatim `collapseKey`
+    // would leak, and the one the digest exists for.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    w.pushes.length = 0;
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+    expect(w.pushes[0].payload.data.collapseKey).toContain(FRIEND);
+    const narrowed = toChatNudgeData(w.pushes[0].payload.data as never);
+    expect(JSON.stringify(narrowed)).not.toContain(FRIEND);
+    // Still addressable: the digest replaced the key without costing the tap.
+    expect(narrowed.entityId).toBe(cmp.id);
   });
 
   it('refuses to start with somebody you blocked, even if the friendship survived', async () => {
@@ -1640,5 +1749,108 @@ describe('MediaComparisonsService', () => {
     expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
     expect(w.members.get(memberKey(cmp.id, THIRD))?.status).toBe('pending');
     expect(w.pushes.flatMap((p) => p.ids)).toEqual([THIRD]);
+  });
+});
+
+/**
+ * Every write announces itself.
+ *
+ * `media-comparison-fanout.spec.ts` proves the fan-out decides its audience
+ * correctly; this proves the service ASKS it to. The two are separate failures
+ * and only the second is silent — a write path that simply never calls it leaves
+ * a correct fan-out sitting unused, which is the exact state this feature was in
+ * before, and no test of the fan-out alone would notice.
+ *
+ * The actor is dropped from every one of these: their own client is holding the
+ * HTTP response and already knows what it did.
+ */
+describe('MediaComparisonsService — the live cue on each write', () => {
+  const idsFor = (emits: Array<{ ids: string[]; type: string }>): string[] =>
+    [...new Set(emits.flatMap((e) => e.ids))].sort();
+
+  it('announces a comparison being started, to the person invited', async () => {
+    const w = build(twoFriends());
+    await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+    // The pending invitee hears it: the invitation IS the news, and this is what
+    // makes it appear in an open client at the moment the push goes out rather
+    // than on next refresh.
+    expect(idsFor(w.emits)).toEqual([FRIEND]);
+    expect(w.emits.every((e) => e.type === 'media.comparison.changed')).toBe(
+      true,
+    );
+  });
+
+  it('announces an accept, a rebind, and a leave', async () => {
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await settle();
+
+    w.emits.length = 0;
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    expect(idsFor(w.emits)).toEqual([OWNER]);
+
+    w.emits.length = 0;
+    await w.svc.bind(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    expect(idsFor(w.emits)).toEqual([OWNER]);
+
+    // Leaving reaches the steward AND the leaver — whose own devices have to
+    // drop a comparison they are no longer a member of, and who is not in the
+    // membership rows any more to be found by the ordinary path.
+    w.emits.length = 0;
+    await w.svc.leave(FRIEND, cmp.id);
+    expect(idsFor(w.emits)).toEqual([FRIEND, OWNER].sort());
+  });
+
+  it('announces a deletion to people whose rows it just deleted', async () => {
+    // The ordering is the whole test: the audience is resolved BEFORE the member
+    // rows go, because afterwards there is nobody left to work out who needed
+    // telling — and a client that never hears keeps showing a comparison that no
+    // longer exists until it is reloaded.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+
+    w.emits.length = 0;
+    await w.svc.remove(OWNER, cmp.id);
+    expect(idsFor(w.emits)).toEqual([FRIEND]);
+    expect(w.emits[0]?.type).toBe('media.comparison.changed');
+    // And the rows really are gone, so this could only have come from an
+    // audience captured first.
+    expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
+  });
+
+  it('tells nobody about a display edit that changed nothing', async () => {
+    // `update` returns early on an empty patch, so there is no change to
+    // announce — and a cue with nothing behind it costs every member a refetch.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+
+    w.emits.length = 0;
+    await w.svc.update(OWNER, cmp.id, {} as never);
+    expect(w.emits).toEqual([]);
+
+    // Control: a real edit does announce, so the assertion above is the early
+    // return doing the work and not a fan-out that is never called at all.
+    await w.svc.update(OWNER, cmp.id, { title: 'Frieren' } as never);
+    expect(idsFor(w.emits)).toEqual([FRIEND]);
+  });
+
+  it('leaves an ex-friend out of the cue, exactly as it leaves them out of the read', async () => {
+    // The service reads `liveIds`/`visibleIds` THROUGH the fan-out, so this is
+    // the property that split cannot break: somebody a read would not show is
+    // somebody a cue does not reach.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    await settle();
+
+    w.friends.clear();
+    w.emits.length = 0;
+    await w.svc.update(OWNER, cmp.id, { title: 'Frieren' } as never);
+    expect(w.emits.flatMap((e) => e.ids)).not.toContain(FRIEND);
   });
 });

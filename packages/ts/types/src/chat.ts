@@ -393,13 +393,22 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    * progress alike: splitting them would leak WHICH member just watched an
    * episode to everyone on the stream.
    *
-   * **NOTHING PUBLISHES THIS YET, and nothing subscribes** — unlike
-   * `comparison.changed` directly above, which is live on both ends. The two
-   * docstrings are the same shape, so there is nothing at this definition site
-   * to tell the wired variant from the dead one except this sentence. The read
-   * that WILL resolve its audience is
-   * `MediaComparisonMemberRepository.listByMedia`, which exists and is
-   * unit-tested and has no production caller.
+   * **PUBLISHED ON BOTH ITS WRITE SIDES, AND NOTHING SUBSCRIBES YET** — unlike
+   * `comparison.changed` directly above, which is live on both ends.
+   * `MediaComparisonFanoutService` emits it on every membership change, and on
+   * the two app write paths that move where a member stands: an episode marked,
+   * and the copy untracked, which moves that member's position to nowhere. The
+   * read that resolves that second audience is
+   * `MediaComparisonMemberRepository.listByMedia`, which the fan-out now calls
+   * in production.
+   *
+   * What is missing is the RECEIVING end: nothing calls
+   * `onLive('media.comparison.changed')` on any client, so the cue is correct on
+   * the wire and not yet delivered anywhere — the stores that would act on it
+   * still invalidate themselves locally off their own writes. The two docstrings
+   * are the same shape, so there is nothing at this definition site to tell the
+   * fully-wired neighbour from this half-wired one except this sentence.
+   * docs/MESSAGING.md names the ends that are still open.
    */
   z.object({
     type: z.literal("media.comparison.changed"),

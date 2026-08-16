@@ -33,16 +33,23 @@ import type { PushPayload } from './senders/sender';
 const STEWARD = 'usr_7f3a91c2';
 const JOINER = 'usr_b40e58da';
 
-/** The `pushJoined` notice from `media-comparisons.service.ts`, verbatim. Its
- *  collapse key interpolates an actor id and its data bag carries the same id,
- *  which makes it the strictest notice the narrowing has to survive. */
-const JOINED_COLLAPSE_KEY = `media-comparison-joined-cmp_42-${JOINER}`;
+/** The `pushJoined` notice from `media-comparisons.service.ts`, verbatim — and
+ *  it has to STAY verbatim, which is why the kind and the `entityId` below moved
+ *  when that publisher did. Its collapse key interpolates an actor id and its
+ *  data bag carries the same id, which makes it the strictest notice the
+ *  narrowing has to survive; now that it also carries an `entityId`, it exercises
+ *  the case where something legitimately DOES survive alongside the ids that must
+ *  not. A fixture that quietly kept the old shape would go on proving the
+ *  narrowing against a payload nobody sends. */
+const COMPARISON_ID = 'cmp_42';
+const JOINED_COLLAPSE_KEY = `media-comparison-joined-${COMPARISON_ID}-${JOINER}`;
 const joinedPayload: PushPayload = {
   title: 'Alex is watching Severance with you',
   body: 'You will see how far along they are now.',
   data: {
-    kind: 'comparison',
+    kind: 'mediaComparison',
     actorId: JOINER,
+    entityId: COMPARISON_ID,
     collapseKey: JOINED_COLLAPSE_KEY,
   },
 };
@@ -165,12 +172,22 @@ describe('seam — a real notification reaches the wire the bot binds', () => {
     expect(wire).not.toContain('actorId');
     expect(wire).not.toContain('collapseKey');
 
-    // What DID survive: two of the four allowed fields. This notice sets no
-    // `entityId` (media comparisons deliberately withhold it — the `comparison`
-    // tap contract points at the TRACKER route) and no `date`, and the
-    // narrowing copies only what is present rather than filling blanks.
+    // What DID survive: three of the four allowed fields. The `entityId` is the
+    // COMPARISON's id — not a person's — so it is exactly what the narrowing is
+    // meant to let through, and it is what gives the nudge a working door on
+    // `/social/watch/<id>`. No `date`, and the narrowing copies only what is
+    // present rather than filling blanks.
+    //
+    // Asserted as the whole key set rather than field by field: this is the test
+    // that would notice a fifth field appearing, which is the only way a new id
+    // reaches the wire without anybody deciding it should.
     const { data } = p.client.emitted[0].payload;
-    expect(Object.keys(data).sort()).toEqual(['collapseTag', 'kind']);
+    expect(Object.keys(data).sort()).toEqual([
+      'collapseTag',
+      'entityId',
+      'kind',
+    ]);
+    expect(data.entityId).toBe(COMPARISON_ID);
     expect(data.collapseTag).toBe(
       createHash('sha256')
         .update(JOINED_COLLAPSE_KEY)

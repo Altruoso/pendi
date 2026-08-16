@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { MediaComparisonFanoutModule } from './media-comparison-fanout.module';
 import { MediaComparisonsController } from './media-comparisons.controller';
 import { MediaComparisonsService } from './media-comparisons.service';
 
@@ -11,39 +12,34 @@ import { MediaComparisonsService } from './media-comparisons.service';
  * `NotificationsModule` sends the invitation so blocks, prefs and quiet hours
  * are honoured by the one place that knows about them.
  *
- * **No fan-out module, unlike the tracker comparison's**, and the absence is
- * deliberate rather than an omission — but not for the reason the shape
- * suggests. `ComparisonFanoutModule` does not exist because fan-out is big; it
- * exists so BOTH sides can import it, since `TrackerComparisonsModule` already
- * imports `TrackerModule` (to read a derived member's series) and importing the
- * comparisons module back from the tracker module would close that loop into a
- * dependency cycle. Read that module's own doc before changing anything here.
+ * **`MediaComparisonFanoutModule` carries the live-update fan-out**, exactly as
+ * `ComparisonFanoutModule` does for the tracker comparison, and for the same
+ * reason rather than for symmetry: BOTH sides import it. This module publishes
+ * `media.comparison.changed` on every membership change, and `MediaModule`
+ * publishes it from the write paths that move where a member stands — a mark
+ * and an untrack (`MediaController.updateTracked` / `untrack` → `listByMedia`)
+ * — the second caller that made the split necessary.
  *
- * Nothing needs the split yet: `liveIds`/`visibleIds` are free functions in
- * `comparison-audience.ts` that this service calls directly, and nothing here
- * fans a realtime cue out. The variant this was waiting on now EXISTS —
- * `media.comparison.changed` in `@pendi/types`, separate from
- * `comparison.changed` because that id addresses the TRACKER comparison table —
- * but no code publishes it yet.
- *
- * **When something does, the second caller is the episode-marking write
- * path (`MediaController.updateTracked` → `listByMedia`), and the cycle
- * question becomes live.** Today it is not, and only because of one fact worth
- * stating rather than leaving for someone to rediscover: this module reaches
- * `TrackedMediaRepository` through the GLOBAL `DbModule`, not through
- * `MediaModule`. So the standing condition is:
+ * That second caller is why the sibling exists rather than `MediaModule` simply
+ * importing THIS module for the one service it wants. The standing condition
+ * still holds and is what the sibling protects:
  *
  *   **`MediaModule` may import this module, but this module must never import
  *   `MediaModule`.**
  *
  * Wire `MediaModule` in here for any convenience at all and the loop closes —
- * which is precisely the cycle `ComparisonFanoutModule` was carved out to avoid,
- * arrived at from the other direction. If this module ever genuinely needs
- * something only `MediaModule` provides, the answer is a fan-out sibling both
- * sides import, not an edge back.
+ * precisely the cycle `ComparisonFanoutModule` was carved out to avoid, arrived
+ * at from the other direction. Note the one fact that keeps this module's side
+ * clean: it reaches `TrackedMediaRepository` through the GLOBAL `DbModule`, not
+ * through `MediaModule`.
+ *
+ * The consent rule itself still lives where it always did — `liveMemberIds` and
+ * `visibleMemberIds` are free functions in `comparison-audience.ts`. The sibling
+ * only wraps them, and this module's service reads them THROUGH that wrapper so
+ * a read and a fan-out can never answer "who is in this" differently.
  */
 @Module({
-  imports: [NotificationsModule],
+  imports: [MediaComparisonFanoutModule, NotificationsModule],
   controllers: [MediaComparisonsController],
   providers: [MediaComparisonsService],
 })
