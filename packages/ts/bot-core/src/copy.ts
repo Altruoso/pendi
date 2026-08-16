@@ -64,15 +64,29 @@ function window(ahead: number): string {
 /**
  * A window of days already behind, said the way a person would.
  *
- * The mirror of {@link window}, and it exists because that one looks FORWARD.
- * Every caller of `window` is `/free` or `/hangout`, asking what is still to
- * come; a retrospective reading borrowed it and printed "the next 14 days" over
- * a fortnight of medians — a future-tense header on numbers that are entirely
+ * The mirror of {@link window}, and it exists because that one looks FORWARD. A
+ * retrospective reading borrowed it and printed "the next 14 days" over a
+ * fortnight of medians — a future-tense header on numbers that are entirely
  * past, beside a row saying "nothing logged in this stretch".
  *
- * So this window ENDS today rather than starting there: one day is today, two
- * are today and yesterday. Same off-by-one care as the forward one, in the
- * other direction — the day you are standing in belongs to the count.
+ * This window ENDS today rather than starting there: one day is today, two are
+ * today and yesterday. Same off-by-one care as the forward one, in the other
+ * direction — the day you are standing in belongs to the count.
+ *
+ * **Which to reach for, because adding a mirror made every existing call site of
+ * the original a place to pick the wrong one.** That is the cost of a helper
+ * like this and it is paid once, here, rather than by each author deriving it:
+ *
+ *  - **`pastWindow` — exactly ONE caller**, `compare.metricHeader`. Its window
+ *    is built backwards from today (`from = addDays(to, -(WINDOW_DAYS - 1))`),
+ *    so everything under that header has already happened.
+ *  - **`window` — everything else.** `/free` and `/hangout` both ask what is
+ *    still to come; `getCircleAvailability` is a lookahead by construction.
+ *
+ * The test is the READ, never the sentence: ask which direction the call that
+ * produced the numbers went. Getting it backwards here is not a typo, it is a
+ * reply that describes the wrong fortnight — and it has now happened once in
+ * each direction, the second time while fixing the first.
  */
 function pastWindow(back: number): string {
   if (back <= 1) return "today";
@@ -1114,8 +1128,12 @@ export const copy = {
     weeklyWhen: (days: string, clock: string) => `Every ${days} at ${clock}`,
     noWindows: (name: string, days: number) =>
       `No stretch where ${short(name, 40)} is free together in ${window(days)}. Worth trying a wider window?`,
+    /** Free time is a LOOKAHEAD — `getCircleAvailability(circle.id, days)` asks
+     *  what is still to come — so this takes {@link window} like `noWindows`
+     *  and `windowCard` either side of it. All three describe one read and must
+     *  point the same way. */
     windowsHeader: (name: string, days: number) =>
-      `When ${short(name, 40)} is free — ${pastWindow(days)}:`,
+      `When ${short(name, 40)} is free — ${window(days)}:`,
     /** One shared window. Says how many of the circle it covers, because a
      *  window that suits three of eight is a different proposition from one
      *  that suits all eight. */
@@ -1519,8 +1537,13 @@ export const copy = {
      * it were still coming; this line is reached for the SAME three tenses and
      * so may not carry a word that picks one. "Nothing shaped for the 3rd yet"
      * about a day that ended a week ago is that exact bug, one function lower.
-     * Without it the sentence is true in all three — and matches `day.empty`
-     * word for word, which is what the paragraph above claims.
+     * Dropping it makes the sentence true in all three.
+     *
+     * It is not `day.empty` verbatim and should not be: that one says
+     * "scheduled", about the blocks on a day, and this one says "shaped", about
+     * how a cycle's hours fell across the quotas somebody tends. Two readings of
+     * one situation, which is why the claim above is the same thing in the same
+     * voice rather than the same words.
      */
     empty: (date: string) => `Nothing shaped for ${date}. An open day.`,
     /** The card's own title, for the reply's words. */

@@ -346,16 +346,6 @@ async function renderComparison(
 }
 
 /**
- * An invitation the bot shows and does not answer — with the door to the place
- * that does answer it.
- *
- * Both entrances to a waiting row land here (`/compare open` and `/compare
- * card`), so the sentence and its button cannot come apart. The button is the
- * pattern `ctx.links.appUrl` exists for: this is a blocked ACTION rather than an
- * empty state, and the shelf's own select row leads into it, so leaving it as
- * words would name a place and hand over no way of getting there.
- */
-/**
  * Whether this is genuinely a comparison of one.
  *
  * **Counts every member, not the accepted ones**, and the difference is a state
@@ -375,6 +365,22 @@ function alone(
   return members.length <= 1;
 }
 
+/**
+ * An invitation the bot shows and does not answer — with the door to the place
+ * that does answer it.
+ *
+ * Both entrances to a waiting row land here (`/compare open` and `/compare
+ * card`), so the sentence and its button cannot come apart. The button is the
+ * pattern `ctx.links.appUrl` exists for: this is a blocked ACTION rather than an
+ * empty state, and the shelf's own select row leads into it, so leaving it as
+ * words would name a place and hand over no way of getting there.
+ *
+ * **Its label is `copy.compare.openButton`, not `copy.track.createButton`**,
+ * though the two are the same two words. That one is the tracker-creation door
+ * and docs/BOT.md records it as already load-bearing for every nudge in the
+ * product — rewording it for trackers rewords them all — so this does not become
+ * a fourth caller of a string somebody is being asked to untangle.
+ */
 function answerInApp(ctx: BotCtx, subject: string): Reply {
   return {
     text: copy.compare.answerInApp(subject),

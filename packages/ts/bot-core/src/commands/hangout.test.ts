@@ -122,6 +122,43 @@ describe("a guild channel is not a circle", () => {
     expect(reply.text).toContain("Fri 14 Aug 18:00–20:00");
   });
 
+  it("heads a lookahead read with a lookahead window", async () => {
+    // `getCircleAvailability(circle.id, days)` asks what is still to COME, so
+    // all three strings describing that read — the header, the empty line and
+    // the card title — have to point forward together.
+    //
+    // Nothing asserted this, and a helper added for a retrospective header
+    // elsewhere was applied here by a too-broad substitution: the reply read
+    // "When Weekend Crew is free — the last 14 days:" beneath a card titled
+    // "Weekend Crew — the next 14 days". Neither the type checker nor the suite
+    // noticed, because both spellings are a valid string in a valid slot.
+    const reply = await run(
+      "when",
+      {},
+      {
+        getCircles: async () => [circle()],
+        getCircleAvailability: async () => ({
+          members: [
+            { userId: "user:1", shares: true },
+            { userId: "user:2", shares: true },
+          ],
+          windows: [
+            {
+              date: "2026-08-14",
+              start: "18:00",
+              end: "20:00",
+              userIds: ["user:1", "user:2"],
+            },
+          ],
+        }),
+      },
+    );
+    expect(reply.text.split("\n")[0]).toBe(
+      "When Sunday crew is free — the next 7 days:",
+    );
+    expect(reply.text).not.toContain("the last");
+  });
+
   it("says a circle of one needs people before it needs a calendar", async () => {
     const reply = await run(
       "when",
