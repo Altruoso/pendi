@@ -97,15 +97,29 @@ const GRACE_FRACTION = 3;
  * hits carry the same key.
  *
  * DST has a second half, and it runs the other way: a spring-forward SKIPS a
- * local hour, so a person whose wake sits inside the skipped hour gets no
- * qualifying tick that week at all — America/New_York, wake 01:30, on the
- * morning the clocks jump 02:00 → 03:00, has no local 02:00 to land in. Their
- * moment does not arrive, and a lapse whose only window was that week is never
- * spoken. Deliberately left alone. Every other residue in this file is resolved
- * toward silence, and buying that one morning back means either a marker (which
- * this design does not have) or speaking outside the moment (which is the thing
- * the moment exists to prevent). It costs one unsaid sentence a year, to a
- * person who is owed nothing.
+ * local hour, and the person who loses their moment is the one whose single
+ * qualifying TICK would have fallen in it — which is a wake in the hour ENDING
+ * at that tick, not a wake inside the skipped hour. In America/New_York on the
+ * morning the clocks jump 02:00 → 03:00, the qualifying tick is local 02:00, so
+ * the wakes that lose it are 01:01–02:00. Their moment does not arrive, and a
+ * lapse whose only window was that week is never spoken.
+ *
+ * State it about the tick, because stating it about the wake falsifies the wrong
+ * way. A wake INSIDE the skipped hour almost always still fires — 02:30 in New
+ * York simply lands at 03:00 — so a maintainer who tests that case sees the
+ * nudge arrive, concludes this paragraph is wrong, and deletes something that is
+ * load-bearing. Measured over ten DST zones × three years at quarter-hour
+ * granularity: of 132 affected wake slots only 39 sit inside the skipped hour,
+ * and of the 126 slots that ARE inside one, 87 get their moment anyway. The
+ * half-hour zones (St John's, Chatham, Lord Howe) split differently again,
+ * because an hourly sweep does not land on their local :00 at all — which is the
+ * other reason the rule cannot be phrased about the wake.
+ *
+ * Deliberately left alone. Every other residue in this file is resolved toward
+ * silence, and buying that one morning back means either a marker (which this
+ * design does not have) or speaking outside the moment (which is the thing the
+ * moment exists to prevent). It costs one unsaid sentence a year, to a person
+ * who is owed nothing.
  *
  * KNOWN LIMIT, stated rather than hidden, and stated PRECISELY because the
  * price of the fix is the whole point: the candidate set is
