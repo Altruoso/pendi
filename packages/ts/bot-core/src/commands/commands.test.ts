@@ -556,6 +556,45 @@ const HANGOUT = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** One accepted member. The two comparison kinds' member rows differ only in
+ *  fields these fixtures do not read, so one builder serves both. */
+const COMPARE_MEMBER = (id: string, name: string, joinedAt: string) => ({
+  user: { id, name, email: `${id}@example.test` },
+  status: "accepted",
+  kind: "participant",
+  role: "member",
+  joinedAt,
+  hasBound: true,
+});
+
+const COMPARE_METRIC = {
+  id: "tc:1",
+  scope: "friend",
+  owner: "user:1",
+  name: "Water",
+  unit: "cups",
+  createdAt: "2026-08-01T00:00:00.000Z",
+  members: [
+    COMPARE_MEMBER("user:1", "Me", "2026-08-01T00:00:00.000Z"),
+    COMPARE_MEMBER("user:sam", "Sam Rivers", "2026-08-02T00:00:00.000Z"),
+  ],
+};
+
+const COMPARE_TITLE = {
+  id: "mc:1",
+  scope: "friend",
+  owner: "user:1",
+  mediaKind: "anime",
+  provider: "anilist",
+  externalId: "42",
+  title: "Frieren",
+  createdAt: "2026-08-01T00:00:00.000Z",
+  members: [
+    COMPARE_MEMBER("user:1", "Me", "2026-08-01T00:00:00.000Z"),
+    COMPARE_MEMBER("user:sam", "Sam Rivers", "2026-08-02T00:00:00.000Z"),
+  ],
+};
+
 const LIVE_FOCUS = {
   startedAt: "2026-08-11T09:00:00.000Z",
   workMin: 25,
@@ -853,6 +892,58 @@ const DOOR_CASES: DoorCase[] = [
       getProjects: async () => [],
       getTrackedMedia: async () => [],
     },
+  },
+  {
+    name: "/compare list — the shelf, one row per thing",
+    command: "compare",
+    subcommand: "list",
+    args: {},
+    api: {
+      listTrackerComparisons: async () => [COMPARE_METRIC],
+      listMediaComparisons: async () => [COMPARE_TITLE],
+    },
+  },
+  {
+    name: "/compare open — a title with something held back, and the ask",
+    command: "compare",
+    subcommand: "open",
+    args: { what: "Frieren" },
+    api: {
+      listTrackerComparisons: async () => [],
+      listMediaComparisons: async () => [COMPARE_TITLE],
+      getMediaComparisonProgress: async () => ({
+        comparison: COMPARE_TITLE,
+        progress: [
+          { userId: "user:1", watched: 3, furthest: 3 },
+          { userId: "user:sam", watched: 14, furthest: 14 },
+        ],
+      }),
+      getTrackedMedia: async () => [],
+    },
+  },
+  {
+    name: "/balance — no profile, the setup link",
+    command: "balance",
+    args: {},
+    api: { getProfile: async () => null },
+    urlOnly: true,
+  },
+  {
+    name: "/allowance — no AI on this account, the plans link",
+    command: "allowance",
+    args: {},
+    api: {
+      getEntitlement: async () => ({
+        aiEntitled: false,
+        tier: "free",
+        managementPlatform: "web",
+        manageOn: "web",
+      }),
+      mintCardImage: async () => {
+        throw new Error("no route yet");
+      },
+    },
+    urlOnly: true,
   },
   {
     name: "/day — no profile, the setup link",
@@ -1227,6 +1318,10 @@ describe("every affordance has a typed door behind it", () => {
       "playlist pursue",
       "releases",
       "progress",
+      "compare list",
+      "compare open",
+      "balance",
+      "allowance",
       "project list",
       "project open",
       "project log",

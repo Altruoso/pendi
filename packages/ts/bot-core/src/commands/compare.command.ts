@@ -69,7 +69,6 @@ import type {
   MediaComparison,
   MediaComparisonMember,
   TrackedMedia,
-  TrackerComparison,
 } from "@pendi/types";
 import { isComparisonWatcher } from "@pendi/types";
 import { arg } from "../args";

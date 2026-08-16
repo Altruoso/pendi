@@ -1,0 +1,529 @@
+// `/compare` — the refusals, said as tests.
+//
+// Two of the three properties here are refusals rather than behaviours, and a
+// refusal is the hardest thing to test honestly: it is easy to write a case that
+// passes because the fixture never gave the code a chance to break the rule. So
+// every fixture below is built to MAKE it break — the progress array arrives
+// pre-sorted by position, the member with the biggest number joined last, the
+// viewer is deliberately three parts in — and the assertion is that the output
+// came out in join order with the number missing anyway.
+
+import { describe, expect, it, vi } from "vitest";
+import type {
+  CardImageRef,
+  CreateCardImageRequest,
+  MediaComparison,
+  MediaComparisonMember,
+  MediaComparisonMemberProgress,
+  MediaComparisonProgressResponse,
+  TrackerComparison,
+} from "@pendi/types";
+import { DEFAULT_APPEARANCE } from "@pendi/types";
+import { PendiApiError } from "@pendi/client";
+import { pageCursorBudget } from "../actions/codec";
+import type { WatchingCardSpec } from "../cards";
+import { copy } from "../copy";
+import type { Reply } from "../replies";
+import { fakeClient, fakeCtx } from "../testing/fakes";
+import { cursorFor, parseCompareCursor } from "./compare.command";
+import { dispatchCommand } from "./index";
+
+/** The id `fakeCtx` resolves this platform identity to. Matching it is what
+ *  makes "you" and "somebody else" different people in these fixtures. */
+const ME = "user:1";
+const SAM = "user:sam";
+const ALEX = "user:alex";
+
+function member(
+  id: string,
+  name: string,
+  joinedAt: string,
+  over: Partial<MediaComparisonMember> = {},
+): MediaComparisonMember {
+  return {
+    user: { id, name, email: `${id}@x.test` },
+    status: "accepted",
+    kind: "participant",
+    role: "member",
+    joinedAt,
+    hasBound: true,
+    ...over,
+  } as MediaComparisonMember;
+}
+
+/**
+ * A comparison whose members joined in an order that is the OPPOSITE of their
+ * positions, so join order and position order can never be confused for one
+ * another by accident.
+ *
+ * Alex joined first and is on episode 2; Sam joined last and is on 14. Anything
+ * sorting by position puts Sam first, and anything honouring the server's order
+ * puts Alex first.
+ */
+const TITLE: MediaComparison = {
+  id: "mc:1",
+  scope: "friend",
+  owner: ME,
+  mediaKind: "anime",
+  provider: "anilist",
+  externalId: "42",
+  title: "Frieren",
+  createdAt: "2026-08-01T00:00:00.000Z",
+  members: [
+    member(ALEX, "Alex Doyle", "2026-08-01T00:00:00.000Z"),
+    member(ME, "Me Myself", "2026-08-02T00:00:00.000Z"),
+    member(SAM, "Sam Rivers", "2026-08-03T00:00:00.000Z"),
+  ],
+} as MediaComparison;
+
+/** Handed over pre-sorted by position, descending — the exact shape a client
+ *  that had built the leaderboard would produce, so an implementation that
+ *  simply passes the array through fails the order assertions below. */
+const PROGRESS: MediaComparisonMemberProgress[] = [
+  { userId: SAM, watched: 14, furthest: 14, total: 28 },
+  { userId: ME, watched: 3, furthest: 3 },
+  { userId: ALEX, watched: 2, furthest: 2, lastWatchedDay: "2026-08-09" },
+];
+
+const METRIC: TrackerComparison = {
+  id: "tc:1",
+  scope: "friend",
+  owner: ME,
+  name: "Water",
+  unit: "cups",
+  target: 8,
+  createdAt: "2026-08-01T00:00:00.000Z",
+  members: [
+    {
+      user: { id: ME, name: "Me Myself", email: "m@x.test" },
+      status: "accepted",
+      kind: "participant",
+      role: "owner",
+      joinedAt: "2026-08-01T00:00:00.000Z",
+      hasBound: true,
+    },
+    {
+      user: { id: SAM, name: "Sam Rivers", email: "s@x.test" },
+      status: "accepted",
+      kind: "participant",
+      role: "member",
+      joinedAt: "2026-08-02T00:00:00.000Z",
+      hasBound: true,
+    },
+  ],
+} as TrackerComparison;
+
+const REF: CardImageRef = {
+  id: "card1",
+  url: "https://pendi.test/api/cards/card1.png",
+  alt: "Frieren — where everybody is.",
+  expiresAt: "2099-01-01T00:00:00.000Z",
+};
+
+interface Stubs {
+  mint?: ReturnType<typeof vi.fn>;
+  playlist?: () => Promise<unknown>;
+  progress?: MediaComparisonProgressResponse;
+}
+
+function ctxFor(s: Stubs = {}) {
+  return fakeCtx({
+    api: fakeClient({
+      listTrackerComparisons: async () => [],
+      listMediaComparisons: async () => [TITLE],
+      getMediaComparisonProgress: async () =>
+        s.progress ?? { comparison: TITLE, progress: PROGRESS },
+      getTrackedMedia: s.playlist ?? (async () => []),
+      mintCardImage: s.mint ?? vi.fn(async () => REF),
+    } as never),
+  });
+}
+
+const run = (sub: string, args: Record<string, unknown>, s: Stubs = {}) =>
+  dispatchCommand(ctxFor(s), "compare", sub, args);
+
+/** The order names appear in a reply's words. */
+function nameOrder(reply: Reply): string[] {
+  const out: string[] = [];
+  for (const line of reply.text.split("\n")) {
+    for (const n of ["Alex", "Sam", "You"]) {
+      if (line.includes(n)) out.push(n);
+    }
+  }
+  return out;
+}
+
+function specOf(mint: ReturnType<typeof vi.fn>): WatchingCardSpec {
+  return mint.mock.calls[0][0].spec as WatchingCardSpec;
+}
+
+/** The whole mint request, for the assertions about what was SENT rather than
+ *  about what came back. */
+function sentOf(mint: ReturnType<typeof vi.fn>): CreateCardImageRequest {
+  return mint.mock.calls[0][0] as CreateCardImageRequest;
+}
+
+describe("nobody is ranked", () => {
+  it("draws members in the server's join order, not by position", async () => {
+    // The fixture's progress array is sorted by position and the fixture's
+    // members are sorted the other way, so this assertion distinguishes the two
+    // rather than passing on a coincidence.
+    const reply = await run("open", { what: "Frieren" });
+    expect(nameOrder(reply)).toEqual(["Alex", "You", "Sam"]);
+  });
+
+  it("puts the card's people in join order too", async () => {
+    const mint = vi.fn(async () => REF);
+    await run("card", { what: "Frieren" }, { mint });
+    const spec = specOf(mint);
+    expect(spec.people.map((p) => p.name)).toEqual(["Alex", "Me", "Sam"]);
+    // And carries `joinedAt` on every one, which is what lets the renderer
+    // re-impose the order itself rather than trusting this caller.
+    expect(spec.people.every((p) => p.joinedAt)).toBe(true);
+  });
+
+  it("says nothing relative about anybody, in any reading", async () => {
+    // A sweep rather than a spot check: the words that would express a ranking
+    // are asserted absent from every branch this command can produce, so a
+    // sentence that grew one anywhere fails here.
+    const replies = await Promise.all([
+      run("open", { what: "Frieren" }),
+      run("open", { what: "Frieren", reveal: true }),
+      run("card", { what: "Frieren" }),
+      run("list", {}),
+    ]);
+    for (const r of replies) {
+      const t = r.text.toLowerCase();
+      for (const word of [
+        "ahead",
+        "behind",
+        "first to",
+        "leading",
+        "winning",
+        "fastest",
+        "catch up",
+        "1st",
+        "%",
+      ]) {
+        expect(t, `"${word}" in: ${r.text}`).not.toContain(word);
+      }
+    }
+  });
+});
+
+describe("the spoiler rule, through the command", () => {
+  it("withholds a companion's number at rest and prints the near one", async () => {
+    // The viewer is on 3. Sam is on 14 and must not be readable; Alex is on 2
+    // and there is nothing to protect, so their number shows.
+    const reply = await run("open", { what: "Frieren" });
+    const sam = reply.text.split("\n").find((l) => l.includes("Sam")) ?? "";
+    expect(sam).not.toContain("14");
+    expect(sam).toContain("past your spot");
+    const alex = reply.text.split("\n").find((l) => l.includes("Alex")) ?? "";
+    expect(alex).toContain("2");
+  });
+
+  it("keeps the last-watched day on a covered row", async () => {
+    // Covering a position must not cover the one thing that says whether two
+    // people are both still going.
+    const progress = {
+      comparison: TITLE,
+      progress: [
+        { userId: ME, watched: 3, furthest: 3 },
+        {
+          userId: SAM,
+          watched: 14,
+          furthest: 14,
+          lastWatchedDay: "2026-08-09",
+        },
+      ],
+    } as MediaComparisonProgressResponse;
+    const reply = await run("open", { what: "Frieren" }, { progress });
+    const sam = reply.text.split("\n").find((l) => l.includes("Sam")) ?? "";
+    expect(sam).toContain("past your spot");
+    expect(sam).toContain("last on");
+    expect(sam).not.toContain("14");
+  });
+
+  it("offers exactly one deliberate tap, and only where something is held", async () => {
+    const held = await run("open", { what: "Frieren" });
+    expect(held.actions?.[0].action).toEqual({
+      kind: "compare.reveal",
+      comparisonId: "mc:1",
+    });
+    // The typed door behind the button, so the ask exists on a surface with no
+    // buttons at all.
+    expect(held.actions?.[0].textFallback).toBe(
+      "/compare open what:Frieren reveal:true",
+    );
+
+    // Nothing covered, no button — a control that reveals nothing teaches
+    // people their taps do nothing.
+    const nothingHeld = await run(
+      "open",
+      { what: "Frieren" },
+      {
+        progress: {
+          comparison: TITLE,
+          progress: [
+            { userId: ME, watched: 20, furthest: 20 },
+            { userId: SAM, watched: 14, furthest: 14 },
+          ],
+        } as MediaComparisonProgressResponse,
+      },
+    );
+    expect(nothingHeld.actions ?? []).toHaveLength(0);
+  });
+
+  it("shows the number once asked", async () => {
+    const reply = await run("open", { what: "Frieren", reveal: true });
+    const sam = reply.text.split("\n").find((l) => l.includes("Sam")) ?? "";
+    expect(sam).toContain("14");
+    expect(sam).not.toContain("past your spot");
+  });
+
+  it("NEVER reveals into a card, because a card gets published", async () => {
+    // There is deliberately no argument that could ask for this, so the
+    // assertion is over the spec the card was built from: the covered point
+    // carries no position at all, and the stored spec therefore cannot hold one.
+    const mint = vi.fn(async () => REF);
+    await run("card", { what: "Frieren" }, { mint });
+    const spec = specOf(mint);
+    const sam = spec.people.find((p) => p.name === "Sam");
+    expect(sam?.point.kind).toBe("covered");
+    expect(Object.keys(sam?.point ?? {})).not.toContain("furthest");
+    // The whole serialised spec is checked too, since it is what gets STORED —
+    // a spoiler smuggled into any field would persist in a database for a
+    // picture that never draws it.
+    expect(JSON.stringify(spec)).not.toContain("14");
+  });
+
+  it("carries no completedAt and no per-member total into the card at all", async () => {
+    const mint = vi.fn(async () => REF);
+    await run("card", { what: "Frieren" }, { mint });
+    const raw = JSON.stringify(specOf(mint));
+    expect(raw).not.toContain("completedAt");
+    expect(raw).not.toContain("total");
+  });
+});
+
+describe("the picture, and the sentence beside it", () => {
+  it("says the chat keeps a copy, on the reply that carries one", async () => {
+    const reply = await run("card", { what: "Frieren" });
+    expect(reply.text).toContain(copy.card.publishes());
+    expect(reply.card?.image?.url).toBe(REF.url);
+    // The renderer's own words for its own picture — one author for the drawing
+    // and the alternative text.
+    expect(reply.card?.image?.alt).toBe(REF.alt);
+  });
+
+  it("says the picture is drawn to the asker's own spot", async () => {
+    // Ruling: only a member may mint, and it is drawn to the minter's frontier.
+    // A reader in the channel is looking at numbers gated to somebody else's
+    // place, and the copy has to say so or the lid looks like a fact about the
+    // story.
+    const reply = await run("card", { what: "Frieren" });
+    expect(reply.text).toContain(copy.compare.cardScope());
+  });
+
+  it("degrades to complete words when the mint does not answer", async () => {
+    // The serving route is still being built, so this is the ordinary case
+    // today rather than an edge one.
+    const mint = vi.fn(async () => {
+      throw new PendiApiError(404, "not found");
+    });
+    const reply = await run("card", { what: "Frieren" }, { mint });
+
+    expect(reply.card?.image).toBeUndefined();
+    expect(reply.accent).toBeUndefined();
+    expect(reply.text).toContain(copy.card.noPicture());
+    // And NOT the warning: there is no picture for a chat to keep a copy of,
+    // and a notice about nothing is how people learn to read past them.
+    expect(reply.text).not.toContain(copy.card.publishes());
+    // The answer itself survives whole — every member is still named, with the
+    // same lid Sam's row had.
+    expect(nameOrder(reply)).toEqual(["Alex", "You", "Sam"]);
+    expect(reply.text).toContain("past your spot");
+  });
+
+  it("lets a lapsed session through rather than swallowing it as 'no picture'", async () => {
+    // A 401 arriving only on the mint means the session died mid-handler, which
+    // the pipeline has a warm line for. Catching it here would answer with a
+    // card-less reply and hide the reason.
+    const mint = vi.fn(async () => {
+      throw new PendiApiError(401, "session lapsed");
+    });
+    await expect(run("card", { what: "Frieren" }, { mint })).rejects.toThrow();
+  });
+
+  it("draws the edge in the accent the picture was drawn in — one value, twice", async () => {
+    // The property is agreement, not a particular colour: whatever appearance
+    // the mint was given, the reply's edge names that same appearance's accent.
+    // A test pinning "clementine" would pass on a build that read the accent
+    // from somewhere else entirely and happened to agree.
+    const mint = vi.fn(async () => REF);
+    const reply = await run("card", { what: "Frieren" }, { mint });
+    const sent = sentOf(mint);
+    expect(reply.accent).toBe(sent.appearance.accent);
+    // And it is the documented fallback for a caller with no appearance in
+    // hand, which is what a bot is until `PendiClient` grows a reader for the
+    // record that already exists. The agreement above is the property; this
+    // line records which value it currently agrees ON, so the day a real
+    // preference arrives, this is the assertion that notices.
+    expect(sent.appearance).toEqual(DEFAULT_APPEARANCE);
+  });
+});
+
+describe("both kinds, one command", () => {
+  it("reads a shared metric in each member's own unit, with no percentage", async () => {
+    const ctx = fakeCtx({
+      api: fakeClient({
+        listTrackerComparisons: async () => [METRIC],
+        listMediaComparisons: async () => [],
+        getTrackerComparisonSeries: async () => ({
+          comparison: METRIC,
+          from: "2026-07-29",
+          to: "2026-08-11",
+          series: [
+            // Deliberately in the opposite order to `members`, and with the
+            // larger number first, so join-order and value-order differ.
+            {
+              userId: SAM,
+              counts: {},
+              typical: 12,
+              total: 160,
+              aboveAxis: true,
+              unit: "cups",
+              goal: 12,
+            },
+            {
+              userId: ME,
+              counts: {},
+              typical: 6,
+              total: 80,
+              aboveAxis: false,
+              unit: "cups",
+              goal: 8,
+            },
+          ],
+          band: {
+            center: 8,
+            low: 6,
+            high: 12,
+            axisMax: 13,
+            hasOutliers: true,
+            axis: "value",
+          },
+          outlierPoints: [],
+        }),
+      } as never),
+    });
+    const reply = await dispatchCommand(ctx, "compare", "open", {
+      what: "Water",
+    });
+
+    expect(nameOrder(reply)).toEqual(["You", "Sam"]);
+    expect(reply.text).toContain("typically 6 of 8 cups a day");
+    expect(reply.text).toContain("typically 12 of 12 cups a day");
+    // `aboveAxis` is chart geometry — a clamp — and Sam's is true here. Nothing
+    // in a line of text may render it, because the only thing it could become
+    // is a badge about one member.
+    expect(reply.text.toLowerCase()).not.toContain("beyond");
+    expect(reply.text.toLowerCase()).not.toContain("off the chart");
+    expect(reply.text).not.toContain("%");
+  });
+
+  it("names both kinds on the shelf, under their own product names", async () => {
+    const ctx = fakeCtx({
+      api: fakeClient({
+        listTrackerComparisons: async () => [METRIC],
+        listMediaComparisons: async () => [TITLE],
+      } as never),
+    });
+    const reply = await dispatchCommand(ctx, "compare", "list", {});
+    const descriptions = (reply.choices?.options ?? []).map(
+      (o) => o.description,
+    );
+    expect(descriptions).toEqual([
+      "Shared metric · with Sam",
+      "Watching together · with Alex and Sam",
+    ]);
+  });
+
+  it("has no picture for a shared metric, and says which door does work", async () => {
+    const ctx = fakeCtx({
+      api: fakeClient({
+        listTrackerComparisons: async () => [METRIC],
+        listMediaComparisons: async () => [],
+        mintCardImage: vi.fn(),
+      } as never),
+    });
+    const reply = await dispatchCommand(ctx, "compare", "card", {
+      what: "Water",
+    });
+    expect(reply.text).toBe(copy.compare.noMetricCard("Water"));
+  });
+});
+
+describe("an invitation is shown and not answered", () => {
+  it("does not read somebody's numbers before they have said yes", async () => {
+    const pending = {
+      ...TITLE,
+      members: TITLE.members.map((m) =>
+        m.user.id === ME ? { ...m, status: "pending" as const } : m,
+      ),
+    };
+    const getMediaComparisonProgress = vi.fn();
+    const ctx = fakeCtx({
+      api: fakeClient({
+        listTrackerComparisons: async () => [],
+        listMediaComparisons: async () => [pending],
+        getMediaComparisonProgress,
+      } as never),
+    });
+    const reply = await dispatchCommand(ctx, "compare", "open", {
+      what: "Frieren",
+    });
+    expect(getMediaComparisonProgress).not.toHaveBeenCalled();
+    expect(reply.text).toBe(copy.compare.answerInApp("Frieren"));
+  });
+
+  it("marks it on the shelf so nobody has to go looking", async () => {
+    const pending = {
+      ...TITLE,
+      members: TITLE.members.map((m) =>
+        m.user.id === ME ? { ...m, status: "pending" as const } : m,
+      ),
+    };
+    const ctx = fakeCtx({
+      api: fakeClient({
+        listTrackerComparisons: async () => [],
+        listMediaComparisons: async () => [pending],
+      } as never),
+    });
+    const reply = await dispatchCommand(ctx, "compare", "list", {});
+    expect(reply.text).toContain("waiting on you");
+  });
+});
+
+describe("cursors", () => {
+  it("round-trips both kinds and refuses anything else", () => {
+    expect(parseCompareCursor("tc:abc")).toEqual({ kind: "tc", id: "abc" });
+    expect(parseCompareCursor("mc:abc")).toEqual({ kind: "mc", id: "abc" });
+    // An id with a colon in it survives whole — ids are bare keys today, and
+    // this is the property that keeps the parser right if that changes.
+    expect(parseCompareCursor("mc:media_comparison:abc")).toEqual({
+      kind: "mc",
+      id: "media_comparison:abc",
+    });
+    expect(parseCompareCursor("xx:abc")).toBeNull();
+    expect(parseCompareCursor("mc:")).toBeNull();
+    expect(parseCompareCursor("abc")).toBeNull();
+  });
+
+  it("fits inline, so a shelf row never spills to a store with a TTL", () => {
+    // Measured against the real budget rather than a number copied into prose.
+    const longest = cursorFor("mc", "01hqz9x8k7m6n5p4r3s2t1v0w9");
+    expect(longest.length).toBeLessThanOrEqual(pageCursorBudget());
+  });
+});
