@@ -482,6 +482,148 @@ describe("both kinds, one command", () => {
   });
 });
 
+describe("a metric's rows", () => {
+  /** One member of a tracker comparison, accepted and bound unless said
+   *  otherwise — the settled state, so a fixture only spells what differs. */
+  function tcMember(
+    id: string,
+    name: string,
+    joinedAt: string,
+    over: Record<string, unknown> = {},
+  ) {
+    return {
+      user: { id, name, email: `${id}@x.test` },
+      status: "accepted",
+      kind: "participant",
+      role: id === ME ? "owner" : "member",
+      joinedAt,
+      hasBound: true,
+      ...over,
+    };
+  }
+
+  function metricCtx(
+    members: unknown[],
+    series: unknown[],
+    comparison: Record<string, unknown> = {},
+  ) {
+    const c = { ...METRIC, members, ...comparison } as TrackerComparison;
+    return fakeCtx({
+      api: fakeClient({
+        listTrackerComparisons: async () => [c],
+        listMediaComparisons: async () => [],
+        getTrackerComparisonSeries: async () => ({
+          comparison: c,
+          from: "2026-07-29",
+          to: "2026-08-11",
+          series,
+          band: {
+            center: 8,
+            low: 6,
+            high: 12,
+            axisMax: 13,
+            hasOutliers: false,
+            axis: "value",
+          },
+          outlierPoints: [],
+        }),
+      } as never),
+    });
+  }
+
+  it("does not call a pending invitee nobody", async () => {
+    // **The one state where "how many are in" and "how many rows are there"
+    // disagree, and both comparison docs name it as the state a comparison is
+    // BORN in**: one accepted creator, one pending invitee.
+    //
+    // Counting ACCEPTANCES calls that alone, and the reply then printed
+    // `• Sam — not in yet` with `Nobody else is in yet.` directly beneath it —
+    // the summary contradicting the row above it and calling a named person
+    // nobody. Counting MEMBERS is the fix, and nothing held it: reverting to
+    // the accepted-count left the whole suite green, because no fixture
+    // anywhere rendered a pending row.
+    const ctx = metricCtx(
+      [
+        tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z"),
+        tcMember(SAM, "Sam Rivers", "2026-08-02T00:00:00.000Z", {
+          status: "pending",
+          hasBound: false,
+        }),
+      ],
+      [
+        {
+          userId: ME,
+          counts: {},
+          typical: 6,
+          total: 80,
+          aboveAxis: false,
+          unit: "cups",
+          goal: 8,
+        },
+      ],
+    );
+    const reply = await dispatchCommand(ctx, "compare", "open", {
+      what: "Water",
+    });
+    expect(reply.text).toContain(copy.compare.notInYet("Sam"));
+    expect(reply.text).not.toContain(copy.compare.aloneSoFar());
+  });
+
+  it("still says so when there is genuinely nobody else", async () => {
+    // The other side of the same predicate, so the fix cannot be "delete the
+    // line". A comparison of one is first-class and says so.
+    const ctx = metricCtx(
+      [tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z")],
+      [
+        {
+          userId: ME,
+          counts: {},
+          typical: 6,
+          total: 80,
+          aboveAxis: false,
+          unit: "cups",
+          goal: 8,
+        },
+      ],
+    );
+    const reply = await dispatchCommand(ctx, "compare", "open", {
+      what: "Water",
+    });
+    expect(reply.text).toContain(copy.compare.aloneSoFar());
+  });
+
+  it("gives each member their own numbers, in any arrival order", async () => {
+    // **Three members, and a series that is neither in their order nor the
+    // reverse of it.** The two-member fixture elsewhere in this file has its
+    // series exactly reversed, which kills a forward index zip — and lets a
+    // REVERSE index zip through, because on two rows reversing twice is the
+    // identity. A rotation has no such symmetry, so both are caught here.
+    //
+    // The numbers are distinct per person for the same reason: equal values
+    // would make every wrong pairing indistinguishable from the right one.
+    const ctx = metricCtx(
+      [
+        tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z"),
+        tcMember(SAM, "Sam Rivers", "2026-08-02T00:00:00.000Z"),
+        tcMember(ALEX, "Alex Doyle", "2026-08-03T00:00:00.000Z"),
+      ],
+      [
+        { userId: SAM, counts: {}, typical: 12, total: 160, unit: "cups" },
+        { userId: ALEX, counts: {}, typical: 9, total: 120, unit: "cups" },
+        { userId: ME, counts: {}, typical: 6, total: 80, unit: "cups" },
+      ],
+    );
+    const reply = await dispatchCommand(ctx, "compare", "open", {
+      what: "Water",
+    });
+    const lineFor = (who: string) =>
+      reply.text.split("\n").find((l) => l.includes(who)) ?? "";
+    expect(lineFor("You")).toContain("typically 6");
+    expect(lineFor("Sam")).toContain("typically 12");
+    expect(lineFor("Alex")).toContain("typically 9");
+  });
+});
+
 describe("an invitation is shown and not answered", () => {
   it("does not read somebody's numbers before they have said yes", async () => {
     const pending = {
@@ -503,6 +645,44 @@ describe("an invitation is shown and not answered", () => {
     });
     expect(getMediaComparisonProgress).not.toHaveBeenCalled();
     expect(reply.text).toBe(copy.compare.answerInApp("Frieren"));
+    // **The door, not just the sentence.** The reply names a place to go, and
+    // the whole point of naming it is that there is a way of getting there —
+    // this is a blocked ACTION, not an empty state. Asserting `text` alone left
+    // the entire `actions` array deletable with the suite still green, which is
+    // the same shape of gap as a card title nothing reads: the property lives
+    // somewhere no assertion was looking.
+    expect(reply.actions).toEqual([
+      {
+        label: copy.compare.openButton,
+        style: "primary",
+        url: ctx.links.appUrl,
+        textFallback: `Answer it in Pendi: ${ctx.links.appUrl}`,
+      },
+    ]);
+  });
+
+  it("draws the same door from the card entrance", async () => {
+    // Both entrances route through `answerInApp`; asserting only the one would
+    // let them drift, and `/compare card` is the one that would then apologise
+    // for a missing picture with no way forward.
+    const pending = {
+      ...TITLE,
+      members: TITLE.members.map((m) =>
+        m.user.id === ME ? { ...m, status: "pending" as const } : m,
+      ),
+    };
+    const ctx = fakeCtx({
+      api: fakeClient({
+        listTrackerComparisons: async () => [],
+        listMediaComparisons: async () => [pending],
+      } as never),
+    });
+    const reply = await dispatchCommand(ctx, "compare", "card", {
+      what: "Frieren",
+    });
+    expect(reply.text).toBe(copy.compare.answerInApp("Frieren"));
+    expect(reply.actions?.[0]?.url).toBe(ctx.links.appUrl);
+    expect(reply.actions?.[0]?.label).toBe(copy.compare.openButton);
   });
 
   it("marks it on the shelf so nobody has to go looking", async () => {
