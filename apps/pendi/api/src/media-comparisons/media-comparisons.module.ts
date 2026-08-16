@@ -16,9 +16,9 @@ import { MediaComparisonsService } from './media-comparisons.service';
  * `ComparisonFanoutModule` does for the tracker comparison, and for the same
  * reason rather than for symmetry: BOTH sides import it. This module publishes
  * `media.comparison.changed` on every membership change, and `MediaModule`
- * publishes it from the episode-marking write path
- * (`MediaController.updateTracked` → `listByMedia`) — the second caller that
- * made the split necessary.
+ * publishes it from the write paths that move where a member stands — a mark
+ * and an untrack (`MediaController.updateTracked` / `untrack` → `listByMedia`)
+ * — the second caller that made the split necessary.
  *
  * That second caller is why the sibling exists rather than `MediaModule` simply
  * importing THIS module for the one service it wants. The standing condition

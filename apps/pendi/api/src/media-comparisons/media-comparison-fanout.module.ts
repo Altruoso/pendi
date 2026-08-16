@@ -4,7 +4,8 @@ import { MediaComparisonFanoutService } from './media-comparison-fanout.service'
 /**
  * Just the live-update fan-out, in a module of its own so both sides can import
  * it: `MediaComparisonsModule` (membership changes) and `MediaModule` (whose
- * episode-marking write path announces that somebody moved).
+ * write paths announce that somebody moved — an episode marked, or the copy it
+ * was marked on untracked).
  *
  * The alternative — `MediaModule` importing `MediaComparisonsModule` for the
  * one service it wants — is the edge `media-comparisons.module.ts` has always

@@ -263,9 +263,14 @@ export class MediaController {
     // Anybody watching this title alongside them re-reads where everyone is.
     // Fired on the PATCH as a whole rather than only when `watchedEpisodes`
     // grew: completing, reopening and un-marking all move this person's
-    // position in the shared view, and `openToCompany` above changes who may
-    // find them on it. Never awaited — the fan-out swallows its own failures,
-    // because the mark is what the caller came for.
+    // position in the shared view, so a cue keyed to a longer episode list
+    // would sit out three moves of the four. The other two fields this route
+    // takes move nothing there and simply ride along, for one redundant
+    // refetch each: a comparison snapshots its own `imageUrl` when it is made,
+    // and `openToCompany` is findability on the title — it "has no bearing on
+    // comparisons that already exist" (`UpdateTrackedRequest`), which is the
+    // only audience this reaches. Never awaited — the fan-out swallows its own
+    // failures, because the mark is what the caller came for.
     this.comparisons?.mediaChanged(userId, id);
     return this.library.withCover(userId, updated);
   }
@@ -311,6 +316,16 @@ export class MediaController {
     // A linked cover is the user's own library item — untracking drops only
     // the row (and with it the link); the image stays in their library.
     await this.trackedRepo.untrack(userId, id);
+    // The OTHER way a position moves, and the worse direction to leave silent:
+    // this person now has nothing at all to show in every comparison the row
+    // fed, while an audience that never hears it goes on rendering the frontier
+    // the deleted row had. Announced after the delete, so the refetch it
+    // triggers cannot read the row back. The membership row outlives the copy
+    // with its pointer dangling — the state `MediaComparisonMemberRepository`
+    // names on `bind` — so `listByMedia` still resolves the audience, and the
+    // progress read already answers "nothing to show" for a gone row rather
+    // than dropping the member, which would read as having left.
+    this.comparisons?.mediaChanged(userId, id);
     return { ok: true };
   }
 

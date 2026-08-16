@@ -3,12 +3,13 @@ import type { TrackedMedia } from '@pendi/types';
 import { MediaController } from './media.controller';
 
 /**
- * That the episode-marking write path ASKS for the cue.
+ * That the write paths which move somebody's position ASK for the cue —
+ * marking an episode, and untracking the copy the mark was on.
  *
  * `MediaComparisonFanoutService` is unit-tested next door, and every write path
- * inside `MediaComparisonsService` is pinned in its own spec — but this one is
- * not in that service at all. It is a controller in another module, and it is
- * the path that carries the feature: membership changes are rare, marking an
+ * inside `MediaComparisonsService` is pinned in its own spec — but these are
+ * not in that service at all. They are a controller in another module, and the
+ * marking one carries the feature: membership changes are rare, marking an
  * episode is the thing people do every night, and it is the only reason
  * `listByMedia` exists.
  *
@@ -39,19 +40,23 @@ const row = (over: Partial<TrackedMedia> = {}): TrackedMedia =>
     ...over,
   }) as TrackedMedia;
 
-function build(seed: TrackedMedia = row()) {
+/** `misses` is the write that matched nothing after the row read fine — a lost
+ *  race with a delete, which the controller turns into a 404. */
+function build(seed: TrackedMedia = row(), opts: { misses?: boolean } = {}) {
   let stored = seed;
   const mediaChanged = jest.fn();
   const trackedRepo = {
     listByUser: jest.fn(async () => [stored]),
     updateProgress: jest.fn(
       async (_uid: string, _id: string, patch: object) => {
+        if (opts.misses) return null;
         stored = { ...stored, ...patch };
         return stored;
       },
     ),
     setImage: jest.fn(async () => undefined),
     setOpenToCompany: jest.fn(async () => undefined),
+    untrack: jest.fn(async () => undefined),
   };
   const ctrl = new MediaController(
     {} as never,
@@ -97,14 +102,29 @@ describe('marking an episode asks the comparisons for a cue', () => {
     expect(back.mediaChanged).toHaveBeenCalledWith(USER, 'tm-1');
   });
 
-  it('asks only after the mark has actually landed', async () => {
+  it('asks only after the mark has been issued', async () => {
     const { ctrl, mediaChanged, trackedRepo } = build();
     await ctrl.updateTracked('tm-1', { watchedEpisodes: [1, 2, 3] }, USER);
-    // A cue announcing a position the database never took would have everyone
-    // re-read and find nothing changed.
+    // Ordering and nothing more: the cue follows the write instead of racing
+    // ahead of it. That it also follows the write's SUCCESS is the next test —
+    // this assertion on its own still passes with the cue lifted above the
+    // `!updated` guard.
     expect(trackedRepo.updateProgress.mock.invocationCallOrder[0]).toBeLessThan(
       mediaChanged.mock.invocationCallOrder[0],
     );
+  });
+
+  it('asks for nothing when the mark came back empty', async () => {
+    // The row read fine and the write still matched nothing — a delete landing
+    // in between. A cue here would announce a position the database never took,
+    // and this is a different guard from the one below: this path has already
+    // called `updateProgress` by the time it throws.
+    const { ctrl, mediaChanged, trackedRepo } = build(row(), { misses: true });
+    await expect(
+      ctrl.updateTracked('tm-1', { watchedEpisodes: [1, 2, 3] }, USER),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(trackedRepo.updateProgress).toHaveBeenCalledTimes(1);
+    expect(mediaChanged).not.toHaveBeenCalled();
   });
 
   it('asks for nothing when there was no such row to mark', async () => {
@@ -113,5 +133,20 @@ describe('marking an episode asks the comparisons for a cue', () => {
       ctrl.updateTracked('tm-nope', { watchedEpisodes: [1, 2, 3] }, USER),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(mediaChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('untracking the copy asks for one too', () => {
+  it('names the person whose position just went nowhere', async () => {
+    const { ctrl, mediaChanged, trackedRepo } = build();
+    await ctrl.untrack('tm-1', USER);
+    expect(trackedRepo.untrack).toHaveBeenCalledWith(USER, 'tm-1');
+    expect(mediaChanged).toHaveBeenCalledWith(USER, 'tm-1');
+    // After the delete, not before it: this cue makes its audience re-read, and
+    // a re-read that beats the delete would find the row still there and cache
+    // the position this call exists to retire.
+    expect(trackedRepo.untrack.mock.invocationCallOrder[0]).toBeLessThan(
+      mediaChanged.mock.invocationCallOrder[0],
+    );
   });
 });

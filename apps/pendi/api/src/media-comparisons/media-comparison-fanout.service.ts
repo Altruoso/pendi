@@ -20,8 +20,9 @@ import {
  * The twin of {@link ComparisonFanoutService}, and split out for the same
  * reason rather than for symmetry: TWO callers need it and they cannot import
  * each other. `MediaComparisonsModule` (membership changes) and `MediaModule`
- * (an episode being marked on a bound copy, which is the event that makes
- * everybody's position feel live). It carries no state, so it lives in its own
+ * (an episode marked on a bound copy — the event that makes everybody's
+ * position feel live — and that copy being untracked, which moves the same
+ * position to nowhere). It carries no state, so it lives in its own
  * tiny module both import — and that is what keeps
  * `media-comparisons.module.ts`'s standing condition true, since the edge
  * `MediaModule → MediaComparisonsModule` never has to exist.
@@ -143,23 +144,29 @@ export class MediaComparisonFanoutService {
   }
 
   /**
-   * Somebody marked progress on their copy of a title — nudge every accepted
-   * member of every comparison that copy feeds, the person who marked it
-   * included.
+   * Somebody's position on a title moved — they marked progress on their copy,
+   * or untracked the copy out from under it — so nudge every accepted member of
+   * every comparison that copy feeds, the person who caused it included.
+   *
+   * The untracked case reads the same way because the membership row outlives
+   * the copy: its `media` pointer is left dangling rather than cleared (see
+   * `MediaComparisonMemberRepository.bind`), so the seek below still finds the
+   * comparisons to announce, and the recipients' re-read reports the member as
+   * having nothing to show rather than as gone.
    *
    * **No `participates`-style early-out, unlike the tracker's fan-out, and the
    * asymmetry is the point rather than an oversight.** That one needs a cheap
    * question first because a mark there names a SYSTEM, so answering "which
-   * trackers does this touch" means listing the user's whole shelf. A watch mark
-   * already names the exact `tracked_media` row, so `listByMedia` IS the cheap
-   * question: one two-column indexed seek on
+   * trackers does this touch" means listing the user's whole shelf. Either
+   * caller here already names the exact `tracked_media` row, so `listByMedia`
+   * IS the cheap question: one two-column indexed seek on
    * `media_comparison_member_user_media`, which for the overwhelming majority of
    * users returns nothing and stops here.
    *
-   * Fire-and-forget BY CONTRACT: this runs on the episode-marking write path,
-   * where the only thing that matters is that the mark is saved. It never awaits
-   * into the caller and it swallows its own failures, so a database hiccup in
-   * the fan-out costs somebody a refresh, never their place in the show.
+   * Fire-and-forget BY CONTRACT: this runs on write paths where the only thing
+   * that matters is that the write itself is saved. It never awaits into the
+   * caller and it swallows its own failures, so a database hiccup in the fan-out
+   * costs somebody a refresh, never their place in the show.
    */
   mediaChanged(userId: string, mediaId: string): void {
     if (!this.realtime) return;

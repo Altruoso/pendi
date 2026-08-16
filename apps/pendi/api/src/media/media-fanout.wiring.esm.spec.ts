@@ -75,11 +75,18 @@ describe('the media write path can reach the comparisons fan-out', () => {
     await mod.close();
   });
 
-  it('resolves it as the shared instance, not a second copy', async () => {
-    // The fan-out sibling is exported by one module both sides import, so the
-    // comparisons service and this controller announce through the same object.
-    // A provider re-declared locally to "fix" a resolution error would pass the
-    // test above and quietly split the two.
+  it('resolves it from the token, not from a copy declared beside it', async () => {
+    // What this pins: the object the controller holds IS what the injector
+    // gives for the token, so a second local declaration ADDED to
+    // `MediaModule.providers` beside the import fails here instead of quietly
+    // shadowing it for this one consumer.
+    //
+    // What it does NOT pin: the import REPLACED by a local provider. This graph
+    // has a single consumer and never imports `MediaComparisonsModule`, so
+    // there is no second instance for the assertion to differ from. That escape
+    // is behaviourally empty anyway — the fan-out carries no state and announces
+    // through the global `RealtimeService` either way — so the graph is left
+    // small rather than grown to close it.
     const mod = await build();
     const ctrl = mod.get(MediaController) as unknown as {
       comparisons?: MediaComparisonFanoutService;

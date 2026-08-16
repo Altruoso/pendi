@@ -286,19 +286,29 @@ Three consequences worth knowing:
   tables hands every client an id it cannot tell apart, and the refetch goes to
   the wrong endpoint silently, since a miss is indistinguishable from a
   comparison that was deleted. `MediaComparisonFanoutService` publishes it on
-  every membership change, and on an episode marked through the app's write path
-  (`PATCH /media/track/:id`); the read that resolves that second audience is
-  `MediaComparisonMemberRepository.listByMedia`.
+  every membership change, and on the two app write paths that move where a
+  member stands: an episode marked (`PATCH /media/track/:id`) and the copy
+  untracked (`DELETE /media/track/:id`, which moves that member's position to
+  nowhere — the membership row outlives the copy with its pointer dangling, so
+  `listByMedia` still resolves the audience and the progress read answers
+  "nothing to show" instead of dropping the member). The read that resolves that
+  second audience is `MediaComparisonMemberRepository.listByMedia`.
 
-  **Two ends of this are still open, and both are easy to mistake for done.**
+  **Three ends of this are still open, and each is easy to mistake for done.**
   The `mark_watched` chat tool does NOT reach it: `chat.service.ts` binds
   `trackedMedia` as the raw `TrackedMediaRepository`, so the tool writes straight
   through `updateProgress` and never passes the controller that announces —
   whereas the same file binds `trackers` as `TrackerService`, which does announce,
   which is why the tracker side has no equivalent hole. A title marked from chat
-  moves nobody else's view until they refetch for another reason. And **no client
-  subscribes yet**: `comparisons.svelte.ts` calls `onLive('comparison.changed')`
-  for the tracker variant, and nothing calls `onLive` for this one. The event is
+  moves nobody else's view until they refetch for another reason. The lazy heal
+  is silent too: `MediaController.healEpisodeCounts`'s `complete:` callback
+  stamps `completedAt`, the field WATCHING-TOGETHER.md singles out as disclosing
+  more than "they finished" — and it announces nothing, because that callback
+  also runs from `GET /media/tracked`, so closing it means deciding that a
+  repair discovered on a READ may fan out to other people. That is a decision to
+  take deliberately, not inside a one-line call. And **no client subscribes
+  yet**: `comparisons.svelte.ts` calls `onLive('comparison.changed')` for the
+  tracker variant, and nothing calls `onLive` for this one. The event is
   published and correct; it is not yet delivered end to end.
 
 - **`subscription.changed` is payload-less on purpose.** The client never
