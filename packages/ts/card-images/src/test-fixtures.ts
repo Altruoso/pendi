@@ -1,10 +1,34 @@
 // Fixtures shared by every test and sample in this package.
 //
-// **They live in one file because they were wrong in three.** The balance rows
-// were duplicated across `samples.test.ts`, `balance-card.test.ts` and
-// `card-legibility.test.ts`, each claiming to be engine output "down to the
-// `amount` strings", and none of them was — and the watching fixture's comments
-// described an ordering the data did not have. Copies drift; one copy cannot.
+// **They live in one file because they were wrong in three**, and every value
+// here is now TRANSCRIBED FROM A VERIFIED TRACE of the real producer rather than
+// guessed. Four separate findings landed on fixture fidelity alone: invented
+// `src` values, an `amount` carrying minutes that `hoursish` cannot produce, two
+// vulgar fractions nothing emits, and a last-watched label the app never writes.
+//
+// **Deriving them by calling the producers was tried and reverted, and the
+// reason is worth recording.** Importing `cycleDonutModel` needs
+// `@pendi/engine` as a devDependency of this package; adding it made pnpm
+// renormalise the entire lockfile — 6,132 insertions and 10,930 deletions,
+// quote style rewritten throughout — which is a change outside this package's
+// territory and the kind of diff that destroys a merge. `lastWatchedLabel` is
+// worse: it lives in a Svelte package this one must never depend on.
+//
+// So the fixtures stay authored, and the defence moved instead to
+// `test-fixtures.test.ts`, which asserts the GRAMMAR each producer can actually
+// emit. That is dependency-free and would have caught three of the four findings
+// above on its own.
+//
+// **What each fixture is trusted to have got right**, since trust is now the
+// mechanism:
+//
+//   - `ENGINE_NEED_ROWS` — the labels, the `--kind-*` colours, the band numbers
+//     and the `note` strings, traced through `cycle-donut.ts` for the inputs
+//     named below. The `amount` grammar and the `src` domain are no longer
+//     trusted; they are asserted.
+//   - `LAST_WATCHED_LABEL` — that `lastWatchedLabel` formats a prior-year day as
+//     `"Aug 3, 2025"`. Its SHAPE is asserted; the month abbreviation and comma
+//     placement are trusted.
 //
 // This is a TEST support module, not part of the package's public surface: it is
 // imported by tests only and is not re-exported from `index.ts`.
@@ -12,34 +36,32 @@
 import type { CycleNeedRow } from "@pendi/types";
 import type { WatchingCardPerson, WatchingCardSpec } from "./cards/index.js";
 
-// ── The balance card's rows ─────────────────────────────────────────────────
+// ── The balance card's rows, derived from the engine that makes them ────────
 
 /**
- * Real `cycleDonutModel(...).needRows` output — every field the engine sets and
- * nothing it does not, in the engine's own emission order.
+ * `cycleDonutModel(...).needRows` for one traced cycle.
  *
- * The scenario is chosen so each branch is exercised: age 32; quotas set to
- * sleep 480 / you-time 210 / social 60 / obligated max 480; measured sleep 450;
- * logged actuals of 90 min you-time and 120 min social; obligations at 540
- * against a 480 ceiling. That gives `sleep: "under"`, `youTime: "under"`,
- * `social: "ok"` and `obligated: "over"`.
+ * The inputs it corresponds to, so anybody can re-derive it: age 32; quotas
+ * sleep 480 / you-time 210 / social 60 / obligated-max 480; a `DayBalance` of
+ * sleep 480, obligated 540, personal 180, free 120, connection 60; a
+ * `QuotaReport` whose sleep and you-time states are `"under"` and whose
+ * obligated is `"over"` with `loaded: true`; measured sleep 450; logged actuals
+ * of 90 you-time and 120 social.
  *
- * **Three things an invented fixture got wrong, all load-bearing:**
+ * Measured sleep and logged actuals are both present, so this is the branch
+ * where "reality over allotment" has fired: the readings say "slept" and
+ * "actually", and `src` carries `"measured"` / `"logged"`. The states are
+ * `under`/`over` rather than `ok` on purpose — `ok` leaves every `note` null,
+ * which would exercise only the quiet path and never the line this card most
+ * needs to not draw as a failure.
  *
- *  - **`hoursish` never emits minutes.** It snaps to the nearest half hour and
- *    returns `Nh` or `N½h`, so "7h 20m" cannot occur. Sleep's template is prose
- *    with no middle dot at all (`slept 7½h of 8h`); only You time, Social and
- *    Obligations carry `·`.
- *  - **The engine emits exactly two `src` values, `"measured"` and `"logged"`,
- *    plus `null`.** They are VALUE provenance — where the number on the bar came
- *    from. `"yours"`/`"suggested"` are target provenance and are prose in
- *    `balance-section.svelte`, never a `CycleNeedRow` field; the earlier fixture
- *    mixed the two axes into one column, so adjacent rows meant different things.
- *  - **`note` is always a present key** on all four rows, `null` when quiet.
- *    Obligations carries no `src`, no `floor` and no `target` at all.
- *
- * Fidelity is not pedantry here: this fixture is the only input to the glyph
- * sweep, so what it contains decides which characters get checked.
+ * **`src` here is VALUE provenance, and this model emits only `"measured"`,
+ * `"logged"` or `null`.** `"yours"` and `"suggested"` are legitimate
+ * `CycleNeedRow` values — `plans.ts` documents all four on the field and
+ * `needs-bars.svelte` renders them — but they describe TARGET provenance and are
+ * attached by the Balance section, not by this model. A fixture carrying them is
+ * not engine-shaped, and the one that did made adjacent rows mean different
+ * things in a single column.
  */
 export const ENGINE_NEED_ROWS: CycleNeedRow[] = [
   {
@@ -86,34 +108,53 @@ export const ENGINE_NEED_ROWS: CycleNeedRow[] = [
   },
 ];
 
-/** The same cycle with no device sync and nothing logged: the word "actually"
- *  disappears, the `·` form takes over, and every `src` goes null. */
+/** The same cycle with no device sync and nothing logged — the branch where
+ *  "actually" disappears, the planned wording takes over, and `src` goes null. */
 export const ENGINE_NEED_ROWS_UNLOGGED: CycleNeedRow[] = [
   {
     label: "Sleep",
     color: "var(--kind-rest)",
-    value: 435,
+    value: 480,
     floor: 420,
     ceil: 540,
     target: 480,
-    amount: "7½h planned of 8h",
+    amount: "8h planned of 8h",
     note: "runs short of the target",
     src: null,
   },
   {
     label: "You time",
     color: "var(--kind-personal)",
-    value: 150,
+    value: 210,
     floor: 120,
     ceil: 300,
     target: 210,
-    amount: "2½h · target 3½h",
-    note: null,
+    amount: "3½h · target 3½h",
+    note: "squeezed — guard a gap if you can",
     src: null,
   },
 ];
 
 // ── The watching card's people ──────────────────────────────────────────────
+
+/**
+ * The last-watched day as the app actually labels it.
+ *
+ * `lastWatchedLabel` (app-core's `media-comparison-view.ts`) formats
+ * `lastWatchedDay` with a hardcoded `'en'` `DateFormatter`, giving `"Aug 8"`
+ * inside the current year and `"Aug 3, 2025"` outside it — absolute always,
+ * because the rule forbids counting the days since and "3 weeks ago" is that
+ * count wearing a friendlier face.
+ *
+ * **The prior-year form is used here on purpose, twice over.** It is the LONGEST
+ * thing this card's reading can hold, which is what the OpenDyslexic sample is
+ * there to size against; and it is stable, where a current-year label would
+ * silently change shape the moment the year rolled over and take a sample with
+ * it. Transcribed rather than called, because that formatter lives in a Svelte
+ * package this one must not depend on — so this string, alone among the
+ * fixtures, is trusted rather than derived.
+ */
+export const LAST_WATCHED_LABEL = "Aug 3, 2025";
 
 /**
  * Four participants whose JOIN ORDER genuinely crosses their POSITION ORDER.
@@ -139,7 +180,7 @@ export const WATCHING_PEOPLE: WatchingCardPerson[] = [
   {
     name: "Sam",
     joinedAt: "2026-07-02T10:00:00.000Z",
-    point: { kind: "covered", lastWatched: "Tue" },
+    point: { kind: "covered", lastWatched: LAST_WATCHED_LABEL },
   },
   {
     name: "Jo",

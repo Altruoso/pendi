@@ -15,8 +15,11 @@
 import { DEFAULT_APPEARANCE } from "@pendi/types";
 import { describe, expect, it } from "vitest";
 import { watchingCard, type WatchingCardSpec } from "./cards/index.js";
+import type { CardNode } from "./node.js";
 import { renderCard } from "./render.js";
+import { cardTheme } from "./theme.js";
 import {
+  LAST_WATCHED_LABEL,
   WATCHING_BY_POSITION,
   WATCHING_FIXTURE,
   WATCHING_PEOPLE,
@@ -30,6 +33,34 @@ import {
  * earlier fixture had them coincide and so proved nothing at all.
  */
 const SPEC: WatchingCardSpec = WATCHING_FIXTURE;
+
+/**
+ * The digits a reading contains once every last-watched DATE is removed.
+ *
+ * A date is not a position — it is the one thing `CoveredPosition` deliberately
+ * keeps while dropping the number — so a blanket "no digits" assertion would
+ * fail on the warm field rather than on a leak, and would have to be weakened
+ * into uselessness to pass.
+ */
+function positionDigits(text: string): string[] {
+  return text.split(LAST_WATCHED_LABEL).join("").match(/\d+/g) ?? [];
+}
+
+/** Every string the card genuinely draws, read out of the tree `draw` returns —
+ *  the same walk `card-legibility.test.ts` uses, and for the same reason: a
+ *  second list of the copy is a second thing to drift. */
+function drawnReadings(spec: WatchingCardSpec): string[] {
+  const out: string[] = [];
+  const visit = (n: CardNode): void => {
+    const kids = n.props.children;
+    if (typeof kids === "string") out.push(kids);
+    else if (Array.isArray(kids)) {
+      for (const k of kids) if (k) visit(k);
+    } else if (kids && typeof kids === "object") visit(kids);
+  };
+  visit(watchingCard.draw(spec, cardTheme(DEFAULT_APPEARANCE)));
+  return out;
+}
 
 function pngSize(png: Buffer): { width: number; height: number } {
   expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -96,9 +127,14 @@ describe("the watching card", () => {
   it("prints no number for somebody past the viewer", () => {
     const alt = watchingCard.alt(SPEC);
     expect(alt).toContain("Sam past your spot");
-    // The only numbers in the sentence are the two places at or behind the
-    // viewer's own. Sam's is not among them because it was never in the spec.
-    expect(alt.match(/\d+/g)).toEqual(["6", "14"]);
+    // Apart from the DATE, the only numbers in the sentence are the two places
+    // at or behind the viewer's own. Sam's is not among them because it was
+    // never in the spec.
+    //
+    // The date is excluded rather than banned: "Aug 3, 2025" is full of digits
+    // and discloses no position, which is exactly why `CoveredPosition` keeps
+    // the day while dropping the number.
+    expect(positionDigits(alt)).toEqual(["6", "14"]);
   });
 
   // Fail closed, clause 3. A viewer with no place of their own is past nothing,
@@ -116,7 +152,7 @@ describe("the watching card", () => {
     expect(alt).toContain("you have marked nothing yet");
     expect(alt).toContain("the others' places are not shown");
     // Alex's 6 was an `open` point in the spec and is still not printed.
-    expect(alt).not.toMatch(/\d/);
+    expect(positionDigits(alt)).toEqual([]);
   });
 
   // Fail closed the OTHER way, which the first version did not. A caller that
@@ -148,13 +184,41 @@ describe("the watching card", () => {
   // of the warm reading the field exists for.
   it("carries the last-watched day through a covered point", () => {
     expect(watchingCard.alt(SPEC)).toContain(
-      "Sam past your spot (last watched Tue)",
+      `Sam past your spot (last watched ${LAST_WATCHED_LABEL})`,
     );
+  });
+
+  // The two surfaces say deliberately different amounts, and each has to be
+  // checked against what it is FOR: the card leans on the thread and spends its
+  // width on the day; `alt` has no width and must stand alone.
+  it("says less on the card than in the alt, and loses nothing", () => {
+    const spec: WatchingCardSpec = { ...SPEC, people: WATCHING_PEOPLE };
+    const drawn = drawnReadings(spec);
+    expect(drawn).toContain(`Last watched ${LAST_WATCHED_LABEL}`);
+    // Sam's row does not repeat what the dashed thread already says…
+    expect(drawn).not.toContain(
+      `Past your spot (last watched ${LAST_WATCHED_LABEL})`,
+    );
+    // …but the alt, which has no thread, says both.
+    const alt = watchingCard.alt(spec);
+    expect(alt).toContain("Sam past your spot");
+    expect(alt).toContain(`last watched ${LAST_WATCHED_LABEL}`);
+  });
+
+  // A covered place with no day to give falls back to the app's other line.
+  it("says the spot phrase when there is no day to show", () => {
+    const spec: WatchingCardSpec = {
+      ...SPEC,
+      people: SPEC.people.map((p) =>
+        p.name === "Sam" ? { ...p, point: { kind: "covered" as const } } : p,
+      ),
+    };
+    expect(drawnReadings(spec)).toContain("Past your spot");
   });
 
   it("says in words what the picture says", () => {
     expect(watchingCard.alt(SPEC)).toBe(
-      "Dungeon Meshi, in episodes — Alex on 6, Sam past your spot (last watched Tue), Jo has marked nothing yet, you on 14.",
+      `Dungeon Meshi, in episodes — Alex on 6, Sam past your spot (last watched ${LAST_WATCHED_LABEL}), Jo has marked nothing yet, you on 14.`,
     );
   });
 
@@ -250,11 +314,11 @@ describe("the watching card", () => {
       note: "Nothing spoiled — open it when you want the numbers.",
     };
     const card = await renderCard(watchingCard, watcher, DEFAULT_APPEARANCE);
-    expect(card.alt).not.toMatch(/\d/);
+    expect(positionDigits(card.alt)).toEqual([]);
     expect(card.alt).toContain("Sam past your spot");
     // The last-watched day still crosses, because it is not a position — it is
     // what keeps a watcher's card company rather than a redaction.
-    expect(card.alt).toContain("last watched Tue");
+    expect(card.alt).toContain(`last watched ${LAST_WATCHED_LABEL}`);
   });
 
   // A place of 0 is real (an episode 0, a prologue chapter) and is not the same

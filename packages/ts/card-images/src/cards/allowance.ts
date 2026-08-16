@@ -260,25 +260,6 @@ function gauge(percentLeft: number, t: CardTheme): CardNode {
   );
 }
 
-/** Every string this card can draw for one spec — swept by the glyph guard.
- *  Keep it in step with `draw`: a literal added there and not here is a
- *  character nothing checks. */
-export function allowanceCopy(spec: AllowanceCardSpec): string[] {
-  const r = reading(spec);
-  return [
-    TITLE,
-    ...(r.kind === "metered"
-      ? [
-          `${r.percentLeft}%`,
-          "of your limit left",
-          `over the last ${r.periodDays} days`,
-        ]
-      : [plainLine(r.kind)]),
-    "Pendi",
-    noteOf(spec) ?? "",
-  ].filter((s) => s.length > 0);
-}
-
 export const allowanceCard: CardDefinition<AllowanceCardSpec> = {
   kind: "allowance",
 

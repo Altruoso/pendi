@@ -267,26 +267,6 @@ function needRow(row: CycleNeedRow, max: number, t: CardTheme): CardNode {
   );
 }
 
-/**
- * Every string this card can draw for one spec — swept by the glyph guard.
- *
- * Keep it in step with `draw`: a literal added there and not here is a
- * character nothing checks. `row.note` is deliberately absent because this card
- * does not draw row notes; if that ever changes, it belongs here too.
- */
-export function balanceCopy(spec: BalanceCardSpec): string[] {
-  return [
-    "Balance",
-    caption(spec.tense),
-    ...(isEmpty(spec.rows)
-      ? ["Nothing planned yet."]
-      : spec.rows.flatMap((r) => [r.label, r.amount, r.src ?? ""])),
-    "per wake-to-sleep cycle",
-    "Pendi",
-    spec.note ?? "",
-  ].filter((s) => s.length > 0);
-}
-
 export const balanceCard: CardDefinition<BalanceCardSpec> = {
   kind: "balance",
 

@@ -30,18 +30,22 @@ import {
   resolveAppearancePrefs,
 } from "@pendi/types";
 import { describe, expect, it } from "vitest";
-import { allowanceCopy } from "./cards/allowance.js";
-import { balanceCopy } from "./cards/balance.js";
 import {
+  allowanceCard,
+  balanceCard,
   CARD_DEFINITIONS,
   type CardKind,
-  allowanceCard,
+  progressCard,
+  watchingCard,
 } from "./cards/index.js";
-import { progressCopy } from "./cards/progress.js";
-import { watchingCopy } from "./cards/watching.js";
 import { contrastRatio, oklabDistance } from "./color.js";
+import type { CardNode } from "./node.js";
 import { type CardDefinition, renderCard } from "./render.js";
-import { ENGINE_NEED_ROWS, WATCHING_FIXTURE } from "./test-fixtures.js";
+import {
+  ENGINE_NEED_ROWS,
+  LAST_WATCHED_LABEL,
+  WATCHING_FIXTURE,
+} from "./test-fixtures.js";
 import { type CardTheme, MARK_MIN_CONTRAST, cardTheme } from "./theme.js";
 
 /** WCAG 2.2 AA for body text. The card's smallest type is 11px. */
@@ -309,31 +313,63 @@ describe("what the cards can actually print", () => {
   const kinds = Object.keys(CARD_DEFINITIONS) as CardKind[];
 
   /**
-   * The strings each card actually DRAWS, per state.
+   * Every string a card genuinely draws, read out of the tree `draw` RETURNS.
    *
-   * The first version of this guard swept `alt` and justified it with "`alt`
-   * mirrors the face of the card". That is false, and provably so: putting
-   * `"per wake→sleep cycle"` back at its original site — the balance card's
-   * drawn footer — left every test in this file green, because `alt` builds its
-   * own sentence and never touches that literal. The same held for the
-   * allowance card's spent-state line, which is drawn but only reaches `alt` in
-   * a state no fixture selected.
+   * **Three rounds of this guard failed the same way: the checker kept reading a
+   * COPY of the thing instead of the thing.**
    *
-   * So each card exports the copy it draws, and this sweeps that instead.
+   *  - v1 swept `alt` and justified it with "`alt` mirrors the face of the
+   *    card". It does not — `alt` composes its own sentence — so restoring
+   *    `"per wake→sleep cycle"` at the drawn footer left every test green.
+   *  - v2 had each card export the copy it draws. That export hard-coded its own
+   *    SECOND copy of the literal, so the guard caught an ADDED bad character and
+   *    missed a CHANGED one — which is precisely how the arrow shipped the first
+   *    time. The same probe passed again.
+   *
+   * `draw` returns a `CardNode` tree whose text nodes carry their content in
+   * `props.children`. Walking that reads what will actually be rasterised. There
+   * is no list to keep in step, because there is no list: change a literal in
+   * `draw` and this sees the changed literal, by construction.
    */
+  function drawnStrings(node: CardNode): string[] {
+    const out: string[] = [];
+    const visit = (n: CardNode): void => {
+      const kids = n.props.children;
+      if (typeof kids === "string") out.push(kids);
+      else if (typeof kids === "number") out.push(String(kids));
+      else if (Array.isArray(kids)) {
+        for (const k of kids) if (k) visit(k);
+      } else if (kids) visit(kids);
+    };
+    visit(node);
+    return out;
+  }
+
+  const probeTheme = cardTheme(DEFAULT_APPEARANCE);
+  const drawnFor = <S>(d: CardDefinition<S>, spec: S): string[] =>
+    drawnStrings(d.draw(spec, probeTheme));
+
   const drawnCopy: { [K in CardKind]: string[] } = {
-    progress: progressCopy(FIXTURES.progress),
+    progress: drawnFor(progressCard, FIXTURES.progress),
     balance: [
-      ...balanceCopy(FIXTURES.balance),
+      ...drawnFor(balanceCard, FIXTURES.balance),
       // The empty branch draws its own line, which no populated spec reaches.
-      ...balanceCopy({ tense: "past", rows: [] }),
-      ...balanceCopy({ tense: "ahead", rows: [] }),
+      ...drawnFor(balanceCard, { tense: "past", rows: [] }),
+      ...drawnFor(balanceCard, { tense: "ahead", rows: [] }),
     ],
     // Four genuinely different bodies; one fixture selects exactly one of them.
-    allowance: ALLOWANCE_STATES.flatMap(allowanceCopy),
+    allowance: ALLOWANCE_STATES.flatMap((s) => drawnFor(allowanceCard, s)),
     watching: [
-      ...watchingCopy(FIXTURES.watching),
-      ...watchingCopy({ ...FIXTURES.watching, people: [] }),
+      ...drawnFor(watchingCard, FIXTURES.watching),
+      ...drawnFor(watchingCard, { ...FIXTURES.watching, people: [] }),
+      // A covered place with NO day falls back to the spot phrase, which no
+      // other state above draws.
+      ...drawnFor(watchingCard, {
+        ...FIXTURES.watching,
+        people: FIXTURES.watching.people.map((p) =>
+          p.point.kind === "covered" ? { ...p, point: { kind: "covered" } } : p,
+        ),
+      }),
     ],
   };
 
@@ -368,7 +404,28 @@ describe("what the cards can actually print", () => {
    */
   it("would catch a caller-supplied title it cannot actually guard", () => {
     const foreign = { ...FIXTURES.watching, title: "ダンジョン飯" };
-    expect(unprintable(watchingCopy(foreign).join(""))).not.toEqual([]);
+    expect(unprintable(drawnFor(watchingCard, foreign).join(""))).not.toEqual(
+      [],
+    );
+  });
+
+  /**
+   * The guard must survive the mutation that beat its last two versions.
+   *
+   * Not a re-statement of `unprintable`, which the case below already covers —
+   * this asserts that the SWEEP reaches the footer literal at all, by finding
+   * the exact string `draw` puts there. If somebody replaces that literal, this
+   * fails and names it; if somebody deletes the footer, this fails too.
+   */
+  it("reads the balance footer straight out of the drawing", () => {
+    expect(drawnCopy.balance).toContain("per wake-to-sleep cycle");
+    expect(drawnCopy.allowance).toContain(
+      "It frees up gradually over the next few days as your recent use rolls off.",
+    );
+    // The card's reading, which is deliberately shorter than the alt sentence —
+    // see `reading()` in watching.ts.
+    expect(drawnCopy.watching).toContain(`Last watched ${LAST_WATCHED_LABEL}`);
+    expect(drawnCopy.watching).toContain("Past your spot");
   });
 
   // The checker has to be able to FAIL, or the four assertions above are

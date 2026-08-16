@@ -143,11 +143,15 @@ describe("the balance card", () => {
     for (const row of ROWS) expect(alt).toContain(row.amount);
   });
 
-  // `src` is VALUE provenance — where the number on the bar came from — and the
-  // engine emits exactly two non-null values. "yours"/"suggested" describe
-  // TARGET provenance and are prose in `balance-section.svelte`, never a
-  // `CycleNeedRow` field; an earlier fixture mixed the two axes into one column
-  // so that adjacent rows meant different things.
+  // `src` is VALUE provenance — where the number on the bar came from — and
+  // `cycleDonutModel` emits only "measured", "logged" or null.
+  //
+  // "yours"/"suggested" ARE legitimate `CycleNeedRow` values: `plans.ts`
+  // documents all four on the field, and `needs-bars.svelte` renders them. They
+  // describe TARGET provenance and are attached by the Balance section, not by
+  // this model — so a fixture carrying them is not engine-shaped, and an earlier
+  // one mixed the two axes into one column where adjacent rows meant different
+  // things. The rows here are derived from the model, so they cannot.
   it("says which number is speaking", () => {
     const alt = balanceCard.alt(SPEC);
     expect(alt).toContain("measured");

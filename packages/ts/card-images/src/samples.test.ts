@@ -508,8 +508,15 @@ const WATCHING_CASES: {
     }),
   },
   {
-    // The widest face this package ships. "further along" is the longest thing
-    // the readout column ever holds, and it overflowed the card here once.
+    // The widest face this package ships, and the case that guards the row's
+    // longest reading: "Past your spot (last watched Aug 3, 2025)" — 40
+    // characters, against the 14 of "Past your spot" alone.
+    //
+    // A narrow readout COLUMN is what overflowed once; the two-line row replaced
+    // it, so the reading now shares a full-width line with the name and the name
+    // truncates first. The prior-year date is deliberate: it is the longest form
+    // `lastWatchedLabel` can emit, so this sample sizes against the worst case
+    // rather than a short weekday that would flatter it.
     name: "light-sky-opendyslexic",
     spec: WATCHING_SPEC,
     appearance: appearance({

@@ -310,34 +310,25 @@ function footerLine(spec: WatchingCardSpec): string {
 /** What one row says on its right-hand side. */
 function reading(person: WatchingCardPerson, bound: number | null): string {
   if (covered(person, bound)) {
-    // Parenthesised rather than dot-separated, so this is the SAME string the
-    // alt text uses: one form reads aloud cleanly and cannot drift from the
-    // other, and the card already spends its middle dot on the footer.
     const day =
-      person.point.kind === "covered" && person.point.lastWatched
-        ? ` (last watched ${person.point.lastWatched})`
-        : "";
-    return `${PAST_SPOT}${day}`;
+      person.point.kind === "covered" ? person.point.lastWatched : undefined;
+    // **The drawn reading and `alt` say different amounts here, on purpose.**
+    //
+    // The THREAD is the card's primary encoding of "past your spot" — a dashed
+    // run with no terminus, which is unambiguous and needs no caption. So the
+    // words spend the row's width on the one thing the drawing cannot show: the
+    // day. `Last watched …` is the app's own line for this field
+    // (`media-positions.svelte`), and `Past your spot` is its own line for a
+    // covered place with no day to give.
+    //
+    // Saying both on the card does not fit and is not a hypothetical: "Past your
+    // spot (last watched Aug 3, 2025)" is 40 characters, and in OpenDyslexic it
+    // shrank the name column until "Sam" rendered as "S". `alt` has no width
+    // limit and must stand alone under bot-core's floor, so it says both.
+    return day ? `Last watched ${day}` : PAST_SPOT;
   }
   if (person.point.kind === "open") return `on ${person.point.furthest}`;
   return "nothing marked yet";
-}
-
-/** Every string this card can draw for one spec — swept by the glyph guard.
- *  Keep it in step with `draw`: a literal added there and not here is a
- *  character nothing checks. */
-export function watchingCopy(spec: WatchingCardSpec): string[] {
-  const { people } = drawnRows(spec);
-  const bound = boundary(spec);
-  return [
-    spec.title,
-    ...people.map((p) => (p.you ? "you" : p.name)),
-    ...people.map((p) => reading(p, bound)),
-    people.length === 0 ? "nobody's place to show yet" : "",
-    footerLine(spec),
-    "Pendi",
-    spec.note ?? "",
-  ].filter((s) => s.length > 0);
 }
 
 function personRow(
