@@ -1,19 +1,38 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { MediaComparisonMemberRepository } from '@pendi/data';
+import {
+  CircleMembershipRepository,
+  FriendshipRepository,
+  MediaComparisonMemberRepository,
+  MediaComparisonRepository,
+  UserBlockRepository,
+} from '@pendi/data';
+import {
+  liveMemberIds,
+  visibleMemberIds,
+} from '../tracker-comparisons/comparison-audience';
 
 /**
  * Who is allowed to mint which card, and drawn to whose position.
  *
  * **Why this exists at all.** A minted card is served to anyone holding its
- * URL, forever-ish, with no session in the way — so mint is the ONLY moment at
- * which anything can be checked. The `spec` arrives from the client, which means
- * a card's contents are attacker-controlled unless something on this side says
- * otherwise. For a card built purely from the minter's own material that is
- * fine: they are publishing their own data and could have typed it anyway. For a
- * card that names OTHER PEOPLE it is not fine at all, and docs/CARD_IMAGES.md
- * §"The privacy story" opens by saying so — "a comparison card names people, so
- * this is the part most likely to be got wrong".
+ * URL, for as long as the row lives, with no session in the way — so mint is the
+ * ONLY moment at which anything can be checked. The `spec` arrives from the
+ * client, which means a card's contents are attacker-controlled unless something
+ * on this side says otherwise. For a card built purely from the minter's own
+ * material that is fine: they are publishing their own data and could have typed
+ * it anyway. For a card that names OTHER PEOPLE it is not fine at all, and
+ * docs/CARD_IMAGES.md §"The privacy story" opens by saying so — "a comparison
+ * card names people, so this is the part most likely to be got wrong".
+ *
+ * **A mint is the one read in this feature that cannot be withdrawn, and that is
+ * why the checks here are stricter than a read's, not looser.** Every other read
+ * of comparison data is retractable: unfriend somebody and the next request stops
+ * serving them. A mint's output is a public URL that outlives the relationship it
+ * was granted under — 24h by default, up to a week — and an image proxy's cached
+ * copy outlives even that (same doc, point 4). So consent is re-derived here on
+ * exactly the terms every other read uses, and never trusted from a membership
+ * row.
  *
  * **So this registry is FAIL-CLOSED, and that is the whole point of it.** A kind
  * must be classified before it can be minted:
@@ -28,8 +47,7 @@ import { MediaComparisonMemberRepository } from '@pendi/data';
  * fails loudly with a message naming this file, instead of quietly serving
  * whatever the client put in `spec` to whoever gets the link. The cost is one
  * line per new card; the alternative failure is silent and unrecoverable,
- * because a leaked card cannot be un-fetched (an image proxy's copy outlives
- * every expiry we can set — same doc, point 4).
+ * because a leaked card cannot be un-fetched.
  */
 
 /**
@@ -50,25 +68,31 @@ export const SELF_ONLY_CARD_KINDS: ReadonlySet<string> = new Set(['progress']);
  * The spec fields a `watching` card must carry so its minting can be checked.
  *
  * **This is a hard contract with whoever builds the card**, and it is stated
- * here rather than inferred, because the check below is worthless if the spec
- * can decline to say these two things. A `watching` spec may carry anything else
- * it likes; it must carry these.
+ * here rather than inferred, because the checks below are worthless if the spec
+ * can decline to say these things. A `watching` spec may carry anything else it
+ * likes; it must carry these three.
  *
- *  - `comparisonId` — which comparison the picture is of, so membership is a
- *    question with an answer.
+ *  - `comparisonId` — which comparison the picture is of, so membership and
+ *    consent are questions with answers.
  *  - `viewerId` — whose spoiler frontier the card was drawn to. Named
  *    explicitly rather than assumed to be the minter, precisely so the server
- *    can compare the two and refuse when they differ. A spec that simply
- *    omitted it would be one the server had to TRUST to have been built for the
- *    right person.
+ *    can compare the two and refuse when they differ. A spec that simply omitted
+ *    it would be one the server had to TRUST to have been built for the right
+ *    person.
+ *  - `memberIds` — every person the picture names. Without it the block rule is
+ *    unenforceable: the server would know the minter is entitled to SOMETHING
+ *    and have no way to say who may appear in it, and its only fail-closed move
+ *    would be to refuse any comparison containing a blocked pair, including for
+ *    the members that pair has nothing to do with.
  *
- * `.passthrough()`-by-default (zod objects ignore unknown keys) is what keeps
- * this from becoming a second declaration of the card's spec — the card owns its
- * own shape, and this reads the two fields the ruling turns on.
+ * Zod objects ignore unknown keys, which is what keeps this from becoming a
+ * second declaration of the card's spec — the card owns its own shape, and this
+ * reads only the fields the ruling turns on.
  */
 export const WatchingCardMintFields = z.object({
   comparisonId: z.string().min(1),
   viewerId: z.string().min(1),
+  memberIds: z.array(z.string().min(1)),
 });
 
 /** Verifies that `userId` may mint `spec`. Throws to refuse; returns to allow. */
@@ -79,45 +103,125 @@ export interface CardMintPolicy {
 /**
  * `watching` — a card about a title several people are watching together.
  *
- * Two refusals, and they are different refusals:
+ * Four refusals, and they are different refusals:
  *
- *  1. **The minter must be an accepted member of the comparison.** Being invited
+ *  1. **The card must be drawn to the minter's OWN frontier.** This is why
+ *     `viewerId` is in the contract. A member of the comparison passes every
+ *     other check legitimately and can still ask for a card computed against
+ *     somebody ELSE's position — which would reveal how far that person has got,
+ *     and, for a card that hides content past a frontier, would reveal material
+ *     the minter has not reached and the other person has. Membership authorizes
+ *     a picture of your own view, not of anyone's. See the limit below.
+ *  2. **The minter must be an accepted member of the comparison.** Being invited
  *     is not enough; a `pending` member has not agreed to be in it yet, and
  *     minting a public picture of a group you have not joined is not a thing to
- *     allow. Non-members and unknown comparisons are the same answer.
- *  2. **The card must be drawn to the minter's OWN frontier.** This is the
- *     subtler one and it is why `viewerId` is in the contract. A member of the
- *     comparison passes check 1 legitimately and can still ask for a card
- *     computed against somebody ELSE's position — which would reveal how far
- *     that person has got, and, for a card that hides content past a frontier,
- *     would reveal material the minter has not reached and the other person has.
- *     Membership authorizes a picture of your own view, not of anyone's.
+ *     allow.
+ *  3. **The minter's consent must still be LIVE** — re-derived from the
+ *     friendship or circle edge by {@link liveMemberIds}, never read off the
+ *     membership row. `docs/WATCHING-TOGETHER.md` requires this of every read,
+ *     and an `accepted` row records only that somebody once said yes, which is
+ *     not the same fact as the relationship it was granted under still existing.
+ *     Someone who has been unfriended or has left the circle would otherwise get
+ *     the single un-withdrawable read in the whole feature.
+ *  4. **Every person the card names must be visible to the minter** —
+ *     {@link visibleMemberIds}, which subtracts blocks in both directions and
+ *     fails closed to "only yourself" when the block list cannot be read. Blocks
+ *     sever a friendship but correctly leave a shared circle intact, so in a
+ *     circle-scope comparison a blocked pair both stay live; without this the
+ *     blocker's name and position could be published by the person they blocked.
+ *     Named members must also be `accepted`: drawing somebody who has not agreed
+ *     to be in the comparison into a picture posted in a channel is the same
+ *     hazard one step earlier.
  *
- * Both answer `ForbiddenException`, and neither says which check failed or
- * whether the comparison exists: a mint route that distinguished "not a member"
- * from "no such comparison" would confirm comparison ids to anyone who guessed
- * one.
+ * Checks 3 and 4 overlap for a minter naming only themselves — a lapsed member
+ * is absent from `live` and therefore from `nameable` too — but neither implies
+ * the other, and the tests are written to separate them. Check 3 alone catches a
+ * lapsed member naming somebody who IS still live, and one naming nobody at all;
+ * check 4 alone catches a perfectly live member naming someone they have
+ * blocked.
+ *
+ * **What this verifies, and what it cannot.** It verifies WHO the card may name,
+ * and that the spec CLAIMS to have been drawn to the minter's own frontier. It
+ * does NOT verify the numbers. `spec` arrives from the client and is stored
+ * verbatim, so a client that sets `viewerId` to itself and fills in another
+ * member's `furthest` passes this gate. That is a real limit, and it is written
+ * here rather than papered over because the next person to touch this file will
+ * otherwise read the list above as complete. It is bounded — a member already
+ * holds every number in the comparison honestly (the server sends them and the
+ * CLIENT decides when to say them out loud, per docs/WATCHING-TOGETHER.md), so
+ * this gate is not what stands between an attacker and data they lack; it is
+ * what keeps a public, un-withdrawable URL from naming people the minter has no
+ * live relationship with.
+ *
+ * **The obligation this passes to whoever builds the card.** One of two things
+ * must be true, and the card author picks which:
+ *
+ *  - the spec carries IDENTIFIERS only — a comparison id, member ids — and the
+ *    server derives every number it draws from the minter's own read; or
+ *  - {@link CardMintPolicy} grows a `verify(spec)` hook that re-derives the
+ *    covered set server-side and rejects a spec disagreeing with it.
+ *
+ * Until one of them holds, a `watching` card's numbers are the client's claim.
+ * Do not add a card whose spec carries derived numbers about other people
+ * without closing this first.
+ *
+ * Every refusal answers `ForbiddenException` with one message, and none says
+ * which check failed or whether the comparison exists: a mint route that
+ * distinguished "not a member" from "no such comparison" would confirm
+ * comparison ids to anyone who guessed one.
  */
 @Injectable()
 export class WatchingCardMintPolicy implements CardMintPolicy {
-  constructor(private readonly members: MediaComparisonMemberRepository) {}
+  constructor(
+    private readonly comparisons: MediaComparisonRepository,
+    private readonly members: MediaComparisonMemberRepository,
+    private readonly friendships: FriendshipRepository,
+    private readonly circleMembers: CircleMembershipRepository,
+    private readonly blocks: UserBlockRepository,
+  ) {}
 
   async authorize(userId: string, spec: unknown): Promise<void> {
     const parsed = WatchingCardMintFields.safeParse(spec);
-    // A spec that cannot say which comparison it is of, or whose view it was
-    // drawn to, cannot be checked — so it is refused rather than waved through.
-    // Fail-closed here matters as much as it does in the registry above.
+    // A spec that cannot say which comparison it is of, whose view it was drawn
+    // to, or who it names cannot be checked — so it is refused rather than waved
+    // through. Fail-closed here matters as much as it does in the registry.
     if (!parsed.success) throw new ForbiddenException(REFUSED);
 
-    const { comparisonId, viewerId } = parsed.data;
+    const { comparisonId, viewerId, memberIds } = parsed.data;
 
-    // Check 2 first: it needs no database round trip, so an attacker asking for
+    // Check 1 first: it needs no database round trip, so an attacker asking for
     // somebody else's view learns nothing about whether the comparison exists.
     if (viewerId !== userId) throw new ForbiddenException(REFUSED);
 
-    const member = await this.members.get(comparisonId, userId);
-    if (!member || member.status !== 'accepted') {
+    const comparison = await this.comparisons.byId(comparisonId);
+    if (!comparison) throw new ForbiddenException(REFUSED);
+
+    const rows = await this.members.listByComparison(comparisonId);
+    const mine = rows.find((m) => m.user === userId);
+    if (!mine || mine.status !== 'accepted') {
       throw new ForbiddenException(REFUSED);
+    }
+
+    // Consent, re-derived — the tracker comparison's own rule, reused rather
+    // than restated. `comparison-audience.ts` says in its own header that
+    // widening these signatures is how the media comparison reuses them and
+    // that a second copy would be the drift AI.md's reuse rule exists to
+    // prevent; this is the third caller and it copies nothing.
+    const live = await liveMemberIds(
+      { friendships: this.friendships, circleMembers: this.circleMembers },
+      comparison,
+      rows,
+    );
+    if (!live.has(userId)) throw new ForbiddenException(REFUSED);
+
+    const visible = await visibleMemberIds(this.blocks, userId, live);
+    const nameable = new Set(
+      rows
+        .filter((m) => m.status === 'accepted' && visible.has(m.user))
+        .map((m) => m.user),
+    );
+    for (const named of memberIds) {
+      if (!nameable.has(named)) throw new ForbiddenException(REFUSED);
     }
   }
 }

@@ -162,9 +162,34 @@ refused with a 400 naming that file. A card's `spec` arrives from the client, so
 a card that names other people has no other moment at which anything can be
 checked; the cost of the rule is one line per card, and the failure it prevents
 cannot be undone once a link exists. The `watching` rule is already settled:
-only an **accepted** member of the comparison may mint one, and only drawn to
-their **own** spoiler frontier — so its spec must carry `comparisonId` and
-`viewerId` for either half to be checkable.
+only an **accepted** member of the comparison whose consent is still **live**
+may mint one, it may name only members **visible** to them, and it must be drawn
+to their **own** spoiler frontier — so its spec must carry `comparisonId`,
+`viewerId` and `memberIds` for any of that to be checkable.
+
+Liveness and visibility are not read off the membership row. They are re-derived
+per mint from the friendship or circle edge and the block list, through
+`liveMemberIds` / `visibleMemberIds` in `comparison-audience.ts` — the same
+functions every other comparison read goes through, called rather than copied.
+That matters more at mint than anywhere else, and the reason is worth stating:
+**every other read is retractable and a mint is not.** Unfriend somebody and the
+next request stops serving them; a minted URL keeps working for its whole TTL,
+and a proxy's copy of it keeps working forever (point 4 below). An `accepted`
+row records that somebody once said yes, which is not the same fact as the
+relationship still existing.
+
+**What the server does not check, and what that costs.** It verifies who a card
+may name and that the spec _claims_ the minter's own frontier — it compares
+`viewerId` against the session. It does not verify the NUMBERS, because `spec`
+arrives from the client and is stored verbatim, so a client setting `viewerId`
+to itself while filling in another member's `furthest` passes. The exposure is
+bounded: a member already holds every number honestly, since the server sends
+them all and the CLIENT is what decides when to say them out loud
+(docs/WATCHING-TOGETHER.md). But it is a real gap for anyone adding a card, and
+it comes with an obligation — either a spec carries identifiers only and the
+server derives what it draws, or `CardMintPolicy` grows a `verify` hook that
+re-derives the covered set. Do not ship a card whose spec carries derived
+numbers about other people until one of those holds.
 
 Two halves, and the asymmetry is the design. Minting is authenticated because
 that is where the owner is decided; serving is not, because the surfaces that
@@ -195,7 +220,12 @@ A comparison card names people, so this is the part most likely to be got wrong.
 2. **It is a snapshot, not a live window.** The row stores what was rendered.
    Leaving a circle does not retract an already-minted card, and an old link can
    never leak anything _new_ — which a URL that re-queried live data would.
-3. **It expires** (24h default), and the row is purged with the account.
+3. **It expires** (24h default), and the row is purged with the account. The
+   endpoint compares `expiresAt` on every request, so expiry is enforced whether
+   or not anything sweeps; an hourly `@Cron` (`cards.sweeper.ts`) then deletes
+   the dead rows, which is retention rather than access control. It matters
+   because a `watching` spec names other people and their positions, and there
+   is no reason to keep that after the link it justified has stopped working.
 4. **Expiry does not retract what a proxy already took, and nothing can.**
    Discord re-hosts embedded images on its own CDN; that copy is public,
    unauthenticated and outside our control for as long as the message exists.
@@ -209,11 +239,19 @@ A comparison card names people, so this is the part most likely to be got wrong.
 ### What a caller does
 
 Call `PendiClient.mintCardImage(CreateCardImageRequest)` and get a
-`CardImageRef` back — `id`, `url`, `alt`, `expiresAt` — once the route above
-exists. `appearance` is a
+`CardImageRef` back — `id`, `url`, `alt`, `expiresAt`. `appearance` is a
 snapshot the caller supplies rather than something the endpoint looks up, so the
 picture is drawn in the theme the viewer was actually in; a caller with none to
 hand (a bot, a scheduled job) passes `DEFAULT_APPEARANCE` rather than guessing.
+
+**A dead link answers a bare 404, and that is deliberate — but a caller can
+still be helpful about it.** The route says nothing about why: expired, never
+existed, and malformed are one identical answer, because any difference between
+them confirms to a stranger that a guessed token was once real. A caller does
+not need the route's help, though — `CardImageRef.expiresAt` came back at mint,
+so a bot holding its own record can say "that card expired on Tuesday" out of
+what it already knows, with the server telling nobody anything. That is the
+sanctioned answer; the 404 is not going to get richer.
 
 Then put the URL on `BotCardImage` with a `prominence` and the
 `CardDefinition.alt` text, and — per bot-core's floor — say the whole thing in

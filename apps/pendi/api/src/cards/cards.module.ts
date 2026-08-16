@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { CardsController, CardsPublicController } from './cards.controller';
 import { CARD_REGISTRY, CardsService, cardRegistry } from './cards.service';
+import { CardImageSweeper } from './cards.sweeper';
 import { WatchingCardMintPolicy } from './card-mint-policy';
 
 /**
@@ -17,13 +18,19 @@ import { WatchingCardMintPolicy } from './card-mint-policy';
  * the two that may see a session. Do not register a global guard; it would
  * break this route and every other unguarded one.
  *
- * `CardImageRepository` and `MediaComparisonMemberRepository` come from the
- * @Global `DbModule`, so nothing needs importing here.
+ * Every repository this module needs — the card rows, and the comparison,
+ * friendship, circle-membership and block rows the mint policy re-derives
+ * consent from — comes from the @Global `DbModule`, so nothing needs importing
+ * here. In particular this module does NOT import `MediaComparisonsModule`: the
+ * consent rule it applies lives in `comparison-audience.ts` as free functions
+ * taking their dependencies as arguments, which is what lets a third caller
+ * reuse it without an edge between the two features.
  */
 @Module({
   controllers: [CardsPublicController, CardsController],
   providers: [
     CardsService,
+    CardImageSweeper,
     WatchingCardMintPolicy,
     // The card registry as a provider rather than a bare import — see
     // {@link CARD_REGISTRY}. It is what lets a test reach a kind the package

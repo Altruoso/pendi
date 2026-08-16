@@ -33,10 +33,25 @@ function build() {
     byId: jest.fn(async (id: string) => store.get(id) ?? null),
     deleteExpired: jest.fn(async () => undefined),
   };
-  const members = { get: jest.fn(async () => null) };
+  // This file draws real pixels for the `progress` card, which is self-only and
+  // never reaches the mint policy — so the policy's dependencies are stubs that
+  // refuse everything. `cards.service.spec.ts` is where consent is exercised.
+  const refuses = {
+    byId: jest.fn(async () => null),
+    listByComparison: jest.fn(async () => []),
+    between: jest.fn(async () => null),
+    get: jest.fn(async () => null),
+    blockedEitherWayIds: jest.fn(async () => []),
+  };
   const svc = new CardsService(
     rows as never,
-    new WatchingCardMintPolicy(members as never),
+    new WatchingCardMintPolicy(
+      refuses as never,
+      refuses as never,
+      refuses as never,
+      refuses as never,
+      refuses as never,
+    ),
     cardRegistry(),
   );
   return { svc, store };

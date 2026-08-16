@@ -44,20 +44,119 @@ function build(registry?: CardRegistry) {
     deleteExpired: jest.fn(async () => undefined),
   };
 
-  const memberships = new Map<string, { status: string }>();
+  // The comparison world the mint policy re-derives consent from. Deliberately
+  // modelled as SEPARATE stores — a comparison row, membership rows, friendship
+  // edges, circle memberships and blocks — because the whole point of the rule
+  // under test is that an accepted membership row is NOT the same fact as the
+  // relationship it was granted under still existing. A fixture that conflated
+  // them could not tell the two apart, and neither could the test.
+  const comparisons = new Map<
+    string,
+    { id: string; scope: string; audienceId?: string; owner: string }
+  >();
+  const rosters = new Map<
+    string,
+    Array<{ user: string; status: string; role: string; joinedAt: string }>
+  >();
+  const friendEdges = new Map<string, string>();
+  const circleMemberships = new Set<string>();
+  const blockedFor = new Map<string, string[]>();
+  let blocksUnavailable = false;
+
+  const pair = (a: string, b: string) => [a, b].sort().join('|');
+
+  const comparisonsRepo = {
+    byId: jest.fn(async (id: string) => comparisons.get(id) ?? null),
+  };
   const members = {
-    get: jest.fn(
-      async (comparisonId: string, userId: string) =>
-        memberships.get(`${comparisonId}::${userId}`) ?? null,
+    listByComparison: jest.fn(async (id: string) => rosters.get(id) ?? []),
+  };
+  const friendships = {
+    between: jest.fn(async (a: string, b: string) => {
+      const status = friendEdges.get(pair(a, b));
+      return status ? { status } : null;
+    }),
+  };
+  const circleMembers = {
+    get: jest.fn(async (circleId: string, userId: string) =>
+      circleMemberships.has(`${circleId}::${userId}`)
+        ? { circle: circleId, user: userId }
+        : null,
     ),
+  };
+  const blocks = {
+    blockedEitherWayIds: jest.fn(async (viewerId: string) => {
+      if (blocksUnavailable) throw new Error('block list unavailable');
+      return blockedFor.get(viewerId) ?? [];
+    }),
+  };
+
+  /** A friend-scope comparison anchored on `owner`, with everyone accepted and
+   *  every friendship to the owner live. Tests then break ONE thing. */
+  const friendComparison = (id: string, owner: string, others: string[]) => {
+    comparisons.set(id, { id, scope: 'friend', owner });
+    rosters.set(
+      id,
+      [owner, ...others].map((user, i) => ({
+        user,
+        status: 'accepted',
+        role: user === owner ? 'owner' : 'member',
+        joinedAt: `2026-01-0${i + 1}T00:00:00.000Z`,
+      })),
+    );
+    for (const other of others) friendEdges.set(pair(owner, other), 'accepted');
+  };
+
+  /** A circle-scope comparison — the case where a block leaves both people
+   *  live, because blocking severs a friendship and correctly does not evict
+   *  anybody from a shared circle. */
+  const circleComparison = (id: string, owner: string, others: string[]) => {
+    comparisons.set(id, { id, scope: 'circle', audienceId: 'circle1', owner });
+    rosters.set(
+      id,
+      [owner, ...others].map((user, i) => ({
+        user,
+        status: 'accepted',
+        role: user === owner ? 'owner' : 'member',
+        joinedAt: `2026-01-0${i + 1}T00:00:00.000Z`,
+      })),
+    );
+    for (const user of [owner, ...others]) {
+      circleMemberships.add(`circle1::${user}`);
+    }
   };
 
   const svc = new CardsService(
     rows as never,
-    new WatchingCardMintPolicy(members as never),
+    new WatchingCardMintPolicy(
+      comparisonsRepo as never,
+      members as never,
+      friendships as never,
+      circleMembers as never,
+      blocks as never,
+    ),
     registry ?? { progress: fakeCard('progress') },
   );
-  return { svc, rows, store, members, memberships };
+  return {
+    svc,
+    rows,
+    store,
+    members,
+    comparisonsRepo,
+    friendships,
+    blocks,
+    comparisons,
+    rosters,
+    friendEdges,
+    circleMemberships,
+    blockedFor,
+    friendComparison,
+    circleComparison,
+    pair,
+    setBlocksUnavailable: (v: boolean) => {
+      blocksUnavailable = v;
+    },
+  };
 }
 
 const req = (kind: string, spec: unknown, ttlSeconds?: number) =>
@@ -302,6 +401,55 @@ describe('rendering', () => {
     expect(second?.png).toEqual(third?.png);
   });
 
+  it('draws once for a crowd arriving at the same moment, not once each', async () => {
+    // The cache is written when a render FINISHES, so it does nothing for the
+    // requests that arrive before that — and this feature's whole purpose is to
+    // produce ONE public URL that a channel full of clients and a platform's
+    // image proxy then fetch simultaneously. Serialized fetches were already
+    // covered above; this is the concurrent case, which is the real one.
+    const { svc } = build();
+    const ref = await svc.mint(OWNER, req('progress', goodSpec), ROOT);
+
+    // A render that cannot complete until every caller has arrived, so the test
+    // cannot pass by accident through one finishing early.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    renderCardMock.mockImplementationOnce(async () => {
+      await gate;
+      return {
+        png: Buffer.from('PNGBYTES'),
+        svg: '<svg/>',
+        width: 20,
+        height: 20,
+        alt: 'alt',
+        digest: 'digest-shared',
+      };
+    });
+
+    const fetches = Array.from({ length: 25 }, () => svc.renderById(ref.id));
+    release();
+    const served = await Promise.all(fetches);
+
+    expect(renderCardMock).toHaveBeenCalledTimes(1);
+    expect(served.every((s) => s?.png.equals(Buffer.from('PNGBYTES')))).toBe(
+      true,
+    );
+  });
+
+  it('lets the next request retry after a render fails, rather than joining a dead one', async () => {
+    // The in-flight entry has to be cleared on the failure path too, or one
+    // transient error would pin a card to 404 for the life of the process.
+    const { svc } = build();
+    const ref = await svc.mint(OWNER, req('progress', goodSpec), ROOT);
+
+    renderCardMock.mockRejectedValueOnce(new Error('rasteriser fell over'));
+    expect(await svc.renderById(ref.id)).toBeNull();
+    expect(await svc.renderById(ref.id)).not.toBeNull();
+    expect(renderCardMock).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a live max-age on a cached card rather than freezing the first one', async () => {
     const { svc, store } = build();
     const ref = await svc.mint(OWNER, req('progress', goodSpec, 3600), ROOT);
@@ -382,23 +530,24 @@ describe('minting is refused unless somebody decided who may', () => {
 
 describe('a watching card', () => {
   const CMP = 'cmp1';
+  const FRIEND = 'user:friend';
   const watchingRegistry: CardRegistry = {
     progress: fakeCard('progress'),
     watching: fakeCard('watching'),
   };
-  const spec = (comparisonId: string, viewerId: string) => ({
-    title: 'Show',
-    comparisonId,
-    viewerId,
-  });
+  const spec = (
+    comparisonId: string,
+    viewerId: string,
+    memberIds: string[] = [viewerId],
+  ) => ({ title: 'Show', comparisonId, viewerId, memberIds });
 
-  it('mints for an accepted member drawn to their own frontier', async () => {
+  it('mints for an accepted, live member drawn to their own frontier', async () => {
     const w = build(watchingRegistry);
-    w.memberships.set(`${CMP}::${OWNER}`, { status: 'accepted' });
+    w.friendComparison(CMP, OWNER, [FRIEND]);
 
     const ref = await w.svc.mint(
       OWNER,
-      req('watching', spec(CMP, OWNER)),
+      req('watching', spec(CMP, OWNER, [OWNER, FRIEND])),
       ROOT,
     );
     expect(ref.id).toMatch(/^[0-9a-f]{32}$/);
@@ -410,22 +559,30 @@ describe('a watching card', () => {
     // membership check — and they are still refused, because membership
     // authorizes a picture of your own view and of nobody else's.
     const w = build(watchingRegistry);
-    w.memberships.set(`${CMP}::${OWNER}`, { status: 'accepted' });
-    w.memberships.set(`${CMP}::${STRANGER}`, { status: 'accepted' });
+    w.friendComparison(CMP, OWNER, [FRIEND]);
 
     await expect(
-      w.svc.mint(OWNER, req('watching', spec(CMP, STRANGER)), ROOT),
+      w.svc.mint(OWNER, req('watching', spec(CMP, FRIEND)), ROOT),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(w.rows.mint).not.toHaveBeenCalled();
   });
 
   it('refuses a non-member, a pending member, and an unknown comparison', async () => {
     const w = build(watchingRegistry);
-    w.memberships.set(`${CMP}::${STRANGER}`, { status: 'pending' });
+    w.friendComparison(CMP, OWNER, [FRIEND]);
+    // STRANGER is invited but has not answered.
+    w.rosters.get(CMP)?.push({
+      user: STRANGER,
+      status: 'pending',
+      role: 'member',
+      joinedAt: '2026-01-09T00:00:00.000Z',
+    });
+    w.friendEdges.set(w.pair(OWNER, STRANGER), 'accepted');
 
+    const outsider = 'user:outsider';
     // never invited
     await expect(
-      w.svc.mint(OWNER, req('watching', spec(CMP, OWNER)), ROOT),
+      w.svc.mint(outsider, req('watching', spec(CMP, outsider)), ROOT),
     ).rejects.toBeInstanceOf(ForbiddenException);
     // invited but has not accepted — not yet in the group, so not yet entitled
     // to publish a picture of it
@@ -440,15 +597,142 @@ describe('a watching card', () => {
     expect(w.rows.mint).not.toHaveBeenCalled();
   });
 
+  // ── Consent is re-derived, never read off the membership row ───────────────
+
+  it('refuses a member whose friendship has lapsed, though the row still says accepted', async () => {
+    // The finding this test exists for. Both people are still `accepted` in
+    // `media_comparison_member` — nothing deletes that row on an unfriend — so a
+    // check that reads status alone lets an estranged member mint. A mint is the
+    // one read in this feature that cannot be taken back afterwards, which is
+    // why liveness has to be re-derived HERE and not only on the ordinary reads.
+    //
+    // **The card under test names the OWNER, not the minter, and that is what
+    // makes this test about liveness.** A lapsed member naming only themselves
+    // is already refused by the visibility filter further down — they have
+    // dropped out of `live`, so they are not `nameable` either — which means
+    // such a case would pass even with the liveness check deleted, and would
+    // prove nothing about it. Naming somebody who IS still live isolates the one
+    // line that asks whether the MINTER still belongs here.
+    const w = build(watchingRegistry);
+    w.friendComparison(CMP, OWNER, [FRIEND]);
+
+    // With the friendship live, this exact mint succeeds…
+    await expect(
+      w.svc.mint(FRIEND, req('watching', spec(CMP, FRIEND, [OWNER])), ROOT),
+    ).resolves.toBeDefined();
+
+    // …and the ONLY thing that changes is the edge, not the membership row.
+    w.friendEdges.delete(w.pair(OWNER, FRIEND));
+    expect(w.rosters.get(CMP)?.find((m) => m.user === FRIEND)?.status).toBe(
+      'accepted',
+    );
+
+    await expect(
+      w.svc.mint(FRIEND, req('watching', spec(CMP, FRIEND, [OWNER])), ROOT),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.rows.mint).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a lapsed member even when the card names nobody at all', async () => {
+    // The same rule with the visibility filter taken out of the picture
+    // entirely: an empty `memberIds` satisfies "every named member is visible"
+    // vacuously, so this passes if and only if the minter's OWN standing is
+    // checked on its own account.
+    const w = build(watchingRegistry);
+    w.friendComparison(CMP, OWNER, [FRIEND]);
+    w.friendEdges.delete(w.pair(OWNER, FRIEND));
+
+    await expect(
+      w.svc.mint(FRIEND, req('watching', spec(CMP, FRIEND, [])), ROOT),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.rows.mint).not.toHaveBeenCalled();
+  });
+
+  it('refuses to name somebody who has blocked the minter, and still mints without them', async () => {
+    // A circle-scope comparison is the case that needs this: blocking severs a
+    // friendship but correctly leaves a shared circle alone, so BOTH people stay
+    // live and only the per-viewer filter separates them.
+    const w = build(watchingRegistry);
+    w.circleComparison(CMP, OWNER, [FRIEND]);
+    w.blockedFor.set(OWNER, [FRIEND]);
+
+    await expect(
+      w.svc.mint(
+        OWNER,
+        req('watching', spec(CMP, OWNER, [OWNER, FRIEND])),
+        ROOT,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // The comparison itself is not forbidden to them — a card of just their own
+    // row is still fine, which is what makes this a filter and not an eviction.
+    await expect(
+      w.svc.mint(OWNER, req('watching', spec(CMP, OWNER, [OWNER])), ROOT),
+    ).resolves.toBeDefined();
+  });
+
+  it('fails closed to only yourself when the block list cannot be read', async () => {
+    const w = build(watchingRegistry);
+    w.circleComparison(CMP, OWNER, [FRIEND]);
+    w.setBlocksUnavailable(true);
+
+    await expect(
+      w.svc.mint(
+        OWNER,
+        req('watching', spec(CMP, OWNER, [OWNER, FRIEND])),
+        ROOT,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    // Degraded, not broken: the minter can still publish their own row.
+    await expect(
+      w.svc.mint(OWNER, req('watching', spec(CMP, OWNER, [OWNER])), ROOT),
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses to name a member who has not accepted', async () => {
+    const w = build(watchingRegistry);
+    w.friendComparison(CMP, OWNER, [FRIEND]);
+    w.rosters.get(CMP)?.push({
+      user: STRANGER,
+      status: 'pending',
+      role: 'member',
+      joinedAt: '2026-01-09T00:00:00.000Z',
+    });
+    w.friendEdges.set(w.pair(OWNER, STRANGER), 'accepted');
+
+    await expect(
+      w.svc.mint(
+        OWNER,
+        req('watching', spec(CMP, OWNER, [OWNER, STRANGER])),
+        ROOT,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('refuses to name somebody who is not in the comparison at all', async () => {
+    const w = build(watchingRegistry);
+    w.friendComparison(CMP, OWNER, [FRIEND]);
+
+    await expect(
+      w.svc.mint(
+        OWNER,
+        req('watching', spec(CMP, OWNER, [OWNER, 'user:nobody'])),
+        ROOT,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('refuses a spec that declines to say what it is of', async () => {
     const w = build(watchingRegistry);
-    w.memberships.set(`${CMP}::${OWNER}`, { status: 'accepted' });
+    w.friendComparison(CMP, OWNER, [FRIEND]);
 
     for (const bad of [
-      { title: 'Show' }, // neither field
-      { title: 'Show', comparisonId: CMP }, // no viewerId to check
-      { title: 'Show', viewerId: OWNER }, // nothing to check membership against
-      { title: 'Show', comparisonId: '', viewerId: OWNER },
+      { title: 'Show' }, // nothing at all
+      { title: 'Show', comparisonId: CMP, memberIds: [OWNER] }, // no viewerId
+      { title: 'Show', viewerId: OWNER, memberIds: [OWNER] }, // no comparison
+      { title: 'Show', comparisonId: CMP, viewerId: OWNER }, // no memberIds, so
+      // the block rule would have nothing to filter and would pass vacuously
+      { title: 'Show', comparisonId: '', viewerId: OWNER, memberIds: [OWNER] },
       null,
     ]) {
       await expect(
@@ -462,14 +746,16 @@ describe('a watching card', () => {
     // A mint route that distinguished "not a member" from "no such comparison"
     // would confirm comparison ids to anyone who guessed one.
     const w = build(watchingRegistry);
-    w.memberships.set(`${CMP}::${STRANGER}`, { status: 'pending' });
+    w.circleComparison(CMP, OWNER, [FRIEND]);
+    w.blockedFor.set(FRIEND, [OWNER]);
+    const outsider = 'user:outsider';
 
     const messages = new Set<string>();
     for (const [user, s] of [
-      [OWNER, spec(CMP, OWNER)], // not a member
-      [STRANGER, spec(CMP, STRANGER)], // pending
+      [outsider, spec(CMP, outsider)], // not a member
       [OWNER, spec('unknown-cmp', OWNER)], // no such comparison
-      [OWNER, spec(CMP, STRANGER)], // someone else's frontier
+      [OWNER, spec(CMP, FRIEND)], // someone else's frontier
+      [FRIEND, spec(CMP, FRIEND, [FRIEND, OWNER])], // names a blocker
       [OWNER, { title: 'x' }], // unreadable spec
     ] as const) {
       await w.svc
@@ -484,9 +770,10 @@ describe('a watching card', () => {
     // lookup means that probe learns nothing about whether the comparison is
     // real, not even from how long the answer took.
     const w = build(watchingRegistry);
+    w.friendComparison(CMP, OWNER, [FRIEND]);
     await expect(
-      w.svc.mint(OWNER, req('watching', spec(CMP, STRANGER)), ROOT),
+      w.svc.mint(OWNER, req('watching', spec(CMP, FRIEND)), ROOT),
     ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(w.members.get).not.toHaveBeenCalled();
+    expect(w.comparisonsRepo.byId).not.toHaveBeenCalled();
   });
 });

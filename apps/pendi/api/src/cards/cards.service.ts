@@ -47,9 +47,18 @@ export const CARD_REGISTRY = Symbol('CARD_REGISTRY');
  */
 export type CardRegistry = Readonly<Record<string, CardDefinition<unknown>>>;
 
-/** The production registry. */
-export const cardRegistry = (): CardRegistry =>
-  CARD_DEFINITIONS as unknown as CardRegistry;
+/**
+ * The production registry.
+ *
+ * Assigned directly, with no cast. That is the point: `CARD_DEFINITIONS` is
+ * assignable to {@link CardRegistry} exactly while every card in the package
+ * really is a `CardDefinition`, so this line is the compile-time check that the
+ * package's registry and this server's idea of a card have not drifted. An
+ * `as unknown as` hop here would silence it, and the failure it silences would
+ * land at render time on the unauthenticated route — which answers 404 to
+ * everything, so the only trace would be a line in a log.
+ */
+export const cardRegistry = (): CardRegistry => CARD_DEFINITIONS;
 
 /** The bytes of one drawn card, ready to write to a response. */
 export interface ServedCard {
@@ -80,6 +89,30 @@ const MEMO_MAX_ENTRIES = 4096;
 
 /** The capability token's shape: 128 bits, lowercase hex. */
 const ID_PATTERN = /^[0-9a-f]{32}$/;
+
+/**
+ * How many cards may be rasterising at once.
+ *
+ * **What this does and does not buy, stated plainly, because it is easy to
+ * overclaim.** A render is ~124ms of mostly-synchronous CPU (satori's layout is
+ * JS and blocks the loop; resvg is native). A bound cannot make that work
+ * cheaper and cannot stop the loop being busy while it happens. What it bounds
+ * is how many decoded PNGs and Yoga trees exist simultaneously, and how many
+ * native rasteriser threads are alive — the difference between a busy process
+ * and one whose memory grows with its inbound request rate.
+ *
+ * The control that actually removes work is {@link CardsService.inFlight}: the
+ * public URL for one card is the artifact this whole feature exists to produce,
+ * so the realistic flood is N fetches of the SAME id, and those collapse to one
+ * render regardless of this number.
+ *
+ * There is deliberately NO refusal path attached to this limit — no queue cap,
+ * no shedding. A refusal reachable only after the row resolved would answer
+ * differently for a real token than for a guessed one, which is precisely the
+ * oracle {@link CardsService.renderById} is built to avoid. Waiting longer is
+ * the honest degradation; answering "busy" only to real cards is not.
+ */
+const MAX_CONCURRENT_RENDERS = 2;
 
 /**
  * Serving and minting card images.
@@ -115,6 +148,30 @@ export class CardsService {
    * exactly the side-effect oracle {@link renderById} exists to avoid.
    */
   private readonly digestById = new Map<string, string>();
+
+  /**
+   * Renders currently running, keyed by card id, so concurrent fetches of one
+   * card share a single one.
+   *
+   * **The cache alone does not do this, and the gap is the whole reason this
+   * exists.** A cache entry is written when a render FINISHES; every request
+   * arriving before that misses and starts its own. The load this feature is
+   * built to attract is exactly that shape — one public URL posted into a
+   * channel, then every reader's client and the platform's image proxy fetching
+   * it at once — so the un-deduplicated cost of a card's first moment is N
+   * renders of one identical picture.
+   *
+   * Keyed by id rather than digest because the digest is not known until the
+   * render that computes it has finished, which is precisely the window being
+   * closed. Cleared in `finally`, so a render that throws frees the slot and the
+   * next request retries rather than joining a dead promise.
+   */
+  private readonly inFlight = new Map<string, Promise<Buffer | null>>();
+
+  /** Renders in progress, and the queue waiting for a slot — see
+   *  {@link MAX_CONCURRENT_RENDERS}. */
+  private active = 0;
+  private readonly waiting: Array<() => void> = [];
 
   private readonly policies: Readonly<Record<string, CardMintPolicy>>;
 
@@ -250,6 +307,36 @@ export class CardsService {
       }
     }
 
+    // `maxAgeSeconds` is computed per request and deliberately NOT shared by the
+    // dedup below: two callers may join one render and still be told different
+    // remaining lifetimes, which is correct — what they share is the picture,
+    // not the clock.
+    const png = await this.drawOnce(id, definition, row);
+    return png ? { png, maxAgeSeconds } : null;
+  }
+
+  /** Join the render already running for this id, or start the only one. */
+  private drawOnce(
+    id: string,
+    definition: CardDefinition<unknown>,
+    row: { kind: string; spec: unknown; appearance: unknown },
+  ): Promise<Buffer | null> {
+    const running = this.inFlight.get(id);
+    if (running) return running;
+    const work = this.draw(id, definition, row).finally(() => {
+      this.inFlight.delete(id);
+    });
+    this.inFlight.set(id, work);
+    return work;
+  }
+
+  /** Rasterise one card, behind the concurrency bound. */
+  private async draw(
+    id: string,
+    definition: CardDefinition<unknown>,
+    row: { kind: string; spec: unknown; appearance: unknown },
+  ): Promise<Buffer | null> {
+    await this.acquire();
     try {
       // The stored blob goes through `resolveAppearancePrefs`, never straight
       // into the renderer: it falls back to Dawn on anything unreadable, so a
@@ -262,13 +349,42 @@ export class CardsService {
         resolveAppearancePrefs(row.appearance),
       );
       this.remember(id, rendered.digest, rendered.png);
-      return { png: rendered.png, maxAgeSeconds };
+      return rendered.png;
     } catch (err) {
       this.log.error(
         `Failed to render card ${row.kind} (${id}): ${String(err)}`,
       );
       return null;
+    } finally {
+      this.release();
     }
+  }
+
+  /**
+   * Take a render slot, waiting in FIFO order when all are busy.
+   *
+   * A waiter is enqueued whenever anybody is already queued, even if a slot
+   * looks free, so a steady arrival rate cannot starve whoever has been waiting
+   * longest.
+   */
+  private acquire(): Promise<void> {
+    if (this.active < MAX_CONCURRENT_RENDERS && this.waiting.length === 0) {
+      this.active += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => this.waiting.push(resolve));
+  }
+
+  /** Hand the slot to the next waiter, or give it back. Never both — passing it
+   *  on directly is what keeps {@link active} from being briefly under-counted
+   *  and letting an extra render start. */
+  private release(): void {
+    const next = this.waiting.shift();
+    if (next) {
+      next();
+      return;
+    }
+    this.active -= 1;
   }
 
   /** Move a digest to the fresh end of the LRU. */

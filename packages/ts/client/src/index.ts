@@ -3321,9 +3321,17 @@ export class PendiClient {
    * allowed to publish it. A new card is one line there: either "this spec is
    * only ever the minter's own material", or a policy that verifies their
    * standing. The refusal is a 400 that says so by name. The rule for a
-   * `watching` card is already made: only an accepted member of the comparison,
-   * and only drawn to their OWN spoiler frontier, so its spec must carry
-   * `comparisonId` and `viewerId` for that to be checkable.
+   * `watching` card is already made: only a member of the comparison whose
+   * consent is still live (re-derived per mint from the friendship or circle
+   * edge and the block list, never read off the membership row), naming only
+   * members visible to them — so its spec must carry `comparisonId`, `viewerId`
+   * and `memberIds` for any of that to be checkable.
+   *
+   * That gate checks WHO a card may name, and that `viewerId` is the caller. It
+   * does NOT check the numbers in `spec`, which are stored verbatim — so a card
+   * carrying derived figures about other people needs the server to derive them
+   * instead, or a `verify` hook on the policy. See docs/CARD_IMAGES.md before
+   * adding one.
    *
    * `appearance` is a SNAPSHOT, not a lookup — the picture is drawn in the
    * viewer's theme, and the row keeps what was rendered so an old link can never
