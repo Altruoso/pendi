@@ -32,7 +32,8 @@ const h = vi.hoisted(() => {
 		getMediaComparison: vi.fn<(id: string) => Promise<MediaComparison>>(),
 		getMediaComparisonProgress: vi.fn<(id: string) => Promise<MediaComparisonProgressResponse>>(),
 		acceptMediaComparison: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>(),
-		listMediaComparisons: vi.fn<() => Promise<MediaComparison[]>>()
+		listMediaComparisons: vi.fn<() => Promise<MediaComparison[]>>(),
+		bindMediaComparisonMedia: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>()
 	};
 });
 
@@ -44,7 +45,8 @@ vi.mock('./api.js', () => ({
 		getMediaComparison: (id: string) => h.getMediaComparison(id),
 		getMediaComparisonProgress: (id: string) => h.getMediaComparisonProgress(id),
 		acceptMediaComparison: (id: string, input: unknown) => h.acceptMediaComparison(id, input),
-		listMediaComparisons: () => h.listMediaComparisons()
+		listMediaComparisons: () => h.listMediaComparisons(),
+		bindMediaComparisonMedia: (id: string, input: unknown) => h.bindMediaComparisonMedia(id, input)
 	}
 }));
 
@@ -178,6 +180,59 @@ describe('reading one comparison', () => {
 			expect(store.get(ID)).toBeUndefined();
 			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
 		});
+	});
+
+	/**
+	 * **404 and nothing adjacent to it.** The 4xx neighbours are refusals, and a
+	 * refusal says nothing about whether the comparison exists. 400 is no longer
+	 * hypothetical on this feature: the service answers one for a bind attempted
+	 * on an invitation nobody has answered yet, so the status now travels these
+	 * same paths with a live meaning of its own.
+	 *
+	 * This is the test that holds `isGone` to the single status it names; widen it
+	 * to any 4xx and a person still in a comparison is told it ended.
+	 */
+	it('leaves a 400 uncached — a refusal is not a disappearance', async () => {
+		const store = await freshStore();
+		h.getMediaComparison.mockRejectedValue(
+			new PendiApiError(400, 'Pendi API 400 Bad Request for /media-comparisons/c1')
+		);
+
+		store.get(ID);
+		await vi.waitFor(() => {
+			expect(store.get(ID)).toBeUndefined();
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	/**
+	 * **A refusal is not a disappearance.** The service refuses `bind` for a
+	 * member who has not answered their invitation yet, with a 400; this store
+	 * settles a row to `null` for a 404. Two different numbers on purpose —
+	 * `null` is the page saying "This one isn't here any more.", and a comparison
+	 * somebody was just refused a bind on is still there, with their invitation
+	 * still open on it.
+	 *
+	 * What keeps that true is that `bind` does not catch at all: the rejection
+	 * goes straight to the caller and no cache is touched on the way. That is the
+	 * property pinned here — a `bind` that grew a `catch` and settled the row from
+	 * it fails this test. The 400 never reaches `isGone`, so this says nothing
+	 * about that predicate's breadth; the 400 read above is what holds it to 404
+	 * alone. Same seam and same reasoning as `comparisons-store.test.ts`, which
+	 * mirrors this store.
+	 */
+	it('leaves the comparison standing when a bind is refused', async () => {
+		const store = await freshStore();
+		await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+
+		h.bindMediaComparisonMedia.mockRejectedValue(
+			new PendiApiError(400, 'Pendi API 400 Bad Request for /media-comparisons/c1/media', {
+				detail: 'Accept the invitation first — your copy can come with it.'
+			})
+		);
+		await expect(store.bind(ID, { mediaId: 'm1' })).rejects.toMatchObject({ status: 400 });
+
+		expect(store.get(ID)?.title).toBe('Frieren');
 	});
 });
 

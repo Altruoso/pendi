@@ -4,6 +4,9 @@ import type { TrackerComparison } from '@pendi/types';
 // hand the store is the shape the store will actually meet — `status` and all —
 // rather than a stand-in that happens to satisfy whatever the code checks.
 import { PendiApiError } from '@pendi/client';
+// The real reader the rebind toast uses, so the sentence asserted below is the
+// one a person actually gets rather than one this test decided was likely.
+import { errorMessage } from './error-message.js';
 
 /**
  * The tracker comparison STORE, at the one seam where a cached row meets a
@@ -30,7 +33,9 @@ const h = vi.hoisted(() => {
 	(globalThis as Record<string, unknown>).$state = <T>(v: T): T => v;
 	return {
 		getTrackerComparison: vi.fn<(id: string) => Promise<TrackerComparison>>(),
-		listTrackerComparisons: vi.fn<() => Promise<TrackerComparison[]>>()
+		listTrackerComparisons: vi.fn<() => Promise<TrackerComparison[]>>(),
+		bindTrackerComparisonTracker:
+			vi.fn<(id: string, input: unknown) => Promise<TrackerComparison>>()
 	};
 });
 
@@ -40,7 +45,9 @@ vi.mock('./api.js', () => ({
 	ServerRequiredError,
 	api: {
 		getTrackerComparison: (id: string) => h.getTrackerComparison(id),
-		listTrackerComparisons: () => h.listTrackerComparisons()
+		listTrackerComparisons: () => h.listTrackerComparisons(),
+		bindTrackerComparisonTracker: (id: string, input: unknown) =>
+			h.bindTrackerComparisonTracker(id, input)
 	}
 }));
 
@@ -138,5 +145,78 @@ describe('reading one comparison', () => {
 			expect(store.get(ID)).toBeUndefined();
 			expect(h.getTrackerComparison).toHaveBeenCalledTimes(2);
 		});
+	});
+
+	/**
+	 * **404 and nothing adjacent to it.** The 4xx neighbours are refusals — the
+	 * server declining to do a thing — and a refusal says nothing about whether
+	 * the comparison exists. 400 is no longer hypothetical on this feature: the
+	 * service answers one for a bind attempted on an invitation nobody has
+	 * answered yet, so the status now travels these same paths with a live
+	 * meaning of its own.
+	 *
+	 * This is the test that holds `isGone` to the single status it names; widen
+	 * it to any 4xx and a person still in a comparison is told it ended.
+	 */
+	it('leaves a 400 uncached — a refusal is not a disappearance', async () => {
+		const store = await freshStore();
+		h.getTrackerComparison.mockRejectedValue(
+			new PendiApiError(400, 'Pendi API 400 Bad Request for /tracker-comparisons/c1')
+		);
+
+		store.get(ID);
+		await vi.waitFor(() => {
+			expect(store.get(ID)).toBeUndefined();
+			expect(h.getTrackerComparison).toHaveBeenCalledTimes(2);
+		});
+	});
+});
+
+/**
+ * **A refusal is not a disappearance** — the one seam where the API's guard on
+ * `bind` meets this store's reading of statuses, and neither side can see it
+ * alone.
+ *
+ * The service refuses `bind` for a member who has not answered their invitation
+ * yet, with a 400. This store settles a cached row to `null` for a 404. Those
+ * are two different numbers on purpose: `null` here is the page saying "Not here
+ * anymore", and a comparison somebody was just refused a bind on is very much
+ * still there — they have an invitation open on it. If a refusal ever settled
+ * the row, the page would answer an unanswered invitation by claiming the whole
+ * comparison had ended.
+ *
+ * What keeps that true is that `bind` does not catch at all: the rejection goes
+ * straight to the caller and no cache is touched on the way. That is the
+ * property pinned here — a `bind` that grew a `catch` and settled the row from
+ * it fails the first test. (The 400 never reaches `isGone`, so this pair says
+ * nothing about that predicate's breadth; the read-path test above is what holds
+ * `isGone` to 404 alone.)
+ */
+describe('a bind the server refuses', () => {
+	const refusal = () =>
+		new PendiApiError(400, 'Pendi API 400 Bad Request for /tracker-comparisons/c1/tracker', {
+			detail: 'Accept the invitation first — the same tracker can come with it.'
+		});
+
+	it('leaves the comparison standing rather than settling it as gone', async () => {
+		const store = await freshStore();
+		await vi.waitFor(() => expect(store.get(ID)?.name).toBe('Steps'));
+
+		h.bindTrackerComparisonTracker.mockRejectedValue(refusal());
+		await expect(store.bind(ID, { trackerId: 't1' })).rejects.toMatchObject({ status: 400 });
+
+		// Still the row, not `null` and not a re-opened loader: the refusal said
+		// something about this act, nothing about whether the comparison exists.
+		expect(store.get(ID)?.name).toBe('Steps');
+	});
+
+	/** And the refusal reaches the person as the sentence the API wrote for them.
+	 *  `comparison.svelte`'s rebind toast reads through `errorMessage`, so a 400
+	 *  carrying a reason shows the reason — the fallback ("Couldn't change that
+	 *  just now.") would frame a standing invitation as a transient glitch. */
+	it('carries the API sentence to the surface instead of the generic fallback', () => {
+		expect(errorMessage(refusal(), "Couldn't change that just now.")).toBe(
+			'Accept the invitation first — the same tracker can come with it.'
+		);
 	});
 });
