@@ -33,9 +33,10 @@ import { MediaComparisonsService } from './media-comparisons.service';
  * clean: it reaches `TrackedMediaRepository` through the GLOBAL `DbModule`, not
  * through `MediaModule`.
  *
- * `liveIds`/`visibleIds` remain free functions in `comparison-audience.ts` that
- * this module's service calls directly — the fan-out sibling is about who may
- * import whom, never about where the consent rule lives.
+ * The consent rule itself still lives where it always did — `liveMemberIds` and
+ * `visibleMemberIds` are free functions in `comparison-audience.ts`. The sibling
+ * only wraps them, and this module's service reads them THROUGH that wrapper so
+ * a read and a fan-out can never answer "who is in this" differently.
  */
 @Module({
   imports: [MediaComparisonFanoutModule, NotificationsModule],

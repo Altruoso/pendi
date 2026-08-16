@@ -36,11 +36,7 @@ import {
 } from '@pendi/data';
 import { UserResolver } from '../db/user-resolver.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import {
-  liveMemberIds,
-  stewardOf,
-  visibleMemberIds,
-} from '../tracker-comparisons/comparison-audience';
+import { stewardOf } from '../tracker-comparisons/comparison-audience';
 import { MediaComparisonFanoutService } from './media-comparison-fanout.service';
 
 const nowIso = (): string => new Date().toISOString();
@@ -98,8 +94,11 @@ async function gatherCapped<T, R>(
  *
  * **This is the tracker comparison's consent machinery over a different
  * subject, and it is the SAME machinery rather than a parallel copy of it.**
- * `liveMemberIds`, `visibleMemberIds` and `stewardOf` are imported from
- * `comparison-audience.ts`; the enums, the member kinds and
+ * `stewardOf` is imported from `comparison-audience.ts` and the two audience
+ * rules — `liveMemberIds`, `visibleMemberIds` — are reached through
+ * {@link MediaComparisonFanoutService}, which wraps that same file so the reads
+ * and the fan-out can never answer "who is in this" differently; the enums, the
+ * member kinds and
  * `isComparisonParticipant` are imported from `@pendi/types`. Everything
  * docs/COMPARISONS.md argues holds here word for word, and the gates are the
  * same three:
@@ -168,7 +167,7 @@ export class MediaComparisonsService {
     const out: MediaComparison[] = [];
     for (const row of rows) {
       const memberRows = await this.members.listByComparison(row.id);
-      const live = await this.liveIds(row, memberRows);
+      const live = await this.fanout.liveIds(row, memberRows);
       if (!live.has(userId)) continue;
       out.push(await this.wireOf(row, memberRows, live, userId));
     }
@@ -259,6 +258,8 @@ export class MediaComparisonsService {
       });
     }
 
+    const memberRows = await this.members.listByComparison(row.id);
+    await this.fanout.changed(row, memberRows, { actor: userId });
     void this.pushInvited(userId, row, invitees, inviteAs);
     return this.reload(row, userId);
   }
@@ -320,6 +321,7 @@ export class MediaComparisonsService {
     data.updatedAt = nowIso();
 
     const updated = (await this.comparisons.patch(id, data)) ?? ctx.comparison;
+    await this.fanout.changed(updated, ctx.memberRows, { actor: userId });
     return this.toWire(
       updated,
       ctx.memberRows,
@@ -335,6 +337,14 @@ export class MediaComparisonsService {
     // Member rows first — the comparison row is the only thing that names them.
     await this.members.removeAllForComparison(id);
     await this.comparisons.remove(id);
+    // Resolved BEFORE the rows went: once they are gone there is nobody left to
+    // work out who needed telling. Blocks are applied here as everywhere else,
+    // via the same visible-set filter the reads use.
+    const reachable = await this.fanout.visibleIds(userId, ctx.live);
+    this.fanout.emitTo(
+      [...reachable].filter((uid) => uid !== userId),
+      id,
+    );
   }
 
   /**
@@ -391,7 +401,9 @@ export class MediaComparisonsService {
       added.push(target);
     }
 
+    const memberRows = await this.members.listByComparison(id);
     if (added.length) {
+      await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
       void this.pushInvited(userId, ctx.comparison, added, inviteAs);
     }
     return this.reload(ctx.comparison, userId);
@@ -461,6 +473,8 @@ export class MediaComparisonsService {
       await this.members.acceptWithoutMedia(id, userId, nowIso());
     }
 
+    const memberRows = await this.members.listByComparison(id);
+    await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
     void this.pushJoined(userId, ctx.comparison, ctx.steward, joinedAs);
     return this.reload(ctx.comparison, userId);
   }
@@ -496,6 +510,9 @@ export class MediaComparisonsService {
     const ctx = await this.loadForMember(userId, id);
     await this.requireOwnMedia(userId, req.mediaId, ctx.comparison);
     await this.members.bind(id, userId, req.mediaId);
+
+    const memberRows = await this.members.listByComparison(id);
+    await this.fanout.changed(ctx.comparison, memberRows, { actor: userId });
     return this.reload(ctx.comparison, userId);
   }
 
@@ -524,6 +541,13 @@ export class MediaComparisonsService {
       );
     }
     await this.members.remove(id, userId);
+    const memberRows = await this.members.listByComparison(id);
+    // `also` puts the leaver back on the list exactly once: their own devices
+    // have to drop the comparison, and they are no longer in the rows.
+    await this.fanout.changed(ctx.comparison, memberRows, {
+      actor: userId,
+      also: [userId],
+    });
   }
 
   // ── Where everybody has got to ─────────────────────────────────────────────
@@ -843,9 +867,9 @@ export class MediaComparisonsService {
     for (const row of rows) {
       if (row.provider !== provider || row.externalId !== externalId) continue;
       const memberRows = await this.members.listByComparison(row.id);
-      const live = await this.liveIds(row, memberRows);
+      const live = await this.fanout.liveIds(row, memberRows);
       if (!live.has(userId)) continue;
-      const visible = await this.visibleIds(userId, live);
+      const visible = await this.fanout.visibleIds(userId, live);
       for (const m of memberRows) {
         if (m.user === userId || !visible.has(m.user)) continue;
         // First one wins, and `byIds` orders by `createdAt` — so two
@@ -858,28 +882,6 @@ export class MediaComparisonsService {
   }
 
   // ── Consent ────────────────────────────────────────────────────────────────
-
-  /** Who is still in the audience at all — {@link liveMemberIds}, the tracker
-   *  comparison's own rule, reused rather than restated. */
-  private liveIds(
-    comparison: MediaComparisonRow,
-    members: readonly MediaComparisonMemberRow[],
-  ): Promise<Set<string>> {
-    return liveMemberIds(
-      { friendships: this.friendships, circleMembers: this.circleMembers },
-      comparison,
-      members,
-    );
-  }
-
-  /** What ONE person may see of that audience — {@link visibleMemberIds}, which
-   *  fails closed when the block list cannot be read. */
-  private visibleIds(
-    viewerId: string,
-    live: ReadonlySet<string>,
-  ): Promise<Set<string>> {
-    return visibleMemberIds(this.blocks, viewerId, live);
-  }
 
   /**
    * Load a comparison for somebody who must be in it, with both audiences and
@@ -906,9 +908,9 @@ export class MediaComparisonsService {
     const memberRows = await this.members.listByComparison(id);
     const me = memberRows.find((m) => m.user === userId);
     if (!me) throw new NotFoundException('No such comparison');
-    const live = await this.liveIds(comparison, memberRows);
+    const live = await this.fanout.liveIds(comparison, memberRows);
     if (!live.has(userId)) throw new NotFoundException('No such comparison');
-    const visible = await this.visibleIds(userId, live);
+    const visible = await this.fanout.visibleIds(userId, live);
     return {
       comparison,
       memberRows,
@@ -925,7 +927,7 @@ export class MediaComparisonsService {
     viewerId: string,
   ): Promise<MediaComparison> {
     const memberRows = await this.members.listByComparison(comparison.id);
-    const live = await this.liveIds(comparison, memberRows);
+    const live = await this.fanout.liveIds(comparison, memberRows);
     return this.wireOf(comparison, memberRows, live, viewerId);
   }
 
@@ -935,7 +937,7 @@ export class MediaComparisonsService {
     live: Set<string>,
     viewerId: string,
   ): Promise<MediaComparison> {
-    const visible = await this.visibleIds(viewerId, live);
+    const visible = await this.fanout.visibleIds(viewerId, live);
     return this.toWire(
       comparison,
       memberRows,

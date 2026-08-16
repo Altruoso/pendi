@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   NotFoundException,
+  Optional,
   Param,
   Patch,
   Post,
@@ -37,6 +38,7 @@ import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
 import { LibraryService } from '../library/library.service';
 import { LedgerService } from '../ledger/ledger.service';
+import { MediaComparisonFanoutService } from '../media-comparisons/media-comparison-fanout.service';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (iso: string, n: number) =>
@@ -58,6 +60,13 @@ export class MediaController {
      *  through `syncPursuitFromMedia`, which writes `pursuit.log` directly —
      *  so without this the ledger would show a person LESS than they did. */
     private readonly ledger: LedgerService,
+    /** Every comparison this row feeds hears that somebody moved in it — the
+     *  fan-out ALONE and not `MediaComparisonsModule`, which is the edge that
+     *  module forbids in the other direction. `@Optional()` for the same reason
+     *  the tracker's is: a live cue is a courtesy, and a test that only cares
+     *  about the mark should not have to stand up a socket to get one. */
+    @Optional()
+    private readonly comparisons?: MediaComparisonFanoutService,
   ) {}
 
   /**
@@ -251,6 +260,13 @@ export class MediaController {
         !!row.completedAt &&
         !updated.completedAt,
     });
+    // Anybody watching this title alongside them re-reads where everyone is.
+    // Fired on the PATCH as a whole rather than only when `watchedEpisodes`
+    // grew: completing, reopening and un-marking all move this person's
+    // position in the shared view, and `openToCompany` above changes who may
+    // find them on it. Never awaited — the fan-out swallows its own failures,
+    // because the mark is what the caller came for.
+    this.comparisons?.mediaChanged(userId, id);
     return this.library.withCover(userId, updated);
   }
 

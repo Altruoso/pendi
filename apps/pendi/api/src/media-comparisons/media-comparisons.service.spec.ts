@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type { MediaComparisonMemberRow, MediaComparisonRow } from '@pendi/data';
 import type { TrackedMedia } from '@pendi/types';
+import { MediaComparisonFanoutService } from './media-comparison-fanout.service';
 import { MediaComparisonsService } from './media-comparisons.service';
 
 /**
@@ -298,6 +299,38 @@ function build(seed: Seed = {}) {
     }),
   };
 
+  /** Every realtime frame that reached the socket, in order — the `type` kept
+   *  alongside the ids because half of what these tests pin is that this feature
+   *  never publishes `comparison.changed`, whose id addresses the other table. */
+  const emits: Array<{
+    ids: string[];
+    type: string;
+    comparisonId: string;
+  }> = [];
+  const realtime = {
+    emitToUsers: jest.fn(
+      (ids: Iterable<string>, ev: { type: string; comparisonId: string }) => {
+        emits.push({
+          ids: [...ids],
+          type: ev.type,
+          comparisonId: ev.comparisonId,
+        });
+      },
+    ),
+  };
+  // A REAL fan-out over the same fakes the reads use, not a stub. Its whole job
+  // is deciding who may hear a thing, and it decides that with the same two
+  // functions `loadForMember` filters a read with — so a stub here would let the
+  // two drift and every consent test below would be pinning only half of it.
+  const fanout = new MediaComparisonFanoutService(
+    comparisonsRepo as never,
+    membersRepo as never,
+    friendshipsRepo as never,
+    circleMembersRepo as never,
+    blocks as never,
+    realtime as never,
+  );
+
   const svc = new MediaComparisonsService(
     comparisonsRepo as never,
     membersRepo as never,
@@ -308,11 +341,13 @@ function build(seed: Seed = {}) {
     userResolver as never,
     users as never,
     blocks as never,
+    fanout,
     notifications as never,
   );
 
   return {
     svc,
+    fanout,
     comparisons,
     members,
     friends,
@@ -321,6 +356,7 @@ function build(seed: Seed = {}) {
     trackedRepo,
     countersRepo,
     pushes,
+    emits,
     blockPairs,
     /** Block after the fact, the way a real one lands: mid-comparison. */
     block: (a: string, b: string) => blockPairs.add(pairKey(a, b)),

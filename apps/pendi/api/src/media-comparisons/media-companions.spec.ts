@@ -1,4 +1,5 @@
 import type { MediaComparisonMemberRow, MediaComparisonRow } from '@pendi/data';
+import { MediaComparisonFanoutService } from './media-comparison-fanout.service';
 import { MediaComparisonsService } from './media-comparisons.service';
 
 /**
@@ -192,7 +193,16 @@ function build(seed: Seed = {}) {
     userResolver as never,
     users as never,
     blocks as never,
-    undefined,
+    // The real fan-out over the same fakes — it is how this service reads
+    // `liveIds`/`visibleIds`, and discovery is nothing but those two rules. No
+    // realtime hub: nothing in this file writes, so nothing here emits.
+    new MediaComparisonFanoutService(
+      comparisonsRepo as never,
+      membersRepo as never,
+      friendshipsRepo as never,
+      circleMembersRepo as never,
+      blocks as never,
+    ),
   );
 
   return { svc, trackedRepo, comparisons, members };
