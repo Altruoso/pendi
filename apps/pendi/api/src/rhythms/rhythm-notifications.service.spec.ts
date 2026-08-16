@@ -302,6 +302,33 @@ describe('isWeeklyMoment', () => {
     expect(hits).toBe(1);
   });
 
+  it('is entered twice on a fall-back day — the one real duplicate path', () => {
+    // Named rather than left to be discovered. An autumn DST fall-back REPEATS a
+    // local hour, so somebody whose wake sits in it has their window entered by
+    // two sweeps on that one morning a year. Nothing in the arithmetic can
+    // prevent that, because both instants genuinely are their 01:30.
+    const ny: Zone = { kind: 'iana', id: 'America/New_York' };
+    const earlyRiser = { wake: '01:00', sleep: '20:00' } as OnboardingProfile;
+    const sundayUser = (() => {
+      for (let i = 0; ; i += 1) {
+        if (nudgeWeekdayFor(`u${i}`) === 0) return `u${i}`;
+      }
+    })();
+    // 2026-11-01 is a Sunday, and 02:00 EDT falls back to 01:00 EST.
+    const hits: string[] = [];
+    const start = Date.parse('2026-11-01T00:00:00Z');
+    for (let h = 0; h < 36; h += 1) {
+      const clock = localClock(ny, start + h * 3_600_000);
+      if (isWeeklyMoment(sundayUser, clock, earlyRiser)) hits.push(clock.date);
+    }
+    expect(hits).toHaveLength(2);
+    // And the mitigation, proven rather than asserted: both land on the SAME
+    // local date, so both carry the same `collapseKey`. `appendOnce` writes one
+    // inbox row for it and the transports replace rather than stack — a second
+    // buzz, never a second item.
+    expect(new Set(hits).size).toBe(1);
+  });
+
   it('uses the profile wake rather than a fixed hour', () => {
     const late = { wake: '11:00', sleep: '23:00' } as OnboardingProfile;
     expect(isWeeklyMoment(mondayUser, at('2026-08-10T07:30:00Z'), late)).toBe(

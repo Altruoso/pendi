@@ -88,10 +88,13 @@ const GRACE_FRACTION = 3;
  * cannot repeat because there is nothing for it to repeat about.
  *
  * The residue that arithmetic does not cover is two sweeps inside one person's
- * one-hour window — a late tick, or a replica racing the lock. `collapseKey` is
- * per local date, so the transports replace rather than stack and `appendOnce`
- * writes one inbox row per day: the worst case is a second buzz, never a second
- * item and never a second day.
+ * one-hour window — a late tick, a replica racing the lock, and once a year the
+ * unavoidable one: an autumn DST fall-back REPEATS a local hour, and both of
+ * those instants really are that person's 01:30. `collapseKey` is per local
+ * date, so the transports replace rather than stack and `appendOnce` writes one
+ * inbox row per day: the worst case is a second buzz, never a second item and
+ * never a second day. The spec walks a real fall-back morning and pins that both
+ * hits carry the same key.
  *
  * KNOWN LIMIT, stated rather than hidden: the candidate set is
  * `usersWithDevices`, so somebody reachable ONLY through a linked chat account
