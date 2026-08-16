@@ -56,9 +56,18 @@ class StubAuthModule {}
 
 /**
  * Every module that provides a class declaring at least one `@Cron`. Written by
- * hand, but not trusted: a module missing from here contributes no job to the
- * boot below while its decorators still count in the source scan, so the
- * assertion turns red rather than passing over the gap.
+ * hand, and mostly not trusted: a module missing from here contributes no job
+ * to the boot below while its decorators still count in the source scan, so the
+ * count comes up short and the assertion turns red.
+ *
+ * "Mostly", because the count is a total and two faults can cancel. Dropping a
+ * module here (−1 mounted) while some class is provided by a second module (+1
+ * mounted) lands back on the same total and passes, with one site missing and
+ * another listed twice. Each fault alone is caught; only the coincidence is
+ * not, and the cost is narrower coverage HERE — production boots `AppModule`,
+ * not this list, so it still mounts every job. Re-adding a per-site assertion
+ * is what would close that, and that gap is the whole of what it would buy:
+ * anti-vacuity is already covered by the scan's own `toBeGreaterThan(0)`.
  */
 const CRON_MODULES = [
   BillingModule,

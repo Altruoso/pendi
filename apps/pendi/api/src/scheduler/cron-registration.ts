@@ -113,6 +113,14 @@ export function declaredCrons(app: INestApplication): DeclaredCron[] | null {
 const plural = (n: number, noun: string): string =>
   `${n} ${noun}${n === 1 ? '' : 's'}`;
 
+/** `became a job` / `became jobs`. The noun is a predicate complement here, not
+ *  a counted subject, so `plural()` would render "1 job became"; zero takes the
+ *  plural. The one job left standing is this branch's LIKELIEST rendering — two
+ *  sweeps take one name and the survivor is the whole finding — so it is the
+ *  last count in this file that can afford to read as a typo. */
+const becameJobs = (n: number): string =>
+  `became ${n === 1 ? 'a job' : 'jobs'}`;
+
 /**
  * Refuse to serve if any declared cron job did not reach the scheduler.
  *
@@ -144,7 +152,14 @@ export function assertEveryCronRegistered(app: INestApplication): void {
   const registered = app.get(SchedulerRegistry).getCronJobs().size;
   if (registered === declared.length) return;
 
-  const sites = declared.map((cron) => cron.site).join(', ');
+  // Empty only in the `registered > declared.length` branch below — the other
+  // needs at least one declaration to be short of. `Declared: .` is the same
+  // kind of tell as a mismatched plural: it reads as a broken message exactly
+  // where the reader has to trust one.
+  const declaredList =
+    declared.length > 0
+      ? ` Declared: ${declared.map((cron) => cron.site).join(', ')}.`
+      : '';
 
   if (registered > declared.length) {
     throw new Error(
@@ -152,7 +167,7 @@ export function assertEveryCronRegistered(app: INestApplication): void {
         `${plural(declared.length, '@Cron method')} this app declares. This ` +
         'check counts decorators, so a job registered by hand through ' +
         'SchedulerRegistry.addCronJob is one it cannot account for: declare ' +
-        `it with @Cron, or teach this check about it. Declared: ${sites}.`,
+        `it with @Cron, or teach this check about it.${declaredList}`,
     );
   }
 
@@ -169,7 +184,7 @@ export function assertEveryCronRegistered(app: INestApplication): void {
   throw new Error(
     'Scheduled work went missing at boot: ' +
       `${plural(declared.length, '@Cron method')} declared, only ` +
-      `${registered} became jobs. ` +
+      `${registered} ${becameJobs(registered)}. ` +
       (shared.length > 0
         ? 'These share a name, and only the last one to register survives — ' +
           'the rest would never have run: ' +
@@ -181,6 +196,6 @@ export function assertEveryCronRegistered(app: INestApplication): void {
           'not the cause. Two other things land here: ' +
           'ScheduleModule.forRoot({ cronJobs: false }) mounts no @Cron at ' +
           'all, and SchedulerRegistry.deleteCronJob removes one that was ' +
-          `already mounted. Declared: ${sites}.`),
+          `already mounted.${declaredList}`),
   );
 }
