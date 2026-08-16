@@ -8,6 +8,7 @@ import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
 import { realtimeConsumerOptions } from '@pendi/events';
 import { AppModule } from './app.module';
 import { BETTER_AUTH, type AuthInstance } from './auth/better-auth';
+import { assertEveryCronRegistered } from './scheduler/cron-registration';
 import { EntitlementService } from '@pendi/billing';
 
 async function bootstrap() {
@@ -138,6 +139,15 @@ async function bootstrap() {
       );
     }
   }
+
+  // Run the lifecycle now rather than leaving it to `listen`, so the scheduled
+  // jobs are mounted and can be counted before this process accepts traffic. A
+  // job that lost its name to another one registers nothing and reports
+  // nothing; booting anyway would leave a sweep silently not running, so this
+  // throws out of `bootstrap` instead and the process exits naming the sites
+  // that collided. `listen` sees an initialised app and does not re-run init.
+  await app.init();
+  assertEveryCronRegistered(app);
 
   await app.listen(process.env.PORT ?? 3000);
 }
