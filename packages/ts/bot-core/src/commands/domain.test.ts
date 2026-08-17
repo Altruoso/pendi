@@ -285,6 +285,11 @@ describe("/track — the atomic tap", () => {
         tracker({ data: { counts: { "2026-08-11": 3, "2026-08-10": 9 } } }),
       ],
     });
+    // The header says which day those counts are, and it is the only place the
+    // words do — the card beside it names the date instead, deliberately, so a
+    // message scrolled back to next week still reads correctly. Nothing pinned
+    // the text half, so it could have named any other day over today's numbers.
+    expect(reply.text.split("\n")[0]).toBe("Today so far:");
     expect(reply.text).toContain("Water: 3 glasses");
     expect(reply.text).not.toContain("9");
   });

@@ -40,8 +40,33 @@
 // naming: **nothing in this package can notice if a card definition changes its
 // spec.** What contains it is that these shapes are small, that each one is
 // documented with the rule it is carrying rather than just its fields, and that
-// a mismatch fails as a card that does not render — never as a wrong picture,
-// because the renderer parses `spec` against the definition `kind` selects.
+// the API holds a structural mirror test over the two declarations
+// (`cards.mirror.spec.ts`), which compares them field by field and therefore
+// covers fields nothing at runtime ever reads.
+//
+// **What does NOT contain it is the renderer**, and an earlier note here said it
+// did: that a mismatch "fails as a card that does not render — never as a wrong
+// picture, because the renderer parses `spec` against the definition `kind`
+// selects". Nothing parses it. `CardDefinition<Spec>` is a plain TypeScript
+// generic, and the serving side passes the stored `spec` — declared `unknown` —
+// straight into `renderCard` beside a `CardDefinition<unknown>`. The appearance
+// blob alongside it IS resolved defensively; the spec is not. `spec` is
+// `z.unknown()` on the request too, so it is unchecked at the door as well.
+//
+// The only spec check anywhere is at MINT, where the route calls
+// `definition.alt(spec)` inside a try/catch — which catches a spec that makes
+// `alt` THROW, and nothing else. The mint POLICY schema is not a shape check
+// either: `watching`'s reads `comparisonId`, `viewerId` and `people[].id`, the
+// three fields consent is decided from.
+//
+// So a field neither of those reads can go missing, clear both, and reach the
+// picture. `joinedAt` is the one to hold in mind: absent, `ordered()` compares
+// `undefined` with `undefined`, every pair answers 0, and the sort becomes a
+// silent no-op. Nothing throws, `alt` still returns a well-formed sentence, the
+// mint passes — and the rows then keep arrival order, so the `MAX_ROWS` cap
+// draws whichever of them that happened to leave at the front. A plausible
+// picture of the wrong people in the wrong order, which is exactly what the old
+// sentence promised could not happen.
 //
 // **That cost has already been paid once, and the shape of it is worth keeping.**
 // `watching` gained three REQUIRED identity fields so its mint could be checked
