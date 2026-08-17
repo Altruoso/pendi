@@ -1,4 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+	contrastRatio,
+	quantise,
+	resolveRgba,
+	stylesheetCascade,
+	type TokenLookup
+} from '@pendi/engine';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -10,7 +19,7 @@ import { describe, expect, it } from 'vitest';
  * 2.2 non-text). The raw `--kind-*` hues are not tuned for that job: they are
  * soft block tints meant to sit UNDER text, and measured against Dawn's paper
  * four of the six fall short as a solid mark (break 2.49, movement 2.65,
- * connection 2.74, personal 2.77; work 3.21 and rest 3.12 clear it), as do both
+ * connection 2.74, personal 2.76; work 3.21 and rest 3.12 clear it), as do both
  * cross-budget lenses (`--mind` 2.49, `--leisure` 2.74).
  *
  * **`--mind` and `--kind-break` are in a dead heat** — 2.4900 against 2.4902,
@@ -118,25 +127,66 @@ const isHoldout = (file: string, hit: string) =>
 	SMALL_TEXT_HOLDOUTS.some((h) => h === `${file}:${hit}`);
 
 /**
- * Dawn's measured contrast for each token this file talks about, as
- * `DESIGN.md` records it.
+ * The hues this file's docstring cites, in the order it cites them.
  *
- * Pinned rather than restated, because restating went wrong twice in one
- * workstream: a set of figures was relayed from one reading, written in here
- * without being checked against the repo, and left this file and DESIGN.md
- * disagreeing about a measurement neither had re-derived. A prose number nobody
- * can fail is a number that drifts.
+ * The LIST is this file's own claim — these are the tokens it chose to explain
+ * itself with. The FIGURES beside them are not this file's to choose, and are
+ * measured below.
  */
-const DAWN_CONTRAST = {
-	'kind-break': '2.49',
-	'kind-movement': '2.65',
-	'kind-connection': '2.74',
-	'kind-personal': '2.77',
-	'kind-rest': '3.12',
-	'kind-work': '3.21',
-	mind: '2.49',
-	leisure: '2.74'
-} as const;
+const CITED = [
+	'kind-break',
+	'kind-movement',
+	'kind-connection',
+	'kind-personal',
+	'kind-rest',
+	'kind-work',
+	'mind',
+	'leisure'
+] as const;
+
+/** `@pendi/ui`'s stylesheet, the source of every figure in the docstring above.
+ *  Read from the sibling package's source, the way `@pendi/card-images`'
+ *  `theme-tokens.test.ts` reads it. */
+const APP_CSS = resolve(dirname(fileURLToPath(import.meta.url)), '../../../ui/src/lib/app.css');
+
+const dawn = stylesheetCascade(readFileSync(APP_CSS, 'utf8'))({
+	theme: 'dawn',
+	accent: 'clementine',
+	style: 'default',
+	appFont: 'default',
+	dark: false
+});
+const lookup: TokenLookup = (name) => dawn[name];
+
+/**
+ * One hue's contrast against Dawn's paper, on the colours a screen paints.
+ *
+ * QUANTISED — both sides rounded to 8 bits per channel — which is the convention
+ * DESIGN.md states beside the ranking and `token-contrast.test.ts` measures
+ * everywhere. It is not cosmetic here: unquantised, `--kind-personal` reads 2.77
+ * and the dead heat below is 0.0079 wide instead of 0.0002.
+ */
+const onDawnPaper = (hue: string): number =>
+	contrastRatio(
+		quantise(resolveRgba(`var(--${hue})`, lookup)),
+		quantise(resolveRgba('var(--background)', lookup))
+	);
+
+/**
+ * Dawn's measured contrast for each token this file talks about — DERIVED from
+ * app.css, not transcribed from anywhere.
+ *
+ * It used to be a pinned table "quoted from DESIGN.md", and that is exactly how
+ * it went wrong: the pin said `--kind-personal` was 2.77, DESIGN.md said 2.77,
+ * the two agreed, the test was green, and both were false — the stylesheet
+ * measures 2.76. A relay can only catch a figure that disagrees with the
+ * document it was relayed from, never one the document itself got wrong. So the
+ * numbers now come from the only thing that cannot be mistaken about them, and
+ * the assertions below check the two documents against THAT.
+ */
+const DAWN_CONTRAST = Object.fromEntries(
+	CITED.map((hue) => [hue, onDawnPaper(hue).toFixed(2)])
+) as Record<(typeof CITED)[number], string>;
 
 const DESIGN_MD = '../../../DESIGN.md';
 
@@ -158,20 +208,25 @@ describe('kind hues reach a mark only through the mark family', () => {
 	});
 
 	/**
-	 * **The figures in the docstring above are DESIGN.md's, not this file's.**
+	 * **The figures in the docstring above are app.css's, and so are DESIGN.md's.**
 	 *
 	 * The reason the whole `-mark` family exists is a set of measurements, and
 	 * this file explains itself with them — so a wrong number here is a wrong
-	 * argument, and two documents of record quietly disagreeing is worse than
-	 * either being silent. It happened: figures were relayed from one reading and
-	 * written in without being checked against the repo.
+	 * argument, and two documents of record quietly agreeing on a false one is
+	 * worse than either being silent. That is what happened: figures were relayed
+	 * from one reading into both, and this test passed on their agreement with
+	 * each other while both disagreed with the stylesheet.
+	 *
+	 * So neither document is the reference any more. Both are checked against a
+	 * fresh measurement of app.css, which is the only party to this that cannot be
+	 * wrong about it.
 	 *
 	 * The dead heat is asserted separately because ROUNDING is how it dies.
 	 * `--mind` and `--kind-break` are 0.0002 apart, and printing break as 2.50
 	 * beside mind's 2.49 turns a tie both DESIGN.md and `token-contrast.test.ts`
 	 * spend a sentence on into an ordering that was never measured.
 	 */
-	it('quotes DESIGN.md’s measurements rather than figures of its own', () => {
+	it('quotes app.css’s measurements rather than figures of its own', () => {
 		const design = readFileSync(DESIGN_MD, 'utf8');
 		const whole = readFileSync('src/lib/mark-tokens.test.ts', 'utf8');
 		// **The DOCSTRING, not the file.** Every literal this test looks for also
@@ -196,11 +251,16 @@ describe('kind hues reach a mark only through the mark family', () => {
 			);
 		}
 
-		// The tie itself, which rounding is how you lose.
+		// The tie itself, which rounding is how you lose. Both four-place figures
+		// are measured too, so the pair cannot drift apart in the two documents
+		// while still looking like a tie in each.
+		const mind = onDawnPaper('mind').toFixed(4);
+		const brk = onDawnPaper('kind-break').toFixed(4);
+		expect(Math.abs(Number(mind) - Number(brk))).toBeLessThan(0.001);
 		for (const doc of [design, prose]) {
 			expect(doc).toContain('dead heat');
-			expect(doc).toContain('2.4900');
-			expect(doc).toContain('2.4902');
+			expect(doc).toContain(mind);
+			expect(doc).toContain(brk);
 		}
 	});
 
