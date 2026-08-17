@@ -13,12 +13,13 @@
 // `comparison.changed` is what makes an open chart live. The event is coarse by
 // design (see RealtimeEvent) — membership, settings and "someone logged" all
 // arrive as the same id — so the response is the same either way: refetch every
-// cached window for that comparison, then reconcile the entity itself.
+// window this store is holding or has settled for that comparison, then
+// reconcile the entity itself.
 //
 // The pure readings over a comparison (whose row is whose, who is in, which
 // comparisons belong to a relationship, what color a line takes) live next door
 // in comparison-view.ts, where this package's plugin-free vitest can reach them.
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import type {
 	AcceptComparisonRequest,
@@ -55,6 +56,13 @@ class ComparisonsStore {
 	 *  running fetch re-runs for these when it lands, because the request came
 	 *  from a live event — a log we would otherwise never draw. */
 	#seriesDirty = new Set<string>();
+	/** Windows whose read has FINISHED, however it finished. Reactive, because a
+	 *  surface reads it to tell a failure from a load still in flight — the same
+	 *  marker media-comparisons keeps for a position (`#progressSettled`), and it
+	 *  is here for the same reason: without it a failed window is
+	 *  indistinguishable from one still loading, so the chart could only hold its
+	 *  skeleton over a request that is never coming back. */
+	#seriesSettled = new SvelteSet<string>();
 	/**
 	 * Per-comparison generation, bumped whenever what we hold for it is thrown
 	 * away (`#forget`, `#invalidateSeries`). Every request captures it before it
@@ -150,8 +158,64 @@ class ComparisonsStore {
 	series(id: string, from: string, to: string): ComparisonSeriesResponse | null | undefined {
 		const key = `${id}|${from}|${to}`;
 		if (this.#series.has(key)) return this.#series.get(key);
-		if (!this.#seriesInflight.has(key)) void this.#fetchSeries(key);
+		// The settled marker earns its place twice, and it is the same pair of
+		// reasons `#progressSettled` earns its own next door:
+		//
+		//  1. **It stops a re-render re-firing a dead endpoint.** A read that
+		//     failed with anything but a `ServerRequiredError` writes nothing, so
+		//     without this every re-render of the chart would ask again — and the
+		//     surface, seeing `undefined` either way, would hold its skeleton over
+		//     it for the rest of the session.
+		//  2. **It lets a WRITE restart a failed read.** `update`, `accept` and
+		//     `bind` all go through `#invalidateSeries`, which clears it, and none
+		//     of them fetches a window itself — so this line is what turns their
+		//     invalidation into the next read.
+		if (!this.#seriesSettled.has(key) && !this.#seriesInflight.has(key))
+			void this.#fetchSeries(key);
 		return this.#series.get(key);
+	}
+
+	/** Whether the read for ONE window has finished, however it finished — the
+	 *  distinction a surface needs to tell a chart that failed from one still
+	 *  loading. The invariant every site here keeps: **a settled window with no
+	 *  cached answer means that read failed.** */
+	seriesSettled(id: string, from: string, to: string): boolean {
+		return this.#seriesSettled.has(`${id}|${from}|${to}`);
+	}
+
+	/**
+	 * Ask for the chart again after a failed read. Awaited, so a caller can show
+	 * that something is happening.
+	 *
+	 * It takes the COMPARISON rather than one window, because a surface draws two
+	 * of them at once — the Today rows read a fixed fortnight while Looking back
+	 * reads whichever window the control is on — and a person pressing "Try
+	 * again" is asking for the surface to work, not for one of two requests they
+	 * cannot see. Every window this store has already settled goes again; one
+	 * still in flight is left to the request it already has.
+	 *
+	 * **The markers STAY, and that is the whole of the difference from
+	 * `#invalidateSeries`.** The failure notice is rendered FROM `seriesSettled`,
+	 * so clearing it here would unmount the notice — and with it the button being
+	 * pressed, carrying its own `disabled` and its "Checking…" — the instant the
+	 * retry began, re-creating inside the retry exactly the unexplained blank the
+	 * notice exists to end. Leaving them set is right in both outcomes:
+	 * `#fetchSeries`'s `finally` re-adds each one under the same generation, and
+	 * on success `#series.set` makes `series()` defined, so the notice goes away
+	 * because there is data rather than because the marker was taken away from
+	 * under it.
+	 *
+	 * The cached ANSWERS are left alone too. A window that succeeded is still
+	 * good, and blanking it for the length of a round trip would make a healthy
+	 * read read as a failed one — a settled window with no answer is precisely
+	 * what a surface here calls a failure. Nothing is bought by dropping them
+	 * either: the generation bump is what stops a superseded read writing back,
+	 * and `#series.set` replaces each answer when its replacement lands.
+	 */
+	async retrySeries(id: string): Promise<void> {
+		this.#bumpGen(id);
+		const keys = [...this.#seriesSettled].filter((k) => k.startsWith(`${id}|`));
+		await Promise.all(keys.map((k) => this.#fetchSeries(k)));
 	}
 
 	async #fetchSeries(key: string): Promise<void> {
@@ -178,10 +242,36 @@ class ComparisonsStore {
 			// list and the shared goal current for free — no second request.
 			this.#absorb(res.comparison, gen);
 		} catch (err) {
+			// A mode with no comparison backend is a settled "there is nothing to
+			// draw here", and `null` is how the surfaces already read that — they
+			// draw nothing at all for it. It is NOT the sentence for a 404: caching
+			// `null` for one would tell this chart there were no logs in the window,
+			// which is a different statement from the comparison being gone.
 			if (err instanceof ServerRequiredError && gen === this.#gen(id)) this.#series.set(key, null);
+			// A 404 is the server's one answer for a comparison that was deleted,
+			// one the viewer declined or left, and one whose friendship has lapsed —
+			// and the ENTITY cache can easily be older than that, since nothing
+			// re-reads it unless a live event arrives. So ask the LIST, which is
+			// authoritative about what the viewer is still in: it either forgets the
+			// comparison, and the page says "Not here anymore" instead of blaming the
+			// chart, or leaves it standing, and the surface's failure notice is then
+			// the true thing to say. This is the same reconcile `#sync` falls back to,
+			// reached here because the series read is the one that noticed.
+			//
+			// It cannot loop. `refreshList` is deduped, the marker set just below
+			// stops this window asking again, and the only path that clears that
+			// marker is `#forget` — which drops the comparison, and every caller of
+			// `series()` is gated on holding one.
+			else if (isGone(err)) void this.refreshList();
 		} finally {
 			this.#seriesInflight.delete(key);
+			// A queued refetch supersedes this answer, so the marker is left to the
+			// run that actually replaces it. Settling here would flash the failure
+			// notice under a request already on its way out.
 			if (this.#seriesDirty.delete(key)) void this.#fetchSeries(key);
+			// Only when this answer is still about the current state: a read whose
+			// generation moved on says nothing about whether the CURRENT one settled.
+			else if (gen === this.#gen(id)) this.#seriesSettled.add(key);
 		}
 	}
 
@@ -220,6 +310,13 @@ class ComparisonsStore {
 		for (const key of [...this.#series.keys()]) {
 			if (key.startsWith(`${id}|`)) this.#series.delete(key);
 		}
+		// The markers go with the answers they describe, or a window that settled
+		// in failure would keep the next read from ever starting — and the
+		// invariant a surface reads them by ("settled with no answer means the read
+		// failed") would say a comparison nobody is in any more had failed to load.
+		for (const key of [...this.#seriesSettled]) {
+			if (key.startsWith(`${id}|`)) this.#seriesSettled.delete(key);
+		}
 		// Nothing to re-run for a comparison we are no longer in.
 		for (const key of [...this.#seriesDirty]) {
 			if (key.startsWith(`${id}|`)) this.#seriesDirty.delete(key);
@@ -235,7 +332,15 @@ class ComparisonsStore {
 	#onChanged(id: string): void {
 		// The graph first: every window anyone currently has open refetches now,
 		// undebounced, because that IS the live update someone is watching.
-		for (const key of [...this.#series.keys()]) {
+		//
+		// The SETTLED windows are in that set as well as the cached ones, and they
+		// are the half that has to be spelled out: a window whose read failed holds
+		// no answer, so `#series` does not know about it at all — and since the
+		// marker is what stops a re-render asking again, this event is one of the
+		// few things left that can restart it. An event arriving is also evidence
+		// the server is reachable again, which is exactly when a failed read is
+		// worth repeating.
+		for (const key of new Set([...this.#series.keys(), ...this.#seriesSettled])) {
 			if (key.startsWith(`${id}|`)) void this.#fetchSeries(key);
 		}
 		// Then reconcile the entity itself, coalescing a burst.
@@ -444,6 +549,13 @@ class ComparisonsStore {
 		this.#bumpGen(id);
 		for (const key of [...this.#series.keys()]) {
 			if (key.startsWith(`${id}|`)) this.#series.delete(key);
+		}
+		// The marker has to go with the answer. A window that settled in failure
+		// would otherwise keep the next read from ever starting, which is exactly
+		// what these writes exist to trigger — none of them fetches a window
+		// itself, so clearing the marker IS how their invalidation becomes a read.
+		for (const key of [...this.#seriesSettled]) {
+			if (key.startsWith(`${id}|`)) this.#seriesSettled.delete(key);
 		}
 	}
 }

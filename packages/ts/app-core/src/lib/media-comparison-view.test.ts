@@ -6,6 +6,7 @@ import type {
 } from '@pendi/types';
 import {
 	absentReason,
+	canStepOut,
 	companionsState,
 	coverLabel,
 	coverReason,
@@ -913,6 +914,37 @@ describe('the viewer-relative readings', () => {
 		});
 		expect(isOwnedBy(c, 'u1')).toBe(false);
 		expect(isOwnedBy(c, 'u2')).toBe(true);
+	});
+
+	/**
+	 * The OTHER question about those same two fields, and it has to answer the
+	 * opposite way for the same person.
+	 *
+	 * The server refuses the exit to the CREATOR alone — the persisted member
+	 * row's role, written at create and never reassigned — and tells them to end
+	 * it instead. So the page reads `c.owner`, and never `isOwnedBy` above, which
+	 * is stewardship and moves. Until this predicate existed the page offered
+	 * "Step out" to everybody and the creator got a button that could only fail.
+	 */
+	it('offers stepping out to a member, and never to the creator', () => {
+		const c = comparison([member('u1', 'Sam'), member('u2', 'Alex')], { owner: 'u1' });
+		expect(canStepOut(c, 'u1')).toBe(false);
+		expect(canStepOut(c, 'u2')).toBe(true);
+	});
+
+	/**
+	 * **THE HEIR, and the whole reason this is not `isOwnedBy`.** Alex inherited
+	 * stewardship when the creator went quiet, so the server projects
+	 * `role: 'owner'` onto their row — but the exit is refused by the PERSISTED
+	 * creator's role, which is still the ghost's. Gating the door on stewardship
+	 * would shut it on the one person who never asked to look after this, and
+	 * corner them into "end it or stay forever". The two predicates disagree
+	 * here, and that is exactly right.
+	 */
+	it('lets an HEIR steward step out, whom the server does let leave', () => {
+		const c = comparison([member('u2', 'Alex', { role: 'owner' })], { owner: 'ghost' });
+		expect(isOwnedBy(c, 'u2')).toBe(true);
+		expect(canStepOut(c, 'u2')).toBe(true);
 	});
 
 	it('knows what a pending invitee was offered before they answer', () => {

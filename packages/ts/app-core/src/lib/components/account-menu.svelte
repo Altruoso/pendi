@@ -423,7 +423,7 @@
 					{@const Icon = insightIcons[insight.icon]}
 					{#if i === 0}
 						<div class="flex items-start gap-2.5 text-sm">
-							<Icon class="mt-0.5 size-4 shrink-0" style="color: var(--kind-rest)" />
+							<Icon class="mt-0.5 size-4 shrink-0" style="color: var(--kind-rest-mark)" />
 							<div class="min-w-0">
 								<p class="font-medium">{insight.title}</p>
 								<p class="text-xs leading-snug text-muted-foreground">{insight.body}</p>

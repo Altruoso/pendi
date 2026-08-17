@@ -42,6 +42,7 @@
 	import { media } from '$lib/media-store.svelte.js';
 	import { mediaComparisons } from '$lib/media-comparisons.svelte.js';
 	import {
+		canStepOut,
 		invitedAs,
 		isOwnedBy,
 		isPendingFor,
@@ -56,7 +57,12 @@
 
 	let { id }: { id: string } = $props();
 
-	onMount(() => void media.load());
+	onMount(() => {
+		void media.load();
+		// Idempotent: opens the live wiring, so an open page follows everybody
+		// else's marks and membership changes rather than only the viewer's own.
+		mediaComparisons.start();
+	});
 
 	const c = $derived(mediaComparisons.get(id));
 	const me = $derived(auth.user?.id ?? '');
@@ -69,6 +75,11 @@
 	// Stewardship, never `c.owner` — the creator field is historical and happily
 	// names somebody who has since left.
 	const steward = $derived(!!c && isOwnedBy(c, me));
+	/** Whether stepping out is offered at all. The server refuses it to the
+	 *  CREATOR alone, who ends it instead, so `canStepOut` reads `owner` — the one
+	 *  question on this page that field is the right answer to, and deliberately
+	 *  not the stewardship above, which an heir also has. */
+	const canLeave = $derived(!!c && canStepOut(c, me));
 	const waiting = $derived(c ? notInYet(c).filter((m) => m.user.id !== me) : []);
 	const withWhom = $derived(c ? withWhomLabel(c, me) : '');
 
@@ -99,8 +110,8 @@
 				toast.success(wasWatching ? "You're watching this alongside them now 🧡" : 'Linked.');
 			}
 			bindOpen = false;
-		} catch {
-			toast.error("Couldn't save that just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't save that just now."));
 		} finally {
 			busy = false;
 		}
@@ -113,8 +124,8 @@
 			await mediaComparisons.accept(c.id, {});
 			toast.success("You're following along 🧡");
 			bindOpen = false;
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			busy = false;
 		}
@@ -125,8 +136,8 @@
 		try {
 			await mediaComparisons.decline(c.id);
 			await goto(resolve('/social'));
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 
@@ -135,8 +146,8 @@
 		try {
 			await mediaComparisons.leave(c.id);
 			await goto(resolve('/social'));
-		} catch {
-			toast.error("Couldn't step out just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't step out just now."));
 		}
 	}
 
@@ -145,8 +156,8 @@
 		try {
 			await mediaComparisons.remove(c.id);
 			await goto(resolve('/social'));
-		} catch {
-			toast.error("Couldn't end it just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't end it just now."));
 		}
 	}
 
@@ -300,26 +311,41 @@
 				{/if}
 			</div>
 
-			<div class="flex flex-wrap justify-end gap-2 border-t pt-4">
-				<Button
-					variant="ghost"
-					size="sm"
-					class="text-muted-foreground hover:text-destructive"
-					onclick={() => (leaveOpen = true)}
-				>
-					Step out
-				</Button>
-				{#if steward}
-					<Button
-						variant="ghost"
-						size="sm"
-						class="text-destructive"
-						onclick={() => (deleteOpen = true)}
-					>
-						End it for everyone
-					</Button>
-				{/if}
-			</div>
+			<!-- A toolbar renders only when it has something to offer: the creator of
+			     a comparison nobody has joined yet neither steps out of it nor is
+			     handed an empty rule above nothing. -->
+			{#if canLeave || steward}
+				<div class="flex flex-wrap justify-end gap-2 border-t pt-4">
+					<!-- Stepping out is always one tap away, and it never asks why —
+					     including for an HEIR steward, who can look after this one but
+					     never asked to. It is NOT offered to the creator: the server
+					     refuses them the exit and tells them to end it instead, so the
+					     button could only ever fail, and a 400 nobody can act on is worse
+					     than no button. They end it, right beside this. The tracker
+					     comparison page carries the same pair of controls under the same
+					     rule; `canStepOut` holds it for both so the two cannot drift. -->
+					{#if canLeave}
+						<Button
+							variant="ghost"
+							size="sm"
+							class="text-muted-foreground hover:text-destructive"
+							onclick={() => (leaveOpen = true)}
+						>
+							Step out
+						</Button>
+					{/if}
+					{#if steward}
+						<Button
+							variant="ghost"
+							size="sm"
+							class="text-destructive"
+							onclick={() => (deleteOpen = true)}
+						>
+							End it for everyone
+						</Button>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 	{/if}
 </div>

@@ -20,6 +20,7 @@
 	import type { MediaComparison } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Plus, Tv } from '@lucide/svelte';
+	import { errorMessage } from '$lib/error-message.js';
 	import { mediaComparisons } from '$lib/media-comparisons.svelte.js';
 	import {
 		invitedAs,
@@ -80,8 +81,8 @@
 				toast.success(wasWatching ? "You're watching this alongside them now 🧡" : 'Linked.');
 			}
 			bindOpen = false;
-		} catch {
-			toast.error("Couldn't save that just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't save that just now."));
 		} finally {
 			busy = false;
 		}
@@ -95,8 +96,8 @@
 			await mediaComparisons.accept(comparison.id, {});
 			toast.success("You're following along 🧡");
 			bindOpen = false;
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			busy = false;
 		}
@@ -105,8 +106,8 @@
 	async function decline() {
 		try {
 			await mediaComparisons.decline(comparison.id);
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 </script>

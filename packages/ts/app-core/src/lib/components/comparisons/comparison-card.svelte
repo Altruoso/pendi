@@ -30,6 +30,7 @@
 	import { Plus } from '@lucide/svelte';
 	import { parseDate } from '@internationalized/date';
 	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import {
 		invitedAs,
 		isPendingFor,
@@ -44,6 +45,7 @@
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import BindTrackerModal from './bind-tracker-modal.svelte';
 	import ComparisonToday from './comparison-today.svelte';
+	import SeriesTrouble from './series-trouble.svelte';
 	import { memberAvatars } from './member-avatars.svelte.js';
 
 	let {
@@ -108,6 +110,14 @@
 	// gated by the same condition.
 	const res = $derived(
 		needsMe || view !== 'back' ? undefined : comparisons.series(comparison.id, from, to)
+	);
+
+	/** The read is OVER and there is nothing to draw — a failure, as opposed to
+	 *  one still in flight, which `res` alone cannot tell apart because both are
+	 *  `undefined`. `null` is deliberately not this: it is the settled "no
+	 *  comparison backend in this mode", which draws nothing at all. */
+	const seriesFailed = $derived(
+		res === undefined && comparisons.seriesSettled(comparison.id, from, to)
 	);
 
 	const colors = $derived(
@@ -178,8 +188,8 @@
 				toast.success(wasWatching ? "You're comparing alongside them now 🧡" : 'Tracker set.');
 			}
 			pickOpen = false;
-		} catch {
-			toast.error("Couldn't save that just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't save that just now."));
 		} finally {
 			busy = false;
 		}
@@ -192,8 +202,8 @@
 		try {
 			await comparisons.accept(comparison.id, {});
 			toast.success("You're watching along 🧡");
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			busy = false;
 		}
@@ -202,8 +212,8 @@
 	async function decline() {
 		try {
 			await comparisons.decline(comparison.id);
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 </script>
@@ -297,8 +307,6 @@
 		/>
 		{#if view === 'today'}
 			<ComparisonToday {comparison} {currentUserId} limit={TODAY_ROWS} />
-		{:else if res === undefined}
-			<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
 		{:else if res}
 			<ComparisonChart
 				series={chartSeries}
@@ -311,6 +319,15 @@
 				ariaLabel={`${comparison.name} per day, last ${days} days`}
 				class="h-16"
 			/>
+		{:else if seriesFailed}
+			<!-- Ordered ahead of the skeleton on purpose: both states read
+			     `undefined` off `res`, and the skeleton is only honest while
+			     something is still on its way. Same notice and same words as the full
+			     view's — a person meets this failure on a card and again on the page,
+			     and it is one thing either way. -->
+			<SeriesTrouble comparisonId={comparison.id} windowDays={days} />
+		{:else if res === undefined}
+			<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
 		{/if}
 		{#if view === 'back' && waiting.length}
 			<!-- Only under the chart: the Today list already gives everyone not in

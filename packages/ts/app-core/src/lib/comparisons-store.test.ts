@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TrackerComparison } from '@pendi/types';
+import type { ComparisonSeriesResponse, TrackerComparison } from '@pendi/types';
 // The REAL error the client throws for a non-OK response, so what these tests
 // hand the store is the shape the store will actually meet — `status` and all —
 // rather than a stand-in that happens to satisfy whatever the code checks.
@@ -35,7 +35,12 @@ const h = vi.hoisted(() => {
 		getTrackerComparison: vi.fn<(id: string) => Promise<TrackerComparison>>(),
 		listTrackerComparisons: vi.fn<() => Promise<TrackerComparison[]>>(),
 		bindTrackerComparisonTracker:
-			vi.fn<(id: string, input: unknown) => Promise<TrackerComparison>>()
+			vi.fn<(id: string, input: unknown) => Promise<TrackerComparison>>(),
+		getTrackerComparisonSeries:
+			vi.fn<
+				(id: string, from: string, to: string, tz: number) => Promise<ComparisonSeriesResponse>
+			>(),
+		updateTrackerComparison: vi.fn<(id: string, patch: unknown) => Promise<TrackerComparison>>()
 	};
 });
 
@@ -47,7 +52,10 @@ vi.mock('./api.js', () => ({
 		getTrackerComparison: (id: string) => h.getTrackerComparison(id),
 		listTrackerComparisons: () => h.listTrackerComparisons(),
 		bindTrackerComparisonTracker: (id: string, input: unknown) =>
-			h.bindTrackerComparisonTracker(id, input)
+			h.bindTrackerComparisonTracker(id, input),
+		getTrackerComparisonSeries: (id: string, from: string, to: string, tz: number) =>
+			h.getTrackerComparisonSeries(id, from, to, tz),
+		updateTrackerComparison: (id: string, patch: unknown) => h.updateTrackerComparison(id, patch)
 	}
 }));
 
@@ -56,6 +64,8 @@ vi.mock('./live.js', () => ({ connectLive: () => {}, onLive: () => () => {} }));
 vi.mock('svelte-sonner', () => ({ toast: Object.assign(() => {}, { success: () => {} }) }));
 
 const ID = 'c1';
+const FROM = '2026-07-13';
+const TO = '2026-08-11';
 
 const comparison = (): TrackerComparison => ({
 	id: ID,
@@ -67,6 +77,30 @@ const comparison = (): TrackerComparison => ({
 	members: []
 });
 
+const series = (total = 100): ComparisonSeriesResponse => ({
+	comparison: comparison(),
+	from: FROM,
+	to: TO,
+	series: [
+		{
+			userId: 'u1',
+			counts: { [TO]: total },
+			typical: total,
+			total,
+			aboveAxis: false
+		}
+	],
+	band: {
+		center: total,
+		low: total,
+		high: total,
+		axisMax: total * 2,
+		hasOutliers: false,
+		axis: 'value'
+	},
+	outlierPoints: []
+});
+
 /** A fresh module per test — the store is a singleton holding its own caches. */
 async function freshStore() {
 	vi.resetModules();
@@ -74,10 +108,21 @@ async function freshStore() {
 	return comparisons;
 }
 
+/** A promise this test controls, so the IN-FLIGHT window can be asserted rather
+ *  than inferred — the `media-comparisons.test.ts` helper, same shape. */
+function deferred<T>() {
+	let resolve!: (v: T) => void;
+	const promise = new Promise<T>((res) => {
+		resolve = res;
+	});
+	return { promise, resolve };
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	h.getTrackerComparison.mockResolvedValue(comparison());
 	h.listTrackerComparisons.mockResolvedValue([]);
+	h.getTrackerComparisonSeries.mockResolvedValue(series());
 });
 
 describe('reading one comparison', () => {
@@ -218,5 +263,248 @@ describe('a bind the server refuses', () => {
 		expect(errorMessage(refusal(), "Couldn't change that just now.")).toBe(
 			'Accept the invitation first — the same tracker can come with it.'
 		);
+	});
+});
+
+/**
+ * The CHART's read, and the marker that lets a surface say which of three
+ * things is true about an empty chart.
+ *
+ * `series()` answers `undefined` while a read is in flight AND after one has
+ * failed, and both surfaces that draw this chart branch on that single value —
+ * so a failed window held the loading skeleton for the rest of the session,
+ * re-firing a dead endpoint on every re-render behind it. `seriesSettled` is the
+ * same distinction `#progressSettled` draws next door, for the same reason, and
+ * the invariant both surfaces read it by is: **a settled window with no cached
+ * answer means that read failed.**
+ */
+describe('the chart read', () => {
+	/**
+	 * The SUCCESS case, and it is the one that makes every failure case below
+	 * mean something. Delete the write in `#fetchSeries` and every other test
+	 * here still passes, because each of them asserts on a read that failed —
+	 * while the chart would hold its skeleton forever over a comparison that is
+	 * perfectly healthy, which is the same defect arrived at from the far side.
+	 */
+	it('settles with the payload when the server has it, and asks once', async () => {
+		const store = await freshStore();
+
+		expect(store.series(ID, FROM, TO)).toBeUndefined();
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(false);
+
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100));
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(true);
+
+		store.series(ID, FROM, TO);
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(1);
+	});
+
+	it('settles without an answer when the read fails, which is how a surface tells it from loading', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+		expect(store.series(ID, FROM, TO)).toBeUndefined();
+	});
+
+	/** The regression the marker exists for. Without it every re-render behind
+	 *  the skeleton asked again, so a dead endpoint was hit for as long as the
+	 *  page stayed open — and the person saw the same pulse throughout. */
+	it('does not re-fire on a later read of the same failed window', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+		store.series(ID, FROM, TO);
+		store.series(ID, FROM, TO);
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(1);
+	});
+
+	/**
+	 * A mode with no comparison backend is a settled "there is nothing to draw",
+	 * and the surfaces read `null` as exactly that — they draw nothing at all,
+	 * neither a chart nor a failure notice.
+	 *
+	 * It is NOT the answer for a 404, and the two must stay apart: `null` tells
+	 * this chart there were no logs in the window, which is a different statement
+	 * from the comparison being gone.
+	 */
+	it('caches null for a ServerRequiredError, and only for that', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new ServerRequiredError('local'));
+
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+		expect(store.series(ID, FROM, TO)).toBeNull();
+	});
+
+	/**
+	 * A 404 on the SERIES means the same three things a 404 on the entity means —
+	 * deleted, declined, left, or a friendship that lapsed — and the entity cache
+	 * can be older than any of them, because nothing re-reads it without a live
+	 * event. So the store asks the list, which is authoritative about what the
+	 * viewer is still in, and the page ends up saying "Not here anymore" instead
+	 * of blaming the chart for a comparison that is not there to draw.
+	 */
+	it('reconciles against the list when the window 404s, rather than only reporting a failure', async () => {
+		const store = await freshStore();
+		await vi.waitFor(() => expect(store.get(ID)?.name).toBe('Steps'));
+
+		h.getTrackerComparisonSeries.mockRejectedValue(
+			new PendiApiError(404, 'Pendi API 404 Not Found for /tracker-comparisons/c1/series')
+		);
+		store.series(ID, FROM, TO);
+
+		// The list no longer carries it, so the comparison is forgotten and the
+		// page can say the true thing.
+		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
+		expect(h.listTrackerComparisons).toHaveBeenCalled();
+	});
+
+	/** And the reconcile is not a claim that it is gone. A window that 404s for a
+	 *  comparison the list still carries leaves it exactly where it was — only
+	 *  the chart failed, and that is all the surface is told. */
+	it('leaves a comparison the list still carries standing', async () => {
+		const store = await freshStore();
+		h.listTrackerComparisons.mockResolvedValue([comparison()]);
+		await vi.waitFor(() => expect(store.get(ID)?.name).toBe('Steps'));
+
+		h.getTrackerComparisonSeries.mockRejectedValue(
+			new PendiApiError(404, 'Pendi API 404 Not Found for /tracker-comparisons/c1/series')
+		);
+		store.series(ID, FROM, TO);
+
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+		await vi.waitFor(() => expect(h.listTrackerComparisons).toHaveBeenCalled());
+		expect(store.get(ID)?.name).toBe('Steps');
+		expect(store.series(ID, FROM, TO)).toBeUndefined();
+	});
+
+	/**
+	 * The mirror of the "does not re-fire" rule, and why the clear belongs in
+	 * `#invalidateSeries`: `update`, `accept` and `bind` all change what the
+	 * chart shows and none of them reads a window, so dropping the marker is what
+	 * turns their invalidation into the next read.
+	 */
+	it('lets a write restart a failed window', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+
+		h.updateTrackerComparison.mockResolvedValue(comparison());
+		h.getTrackerComparisonSeries.mockResolvedValue(series());
+		await store.update(ID, { name: 'Paces' });
+
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(false);
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100));
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('retrySeries', () => {
+	/**
+	 * **The marker STAYS for the whole of a retry**, and that one line is the
+	 * difference from `#invalidateSeries`. The failure notice — and the button
+	 * being pressed, carrying its own `disabled` and its "Checking…" — is drawn
+	 * from `seriesSettled`, so clearing it would unmount both the instant the
+	 * retry began and hand the person a blank for the whole failure latency:
+	 * exactly the silent blank the notice exists to end, re-created inside the
+	 * retry.
+	 *
+	 * Asserted MID-FLIGHT, because that is the only window it can be wrong in.
+	 */
+	it('stays settled for the whole of a retry', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+
+		const d = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockReturnValue(d.promise);
+		const inFlight = store.retrySeries(ID);
+
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(true);
+		expect(store.series(ID, FROM, TO)).toBeUndefined();
+
+		d.resolve(series(7));
+		await inFlight;
+		// The notice goes away because there is data now, not because the marker
+		// was taken away from under it.
+		expect(store.series(ID, FROM, TO)?.series[0].total).toBe(7);
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(true);
+	});
+
+	/** It re-asks the server, unlike a plain read of a settled failure — the
+	 *  whole point of the button. */
+	it('actually re-asks the server', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(1);
+
+		h.getTrackerComparisonSeries.mockResolvedValue(series());
+		await store.retrySeries(ID);
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(2);
+		expect(store.series(ID, FROM, TO)).not.toBeUndefined();
+	});
+
+	/**
+	 * **Every window at once, and that is the reason it takes the comparison
+	 * rather than one window.** A surface draws two of them side by side — the
+	 * Today rows read a fixed fortnight while Looking back reads whichever window
+	 * the control is on — and both fail together when the network does. A retry
+	 * that fixed only the one under the button would leave the other half of the
+	 * page blank with nothing left to ask again.
+	 */
+	it('retries every window the comparison has settled, not just one', async () => {
+		const store = await freshStore();
+		const OTHER_FROM = '2026-07-29';
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		store.series(ID, FROM, TO);
+		store.series(ID, OTHER_FROM, TO);
+		await vi.waitFor(() => {
+			expect(store.seriesSettled(ID, FROM, TO)).toBe(true);
+			expect(store.seriesSettled(ID, OTHER_FROM, TO)).toBe(true);
+		});
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(2);
+
+		h.getTrackerComparisonSeries.mockResolvedValue(series());
+		await store.retrySeries(ID);
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(4);
+		expect(store.series(ID, FROM, TO)).not.toBeUndefined();
+		expect(store.series(ID, OTHER_FROM, TO)).not.toBeUndefined();
+	});
+
+	/**
+	 * A window that SUCCEEDED keeps its answer through the retry.
+	 *
+	 * The button retries both reads, so this is also pressed when one window is
+	 * fine and the other is what failed — and there the cached answer is good.
+	 * Dropping it would make `series()` undefined for the length of the round
+	 * trip, which a surface reading the invariant above can only take as that
+	 * read having failed: a healthy chart replaced by a failure notice, caused by
+	 * a deletion rather than by anything the server said.
+	 */
+	it('keeps a good answer through a retry, so a healthy window never reads as failed', async () => {
+		const store = await freshStore();
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100));
+
+		const d = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockReturnValue(d.promise);
+		const inFlight = store.retrySeries(ID);
+
+		expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100);
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(true);
+
+		d.resolve(series(42));
+		await inFlight;
+		// Replaced when its replacement lands, never blanked in between.
+		expect(store.series(ID, FROM, TO)?.series[0].total).toBe(42);
 	});
 });

@@ -17,6 +17,7 @@ import { GOAL_HEADROOM_SCALE, median } from '@pendi/types';
 import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 import {
 	boundTrackerCounts,
+	canStepOut,
 	COMPARISON_PALETTE,
 	contributingIds,
 	inCircle,
@@ -181,6 +182,55 @@ describe('isOwnedBy', () => {
 		]);
 		expect(isOwnedBy(c, 'me')).toBe(false);
 		expect(isOwnedBy(c, 'sam')).toBe(false);
+	});
+});
+
+/**
+ * The other question about the same two fields, and the one that has to answer
+ * the OPPOSITE way for the same person.
+ *
+ * The server refuses the exit to the CREATOR alone — the persisted member row's
+ * role, written at create and never reassigned — and tells them to delete
+ * instead. So the page reads `c.owner`, the one place on it where that field is
+ * the right answer, and never `isOwnedBy`, which is stewardship and moves.
+ */
+describe('canStepOut', () => {
+	it('is false for the creator, whom the server refuses and tells to delete', () => {
+		const c = comparison(
+			{ owner: 'me' },
+			[
+				['me', 'accepted', 't1'],
+				['sam', 'accepted', 't2']
+			],
+			'me'
+		);
+		expect(canStepOut(c, 'me')).toBe(false);
+	});
+
+	it('is true for an ordinary member', () => {
+		const c = comparison(
+			{ owner: 'me' },
+			[
+				['me', 'accepted', 't1'],
+				['sam', 'accepted', 't2']
+			],
+			'sam'
+		);
+		expect(canStepOut(c, 'sam')).toBe(true);
+	});
+
+	/**
+	 * **THE HEIR, and the reason this is not `isOwnedBy`.** Sam inherited
+	 * stewardship when the creator went quiet, so the server projects
+	 * `role: 'owner'` onto their row — but the exit is refused by the PERSISTED
+	 * creator's role, which is still ghost's. Gating on stewardship would corner
+	 * the one person who never asked to look after this into "delete it or stay
+	 * forever". The two predicates disagree here, and that is exactly right.
+	 */
+	it('is true for an HEIR steward, whom the server does let leave', () => {
+		const c = comparison({ owner: 'ghost' }, [['sam', 'accepted', 't1']], 'sam');
+		expect(isOwnedBy(c, 'sam')).toBe(true);
+		expect(canStepOut(c, 'sam')).toBe(true);
 	});
 });
 

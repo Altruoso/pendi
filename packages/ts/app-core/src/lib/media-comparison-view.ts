@@ -127,6 +127,34 @@ export function isOwnedBy(c: MediaComparison, userId: string): boolean {
 }
 
 /**
+ * Whether stepping out is a thing this viewer may actually do — the one place
+ * on the client where `c.owner` is the RIGHT field to read.
+ *
+ * The server refuses the exit to the CREATOR alone
+ * (`media-comparisons.service.ts`: "You started this one — delete it rather than
+ * leaving it behind."), gating on the persisted member row's `role`, which is
+ * written `owner` only at create and never reassigned. `c.owner` is exactly that
+ * person, so this asks the same question the server will be asked. Until this
+ * existed the page offered "Step out" to everybody, and the creator got a button
+ * that could only ever fail.
+ *
+ * **Do not reach for {@link isOwnedBy} here, and the trap is a live one.** That
+ * predicate reads the PROJECTED role, which the server sets for whoever is
+ * currently steward — an heir, once a creator goes quiet. Gating the exit on it
+ * would hide the door from precisely the person the server does let leave, and
+ * corner them into "delete it or stay forever": a worse trap than the one
+ * stewardship exists to undo. The two questions are different facts about
+ * different people and only look alike.
+ *
+ * The full argument, and the identical rule for a tracker comparison, is in
+ * `comparison-view.ts`'s `canStepOut`, which this mirrors deliberately — one
+ * rule, and the two features may not drift on it.
+ */
+export function canStepOut(c: MediaComparison, userId: string): boolean {
+	return c.owner !== userId;
+}
+
+/**
  * Who the viewer would be watching this with, named from the ACCEPTED members
  * rather than from `owner` — see the attribution warning above. Returns '' when
  * nobody else is in yet, which is a real state and not a gap to paper over.

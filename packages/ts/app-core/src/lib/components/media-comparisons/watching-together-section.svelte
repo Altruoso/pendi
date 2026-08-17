@@ -13,6 +13,7 @@
 	// subject and so no way to stay neutral: with nothing to point at, "you could
 	// put yours in" can only be addressed at the person, which is the nag this
 	// feature refuses to be.
+	import { onMount } from 'svelte';
 	import type { ComparisonScope } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Plus } from '@lucide/svelte';
@@ -34,6 +35,10 @@
 		audienceLabel: string;
 		currentUserId: string;
 	} = $props();
+
+	// Idempotent: opens the live wiring, so a card follows anybody marking an
+	// episode on a title it holds instead of waiting for the next mount.
+	onMount(() => mediaComparisons.start());
 
 	const all = $derived(mediaComparisons.list());
 	const mine = $derived(

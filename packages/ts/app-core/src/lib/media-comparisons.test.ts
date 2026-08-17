@@ -33,7 +33,12 @@ const h = vi.hoisted(() => {
 		getMediaComparisonProgress: vi.fn<(id: string) => Promise<MediaComparisonProgressResponse>>(),
 		acceptMediaComparison: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>(),
 		listMediaComparisons: vi.fn<() => Promise<MediaComparison[]>>(),
-		bindMediaComparisonMedia: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>()
+		bindMediaComparisonMedia: vi.fn<(id: string, input: unknown) => Promise<MediaComparison>>(),
+		declineMediaComparison: vi.fn<(id: string) => Promise<void>>(),
+		connectLive: vi.fn<() => void>(),
+		/** Whatever the store subscribed to, by event type — so a test can put the
+		 *  real event on the wire instead of calling the handler it wishes existed. */
+		live: new Map<string, (ev: { type: string; comparisonId: string }) => void>()
 	};
 });
 
@@ -46,7 +51,22 @@ vi.mock('./api.js', () => ({
 		getMediaComparisonProgress: (id: string) => h.getMediaComparisonProgress(id),
 		acceptMediaComparison: (id: string, input: unknown) => h.acceptMediaComparison(id, input),
 		listMediaComparisons: () => h.listMediaComparisons(),
-		bindMediaComparisonMedia: (id: string, input: unknown) => h.bindMediaComparisonMedia(id, input)
+		bindMediaComparisonMedia: (id: string, input: unknown) => h.bindMediaComparisonMedia(id, input),
+		declineMediaComparison: (id: string) => h.declineMediaComparison(id)
+	}
+}));
+
+// The live module opens a real SSE stream, so it is stubbed — but the stub KEEPS
+// what was subscribed to, keyed by event type, so the tests below can put the
+// actual event on the wire. Which event this store listens for is half of the
+// bug it fixes: the two comparison features address different tables, so a store
+// wired to its neighbour's event would refetch the wrong row for an id it cannot
+// tell apart.
+vi.mock('./live.js', () => ({
+	connectLive: () => h.connectLive(),
+	onLive: (type: string, handler: (ev: { type: string; comparisonId: string }) => void) => {
+		h.live.set(type, handler);
+		return () => h.live.delete(type);
 	}
 }));
 
@@ -90,6 +110,7 @@ function deferred<T>() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	h.live.clear();
 	h.getMediaComparison.mockResolvedValue(comparison());
 	h.getMediaComparisonProgress.mockResolvedValue(answer());
 	h.listMediaComparisons.mockResolvedValue([]);
@@ -411,6 +432,12 @@ describe('a superseded read never writes back', () => {
 	 * attempt finally answers with a position the second attempt was meant to
 	 * replace. It must not land. With the bump or the success guard removed it
 	 * does, and the column shows a number from a read the user already gave up on.
+	 *
+	 * The three responses are deliberately DIFFERENT, and that is what keeps this
+	 * readable now that the second tap is answered by a request of its own (see
+	 * the describe below). Handing every request one shared promise would make
+	 * "the stale answer landed" and "the replacement landed" the same number, and
+	 * the assertion would stop being able to tell them apart.
 	 */
 	it('drops an answer whose generation moved on while it was in flight', async () => {
 		const store = await freshStore();
@@ -418,25 +445,267 @@ describe('a superseded read never writes back', () => {
 		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(3));
 
 		// Retry #1 goes out and hangs, carrying a position that will be stale by
-		// the time it arrives.
+		// the time it arrives. The read that REPLACES it fails, so nothing else can
+		// write and the only number that could appear below is the stale one.
 		const d = deferred<MediaComparisonProgressResponse>();
-		h.getMediaComparisonProgress.mockReturnValue(d.promise);
+		h.getMediaComparisonProgress.mockReturnValueOnce(d.promise);
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
 		const first = store.retryProgress(ID);
 
-		// Retry #2 bumps the generation out from under it. It issues no request of
-		// its own — `#fetchProgress` returns early on `#progressInflight`, which is
-		// its own separately-ticketed matter and NOT what this test pins. All that
-		// matters here is that the generation has moved.
+		// Retry #2 bumps the generation out from under it, and is queued behind the
+		// request already in flight rather than issuing one now.
 		await store.retryProgress(ID);
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
 
 		const moved = answer();
 		moved.progress = [{ userId: 'u1', watched: 9, furthest: 9 }];
 		d.resolve(moved);
 		await first;
+		await vi.waitFor(() => expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(3));
 
 		// The answer the user had before the retries, not the one from the attempt
 		// they superseded. `9` here means a stale read wrote back.
 		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+	});
+});
+
+/**
+ * **A superseded read is REPLACED, never simply dropped.**
+ *
+ * Everything that supersedes a position read here moves the generation first,
+ * which condemns the read already in flight: it is discarded on arrival, so it
+ * writes no answer — and no marker either, because `finally` only settles a read
+ * whose generation still matches. Whoever superseded it therefore owes it a
+ * replacement, and until this queue existed two callers did not pay:
+ *
+ *  - a second `retryProgress` was dropped outright by `#progressInflight`, so
+ *    the tap did nothing at all and the person had to notice and tap again;
+ *  - `#invalidateProgress` — a bind, an accept, a playlist edit, and now a live
+ *    event — fetches nothing itself by design, leaving the next render to ask.
+ *    But the next render already happened, when the write cleared these caches,
+ *    and at that moment the doomed read was still in flight so `progress()`
+ *    could only skip. The column then sat blank with NO notice under it, since
+ *    the marker was never set, until something unrelated re-rendered.
+ */
+describe('a superseded read is replaced', () => {
+	it('answers a second retry with a read of its own once the first is discarded', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValueOnce(d.promise);
+		const first = store.retryProgress(ID);
+		await store.retryProgress(ID);
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
+
+		// The first attempt comes back to a generation that has moved on, so it is
+		// thrown away — and the tap it was thrown away FOR gets its own request.
+		h.getMediaComparisonProgress.mockResolvedValue(answer());
+		d.resolve(answer());
+		await first;
+		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(3));
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(3);
+		expect(store.progressSettled(ID)).toBe(true);
+	});
+
+	/**
+	 * The write path, and the one whose old failure was silent: nobody taps
+	 * anything twice here, so there was no second attempt to notice was missing.
+	 *
+	 * Nothing calls `progress()` again in this test ON PURPOSE — that is the
+	 * whole point. A surface's `$derived` re-ran when the write cleared these
+	 * caches, and could only skip because the doomed read was still in flight.
+	 */
+	it('sends a replacement after a write supersedes a read in flight, unasked', async () => {
+		const store = await freshStore();
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValueOnce(d.promise);
+		store.progress(ID);
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(1);
+
+		h.acceptMediaComparison.mockResolvedValue(comparison());
+		await store.accept(ID, { mediaId: 'm1' });
+		expect(store.progressSettled(ID)).toBe(false);
+
+		const moved = answer();
+		moved.progress = [{ userId: 'u1', watched: 9, furthest: 9 }];
+		d.resolve(moved);
+
+		// The read the write condemned is discarded, and its replacement goes out
+		// on its own — so the surface ends up with an answer rather than a blank it
+		// cannot explain.
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
+		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+	});
+
+	/** And nothing is queued for a comparison the viewer has just left — there is
+	 *  no position left to read, and asking for one would 404 on a page that has
+	 *  already moved on. */
+	it('queues nothing for a comparison that was forgotten mid-read', async () => {
+		const store = await freshStore();
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValueOnce(d.promise);
+		store.progress(ID);
+
+		h.declineMediaComparison.mockResolvedValue(undefined);
+		await store.decline(ID);
+
+		d.resolve(answer());
+		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(1);
+	});
+});
+
+/**
+ * **The receiving end of `media.comparison.changed`.**
+ *
+ * The API has published this on both its write sides for a while — every
+ * membership change, and the two writes that move a position, a mark and an
+ * untrack — and nothing on any client subscribed, so a member's view only ever
+ * refreshed on their own writes and on mount. Somebody watching a friend's page
+ * while that friend marked an episode saw the same numbers until they navigated.
+ *
+ * The event is coarse by design: it carries a bare id, because a finer one would
+ * broadcast WHICH member just watched something to everybody on the stream. So
+ * the response has to cover both halves of what it can mean.
+ */
+describe('the live event', () => {
+	/**
+	 * **The event's NAME is the load-bearing part.** `comparison.changed` — the
+	 * one the tracker store listens for — carries an id addressing a different
+	 * table, so a store subscribed to its neighbour's event would refetch the
+	 * wrong row for an id it has no way to tell apart, and a miss looks exactly
+	 * like a comparison that was deleted.
+	 */
+	it('subscribes to this feature’s own event and never the tracker’s', async () => {
+		const store = await freshStore();
+		store.start();
+
+		expect([...h.live.keys()]).toEqual(['media.comparison.changed']);
+		expect(h.connectLive).toHaveBeenCalled();
+	});
+
+	it('opens the wiring once, however many surfaces ask', async () => {
+		const store = await freshStore();
+		store.start();
+		store.start();
+		expect(h.connectLive).toHaveBeenCalledTimes(1);
+	});
+
+	/**
+	 * The position, refetched IN PLACE rather than invalidated — the cached
+	 * answer stays until its replacement lands, so a friend's row does not blank
+	 * for the length of a round trip every time anybody marks an episode. That is
+	 * the same choice the tracker store makes for an open chart.
+	 */
+	it('refetches an open position, keeping the old numbers until the new ones land', async () => {
+		const store = await freshStore();
+		store.start();
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(3));
+
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValue(d.promise);
+		h.live.get('media.comparison.changed')?.({
+			type: 'media.comparison.changed',
+			comparisonId: ID
+		});
+
+		// Mid-flight: still the numbers the person was reading a moment ago.
+		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
+
+		const moved = answer();
+		moved.progress = [{ userId: 'u1', watched: 9, furthest: 9 }];
+		d.resolve(moved);
+		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(9));
+	});
+
+	/** A read that FAILED is restarted by an event too, and it has to be: the
+	 *  settled marker is what stops a re-render asking again, so without this the
+	 *  event would be the one thing that could not undo a failure — and an event
+	 *  arriving is evidence the server is reachable, which is exactly when a
+	 *  failed read is worth repeating. */
+	it('restarts a position read that had failed', async () => {
+		const store = await freshStore();
+		store.start();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+
+		h.getMediaComparisonProgress.mockResolvedValue(answer());
+		h.live.get('media.comparison.changed')?.({
+			type: 'media.comparison.changed',
+			comparisonId: ID
+		});
+		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(3));
+	});
+
+	/** And nothing at all for a comparison this store has never read a position
+	 *  for. A card that is not on screen has nothing to refresh, and asking would
+	 *  spend a request per event per comparison the viewer happens to be in. */
+	it('asks for nothing when no position is being held', async () => {
+		const store = await freshStore();
+		store.start();
+		h.live.get('media.comparison.changed')?.({
+			type: 'media.comparison.changed',
+			comparisonId: ID
+		});
+		expect(h.getMediaComparisonProgress).not.toHaveBeenCalled();
+	});
+
+	/**
+	 * The MEMBERSHIP half of the same coarse event, coalesced: several people
+	 * answering an invitation within a second are one re-read of the entity, not
+	 * one each.
+	 */
+	it('reconciles the comparison itself, coalescing a burst into one read', async () => {
+		vi.useFakeTimers();
+		try {
+			const store = await freshStore();
+			store.start();
+			await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
+
+			const fire = h.live.get('media.comparison.changed');
+			fire?.({ type: 'media.comparison.changed', comparisonId: ID });
+			fire?.({ type: 'media.comparison.changed', comparisonId: ID });
+			fire?.({ type: 'media.comparison.changed', comparisonId: ID });
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
+
+			await vi.advanceTimersByTimeAsync(500);
+			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	/** When the re-read says the viewer is not in it any more, the LIST decides —
+	 *  it is authoritative about what they are still in, so a comparison somebody
+	 *  was removed from leaves their page rather than sitting there stale. */
+	it('falls back to the list when the comparison can no longer be read', async () => {
+		vi.useFakeTimers();
+		try {
+			const store = await freshStore();
+			store.start();
+			await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+
+			h.getMediaComparison.mockRejectedValue(
+				new PendiApiError(404, 'Pendi API 404 Not Found for /media-comparisons/c1')
+			);
+			h.live.get('media.comparison.changed')?.({
+				type: 'media.comparison.changed',
+				comparisonId: ID
+			});
+			await vi.advanceTimersByTimeAsync(500);
+
+			expect(h.listMediaComparisons).toHaveBeenCalled();
+			expect(store.get(ID)).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
