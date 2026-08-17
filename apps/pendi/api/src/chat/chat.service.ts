@@ -20,15 +20,13 @@ import { ProfileRepository } from '../profile/profile.repository';
 import { HealthSnapshotRepository, RhythmRepository } from '@pendi/data';
 import { ChatMessageRepository } from './chat.repository';
 import { ClientLookupBroker } from './client-lookup.broker';
-import {
-  MediaReleaseRepository,
-  TrackedMediaRepository,
-} from '../media/media.repository';
+import { MediaReleaseRepository } from '../media/media.repository';
 import { OverrideRepository } from '../plans/plans.repository';
 import { ReminderRepository, TodoRepository } from '../todos/todos.repository';
 import { PlansService } from '../plans/plans.service';
 import { WeatherService } from '../weather/weather.service';
 import { MediaService } from '../media/media.service';
+import { TrackedMediaService } from '../media/tracked-media.service';
 import { ReleaseSyncService } from '../media/release-sync.service';
 import { PursuitsService } from '../pursuits/pursuits.service';
 import { GameClassifierService } from '../pursuits/game-classifier.service';
@@ -92,7 +90,13 @@ export class ChatService {
     private readonly releaseSync: ReleaseSyncService,
     private readonly overrides: OverrideRepository,
     private readonly reminders: ReminderRepository,
-    private readonly trackedMedia: TrackedMediaRepository,
+    /** The SERVICE and not the repository, exactly as `trackers` below is: a
+     *  title marked or dropped in chat moves this person's position in every
+     *  comparison the row feeds, and the cue for that is issued by
+     *  `TrackedMediaService`. Bound straight through as `trackedMedia`, so
+     *  `mark_watched` and `untrack_media` reach the same announcement the app's
+     *  own write paths do. */
+    private readonly trackedMedia: TrackedMediaService,
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly pursuitsSvc: PursuitsService,
     private readonly gameClassifier: GameClassifierService,

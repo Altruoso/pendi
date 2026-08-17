@@ -869,6 +869,65 @@ describe('MediaComparisonsService', () => {
     expect(them?.status).toBe('pending');
   });
 
+  it('tells you your own binding is gone once you untrack the copy', async () => {
+    // The dangle: the membership row keeps its pointer, and adding the title
+    // back mints a new id, so the stored column outlives the copy. Reporting it
+    // would tell somebody their binding is fine while it names nothing, and hide
+    // the one repair only they can make — re-binding.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    w.untrack(OWNER, 'm-owner');
+
+    const mine = (await w.svc.get(OWNER, cmp.id)).members.find(
+      (m) => m.user.id === OWNER,
+    );
+    expect(mine?.hasBound).toBe(false);
+    expect(mine?.mediaId).toBeUndefined();
+    // The pointer itself is untouched — nothing repaired the row behind their
+    // back, and re-binding is still what puts it right.
+    expect(w.members.get(memberKey(cmp.id, OWNER))?.media).toBe('m-owner');
+  });
+
+  it('leaves everybody else reading from the stored pointer', async () => {
+    // The stated remainder, pinned so it cannot change by accident: resolving
+    // every member's binding would cost a point read per member on every read
+    // including `list`, for a distinction nobody but its owner can act on. So a
+    // companion whose copy is gone still reads as bound, and their position
+    // still comes back as nothing to show rather than as having left.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    w.untrack(FRIEND, 'm-friend');
+
+    const seen = await w.svc.progress(OWNER, cmp.id);
+    expect(
+      seen.comparison.members.find((m) => m.user.id === FRIEND)?.hasBound,
+    ).toBe(true);
+    expect(seen.progress.find((p) => p.userId === FRIEND)).toEqual({
+      userId: FRIEND,
+      watched: 0,
+    });
+  });
+
+  it('keeps saying you are bound when the playlist read fails', async () => {
+    // Fails OPEN, unlike the progress read beside it. `false` is a positive
+    // claim that a copy is not on somebody's playlist, and a database that could
+    // not answer is no evidence for it — so a hiccup must not offer a repair for
+    // a binding that is very likely fine.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    w.trackedRepo.byId.mockRejectedValueOnce(
+      new Error('surreal is having a moment'),
+    );
+
+    const mine = (await w.svc.get(OWNER, cmp.id)).members.find(
+      (m) => m.user.id === OWNER,
+    );
+    expect(mine?.hasBound).toBe(true);
+    expect(mine?.mediaId).toBe('m-owner');
+  });
+
   // ── Who may change what, and stewardship ──────────────────────────────────
 
   it('keeps refreshing, deleting and inviting with the steward', async () => {
@@ -1454,6 +1513,43 @@ describe('MediaComparisonsService', () => {
     expect(
       (await w.svc.progress(OWNER, cmp.id)).progress.map((p) => p.userId),
     ).toEqual([OWNER]);
+  });
+
+  it('leaves an ACCEPTED participant with no copy out too, with every neighbouring clause satisfied', async () => {
+    // The binding clause on its own, and the reason this exists beside the test
+    // above: that one reaches the same answer through `status`, so the whole
+    // suite stays green with `m.media` deleted from the filter. Every other
+    // clause is arranged to PASS here — accepted, participant, visible to this
+    // viewer, and the viewer accepted — so the pointer is the only thing left
+    // that can exclude the row, and deleting it from the filter fails this.
+    //
+    // Accepted-with-no-copy is not reachable through this service: `bind` and
+    // `acceptWithMedia` each write `media` and `kind` in one statement, and
+    // accepting without a copy is the WATCHER door. So the row goes straight
+    // into the store, the way the pending one beside it does, and for the same
+    // reason — the filter is the last thing standing between a stored
+    // inconsistency and a member being published as having watched nothing.
+    const w = build(twoFriends());
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
+    const row = w.members.get(memberKey(cmp.id, FRIEND))!;
+    delete (row as { media?: string }).media;
+    w.members.set(memberKey(cmp.id, FRIEND), row);
+    // Asserted, not assumed: a test that passed because one of THESE excluded
+    // the row would be pinning a clause it does not name.
+    expect(row.status).toBe('accepted');
+    expect(row.kind).toBe('participant');
+
+    const seen = await w.svc.progress(OWNER, cmp.id);
+    // The members list filters on the visible set alone, so FRIEND appearing
+    // here is the proof that `ctx.visible.has(m.user)` is not what dropped them.
+    expect(seen.comparison.members.map((m) => m.user.id).sort()).toEqual(
+      [OWNER, FRIEND].sort(),
+    );
+    expect(
+      seen.comparison.members.find((m) => m.user.id === FRIEND)?.kind,
+    ).toBe('participant');
+    expect(seen.progress.map((p) => p.userId)).toEqual([OWNER]);
   });
 
   it('takes each member own total, and never reconciles a disagreement', async () => {
