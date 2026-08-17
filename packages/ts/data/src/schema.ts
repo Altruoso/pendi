@@ -130,23 +130,27 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS project_user ON project FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_step_project ON project_step FIELDS projectId;
     DEFINE INDEX IF NOT EXISTS time_slice_user ON time_slice FIELDS user;
-    -- Three indexes were renamed mid-development: SurrealDB picks between
-    -- candidate indexes by NAME ORDER, so a composite sorting before the
+    -- Three indexes were renamed mid-development. Where two candidates are
+    -- OTHERWISE EQUIVALENT for a predicate, SurrealDB breaks the tie by NAME
+    -- ORDER and takes the later name -- so a composite sorting before the
     -- single-column <table>_user was silently never chosen and every read fell
-    -- back to scanning the user's whole table. DEFINE ... IF NOT EXISTS never
-    -- drops the old name, so any database that saw the earlier revision still
-    -- carries them: dead weight maintained on every write, indexing a nested
-    -- path nothing queries. Idempotent, and safe to delete once no live
-    -- database predates the rename.
+    -- back to scanning the user's whole table. Name order is only the
+    -- TIE-BREAK, not the whole rule: see the block beside
+    -- tracker_comparison_member below for the case where it does not decide.
+    -- DEFINE ... IF NOT EXISTS never drops the old name, so any database that
+    -- saw the earlier revision still carries them: dead weight maintained on
+    -- every write, indexing a nested path nothing queries. Idempotent, and safe
+    -- to delete once no live database predates the rename.
     REMOVE INDEX IF EXISTS time_slice_container ON time_slice;
     REMOVE INDEX IF EXISTS progress_event_subject ON progress_event;
     DEFINE INDEX IF NOT EXISTS time_slice_user_container ON time_slice FIELDS user, containerId;
     DEFINE INDEX IF NOT EXISTS project_cadence_user ON project_cadence FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_cadence_project ON project_cadence FIELDS projectId;
     -- The user+col composite the other three cohesion tables already have.
-    -- Named _user_project so it sorts AFTER project_cadence_user: the planner
-    -- picks by name order, and project_cadence_project sorts first while
-    -- carrying no user column, so it is never chosen for a scoped read.
+    -- Named _user_project so it sorts AFTER project_cadence_user: between two
+    -- equivalent candidates the planner takes the later name. (Not that
+    -- project_cadence_project was ever a rival for a user-scoped read -- it
+    -- carries no user column, so it cannot serve one at any name.)
     DEFINE INDEX IF NOT EXISTS project_cadence_user_project ON project_cadence FIELDS user, projectId;
     DEFINE INDEX IF NOT EXISTS progress_event_user ON progress_event FIELDS user;
     DEFINE INDEX IF NOT EXISTS progress_event_user_subject ON progress_event FIELDS user, subjectId, at;
@@ -236,6 +240,17 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- the two sorts later. _user_tracker sorts after _user, so it is chosen even
     -- on a database that has not yet run the REMOVE above; _tracker_user would
     -- not have been.
+    --
+    -- NAME ORDER IS THE TIE-BREAK, NOT THE RULE, and it is worth being exact
+    -- because an earlier revision of this block stated it backwards and was
+    -- believed. It decides only between candidates the planner already considers
+    -- equivalent for the predicate. Two measured counterexamples on this same
+    -- 3.1.3: given both _user and _user_tracker, a read binding ONLY user takes
+    -- the single-column _user -- the alphabetically EARLIER one -- because the
+    -- composite would serve it as a mere prefix; and release_notice takes
+    -- release_notice_status over release_notice_user_status for
+    -- WHERE user IN (...) AND status = ..., which is why chunking that read is a
+    -- pessimisation (see MAX_IN_LIST in internal/query.ts). EXPLAIN, then name.
     REMOVE INDEX IF EXISTS tracker_comparison_member_tracker ON tracker_comparison_member;
     REMOVE INDEX IF EXISTS tracker_comparison_member_user ON tracker_comparison_member;
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_user_tracker ON tracker_comparison_member FIELDS user, tracker;
@@ -282,8 +297,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- write. Idempotent, and safe to delete once no database predates this.
     REMOVE INDEX IF EXISTS media_comparison_member_media ON media_comparison_member;
     REMOVE INDEX IF EXISTS media_comparison_member_user ON media_comparison_member;
-    -- ONE composite rather than the usual single-column pair, and the NAME is
-    -- load-bearing twice over.
+    -- ONE composite rather than the usual single-column pair, and a name picked
+    -- rather than fallen into. Both choices are explained below; only the first
+    -- is load-bearing today.
     --
     -- Why one: the hot lookup is "this row of mine just moved -- who is watching
     -- it with me and needs the update", which binds BOTH columns. (user, media)

@@ -127,9 +127,7 @@ export async function runQuery(
  *
  * That makes the naive one-statement batch worst exactly where it matters most,
  * because the audiences that get near the limit are the ones that pass it — a
- * story shared with forty friends, a message to a circle of sixty. So the
- * batched reads in this package split their audience into chunks of this size
- * instead of trusting one long list.
+ * story shared with forty friends, a message to a circle of sixty.
  *
  * Measured, not assumed. Against 60 000 availability rows over 2000 users,
  * reading a date window (SurrealDB's own reported time, medians of seven,
@@ -147,6 +145,25 @@ export async function runQuery(
  * which is the thing actually being asked for. Note that chunking 33 ids beats
  * the unchunked 32 — past the cliff, splitting is not a mitigation, it is
  * simply the faster shape.
+ *
+ * ## EXPLAIN BEFORE YOU SPLIT — this does not apply to every long `IN` list
+ *
+ * **Not every batched read in this package chunks, and two deliberately must
+ * not.** The cliff exists only where the id column's OWN index was driving the
+ * plan. Where the statement's other predicates bind a different index, the id
+ * list is a filter the planner applies on top, there is no cliff to fall off,
+ * and splitting merely repeats that same seek once per chunk.
+ *
+ * The reads that chunk — availability marks, both device-token reads, the
+ * deleted-account tombstones, open companions, integration links — each plan as
+ * a `UnionIndexScan` through the `user` index. `StoryRepository.listActiveByAuthors`
+ * (served by `story_active`) and `ReleaseNoticeRepository.lastSentAtForUsers`
+ * (served by `release_notice_status`) do not, and chunking them measured **2.5x
+ * SLOWER** at an audience of 80. Both are pinned as single-statement by
+ * `in-list-chunking.test.ts`, with the numbers on the methods themselves.
+ *
+ * So: EXPLAIN the statement first. If the plan already ignores the id column's
+ * index, splitting is a regression wearing the costume of this fix.
  */
 export const MAX_IN_LIST = 32;
 
