@@ -59,12 +59,17 @@ export class MediaController {
      *  through `syncPursuitFromMedia`, which writes `pursuit.log` directly —
      *  so without this the ledger would show a person LESS than they did. */
     private readonly ledger: LedgerService,
-    /** The two writes that move where this person stands — an episode marked
-     *  and the copy untracked — go through here rather than through
+    /** The two writes that ANNOUNCE where this person stands — an episode
+     *  marked and the copy untracked — go through here rather than through
      *  `trackedRepo`, because that is where the comparison cue is issued. It is
      *  the same object a chat turn is handed, so both doors announce alike; see
-     *  {@link TrackedMediaService}. Everything else on this controller writes no
-     *  position and stays on the repository. */
+     *  {@link TrackedMediaService}.
+     *
+     *  They are not the only writes on this controller a comparison can see. The
+     *  heal's `complete:` callback stamps `completedAt` — which
+     *  `MediaComparisonMemberProgress` publishes — through `trackedRepo`, and
+     *  announces nothing on purpose: its own comment below says why, and
+     *  docs/MESSAGING.md carries it as an open end still to be decided. */
     private readonly trackedMedia: TrackedMediaService,
   ) {}
 

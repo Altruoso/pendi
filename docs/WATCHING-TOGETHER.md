@@ -97,10 +97,18 @@ Because it is doing three things the identity cannot:
 - **It is the key into the capture table.** Marking episodes writes
   `activity_counter` under `kind: "media"` with `ref` set to the media row's id,
   which is what fills `lastWatchedDay` and what any future pace view would read.
-- **It can genuinely dangle, and re-binding is the repair.** Untracking a title
-  and adding it back mints a NEW row id. The membership row is untouched and now
-  points at nothing. That is why `BindMediaComparisonRequest` exists at all when
-  there is nothing to choose.
+- **It can genuinely dangle, and re-binding is the repair.** The membership row
+  is untouched by anything that happens to the copy, so it outlives it. **Two
+  things cause that, and only the second has a copy to re-bind to.** Plainly
+  untracking the title leaves the pointer aimed at a row that is gone and nothing
+  in the library to aim it at instead — the repair starts with tracking the title
+  again. Untracking and adding it back mints a NEW row id, so the copy is right
+  there and re-binding alone puts it right. Both are why
+  `BindMediaComparisonRequest` exists at all when there is nothing to choose, and
+  the first is the one a surface has to assume it is in: nothing about dropping a
+  title implies adding it back, so copy that describes a re-add is describing
+  something the reader may not have done. Any words written for this state have
+  to hold both.
 
 ### Who is told about a dangling binding
 
@@ -119,7 +127,23 @@ member row resolves its binding rather than reporting the stored column.**
 repair reachable — only you can re-bind your own copy, and a client told
 `hasBound: true` has no reason to offer it. The read fails OPEN: `false` is a
 positive claim that a copy is not on somebody's playlist, and a database that
-could not answer is no evidence for it.
+could not answer is no evidence for it. It can only ever turn a `true` into a
+`false`, never invent a binding, so a read that fails degrades to exactly the
+answer the stored column gave before.
+
+**What that reaches is the mechanism, and not yet the words — say the second
+half out loud, because the first half reads like the whole thing.** The repair
+branch `needsTheirCopy` gates was UNREACHABLE until the pointer was resolved: an
+accepted participant without a copy could not be stored, since `bind` and
+`acceptWithMedia` each write `media` and `kind` in one statement and the service
+refuses the row otherwise. Bringing it to life is the point of resolving the
+pointer. But every string written for that branch was written for the re-add
+cause alone — it tells the reader their copy "was taken off your playlist and
+added back" — so the cause a surface has to assume it is in, a plain untrack, is
+described as something the person did not do. The copy, and the branch behind it,
+are
+app-core's and are recorded there; they are named here so this section is not
+read as saying the surface already says the right thing.
 
 **The remainder, stated rather than implied: every OTHER member's `hasBound`
 still reports the stored pointer.** So a companion whose copy is gone reads as
@@ -129,8 +153,21 @@ to draw. Resolving it for everybody would put a point read per member on every
 comparison read, `list` included, to draw a distinction on other people's rows
 that the viewer cannot act on. Their position already reads as nothing to show
 rather than as having left, which is the answer this feature promises for an
-absent row. `TrackerComparisonsService.toWire` reports its `hasBound` the same
-stored-pointer way, for a tracker that was deleted rather than re-mintable.
+absent row.
+
+**`TrackerComparisonsService.toWire` reports its `hasBound` the same
+stored-pointer way, and that is fine there for a reason that does not carry
+over.** Not because a tracker cannot dangle — it can, and
+`TrackerService.remove` says so in as many words: members stay bound and simply
+have nothing to show. It is fine because of what the two surfaces do with the
+field. The tracker page offers its picker UNCONDITIONALLY
+(`pages/comparison.svelte`): `hasBound` picks the LABEL — "Change" when bound,
+"Pick one" when not — and never whether the button is there. So a `hasBound`
+that is stale costs a wrong word and hides no repair. Here the bind door is
+offered ONLY when `hasBound` is false (`needsTheirCopy` in
+`media-comparison-view.ts`), because a unique row per title means there is
+nothing to pick and the affordance would be noise otherwise. So on this side, and
+only on this side, the stale value is the thing standing in front of the repair.
 
 ### Title and art are a display snapshot, not identity
 

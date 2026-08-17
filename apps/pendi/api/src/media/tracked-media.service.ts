@@ -16,17 +16,27 @@ import { TrackedMediaRepository } from './media.repository';
  * tools did before this service, and why the tracker side never had the same
  * hole (`chat.service.ts` binds `trackers` as the SERVICE).
  *
- * So the cue is issued HERE, once, and both doors go through it: the controller
- * calls these methods instead of the repository's, and `ChatService` binds this
- * class as the `trackedMedia` port. Adding a third door cannot forget the cue
- * without also failing to write anything.
+ * So the cue is issued HERE, once, and both doors that exist today go through
+ * it: the controller calls these methods instead of the repository's, and
+ * `ChatService` binds this class as the `trackedMedia` port.
+ *
+ * **That does not make forgetting impossible, and nothing in this file could.**
+ * `TrackedMediaRepository` is still injectable and still writes — the heal in
+ * `MediaController` reaches it on purpose, and says why — so a third door built
+ * on the repository would write in silence exactly as the chat tools did. What
+ * this buys is one place to route a door THROUGH, and a test per door asking
+ * whether it still arrives: `media-fanout.wiring.esm.spec.ts` asks the assembled
+ * graph about the chat binding, `media-progress-fanout.esm.spec.ts` drives the
+ * controller and both tools against a real instance of this class.
  *
  * **This is not a general facade over the repository, and must not grow into
- * one.** Only the two position-moving writes are here, plus the three port
- * members that carry no cue and are delegated so one object can satisfy
- * `TrackedMediaPort` whole. Every other tracked-media write — art, covers,
- * `openToCompany`, `setMeta` — announces nothing and stays on the repository,
- * where the controller reaches it directly.
+ * one.** What is here is the two announcing writes, plus the three port members
+ * that carry no cue and are delegated so one object can satisfy
+ * `TrackedMediaPort` whole. Every other write the controller makes to a tracked
+ * row it reaches on the repository directly, announcing nothing — tracking a new
+ * title, art, covers, `openToCompany`, `setMeta`, and the heal's completion
+ * stamp. That the last of those moves a position anyway is the deliberate open
+ * end in docs/MESSAGING.md, not an omission here.
  */
 @Injectable()
 export class TrackedMediaService {
