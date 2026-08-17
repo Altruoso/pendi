@@ -41,9 +41,12 @@ Everything those types carry holds here word for word, and
 - **Consent is re-derived on EVERY read** from the friendship or circle edge,
   never trusted from the membership row. Blocks are filtered per-viewer and fail
   closed.
-- **Stewardship, not authorship.** `owner` is the historical creator; who may
-  act is the viewer's OWN member row's `role`. Never gate an affordance on
-  `owner === signedInUser`.
+- **Stewardship, not authorship.** `owner` is the historical creator; who may act
+  on the comparison is the viewer's OWN member row's `role`. Never gate Edit,
+  Invite or Delete on `owner === signedInUser` — and gate LEAVE on exactly that,
+  the one affordance the creator is refused.
+- **Binding is for members.** A still-pending invitation is refused; accepting
+  carries the `mediaId` and settles joining and binding together.
 - **Everything is per-viewer.** `mediaId` and `role` only on the viewer's own
   row; `kind` on everybody's, because anyone whose progress is in this is owed
   the knowledge of who receives it. A member the viewer may not see is absent
