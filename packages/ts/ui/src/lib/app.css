@@ -87,8 +87,9 @@
 	/* The two cross-budget LENSES take the same correction as the kinds: they
 	   are the same sort of colour used the same way, and `comparison-chart`
 	   draws all eight of these as series lines — graphical objects, on a card.
-	   Raw, they are the two faintest marks in the system on Dawn (leisure 2.68,
-	   mind 2.44). */
+	   Raw, they are among the faintest marks in the system on Dawn (leisure 2.74,
+	   mind 2.49 — and mind is in a dead heat with `--kind-break`'s 2.49, 0.0002
+	   behind it). The three energy levels below are fainter still. */
 	--leisure-mark: var(--leisure);
 	--mind-mark: var(--mind);
 	/* And the ENERGY scale, which is drawn as a 4px left edge on every block
@@ -152,7 +153,7 @@
 
 /* Dawn's paper is the lightest warm surface in the system, and four of the six
    kind hues do not clear 3:1 on it as a solid bar: break 2.49, movement 2.65,
-   connection 2.74, personal 2.77. Work and rest already clear it and keep the
+   connection 2.74, personal 2.76. Work and rest already clear it and keep the
    identity above. These are the same hue and chroma, moved in lightness only.
 
    The `:not([data-theme])` twin is not decoration, and the app it exists for is
@@ -247,8 +248,8 @@
 	--input: oklch(0.929 0.013 255.508);
 
 	/* Pure white is the least forgiving paper in the system, so three kind hues
-	   fall short here as well — break 2.77, movement 2.95, and connection, which
-	   clears 3:1 on its own (3.06) but not once the one-byte conversion
+	   fall short here as well — break 2.77, movement 2.94, and connection, which
+	   clears 3:1 on its own (3.05) but not once the one-byte conversion
 	   allowance is applied. The other three keep the identity. Different
 	   literals from Dawn's because the surface is different: the correction is
 	   measured against the paper it will actually be drawn on, not copied
@@ -866,7 +867,7 @@
    The dominant consumer is Button — `bg-primary text-primary-foreground` at
    `text-sm`, i.e. 14px — so the pair owes 4.5:1, and against a near-white ink
    five of the seven accents did not pay it: Clementine 2.93 (the default, and
-   under even the 3:1 large-text floor), Sky 3.46, Sage 3.71, Lavender 4.00,
+   under even the 3:1 large-text floor), Sky 3.45, Sage 3.71, Lavender 4.00,
    Terracotta 4.39.
 
    The accent itself does NOT move to fix this, and that is the whole design.
@@ -880,8 +881,10 @@
    (it is the one light-family accent that passed), and every dark-family lift
    below pairs its accent with one. Each ink keeps its accent's own hue at low
    chroma, so a Sky button still reads blue and a Terracotta one still reads
-   earthy. Measured after the change: Clementine 4.90, Sage 4.53, Sky 4.54,
-   Lavender 4.51, Terracotta 4.50. */
+   earthy. Measured after the change, bare and before the one-byte allowance:
+   Clementine 4.90, Sage 4.62, Sky 4.64, Lavender 4.61, Terracotta 4.60 — and
+   each still clears 4.5 once the allowance is applied (4.78, 4.52, 4.53, 4.52,
+   4.51), which is the form `token-contrast.test.ts` actually holds them to. */
 :root,
 :root[data-accent='clementine'] {
 	--primary: oklch(0.68 0.16 55);
@@ -926,8 +929,14 @@
    policy was right and simply incompletely applied. They now take the same
    shape the three below already had: the accent lifted ~0.08 in lightness
    (hue and chroma untouched) and paired with a dark ink at its own hue.
-   Measured: Sky 3.46 → 5.90, Lavender 4.00 → 5.26, and as a mark on Dusk's
-   ground the lifted accent reads 6.31 and 5.51 respectively. */
+   Measured: Sky 3.45 → 5.89, Lavender 4.00 → 5.26, and as a mark on Dusk's
+   ground the lifted accent reads 6.31 and 5.51 respectively.
+
+   Honey and Slate take no lift, so this policy reaches FIVE of the seven
+   accents, not all of them. Honey is already the lightest at L 0.74 and clears
+   every dark surface with room to spare; Slate is the one accent still short on
+   a dark ground, and it is corrected by a `--primary-mark` cell below instead —
+   which is why all three dark cells of that table are Slate. */
 .dark:root[data-accent='sky'] {
 	--primary: oklch(0.7 0.11 235);
 	--primary-foreground: oklch(0.26 0.04 235);
@@ -952,7 +961,7 @@
 /* ── --primary-mark: the 14 theme × accent pairings that need one ────────────
    The theme and the accent are independent choices, so their product is a
    7 × 7 grid nobody hand-tuned, and 14 cells of it put the accent below 3:1 on
-   one of the theme's own surfaces — worst Sand × Honey at 1.73, and including
+   one of the theme's own surfaces — worst Sand × Honey at 1.72, and including
    the shipped Dawn × Clementine default at 2.72. The other 35 clear the floor
    and are left strictly alone by the identity in `:root`; a mark is the
    person's own accent wherever it can be, which is why this list is short and

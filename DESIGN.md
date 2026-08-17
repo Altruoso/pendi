@@ -269,7 +269,14 @@ morning" without shouting. All selectable:
 | Slate                    | `oklch(0.50 0.02 265)` | neutral / no-color |
 
 `--ring` is the accent at ~0.55 alpha. On dark themes lift accent L by ~0.08 — a policy
-that now covers all seven accents; Sky and Lavender were the two it used to skip.
+that covers **five** of the seven: Clementine, Sage, Terracotta, Sky, Lavender. (Sky and
+Lavender were the two it used to skip.) The other two carry no lift, and neither omission
+is an oversight. **Honey** is already the lightest accent at L 0.74 and clears the mark
+floor on every dark surface with room to spare — 7.12 on Dusk's ground, 6.38 on its card.
+**Slate** is the achromatic accent with the least room to move, and a lift is not the
+tool it needs: it is the one accent still short on a dark ground, so its dark-family
+correction is a `--primary-mark` cell instead, which is why all three dark cells of that
+table are Slate.
 
 **`--primary-foreground` is a dark ink tuned to the accent's own hue, not a near-white.**
 It was near-white, and that was the fill failure below. Honey always was a dark ink —
@@ -521,12 +528,12 @@ asked to carry meaning alone, **6 of the 42 theme × kind pairings fell below 3:
 of them on **Light and Dawn** and including the shipped default — Dawn's `--kind-break`
 at **2.49:1**, `--kind-movement` 2.65, `--kind-connection` 2.74, `--kind-personal` 2.76,
 with Light's break at 2.77 and movement at 2.94. (Not "the two lightest themes": High
-contrast's paper is lighter than Dawn's — 0.913 relative luminance against 0.895 — and
+contrast's paper is lighter than Dawn's — 0.912 relative luminance against 0.895 — and
 has no kind failure at all, because its whole palette was already tuned darker.) So each
 has a `--kind-*-mark` sibling, produced by the _same_ `ensureContrast` rule as
 `--primary-mark` — one rule for both families, never two hand-tuned tables. 35 of the 42
 come back byte-identical; the seventh override, Light's `--kind-connection`, clears the
-bare floor at 3.06 and not the one-byte conversion allowance.
+bare floor at 3.05 and not the one-byte conversion allowance.
 
 **The two cross-budget lenses and the three energy levels take the correction too.**
 None of the five is a kind of time — the lenses are character, and energy is a property
@@ -538,11 +545,19 @@ every block in `day-timeline`, `layered-timeline` and `day-plan-calendar`.
 They also fail hardest. Measured bare against Dawn's `--background`, the full ranking of
 the eleven hues starts: `--energy-medium` **2.00**, `--energy-high` 2.32, `--energy-low`
 2.37, `--mind` 2.4900, `--kind-break` 2.4902, `--kind-movement` 2.65, `--leisure` 2.74,
-`--kind-connection` 2.74, `--kind-personal` 2.77 — then `--kind-rest` 3.12 and
+`--kind-connection` 2.74, `--kind-personal` 2.76 — then `--kind-rest` 3.12 and
 `--kind-work` 3.21 clear it. So the faintest mark in the product is an energy level, and
 `--mind` and `--kind-break` are a dead heat 0.0002 apart. Every one of the eleven has a
 `-mark` sibling from the same rule; `COMPARISON_PALETTE` and `ENERGY_BORDER` name the
 marks.
+
+**Every ratio in this section is measured on the QUANTISED colour** — both sides
+converted to sRGB and rounded to 8 bits per channel, which is what a screen actually
+paints and what `token-contrast.test.ts` measures everywhere. The convention is stated
+because it decides figures at the second decimal: unquantised, `--kind-personal` reads
+2.77 rather than 2.76, and `--mind`/`--kind-break` are 0.0079 apart rather than the
+0.0002 that makes them a dead heat at all. `design-figures.test.ts` re-derives this
+whole section from `app.css` under that convention on every run.
 
 Four of Dawn's six move at once, so the correction carries a second obligation the
 contrast numbers cannot express: **hues read against each other must stay tellable
