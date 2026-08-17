@@ -32,8 +32,10 @@
 // is tracked in
 // [#221](https://github.com/Altruoso/pendi/issues/221) rather than left as a
 // deferral in a comment. A comment is where an intention like this goes to rot;
-// an issue is a thing somebody is handed. `docs/WATCHING-TOGETHER.md` files its
-// own mis-sorted-index defect as #207 for the same reason.
+// an issue is a thing somebody is handed. `docs/WATCHING-TOGETHER.md` filed its
+// own mis-sorted-index defect as #207 for the same reason — and #207 has since
+// been fixed, which is the argument rather than an aside: the deferral that got
+// an issue number is the one that got done.
 //
 // ── Fail closed, three times ────────────────────────────────────────────────
 //

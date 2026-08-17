@@ -373,26 +373,42 @@ Indexes, and the reasoning that is not obvious from reading them:
   prefix of this one and be maintained on every write for nothing — the call
   `plan_conflict_decision_key` already makes.
 
-  **Why this name.** Where several indexes COVER a predicate column, the pinned
-  3.1.3 breaks the tie by taking the alphabetically **LAST** one — so a
-  composite must sort **after** the single-column `<table>_user` to be chosen at
-  all. That is the rule the rename block at the top of `schema.ts` records
+  **Why this name — and how much the name actually decides.** Name order is a
+  **TIE-BREAK, not the rule**. Where two candidates are _otherwise equivalent_
+  for the predicate, the pinned 3.1.3 takes the alphabetically **LAST** one, so
+  a composite competing with a single-column `<table>_user` must sort **after**
+  it — the rename block at the top of `schema.ts` records exactly that
   (`pursuit_user` / `pursuit_user_media`), and `_user_media` satisfies it.
-  **`media_comparison_member_media_user` would NOT**: it sorts before `_user`,
-  and the planner would ignore it and scan.
+
+  It decides nothing where the candidates are not equivalent, and two measured
+  counterexamples on that same 3.1.3 are worth carrying, because an earlier
+  revision of this section stated the rule as an absolute and was believed.
+  Given both `_user` and a `_user_<col>` composite, a read binding ONLY `user`
+  takes the single-column `_user` — the alphabetically EARLIER name — because
+  the composite would serve it as a mere prefix. And `release_notice` takes
+  `release_notice_status` over `release_notice_user_status` for
+  `WHERE user IN (…) AND status = …`, which is why chunking that read is a
+  pessimisation rather than a fix (see `MAX_IN_LIST` in
+  `packages/ts/data/src/internal/query.ts`, where chunking it measured **2.5x
+  SLOWER**). EXPLAIN, then name.
+
+  So `_user_media` is the **safe** name rather than the only working one: once
+  the `REMOVE` above has run there is no `_user` left to lose to, and a lone
+  composite is chosen whatever it is called — verified on 3.1.3, which
+  disproves this section's former claim that
+  `media_comparison_member_media_user` "would NOT" work.
 
   An earlier revision of this branch had a single-column `_media` beside
   `_user`, on the belief that the FIRST name wins. It is removed with
   `REMOVE INDEX IF EXISTS`, the way `time_slice_container` was, because
   `DEFINE … IF NOT EXISTS` never drops an old name. The tracker comparison's
-  membership pair has the same mis-sorted shape; that is a shipped feature, so
-  renaming it is a behaviour change with its own reindex and belongs in its own
-  commit. It is tracked in
-  [#207](https://github.com/Altruoso/pendi/issues/207), which carries the
-  controls, the true rule and the naming trap: appending `_user` to the narrow
-  index would NOT fix it, because that name sorts before `_user` as well.
-  `schema.ts` and `tracker-comparison.repository.ts` both carry a correction
-  note beside the mis-sorted pair rather than a quiet edit.
+  membership pair carried the same mis-sorted shape and **has since been fixed
+  the same way** (#207, now done, not deferred): both narrow names are
+  `REMOVE`d and replaced by the single composite
+  `tracker_comparison_member_user_tracker`, measured on 3.1.3 at 234µs against
+  5230µs for a member of 3000 comparisons. `schema.ts` and
+  `tracker-comparison.repository.ts` carry that measurement and the corrected
+  naming rule beside the composite.
 
 There is deliberately **no UNIQUE constraint** stopping two comparisons over the
 same title with the same people. A friend-scope comparison stores no `audienceId`
