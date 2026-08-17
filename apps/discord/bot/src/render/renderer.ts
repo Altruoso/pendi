@@ -40,10 +40,12 @@ import {
   type APISelectMenuOption,
   type APIStringSelectComponent,
 } from 'discord.js';
+import { formatRgba, oklchToRgba } from '@pendi/engine';
 import {
   degrade,
   pagePosition,
   replyCards,
+  type AppearanceAccent,
   type BotButton,
   type BotCard,
   type BotCardField,
@@ -63,13 +65,60 @@ import {
 } from './discord-limits';
 
 /**
- * Clementine, Pendi's default accent, in the sRGB Discord wants.
+ * `oklch(L C H)` as the sRGB integer Discord wants on an embed.
  *
- * DESIGN.md defines it as `oklch(0.68 0.16 55)`; this is that colour converted,
- * not a hand-picked orange that looks close. One constant, because an embed
- * palette that varies by command is a palette nobody can recognise.
+ * The conversion is `@pendi/engine`'s, not this file's. It is the same pair
+ * (`oklchToRgba` then `formatRgba`) that `@pendi/card-images` resolves a card's
+ * own colours with, so the edge and the picture inside it are quantised by one
+ * piece of code rather than two that agree until one is touched. Alpha is 1 at
+ * every call below, which is the branch of `formatRgba` that returns `#rrggbb`.
  */
-export const CLEMENTINE = 0xe1791b;
+const edge = (L: number, C: number, H: number): number =>
+  Number.parseInt(formatRgba(oklchToRgba(L, C, H)).slice(1), 16);
+
+/**
+ * Each `data-accent` preset as an embed edge.
+ *
+ * **This is the adapter's palette, which is where a colour is allowed to
+ * live.** replies.ts is explicit that a reply crosses carrying a NAME and that
+ * "each adapter maps that name into its own palette (Discord into an embed's
+ * `color` int, a terminal into whatever it has)" — so the seven values are here
+ * rather than on the agnostic path, and core still never learns what any of
+ * them look like.
+ *
+ * The `oklch()` triples are the `--primary` of each `:root[data-accent='…']`
+ * block in `@pendi/ui`'s app.css, which is the same stylesheet the app and the
+ * card renderer resolve against; keying the record by `AppearanceAccent` is
+ * what makes a new accent a compile error here rather than a silent fallback.
+ *
+ * **The light family's values, and only those.** app.css lifts some accents'
+ * lightness for the dark themes, but a {@link Reply} names an accent and not a
+ * theme, so choosing between the two families is not something this file could
+ * do today without inventing the half it was not told.
+ */
+export const EMBED_EDGE: Readonly<Record<AppearanceAccent, number>> = {
+  clementine: edge(0.68, 0.16, 55),
+  sage: edge(0.6, 0.08, 150),
+  terracotta: edge(0.58, 0.13, 40),
+  sky: edge(0.62, 0.11, 235),
+  lavender: edge(0.6, 0.11, 300),
+  honey: edge(0.74, 0.13, 85),
+  slate: edge(0.5, 0.02, 265),
+};
+
+/**
+ * What an answer with no accent on it draws.
+ *
+ * replies.ts: "Absent is not 'no colour' — it is 'no opinion', and an adapter's
+ * own constant answers it." Clementine is that constant because it is what
+ * `DEFAULT_APPEARANCE.accent` resolves to, so a reply that says nothing and a
+ * reply carrying the default draw the same edge.
+ */
+export const CLEMENTINE = EMBED_EDGE.clementine;
+
+/** The edge for an answer, whether or not it has an opinion about one. */
+const edgeFor = (accent?: AppearanceAccent): number =>
+  accent ? EMBED_EDGE[accent] : CLEMENTINE;
 
 /**
  * How many buttons this adapter admits to, which is one row fewer than Discord
@@ -260,8 +309,11 @@ async function renderFolded(
     rest = chunks.slice(1);
   }
 
+  // Every follow-up carries the parent's accent (replies.ts inherits it when it
+  // folds), and this recurses over them, so one answer's messages agree without
+  // this line having to reach across them.
   const embeds = cards.map((card, i) =>
-    toEmbed(card, i === 0 ? body : undefined),
+    toEmbed(card, i === 0 ? body : undefined, reply.accent),
   );
 
   // Discord counts every embed on a message against one budget and refuses the
@@ -636,15 +688,20 @@ function packEmbeds(embeds: APIEmbed[], firstReserve = 0): APIEmbed[][] {
 }
 
 /** One card as one embed. `body` is the reply's text, for the card that takes
- *  it — see {@link bodyCard}. */
-function toEmbed(card: BotCard, body?: string): APIEmbed {
+ *  it — see {@link bodyCard}. `accent` is the answer's, not the card's: it is a
+ *  fact about the person, so every row of one answer draws the same edge. */
+function toEmbed(
+  card: BotCard,
+  body?: string,
+  accent?: AppearanceAccent,
+): APIEmbed {
   const description = descriptionFor(card, body);
   return {
     title: clamp(card.title, DISCORD_TEXT_LIMITS.embedTitle),
     // A place to GO, on the title. Anything with a verb in it is a button.
     ...(card.url ? { url: card.url } : {}),
     ...(description ? { description } : {}),
-    color: CLEMENTINE,
+    color: edgeFor(accent),
     ...(card.image ? imageFor(card.image) : {}),
     ...(card.fields?.length ? { fields: card.fields.map(toField) } : {}),
   };

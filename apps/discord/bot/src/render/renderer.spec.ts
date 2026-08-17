@@ -15,11 +15,13 @@ import {
   type BotButton,
   type Reply,
 } from '@pendi/bot-core';
+import { AppearanceAccent } from '@pendi/types';
 import { CHOICE_MENU_ID } from './custom-id';
 import { DISCORD_LAYOUT, DISCORD_TEXT_LIMITS } from './discord-limits';
 import {
   capabilitiesFor,
   CLEMENTINE,
+  EMBED_EDGE,
   MAX_BUTTONS,
   renderModal,
   renderReply,
@@ -149,6 +151,56 @@ describe('renderReply — cards', () => {
         ],
       },
     ]);
+  });
+
+  it('moves the edge with the accent — seven accents, seven edges', async () => {
+    // The trap this is written against, named in bot-core's own compare.test:
+    // an assertion pinning clementine passes on a build that never reads
+    // `reply.accent`, because clementine is exactly what such a build draws.
+    // So the property asserted here is that the edge FOLLOWS the accent, which
+    // one constant cannot satisfy however carefully it is chosen.
+    const edges = new Map<AppearanceAccent, number | undefined>();
+    for (const accent of AppearanceAccent.options) {
+      const rendered = await renderReply(
+        { text: 'Where your hours went', card: { title: 'Balance' }, accent },
+        caps,
+        store(),
+      );
+      edges.set(accent, rendered.primary.embeds[0]?.color);
+    }
+    expect(edges.size).toBe(AppearanceAccent.options.length);
+    // Distinctness rather than seven pinned numbers: a build that read the
+    // accent and mapped every value onto one colour would be just as broken,
+    // and no amount of pinning individual values would notice.
+    expect(new Set(edges.values()).size).toBe(AppearanceAccent.options.length);
+    for (const [accent, drawn] of edges) {
+      expect(drawn).toBe(EMBED_EDGE[accent]);
+    }
+  });
+
+  it('draws the same edge for no accent as for the default one', async () => {
+    // replies.ts: "Absent is not 'no colour' — it is 'no opinion', and an
+    // adapter's own constant answers it." Every reply written before the field
+    // existed says nothing, and must keep drawing what it drew.
+    const card = { title: 'Balance' };
+    const silent = await renderReply({ text: 'Hours', card }, caps, store());
+    const explicit = await renderReply(
+      { text: 'Hours', card, accent: 'clementine' },
+      caps,
+      store(),
+    );
+    expect(silent.primary.embeds[0]?.color).toBe(CLEMENTINE);
+    expect(explicit.primary.embeds[0]?.color).toBe(CLEMENTINE);
+  });
+
+  it('still draws clementine as the exact colour it drew before', async () => {
+    // The edge is now converted from app.css's `oklch(0.68 0.16 55)` through
+    // @pendi/engine rather than written out as a hex literal. This pins that
+    // the conversion reproduces the literal it replaced, so nobody's embed
+    // changed colour on the way — the one value a person with no stored
+    // preference actually sees.
+    expect(CLEMENTINE).toBe(0xe1791b);
+    expect(EMBED_EDGE.clementine).toBe(CLEMENTINE);
   });
 
   it('draws an instant as a Discord timestamp, so it counts down unedited', async () => {
