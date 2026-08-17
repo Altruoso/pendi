@@ -611,10 +611,12 @@ a burst of concurrent DMs. A small bound caps in-flight DMs, caps how many
 messages one crash can redeliver, bounds how many collapse claims can interleave,
 and makes the non-acking failure mode the observable one — the window fills and
 delivery stops, rather than the unbounded version, where outstanding messages
-pile up invisibly with no threshold to notice. The TTL does not clean that up:
-`x-message-ttl` expires messages waiting in the ready state, and a
-delivered-but-unacked message has left it, so it is held by the channel until
-the channel closes and is then requeued in a burst.
+pile up invisibly with no threshold to notice. The TTL does not bound that while
+it is happening: `x-message-ttl` expires messages waiting in the ready state, and
+a delivered-but-unacked message has left it, so it is held by the channel until
+the channel closes. It is requeued then — and mostly discarded on the way back,
+because a requeued message keeps its original expiry, so what the outage finally
+costs is silent loss rather than a redelivery burst.
 
 ## Logging a tracker
 
