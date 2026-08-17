@@ -99,8 +99,33 @@ construction, and neither implies the other.
 ## Who may act: stewardship, not authorship
 
 `ComparisonRole` answers whether the VIEWER may act on the comparison — rename
-it, move or clear its goal line, invite, delete. Everyone's power over their OWN
-row (bind, rebind, leave) is total regardless, and needs no role.
+it, move or clear its goal line, invite, delete. Acting on your OWN row (bind,
+rebind, leave) needs no role at all and nobody's approval, and no one else's
+binding is ever yours to change. That is not the same as unconditional, and both
+conditions sit on a different axis from `role`:
+
+- **Binding needs an ACCEPTED row.** An unanswered invitation is refused, because
+  binding writes `kind: participant` in the same statement as the tracker, and a
+  PENDING row is still recording what was OFFERED — overwriting it would take the
+  watcher door away from somebody who was invited to watch, making a member whose
+  days are on show out of a person who never agreed to be seen. Refusing costs
+  them nothing: binding never touches `status`, so a pending bind would have left
+  them exactly as pending, out of every series. The one act that settles the
+  arrangement is accepting, and `AcceptComparisonRequest` carries a `trackerId` of
+  its own — so the door to offer somebody still holding an invitation is accept,
+  which joins and binds together, never bind first.
+- **Leaving is refused to whoever CREATED it.** They delete instead, mirroring
+  circles. This is the one affordance gated on `TrackerComparison.owner` and NOT
+  on `role`, and the difference is visible: `role` reads `owner` for whichever
+  member is currently STEWARD, so a Leave button hidden on `role === 'owner'`
+  vanishes for an heir — exactly the person the server does let leave. Gating on
+  the creator is the point. An heir never asked to look after this, and cornering
+  them into "delete it or stay forever" would be a worse trap than the one
+  stewardship exists to undo; when they go, stewardship simply moves on.
+
+So the rule in the rest of this section — decide from `role`, never from `owner`
+— is about acting on the COMPARISON. Leaving is the exception, in both
+directions, and it is the only one.
 
 **`owner` on the role enum is STEWARDSHIP, and the steward is not the author
 forever.** Who STARTED the comparison is `TrackerComparison.owner`, which is

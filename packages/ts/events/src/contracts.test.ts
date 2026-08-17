@@ -1,6 +1,9 @@
 import { ChatPlatformKind, PushNotificationData } from "@pendi/types";
 import { describe, expect, it } from "vitest";
-import { commandConsumerOptions } from "./consumer-options";
+import {
+  commandConsumerOptions,
+  realtimeConsumerOptions,
+} from "./consumer-options";
 import {
   CHAT_NUDGE_TTL_MS,
   chatNudgeKey,
@@ -153,5 +156,26 @@ describe("routing keys and the queue", () => {
     });
     // Manual ack, or a redelivery after a crash is a nudge nobody ever gets.
     expect(opts.options?.noAck).toBe(false);
+  });
+
+  it("leaves the in-flight bound to the caller, and says so", () => {
+    // The docblock on `commandConsumerOptions` turns on this absence. With no
+    // `prefetchCount`, Nest applies RQM_DEFAULT_PREFETCH_COUNT = 0, which AMQP
+    // reads as UNLIMITED — so a consumer that forgets to ack keeps receiving,
+    // and the "window fills, delivery stops" symptom belongs only to a caller
+    // that layered a bound on top (today `apps/discord/bot/src/main.ts`).
+    // Setting one here would make that doc false for every caller at once,
+    // which is what this pins.
+    const opts = commandConsumerOptions(
+      "amqp://x",
+      chatNudgeQueue("discord"),
+      CHAT_NUDGE_TTL_MS,
+    );
+    expect(opts.options).not.toHaveProperty("prefetchCount");
+    // The realtime tier is `noAck`, so nothing there is ever held unacknowledged
+    // and a bound would only throttle best-effort cues.
+    expect(realtimeConsumerOptions("amqp://x", "p").options).not.toHaveProperty(
+      "prefetchCount",
+    );
   });
 });

@@ -136,10 +136,12 @@ export const MediaComparison = z.object({
    * User id of whoever CREATED it. Historical, never reassigned, and identical
    * whoever is asking.
    *
-   * **It is NOT who may act, so never gate an affordance on
-   * `owner === signedInUser`** — that is the viewer's own member row's
-   * `role === 'owner'` (see {@link ComparisonRole}). Same rule, same reasons, as
-   * the tracker comparison's `owner`.
+   * **It is NOT who may act on the comparison, so never gate Edit, Invite or
+   * Delete on `owner === signedInUser`** — those are the viewer's own member
+   * row's `role === 'owner'` (see {@link ComparisonRole}). **LEAVE is the lone
+   * exception and inverts it:** the creator is refused (they delete instead), so
+   * that button reads this field and not `role`. Same rule, same reasons, and
+   * the same exception, as the tracker comparison's `owner`, which argues both.
    */
   owner: z.string(),
   /**
@@ -301,6 +303,16 @@ export type UpdateMediaComparisonRequest = z.infer<
  * Accepting has its own shape ({@link AcceptMediaComparisonRequest}), since a
  * watcher accepts with nothing bound at all.
  *
+ * **This is something a MEMBER does: an unanswered invitation is REFUSED here**,
+ * with a `BadRequestException` from the service. Binding sets `kind` to
+ * participant in the same statement as the media row, which would overwrite what
+ * a PENDING row is still recording — the watcher door somebody was offered — and
+ * it would not let them in either, because binding never touches `status`. So
+ * read the viewer's own member row's `status` first and send
+ * {@link AcceptMediaComparisonRequest} instead, which carries the same `mediaId`
+ * and settles both at once; the sibling warning on that type is the other half
+ * of the same rule.
+ *
  * **There is nothing to CHOOSE here, and that is the difference from the tracker
  * comparison's bind.** `tracked_media_unique` is UNIQUE on
  * `(user, provider, externalId)`, so a person has at most one row for a title
@@ -312,9 +324,11 @@ export type UpdateMediaComparisonRequest = z.infer<
  * genuinely dangle, and re-binding is the repair.
  *
  * Somebody who does not track the title yet has no id to send and needs no new
- * door: they add it to their playlist the ordinary way (`TrackMediaRequest`) and
- * then bind, or they accept as a watcher. Nothing about this feature is reachable
- * only through it.
+ * door: they add it to their playlist the ordinary way (`TrackMediaRequest`).
+ * WHICH call then carries the id is the distinction above — still holding an
+ * invitation, they accept with it; already accepted, they bind with it. Or they
+ * accept as a watcher now and bind whenever they like. Nothing about this
+ * feature is reachable only through this call.
  *
  * `mediaId` stays REQUIRED: there is deliberately no way to spell "unbind" — a
  * participant may not quietly stop showing their progress while carrying on
