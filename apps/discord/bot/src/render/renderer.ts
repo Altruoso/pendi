@@ -40,7 +40,6 @@ import {
   type APISelectMenuOption,
   type APIStringSelectComponent,
 } from 'discord.js';
-import { formatRgba, oklchToRgba } from '@pendi/engine';
 import {
   degrade,
   pagePosition,
@@ -65,45 +64,69 @@ import {
 } from './discord-limits';
 
 /**
- * `oklch(L C H)` as the sRGB integer Discord wants on an embed.
+ * Discord's two default embed grounds, which is what an edge is actually seen
+ * against.
  *
- * The conversion is `@pendi/engine`'s, not this file's. It is the same pair
- * (`oklchToRgba` then `formatRgba`) that `@pendi/card-images` resolves a card's
- * own colours with, so the edge and the picture inside it are quantised by one
- * piece of code rather than two that agree until one is touched. Alpha is 1 at
- * every call below, which is the branch of `formatRgba` that returns `#rrggbb`.
+ * Both of them, always — and this is the fact the whole palette turns on. An
+ * embed is posted into a CHANNEL, so it is rendered once per reader in whatever
+ * Discord theme that reader chose. The minter's Pendi theme is not the reader's
+ * Discord theme and does not predict it, so there is no single ground to tune
+ * for and the honest target is the WORSE of the two.
  */
-const edge = (L: number, C: number, H: number): number =>
-  Number.parseInt(formatRgba(oklchToRgba(L, C, H)).slice(1), 16);
+export const DISCORD_GROUND = { light: '#F2F3F5', dark: '#2B2D31' } as const;
 
 /**
- * Each `data-accent` preset as an embed edge.
+ * The floor an edge must clear on BOTH of {@link DISCORD_GROUND}.
+ *
+ * 3:1 is DESIGN.md's own number for a graphical object, borrowed rather than
+ * invented — the alternative was picking a threshold that happened to spare the
+ * values already shipped, which is a rule fitted to its answer and would not
+ * survive the next accent. Every accent can clear it on both grounds by
+ * lightness alone (the ceiling is ~3.5), so it costs no hue and no chroma.
+ */
+export const EDGE_FLOOR = 3;
+
+/**
+ * Each `data-accent` preset as an embed edge, in the sRGB Discord wants.
  *
  * **This is the adapter's palette, which is where a colour is allowed to
- * live.** replies.ts is explicit that a reply crosses carrying a NAME and that
- * "each adapter maps that name into its own palette (Discord into an embed's
- * `color` int, a terminal into whatever it has)" — so the seven values are here
- * rather than on the agnostic path, and core still never learns what any of
- * them look like.
+ * live** — and, more than that, the only place it CAN be decided: replies.ts
+ * has core hand over a NAME because "each adapter maps that name into its own
+ * palette", and Discord's chrome is the one thing core cannot know. Legibility
+ * against that chrome is therefore this file's question to answer, not a
+ * question it may pass along.
  *
- * The `oklch()` triples are the `--primary` of each `:root[data-accent='…']`
- * block in `@pendi/ui`'s app.css, which is the same stylesheet the app and the
- * card renderer resolve against; keying the record by `AppearanceAccent` is
- * what makes a new accent a compile error here rather than a silent fallback.
+ * **These are derived, not chosen.** Each is the `--primary` of the matching
+ * `:root[data-accent='…']` block in `@pendi/ui`'s app.css, taken through
+ * `@pendi/engine`'s `ensureContrast` to {@link EDGE_FLOOR} against whichever of
+ * {@link DISCORD_GROUND} it contrasts with least, then quantised by the same
+ * `formatRgba` that `@pendi/card-images` resolves a card's own colours with.
+ * `renderer.spec.ts` re-runs that derivation against app.css on every test run
+ * and fails on any drift, which is what keeps this table honest — app-css-tokens.ts
+ * calls transcribing these by hand "a manual CASCADE EVALUATION, which is
+ * exactly the kind of thing a person gets right once and never again", and it
+ * is right. Keying the record by `AppearanceAccent` makes a new accent a
+ * compile error here rather than a silent fallback.
  *
- * **The light family's values, and only those.** app.css lifts some accents'
- * lightness for the dark themes, but a {@link Reply} names an accent and not a
- * theme, so choosing between the two families is not something this file could
- * do today without inventing the half it was not told.
+ * **Three of the seven are moved by the floor**: clementine (2.73 on the light
+ * ground), honey (2.09) and slate (2.30 on the dark ground, where a
+ * near-neutral bar otherwise reads as an edge nobody set). The other four
+ * already cleared it and are untouched.
+ *
+ * **The light family's values, and only those.** app.css lifts five accents for
+ * its dark themes, and carrying that lift here would make every one of them
+ * WORSE by this measure, not better: a lifted colour gains contrast on
+ * Discord's dark ground and loses more on its light one. Clementine's lift
+ * measures 2.01 against the light ground, below every value in this table.
  */
 export const EMBED_EDGE: Readonly<Record<AppearanceAccent, number>> = {
-  clementine: edge(0.68, 0.16, 55),
-  sage: edge(0.6, 0.08, 150),
-  terracotta: edge(0.58, 0.13, 40),
-  sky: edge(0.62, 0.11, 235),
-  lavender: edge(0.6, 0.11, 300),
-  honey: edge(0.74, 0.13, 85),
-  slate: edge(0.5, 0.02, 265),
+  clementine: 0xd87109,
+  sage: 0x5c8e67,
+  terracotta: 0xb95c3a,
+  sky: 0x3590bf,
+  lavender: 0x8a70b8,
+  honey: 0xb1860a,
+  slate: 0x707682,
 };
 
 /**
@@ -113,6 +136,13 @@ export const EMBED_EDGE: Readonly<Record<AppearanceAccent, number>> = {
  * own constant answers it." Clementine is that constant because it is what
  * `DEFAULT_APPEARANCE.accent` resolves to, so a reply that says nothing and a
  * reply carrying the default draw the same edge.
+ *
+ * It is no longer `0xe1791b`, which is what this file drew from the day it was
+ * written until the floor above was applied to it. That value is app.css's
+ * clementine exactly, and it measures 2.73:1 against Discord's light ground —
+ * legible, but under the bar the other six are now held to, and keeping one
+ * value out of the rule because it shipped first is how a palette acquires
+ * exceptions nobody can restate later.
  */
 export const CLEMENTINE = EMBED_EDGE.clementine;
 

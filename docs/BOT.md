@@ -379,8 +379,8 @@ which the inbox already dedupes on — its `collapseTag` is what to hold a short
 suppression window against. And a consumer on this tier **must ack**, on every
 path including the ones where it looked at the message and decided to do nothing.
 An unacked message raises nothing anywhere: the queue simply stops delivering once
-the prefetch window fills, and the symptom is a bot that handled four nudges and
-then went quiet.
+the prefetch window fills, and the symptom is a bot that handled ten nudges and
+then went quiet (`NUDGE_PREFETCH` in the bot's `main.ts`).
 
 **A nudge lives ten minutes.** The queue carries a `messageTtl`, because the
 tightest thing a nudge ever says is "your block starts in ten minutes" — and
@@ -610,8 +610,11 @@ which hands a whole backlog over at once after a restart and turns a deploy into
 a burst of concurrent DMs. A small bound caps in-flight DMs, caps how many
 messages one crash can redeliver, bounds how many collapse claims can interleave,
 and makes the non-acking failure mode the observable one — the window fills and
-delivery stops, rather than unacknowledged messages quietly aging out against the
-TTL with no threshold to notice.
+delivery stops, rather than the unbounded version, where outstanding messages
+pile up invisibly with no threshold to notice. The TTL does not clean that up:
+`x-message-ttl` expires messages waiting in the ready state, and a
+delivered-but-unacked message has left it, so it is held by the channel until
+the channel closes and is then requeued in a burst.
 
 ## Logging a tracker
 
@@ -664,17 +667,27 @@ whenever the bot already knows which day it means.
 
 ## The command surface
 
-| command     | what it does                                            |
-| ----------- | ------------------------------------------------------- |
-| `/link`     | start (or show) the account link                        |
-| `/todo`     | add, list and complete to-dos                           |
-| `/track`    | log a tracker by name — the atomic tap above            |
-| `/playlist` | queue and browse the media list                         |
-| `/progress` | log progress against a pursuit or project               |
-| `/day`      | today's plan, as it stands right now                    |
-| `/free`     | when you (or you and a friend) are free                 |
-| `/focus`    | start, pause, resume and stop the live timer            |
-| `/pendi`    | a conversational turn — the same agent the app talks to |
+In `BOT_COMMANDS` order, which is the order a help listing reads them: connect
+first, then the everyday verbs, then the conversational one.
+
+| command      | what it does                                                 |
+| ------------ | ------------------------------------------------------------ |
+| `/link`      | start (or show) the account link                             |
+| `/todo`      | add, list and complete to-dos                                |
+| `/track`     | log a tracker by name — the atomic tap above                 |
+| `/compare`   | how you and your people are getting on, side by side         |
+| `/playlist`  | queue and browse the media list                              |
+| `/releases`  | what has aired from your playlist, and what is coming        |
+| `/progress`  | log progress against a pursuit, a project step or a playlist |
+| `/project`   | step through your projects and log what you did              |
+| `/day`       | today's plan, as it stands right now                         |
+| `/balance`   | how your hours landed — as a picture the chat keeps          |
+| `/free`      | when you (or you and a friend) are free                      |
+| `/hangout`   | plan something with a circle, and see when you are all free  |
+| `/focus`     | start, pause, resume and stop the live timer                 |
+| `/remind`    | ask Pendi to nudge you about something later                 |
+| `/allowance` | your Pendi AI allowance — as a picture the chat keeps        |
+| `/pendi`     | a conversational turn — the same agent the app talks to      |
 
 Every one of these is a door onto something the person can already do by hand in
 the app. That is not a coincidence; it is the rule (`AI.md`, "AI is a feature,

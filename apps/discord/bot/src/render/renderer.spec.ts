@@ -15,12 +15,23 @@ import {
   type BotButton,
   type Reply,
 } from '@pendi/bot-core';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  contrastRatio,
+  ensureContrast,
+  extractTokens,
+  formatRgba,
+  resolveRgba,
+} from '@pendi/engine';
 import { AppearanceAccent } from '@pendi/types';
 import { CHOICE_MENU_ID } from './custom-id';
 import { DISCORD_LAYOUT, DISCORD_TEXT_LIMITS } from './discord-limits';
 import {
   capabilitiesFor,
   CLEMENTINE,
+  DISCORD_GROUND,
+  EDGE_FLOOR,
   EMBED_EDGE,
   MAX_BUTTONS,
   renderModal,
@@ -29,6 +40,13 @@ import {
 
 const store = () => new MemoryPendingActionStore();
 const caps = capabilitiesFor(true);
+
+/** app.css, the source of truth for every accent, read from the package that
+ *  owns it — the same move `card-images/theme-tokens.test.ts` makes. */
+const APP_CSS = resolve(
+  __dirname,
+  '../../../../../packages/ts/ui/src/lib/app.css',
+);
 
 const button = (
   label: string,
@@ -193,14 +211,68 @@ describe('renderReply — cards', () => {
     expect(explicit.primary.embeds[0]?.color).toBe(CLEMENTINE);
   });
 
-  it('still draws clementine as the exact colour it drew before', async () => {
-    // The edge is now converted from app.css's `oklch(0.68 0.16 55)` through
-    // @pendi/engine rather than written out as a hex literal. This pins that
-    // the conversion reproduces the literal it replaced, so nobody's embed
-    // changed colour on the way — the one value a person with no stored
-    // preference actually sees.
-    expect(CLEMENTINE).toBe(0xe1791b);
-    expect(EMBED_EDGE.clementine).toBe(CLEMENTINE);
+  it('re-derives every edge from app.css, so the table cannot drift', async () => {
+    // The table in renderer.ts is a constant because the bot has no app.css at
+    // runtime. This is what keeps a constant honest: the same derivation, run
+    // against the real stylesheet, on every test run. Without it the table is
+    // seven transcribed numbers — right the day they were copied, and unable to
+    // notice app.css moving underneath them, or a hand-edit swapping two of
+    // them for each other.
+    const tokens = extractTokens(readFileSync(APP_CSS, 'utf8'));
+    const ground = {
+      light: resolveRgba(DISCORD_GROUND.light, () => undefined),
+      dark: resolveRgba(DISCORD_GROUND.dark, () => undefined),
+    };
+
+    // Every accent app.css defines has an edge, and no edge names an accent it
+    // does not define — checked as sets, so neither side can quietly grow.
+    expect(new Set(Object.keys(EMBED_EDGE))).toEqual(
+      new Set(tokens.accentNames),
+    );
+
+    for (const accent of tokens.accentNames) {
+      const base = resolveRgba(
+        tokens.accents[accent].light.primary,
+        () => undefined,
+      );
+      // The floor applies against whichever ground the colour reads worst on,
+      // because a channel shows the embed on both.
+      const worse =
+        contrastRatio(base, ground.light) < contrastRatio(base, ground.dark)
+          ? ground.light
+          : ground.dark;
+      const want = Number.parseInt(
+        formatRgba(ensureContrast(base, worse, EDGE_FLOOR)).slice(1),
+        16,
+      );
+      expect({ accent, edge: EMBED_EDGE[accent as AppearanceAccent] }).toEqual({
+        accent,
+        edge: want,
+      });
+    }
+  });
+
+  it('clears 3:1 on both of Discord default grounds, every accent', async () => {
+    // The property the floor exists for, asserted on the shipped table rather
+    // than on the derivation that produced it — so a table edited by hand is
+    // caught here even if somebody also edited the derivation to match.
+    for (const [accent, edge] of Object.entries(EMBED_EDGE)) {
+      const c = resolveRgba(
+        `#${edge.toString(16).padStart(6, '0')}`,
+        () => undefined,
+      );
+      for (const g of Object.values(DISCORD_GROUND)) {
+        const ratio = contrastRatio(
+          c,
+          resolveRgba(g, () => undefined),
+        );
+        expect({ accent, g, ok: ratio >= EDGE_FLOOR }).toEqual({
+          accent,
+          g,
+          ok: true,
+        });
+      }
+    }
   });
 
   it('draws an instant as a Discord timestamp, so it counts down unedited', async () => {
