@@ -152,6 +152,38 @@ describe("tense comes from the reader's own date", () => {
     expect(specOf(mint).tense).toBe("past");
     expect(reply.text).toContain("landed");
   });
+
+  it("puts each day in its own tense in the words, not just on the card", async () => {
+    // The two tests above read the tense off the CARD and, for `past`, one word
+    // of the sentence. Nothing read the other two sentences at all, so the
+    // mapping from tense to words was free to be wrong in either — and `ahead`
+    // had no test reaching it whatsoever, on a branch a person gets simply by
+    // asking about a day that has not arrived.
+    //
+    // "Landed" is the word that calls a cycle FINISHED, and only the middle row
+    // here may say it. A day still unfolding and a day still to come have both
+    // not landed, and either saying so is the same defect the card's shared
+    // `tense` exists to prevent — one notch lower, in the half a person reads.
+    //
+    // The fixture person's today is 2026-08-11, and `tenseFor` anchors on
+    // `ctx.zone.today()` rather than on anything in the row, so the three dates
+    // below sit on that clock, behind it, and past it.
+    for (const [date, tense, header] of [
+      ["2026-08-11", "today", "How today's shaping up — Tue 11 Aug:"],
+      ["2026-08-04", "past", "How Tue 4 Aug landed:"],
+      ["2026-08-18", "ahead", "How Tue 18 Aug is shaped:"],
+    ] as const) {
+      const mint = vi.fn(async () => REF);
+      const reply = await dispatchCommand(
+        ctxFor({ mint, day: { ...DAY, date } }),
+        "balance",
+        undefined,
+        { date },
+      );
+      expect(specOf(mint).tense, date).toBe(tense);
+      expect(reply.text.split("\n")[0], date).toBe(header);
+    }
+  });
 });
 
 describe("what it says when there is nothing to draw", () => {

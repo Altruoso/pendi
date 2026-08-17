@@ -108,6 +108,12 @@ describe("the four readings", () => {
   it("says a share and a window, and never a token count or a date", () => {
     const text = words({ entitled: true, usage: ent().usage });
     expect(text).toBe(copy.allowance.left(78, 30));
+    // The window is the one just ELAPSED: `tokensUsed` is spend already on the
+    // clock, over a period that rolls rather than resets. It needs a literal of
+    // its own, because every positive assertion on this line — here and in the
+    // tests below — compares it to the same copy function that produced it, so a
+    // direction flipped in the copy moves both sides together and stays green.
+    expect(text).toContain("the last 30 days");
     // Tokens are a unit nobody thinks in and render nowhere else in the
     // product; a rolling window has no reset to name.
     for (const leak of ["22000", "100000", "token", "resets", "renews"]) {
@@ -179,6 +185,16 @@ describe("one word for one thing", () => {
     // quantities.
     expect(copy.allowance.spent().toLowerCase()).toContain("limit");
     expect(copy.ai.quota().toLowerCase()).toContain("limit");
+    // The second sentence of `spent` is the load-bearing half its docstring
+    // says it is, and its direction is one token wide. Every other assertion on
+    // it — `toContain(copy.allowance.spent())` and `toBe(copy.allowance.spent())`
+    // — compares the line to the function that produced it, so flipping "next"
+    // to "last" moved both sides together and stayed green.
+    //
+    // The window ROLLS: nothing renews on a date, use falls off the back of it,
+    // and the refill is therefore always ahead. Telling somebody who has just
+    // hit their limit that it freed up in the past leaves them nothing to do.
+    expect(copy.allowance.spent()).toContain("over the next few days");
     // And the 429 names the door that answers what it provokes.
     expect(copy.ai.quota()).toContain("/allowance");
   });

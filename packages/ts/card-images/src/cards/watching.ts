@@ -60,6 +60,21 @@
 // member (the whole defence), `completedAt` (nothing is paid out for finishing),
 // and `total` (per-member, two members may honestly disagree, and it publishes a
 // run length nobody typed).
+//
+// ## Adding a field to this spec is a wire change
+//
+// `@pendi/bot-core` MIRRORS `WatchingCardSpec` rather than importing it, and
+// deliberately: it is a chat SDK embedded from npm, with no use for satori, a
+// wasm rasteriser and five typefaces. So a field added here is a field the bot
+// keeps not sending, no `tsc` on either side notices, and the mint route's
+// consent parse rejects the spec into a 403 that bot-core swallows by design —
+// `/compare card` degrades to words permanently, with nothing logged. It has
+// cost that twice.
+//
+// `apps/pendi/api/src/cards/cards.mirror.spec.ts` compares this file's
+// declarations against bot-core's copy and is where that now goes red. Add the
+// field to the mirror in the same change; the guard is the reminder, not the
+// substitute.
 
 import { box, type CardNode, text } from "../node.js";
 import type { CardDefinition } from "../render.js";

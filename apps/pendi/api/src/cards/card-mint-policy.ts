@@ -124,6 +124,16 @@ export const SELF_ONLY_CARD_KINDS: ReadonlySet<string> = new Set([
  * reads only the fields the ruling turns on. That tolerance also means a client
  * still sending the old `memberIds` is not rejected for it; it is simply not
  * read, so a leftover declaration cannot widen whose rows a card may carry.
+ *
+ * **Requiring one more field here is a WIRE change, and `cards.mirror.spec.ts`
+ * is what makes it behave like one.** `@pendi/bot-core` mirrors the card's spec
+ * rather than importing it — a chat SDK has no use for satori and five fonts —
+ * so neither side's `tsc` sees the two drift apart, and a field added here that
+ * the mirror does not send arrives absent, fails this parse, 403s, and is
+ * swallowed into a permanently picture-less `/compare card` with nothing logged.
+ * That has happened twice. The spec beside this file builds a spec out of the
+ * mirror's own field list and runs it through this schema, so the third time is
+ * a red test here rather than silence there.
  */
 export const WatchingCardMintFields = z.object({
   comparisonId: z.string().min(1),
