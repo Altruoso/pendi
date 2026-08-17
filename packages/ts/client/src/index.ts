@@ -683,9 +683,12 @@ export class PendiClient {
    *  arrive without inline coords (Google). Null covers every way this can fail
    *  to produce a point — an unresolved id (the server answers an empty body)
    *  and a failed request alike — because a picker that cannot place one
-   *  candidate should fall back to the others rather than throw. It is the one
-   *  nullable read here that swallows a non-OK status; the rest surface it (see
-   *  {@link getTracker}). */
+   *  candidate should fall back to the others rather than throw. What is unique
+   *  here is the BLANKET catch: this is the only nullable read that turns any
+   *  non-OK into `null`. Others swallow the statuses they name and surface the
+   *  rest — `getAvatarUrl` hides a 403 exactly as it hides a 404 — so read the
+   *  one you are calling rather than assuming a rejection is the only way it
+   *  reports a failure (see {@link getTracker}). */
   async placeDetails(
     id: string,
     opts: { session?: string; language?: string } = {},
@@ -1593,8 +1596,8 @@ export class PendiClient {
    * One tracker with its series.
    *
    * **Against the API a missing tracker THROWS — it does not arrive as `null`.**
-   * `GET /tracker/:id` answers a row that is gone with a 404, and every non-OK
-   * response leaves this client as a {@link PendiApiError} carrying `.status`.
+   * `GET /tracker/:id` answers a row that is gone with a 404, and this method
+   * surfaces every non-OK as a {@link PendiApiError} carrying `.status`.
    * So "the tracker was deleted" is `err.status === 404` on the rejection path,
    * and a caller who writes `(await getTracker(id)) ?? gone` has written a branch
    * the server can never take.
@@ -2798,8 +2801,10 @@ export class PendiClient {
    * special door — they add it to their playlist the ordinary way, then send the
    * id HERE. Not to {@link bindMediaComparisonMedia}: that call is for members,
    * and it refuses a row that is still pending. This one takes the same
-   * `mediaId` and does the joining and the binding together. Or they accept as a
-   * watcher now and bind once they are in.
+   * `mediaId` and does the joining and the binding together. Accepting as a
+   * watcher now and binding once they are in is the other route, but only for
+   * somebody invited to WATCH — a participant invitee sending an empty body is
+   * refused, as the paragraph above says.
    *
    * Which one the viewer was invited as is on their OWN member row's `kind`,
    * carried on the pending row itself.

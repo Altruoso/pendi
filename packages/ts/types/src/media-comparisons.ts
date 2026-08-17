@@ -326,8 +326,11 @@ export type UpdateMediaComparisonRequest = z.infer<
  * Somebody who does not track the title yet has no id to send and needs no new
  * door: they add it to their playlist the ordinary way (`TrackMediaRequest`).
  * WHICH call then carries the id is the distinction above — still holding an
- * invitation, they accept with it; already accepted, they bind with it. Or they
- * accept as a watcher now and bind whenever they like. Nothing about this
+ * invitation, they accept with it; already accepted, they bind with it. The
+ * two-step route (accept as a watcher now, bind once the title is on the
+ * playlist) is open only to somebody invited to WATCH: an empty body from a
+ * PARTICIPANT invitee is refused, so tracking the title first is not optional
+ * for them (see {@link AcceptMediaComparisonRequest}). Nothing about this
  * feature is reachable only through this call.
  *
  * `mediaId` stays REQUIRED: there is deliberately no way to spell "unbind" — a
@@ -359,6 +362,15 @@ export type BindMediaComparisonRequest = z.infer<
  * **Which form to offer is on the viewer's OWN member row's `kind`**, which a
  * PENDING row already carries — read it rather than building a form that can only
  * be refused.
+ *
+ * **This is the only door into a PENDING row, whichever kind it carries.**
+ * {@link BindMediaComparisonRequest} refuses one — it is a member's call — so a
+ * `mediaId` belongs here while the invitation is unanswered, and the service
+ * writes the acceptance and the binding in one statement rather than leaving a
+ * window where somebody counts as in with nothing to show. On a row that has
+ * already accepted, sending one is exactly a rebind — so a client that always
+ * sends the id HERE is never wrong, and one that always binds is wrong for
+ * every pending invitee.
  *
  * **The pairing is checked by the SERVICE with a `BadRequestException`, not a
  * `.refine()`** — the same reason as {@link CreateMediaComparisonRequest}.

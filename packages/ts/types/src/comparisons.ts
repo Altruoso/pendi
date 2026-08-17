@@ -374,6 +374,15 @@ export type BindComparisonTrackerRequest = z.infer<
  * {@link ComparisonMember}), which a PENDING row already carries — read it
  * rather than building a form that can only be refused.
  *
+ * **This is the only door into a PENDING row, whichever kind it carries.**
+ * {@link BindComparisonTrackerRequest} refuses one — it is a member's call — so
+ * a `trackerId` belongs here while the invitation is unanswered, and the service
+ * writes the acceptance and the binding in one statement rather than leaving a
+ * window where somebody counts as in with no series. On a row that has already
+ * accepted, sending one is exactly a rebind — so a client that always sends the
+ * id HERE is never wrong, and one that always binds is wrong for every pending
+ * invitee.
+ *
  * **The pairing is checked by the SERVICE with a `BadRequestException`, not a
  * `.refine()`** — the same reason as {@link CreateComparisonRequest}. Somebody
  * invited as a PARTICIPANT is refused without a `trackerId`: nobody is turned

@@ -146,7 +146,10 @@ member rows.
 **The server projects `owner` ONLY onto the requesting user's own member row**,
 and only when that user is the current steward; every other row says `member`.
 So searching the member list for "the one whose role is owner" finds either you
-or nobody, and "may I act?" is exactly: does MY OWN row say `owner`.
+or nobody, and "may I act **on the comparison**?" is exactly: does MY OWN row say
+`owner`. Not "may I leave?" — that one reads `owner` on the comparison, per the
+exception above, and an action menu that gates every item on `role` hides Leave
+from the heir it is meant for.
 
 That confinement is a privacy decision. If the flag rode on whichever member is
 steward, a viewer who is accepted and live and can see no steward anywhere would
