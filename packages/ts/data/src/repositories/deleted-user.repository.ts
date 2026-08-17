@@ -1,4 +1,5 @@
 import { BaseRepository } from "../base.repository";
+import { MAX_IN_LIST, queryInChunks } from "../internal/query";
 
 /**
  * Tombstone for a hard-deleted account.
@@ -25,14 +26,22 @@ export class DeletedUserRepository extends BaseRepository {
     );
   }
 
-  /** The subset of `ids` that belong to deleted accounts. */
+  /**
+   * The subset of `ids` that belong to deleted accounts.
+   *
+   * Chunked at {@link MAX_IN_LIST}: the conversation list asks this about the
+   * viewer's entire friends list at once, and a longer `IN` list stops using
+   * `deleted_user_user` and scans every tombstone in the deployment. The answer
+   * is a set, so chunk order is not observable.
+   */
   async filterDeleted(ids: string[]): Promise<Set<string>> {
-    if (!ids.length) return new Set();
-    const [rows] = await this.db.query<[string[]]>(
+    const rows = await queryInChunks<string>(
+      this.db,
+      ids,
+      "ids",
       `SELECT VALUE user FROM deleted_user WHERE user IN $ids;`,
-      { ids },
     );
-    return new Set(rows ?? []);
+    return new Set(rows);
   }
 
   /**

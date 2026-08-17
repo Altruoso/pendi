@@ -115,6 +115,108 @@ export async function runQuery(
 }
 
 /**
+ * How many ids one `WHERE <column> IN …` may carry before the planner stops
+ * using the index.
+ *
+ * Measured on the pinned engine (surrealdb/surrealdb:v3.1.3): a list of 32 ids
+ * or fewer plans as a `UnionIndexScan` — one `IndexScan` per id, through the
+ * column's index — and **33 flips the whole statement to a full `TableScan`**.
+ * The trigger is the LIST LENGTH, not the table size: walking the length from 1
+ * to 256 shows those two shapes and nothing in between, and the same flip
+ * happens on a four-row table and on a sixty-thousand-row one.
+ *
+ * That makes the naive one-statement batch worst exactly where it matters most,
+ * because the audiences that get near the limit are the ones that pass it — a
+ * story shared with forty friends, a message to a circle of sixty.
+ *
+ * Measured, not assumed. Against 60 000 availability rows over 2000 users,
+ * reading a date window (SurrealDB's own reported time, medians of seven,
+ * identical rows returned every time):
+ *
+ * ```
+ *   audience   one statement   chunked
+ *         32          7.4 ms    5.8 ms   <- last indexed length
+ *         33         26.3 ms    5.9 ms   <- one more id, 3.6x the cost
+ *         80         30.1 ms   12.2 ms
+ * ```
+ *
+ * The single-statement cost barely moves with the audience because it is
+ * scanning the whole table either way; the chunked cost tracks the audience,
+ * which is the thing actually being asked for. Note that chunking 33 ids beats
+ * the unchunked 32 — past the cliff, splitting is not a mitigation, it is
+ * simply the faster shape.
+ *
+ * ## EXPLAIN BEFORE YOU SPLIT — this does not apply to every long `IN` list
+ *
+ * **Not every batched read in this package chunks, and two deliberately must
+ * not.** The cliff exists only where the id column's OWN index was driving the
+ * plan. Where the statement's other predicates bind a different index, the id
+ * list is a filter the planner applies on top, there is no cliff to fall off,
+ * and splitting merely repeats that same seek once per chunk.
+ *
+ * The reads that chunk — availability marks, both device-token reads, the
+ * deleted-account tombstones, open companions, integration links — each plan as
+ * a `UnionIndexScan` through the `user` index. `StoryRepository.listActiveByAuthors`
+ * (served by `story_active`) and `ReleaseNoticeRepository.lastSentAtForUsers`
+ * (served by `release_notice_status`) do not, and chunking them measured **2.5x
+ * SLOWER** at an audience of 80. Both are pinned as single-statement by
+ * `in-list-chunking.test.ts`, with the numbers on the methods themselves.
+ *
+ * So: EXPLAIN the statement first. If the plan already ignores the id column's
+ * index, splitting is a regression wearing the costume of this fix.
+ */
+export const MAX_IN_LIST = 32;
+
+/**
+ * Split `ids` into index-usable chunks, deduplicated FIRST.
+ *
+ * The dedupe is not tidiness. A repeated id would otherwise land in two chunks
+ * and be answered twice, which double-counts wherever a caller appends rather
+ * than assigns — and, for the readers that resolve one value per user by taking
+ * the last row of an ordered result, it puts that user's rows in two separately
+ * ordered answers, so "newest wins" stops being true. One id, one chunk, is
+ * what lets every caller below merge chunk results without re-sorting per user.
+ */
+export function chunkIds(ids: readonly string[]): string[][] {
+  const unique = [...new Set(ids)];
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += MAX_IN_LIST) {
+    chunks.push(unique.slice(i, i + MAX_IN_LIST));
+  }
+  return chunks;
+}
+
+/**
+ * Run one `IN`-list read per chunk and concatenate the first statement's rows.
+ *
+ * `sql` must reference the id list through the parameter named `param`, and
+ * `extra` carries every other binding unchanged. The chunks go out concurrently
+ * rather than in a loop: the SDK multiplexes them over the one socket it already
+ * holds, so this is a pipeline and not a connection storm, while a serial loop
+ * would pay a full round trip per chunk.
+ *
+ * **Row ORDER across chunks is not the query's.** Each chunk applies its own
+ * `ORDER BY`, and this concatenates the answers in chunk order, so a caller that
+ * needs a total ordering has to restore it after merging. A caller that only
+ * needs an order WITHIN each user is already safe, because {@link chunkIds}
+ * guarantees a user's rows never span two chunks.
+ */
+export async function queryInChunks<T>(
+  db: Surreal,
+  ids: readonly string[],
+  param: string,
+  sql: string,
+  extra: Record<string, unknown> = {},
+): Promise<T[]> {
+  const chunks = chunkIds(ids);
+  if (!chunks.length) return [];
+  const answers = await Promise.all(
+    chunks.map((chunk) => db.query<[T[]]>(sql, { ...extra, [param]: chunk })),
+  );
+  return answers.flatMap(([rows]) => rows ?? []);
+}
+
+/**
  * The result of the last statement that produced a plain object carrying `key`.
  *
  * Statement results are addressed by WHAT THEY CARRY rather than by position:

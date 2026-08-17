@@ -130,23 +130,27 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS project_user ON project FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_step_project ON project_step FIELDS projectId;
     DEFINE INDEX IF NOT EXISTS time_slice_user ON time_slice FIELDS user;
-    -- Three indexes were renamed mid-development: SurrealDB picks between
-    -- candidate indexes by NAME ORDER, so a composite sorting before the
+    -- Three indexes were renamed mid-development. Where two candidates are
+    -- OTHERWISE EQUIVALENT for a predicate, SurrealDB breaks the tie by NAME
+    -- ORDER and takes the later name -- so a composite sorting before the
     -- single-column <table>_user was silently never chosen and every read fell
-    -- back to scanning the user's whole table. DEFINE ... IF NOT EXISTS never
-    -- drops the old name, so any database that saw the earlier revision still
-    -- carries them: dead weight maintained on every write, indexing a nested
-    -- path nothing queries. Idempotent, and safe to delete once no live
-    -- database predates the rename.
+    -- back to scanning the user's whole table. Name order is only the
+    -- TIE-BREAK, not the whole rule: see the block beside
+    -- tracker_comparison_member below for the case where it does not decide.
+    -- DEFINE ... IF NOT EXISTS never drops the old name, so any database that
+    -- saw the earlier revision still carries them: dead weight maintained on
+    -- every write, indexing a nested path nothing queries. Idempotent, and safe
+    -- to delete once no live database predates the rename.
     REMOVE INDEX IF EXISTS time_slice_container ON time_slice;
     REMOVE INDEX IF EXISTS progress_event_subject ON progress_event;
     DEFINE INDEX IF NOT EXISTS time_slice_user_container ON time_slice FIELDS user, containerId;
     DEFINE INDEX IF NOT EXISTS project_cadence_user ON project_cadence FIELDS user;
     DEFINE INDEX IF NOT EXISTS project_cadence_project ON project_cadence FIELDS projectId;
     -- The user+col composite the other three cohesion tables already have.
-    -- Named _user_project so it sorts AFTER project_cadence_user: the planner
-    -- picks by name order, and project_cadence_project sorts first while
-    -- carrying no user column, so it is never chosen for a scoped read.
+    -- Named _user_project so it sorts AFTER project_cadence_user: between two
+    -- equivalent candidates the planner takes the later name. (Not that
+    -- project_cadence_project was ever a rival for a user-scoped read -- it
+    -- carries no user column, so it cannot serve one at any name.)
     DEFINE INDEX IF NOT EXISTS project_cadence_user_project ON project_cadence FIELDS user, projectId;
     DEFINE INDEX IF NOT EXISTS progress_event_user ON progress_event FIELDS user;
     DEFINE INDEX IF NOT EXISTS progress_event_user_subject ON progress_event FIELDS user, subjectId, at;
@@ -210,30 +214,46 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     DEFINE INDEX IF NOT EXISTS tracker_comparison_owner ON tracker_comparison FIELDS owner;
     DEFINE INDEX IF NOT EXISTS tracker_comparison_audience ON tracker_comparison FIELDS audienceId;
     DEFINE INDEX IF NOT EXISTS tracker_comparison_member_comparison ON tracker_comparison_member FIELDS comparison;
-    -- Not optional, and not a "nice to have for later": every tracker write
-    -- asks "is this tracker bound to a comparison, and who therefore needs the
-    -- live update". Without it that question is a full scan of every
-    -- membership row in the deployment, on every single log.
+    -- ONE composite over (user, tracker), replacing the narrow pair this table
+    -- used to carry (#207). Every tracker write asks "is this tracker bound to a
+    -- comparison, and who therefore needs the live update" -- a question that
+    -- binds BOTH columns, on every single log.
     --
-    -- CORRECTION, and do not copy the shape below into a new table. This block
-    -- used to claim the narrow index "has to win alphabetically, and 'tracker' <
-    -- 'user'". That is BACKWARDS: verified on the pinned 3.1.3, where several
-    -- indexes cover a predicate column the planner takes the alphabetically LAST
-    -- one. So tracker_comparison_member_tracker sorting BEFORE
-    -- tracker_comparison_member_user means it is NEVER chosen for the two-column
-    -- lookup, which plans as a scan of the user index plus a filter -- the exact
-    -- failure the rename block near the top of this file records for
-    -- pursuit/time_slice, and the reason the fix there was a composite named to
-    -- sort AFTER (pursuit_user / pursuit_user_media).
+    -- Both old names are REMOVEd rather than left standing, the way
+    -- time_slice_container was. _tracker served nothing: no read in this
+    -- package filters on tracker alone, and for the two-column lookup the
+    -- planner took _user and filtered the rest. _user is superseded because
+    -- this composite LEADS with user, so it serves listByUser too.
     --
-    -- The tracker fix is tracked in #207 and deliberately NOT made here:
-    -- changing these two names is a behaviour change to a shipped feature and
-    -- belongs in its own change, with its own reindex. #207 carries the
-    -- controls, the true rule and the naming trap (_tracker_user would NOT work
-    -- -- it sorts before _user too). media_comparison_member_user_media below is
-    -- the corrected shape; follow that one.
-    DEFINE INDEX IF NOT EXISTS tracker_comparison_member_tracker ON tracker_comparison_member FIELDS tracker;
-    DEFINE INDEX IF NOT EXISTS tracker_comparison_member_user ON tracker_comparison_member FIELDS user;
+    -- Measured on the pinned 3.1.3 changing only the index shape: for a member
+    -- of 3000 comparisons the two-column read goes from 5230us
+    -- (IndexScan(_user) + Filter) to 234us (one seek, access ['user','tracker']),
+    -- medians of nine, returning identical rows.
+    --
+    -- Two things here are easy to get wrong. A watcher's row carries NO tracker
+    -- column at all, and the composite still covers it: verified on 3.1.3, a
+    -- prefix seek access ['user'] returns the rows whose second column is absent
+    -- alongside the bound ones, so dropping _user costs listByUser none of its
+    -- watchers. And the NAME matters only while a single-column competitor
+    -- exists -- also verified: a lone composite is chosen whatever it is called,
+    -- but where _user is ALSO defined the two-column read goes to whichever of
+    -- the two sorts later. _user_tracker sorts after _user, so it is chosen even
+    -- on a database that has not yet run the REMOVE above; _tracker_user would
+    -- not have been.
+    --
+    -- NAME ORDER IS THE TIE-BREAK, NOT THE RULE, and it is worth being exact
+    -- because an earlier revision of this block stated it backwards and was
+    -- believed. It decides only between candidates the planner already considers
+    -- equivalent for the predicate. Two measured counterexamples on this same
+    -- 3.1.3: given both _user and _user_tracker, a read binding ONLY user takes
+    -- the single-column _user -- the alphabetically EARLIER one -- because the
+    -- composite would serve it as a mere prefix; and release_notice takes
+    -- release_notice_status over release_notice_user_status for
+    -- WHERE user IN (...) AND status = ..., which is why chunking that read is a
+    -- pessimisation (see MAX_IN_LIST in internal/query.ts). EXPLAIN, then name.
+    REMOVE INDEX IF EXISTS tracker_comparison_member_tracker ON tracker_comparison_member;
+    REMOVE INDEX IF EXISTS tracker_comparison_member_user ON tracker_comparison_member;
+    DEFINE INDEX IF NOT EXISTS tracker_comparison_member_user_tracker ON tracker_comparison_member FIELDS user, tracker;
     -- Chat-platform links. Read two ways, both hot: by owner (the Settings
     -- list, and the purge) and by platform identity (every single bot command,
     -- which starts by asking "whose account is this?").
@@ -277,8 +297,9 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- write. Idempotent, and safe to delete once no database predates this.
     REMOVE INDEX IF EXISTS media_comparison_member_media ON media_comparison_member;
     REMOVE INDEX IF EXISTS media_comparison_member_user ON media_comparison_member;
-    -- ONE composite rather than the usual single-column pair, and the NAME is
-    -- load-bearing twice over.
+    -- ONE composite rather than the usual single-column pair, and a name picked
+    -- rather than fallen into. Both choices are explained below; only the first
+    -- is load-bearing today.
     --
     -- Why one: the hot lookup is "this row of mine just moved -- who is watching
     -- it with me and needs the update", which binds BOTH columns. (user, media)
@@ -287,13 +308,14 @@ export async function defineCoreSchema(db: Surreal): Promise<void> {
     -- a prefix of this one and be maintained on every write for nothing -- the
     -- call plan_conflict_decision_key already makes above.
     --
-    -- Why this name: where several indexes COVER a predicate column, 3.1.3
-    -- breaks the tie by taking the alphabetically LAST one. So a composite must
-    -- sort AFTER the single-column <table>_user to be chosen at all, which is
-    -- exactly what the rename block near the top of this file records
-    -- (pursuit_user / pursuit_user_media). _user_media satisfies it.
-    -- media_comparison_member_media_user would NOT: it sorts BEFORE _user, and
-    -- the planner would ignore it and scan.
+    -- Why this name: a composite competing with a single-column <table>_user
+    -- must sort AFTER it to be chosen for the two-column read, which is what the
+    -- rename block near the top of this file records (pursuit_user /
+    -- pursuit_user_media). Once the REMOVE above has run there is no _user left
+    -- to lose to -- verified on 3.1.3, a lone composite is chosen whatever it is
+    -- called -- so _user_media is the safe name rather than the only working
+    -- one: it is the one that also wins on a database that still carries the
+    -- removed index.
     DEFINE INDEX IF NOT EXISTS media_comparison_member_user_media ON media_comparison_member FIELDS user, media;
     -- A card image is FETCHED by record id (the id is the capability token, so
     -- that lookup needs no index of its own). These two serve the other jobs:
