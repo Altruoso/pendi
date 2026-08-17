@@ -411,16 +411,24 @@ describe("the ids the picture is minted against", () => {
   });
 
   it("declares exactly the people it draws, no more and no fewer", async () => {
-    // The mint route filters `memberIds` and CANNOT check `people`, whose rows
-    // carry a display name and no id. So the only thing making that check mean
-    // what it says is that these two sets are the same set — asserted here as
-    // sets, because the spec's own contract says the order is irrelevant.
+    // The mint route reads the ids off the drawn rows themselves, so the set it
+    // checks and the set it publishes are one set by construction rather than
+    // two kept in step. What is left to assert here is that every drawn row
+    // carries an id at all — a row without one is refused by the route, and
+    // `mintCard` swallows that into a permanently picture-less command.
+    // Asserted as a set, because the spec's own contract says order is
+    // irrelevant.
     const mint = vi.fn(async () => REF);
     await run("card", { what: "Frieren" }, { mint });
     const spec = specOf(mint);
 
-    expect(new Set(spec.memberIds)).toEqual(new Set([ALEX, ME, SAM]));
-    expect(spec.memberIds).toHaveLength(spec.people.length);
+    expect(new Set(spec.people.map((p) => p.id))).toEqual(
+      new Set([ALEX, ME, SAM]),
+    );
+    // One row per person and no duplicates: a set alone would not notice a row
+    // drawn twice, and `every` alone is vacuously true of no rows at all.
+    expect(spec.people).toHaveLength(3);
+    expect(spec.people.every((p) => p.id.length > 0)).toBe(true);
   });
 
   it("leaves out somebody the picture does not draw", async () => {
@@ -445,8 +453,10 @@ describe("the ids the picture is minted against", () => {
     await run("card", { what: "Frieren" }, { mint, progress });
     const spec = specOf(mint);
 
-    expect(spec.memberIds).not.toContain(invited);
-    expect(new Set(spec.memberIds)).toEqual(new Set([ALEX, ME, SAM]));
+    expect(spec.people.map((p) => p.id)).not.toContain(invited);
+    expect(new Set(spec.people.map((p) => p.id))).toEqual(
+      new Set([ALEX, ME, SAM]),
+    );
     expect(spec.people.map((p) => p.name)).not.toContain("Ines");
   });
 
