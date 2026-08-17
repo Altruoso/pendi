@@ -535,11 +535,31 @@ describe('a watching card', () => {
     progress: fakeCard('progress'),
     watching: fakeCard('watching'),
   };
+  /**
+   * A `watching` spec, where WHO IT NAMES is said exactly once — in the rows the
+   * picture is drawn from.
+   *
+   * `draws` used to be a `memberIds` list sitting beside `people`, and the two
+   * could disagree; there is no longer anywhere for them to disagree. The rows
+   * are the minimum a drawn person is: an id, which is what the policy rules on.
+   * `fakeCard('watching')` reads only `title`, so nothing here has to be
+   * drawable — `cards.render.spec.ts` is where the real card checks that half.
+   *
+   * A viewer who is drawn in no row is a WATCHER, which is why `draws` defaults
+   * to the viewer rather than being required to contain them: a watcher binds
+   * nothing, appears nowhere, and their own standing is checked by the
+   * accepted-member and live-consent refusals rather than by appearing here.
+   */
   const spec = (
     comparisonId: string,
     viewerId: string,
-    memberIds: string[] = [viewerId],
-  ) => ({ title: 'Show', comparisonId, viewerId, memberIds });
+    draws: string[] = [viewerId],
+  ) => ({
+    title: 'Show',
+    comparisonId,
+    viewerId,
+    people: draws.map((id) => ({ id })),
+  });
 
   it('mints for an accepted, live member drawn to their own frontier', async () => {
     const w = build(watchingRegistry);
@@ -597,6 +617,43 @@ describe('a watching card', () => {
     expect(w.rows.mint).not.toHaveBeenCalled();
   });
 
+  it('refuses when the comparison row is gone but its membership rows are not', async () => {
+    // The comparison-exists guard on its own, and it had no test of its own
+    // before this one. (Named rather than numbered: `card-mint-policy.ts`
+    // numbers four refusals and this guard is not one of them, so a number here
+    // would mean a different thing in each file that used it.)
+    //
+    // The unknown-comparison case above reaches it — but an unknown comparison
+    // has no member rows either, so `mine` is undefined and the accepted-member
+    // refusal answers first. That case therefore passes with the `!comparison`
+    // guard deleted, which is a mutation the suite used to survive.
+    //
+    // Rows outliving their parent is a real state — a delete that did not
+    // finish, one table restored without the other — and it is the only shape
+    // that gets PAST the accepted-member refusal with nothing to compare
+    // against: the minter is present and `accepted`, so the comparison's own
+    // absence is all that is left to refuse them. Without the guard,
+    // `liveMemberIds` is handed a null comparison and the route answers a 500
+    // instead of the one refusal every other path answers.
+    const w = build(watchingRegistry);
+    w.rosters.set(CMP, [
+      {
+        user: OWNER,
+        status: 'accepted',
+        role: 'owner',
+        joinedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    // The fixture really is the orphan this test claims, not a comparison that
+    // happens to exist under another key.
+    expect(w.comparisons.get(CMP)).toBeUndefined();
+
+    await expect(
+      w.svc.mint(OWNER, req('watching', spec(CMP, OWNER)), ROOT),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.rows.mint).not.toHaveBeenCalled();
+  });
+
   it('refuses a pending member who names only people they are allowed to name', async () => {
     // The `accepted` refusal on its own, out of every other check's shadow.
     //
@@ -608,11 +665,11 @@ describe('a watching card', () => {
     // the reason an invitation is not yet permission to publish a picture of
     // the group.
     //
-    // The sibling test below uses this person's DEFAULT `memberIds` — which is
-    // themselves — and a pending member naming themselves is already caught by
-    // check 4, since a pending row is not `nameable`. So that case would pass
-    // with this check deleted, and proves nothing about it. Naming somebody
-    // else, who is accepted and visible, is what isolates it.
+    // The sibling test below draws this person's DEFAULT row — themselves — and
+    // a pending member drawing themselves is already caught by check 4, since a
+    // pending row is not `nameable`. So that case would pass with this check
+    // deleted, and proves nothing about it. Drawing somebody else, who is
+    // accepted and visible, is what isolates it.
     const w = build(watchingRegistry);
     w.friendComparison(CMP, OWNER, [FRIEND]);
     w.rosters.get(CMP)?.push({
@@ -674,9 +731,9 @@ describe('a watching card', () => {
     expect(w.rows.mint).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses a lapsed member even when the card names nobody at all', async () => {
+  it('refuses a lapsed member even when the card draws nobody at all', async () => {
     // The same rule with the visibility filter taken out of the picture
-    // entirely: an empty `memberIds` satisfies "every named member is visible"
+    // entirely: an empty `people` satisfies "every drawn member is visible"
     // vacuously, so this passes if and only if the minter's OWN standing is
     // checked on its own account.
     const w = build(watchingRegistry);
@@ -710,6 +767,58 @@ describe('a watching card', () => {
     await expect(
       w.svc.mint(OWNER, req('watching', spec(CMP, OWNER, [OWNER])), ROOT),
     ).resolves.toBeDefined();
+  });
+
+  // ── The drawn set IS the checked set ──────────────────────────────────────
+
+  it('judges a card by the rows it draws, not by a list beside them', async () => {
+    // #52, as the exploit actually ran, and the mint that must still work.
+    //
+    // A circle-scope comparison keeps a blocked pair BOTH live — blocking severs
+    // a friendship and correctly leaves a shared circle alone — so every other
+    // refusal passes here and only the per-viewer visibility filter can fire:
+    // the frontier is the minter's own, the comparison exists, and they are
+    // `accepted` and live. That is what makes this test about the derivation and
+    // not about a neighbour's coverage.
+    //
+    // What this pins is that a row's ID cannot escape the filter. It does NOT
+    // pin the LABEL, which nothing checks — see the bound in
+    // `card-mint-policy.ts`.
+    const w = build(watchingRegistry);
+    w.circleComparison(CMP, OWNER, [FRIEND]);
+    w.blockedFor.set(OWNER, [FRIEND]);
+
+    const exploit = {
+      title: 'Show',
+      comparisonId: CMP,
+      viewerId: OWNER,
+      // Everything the old declaration said, still said — and deliberately
+      // narrower than the picture. The server must not read it; if it did, this
+      // spec would pass exactly as it used to.
+      memberIds: [OWNER],
+      // FRIEND appears ONLY here, in the rows the picture is drawn from, under
+      // a display name that resolves to nobody. That was the whole exploit: a
+      // row labelled with somebody who had blocked the minter, drawn from a
+      // position held before the block, vouched for by a list that omitted them.
+      people: [
+        { id: OWNER, name: 'Robin' },
+        { id: FRIEND, name: 'S' },
+      ],
+    };
+
+    await expect(
+      w.svc.mint(OWNER, req('watching', exploit), ROOT),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.rows.mint).not.toHaveBeenCalled();
+
+    // …and the other direction, from the SAME spec: lift the block and nothing
+    // about the card changes, so it mints. Without this the test above would
+    // pass for a policy that refused every watching card ever built.
+    w.blockedFor.delete(OWNER);
+    await expect(
+      w.svc.mint(OWNER, req('watching', exploit), ROOT),
+    ).resolves.toBeDefined();
+    expect(w.rows.mint).toHaveBeenCalledTimes(1);
   });
 
   it('fails closed to only yourself when the block list cannot be read', async () => {
@@ -767,13 +876,32 @@ describe('a watching card', () => {
     const w = build(watchingRegistry);
     w.friendComparison(CMP, OWNER, [FRIEND]);
 
+    const rows = [{ id: OWNER }];
     for (const bad of [
       { title: 'Show' }, // nothing at all
-      { title: 'Show', comparisonId: CMP, memberIds: [OWNER] }, // no viewerId
-      { title: 'Show', viewerId: OWNER, memberIds: [OWNER] }, // no comparison
-      { title: 'Show', comparisonId: CMP, viewerId: OWNER }, // no memberIds, so
-      // the block rule would have nothing to filter and would pass vacuously
-      { title: 'Show', comparisonId: '', viewerId: OWNER, memberIds: [OWNER] },
+      { title: 'Show', comparisonId: CMP, people: rows }, // no viewerId
+      { title: 'Show', viewerId: OWNER, people: rows }, // no comparison
+      { title: 'Show', comparisonId: CMP, viewerId: OWNER }, // no `people`, so
+      // the block rule would have nothing to derive from and would pass
+      // vacuously — the same fail-closed reason the old `memberIds` had
+      { title: 'Show', comparisonId: '', viewerId: OWNER, people: rows },
+      // A drawn row that will not say whose it is. This is the shape the fix
+      // exists for: it is a perfectly drawable person (the card needs only a
+      // name, a joinedAt and a point) and the policy cannot rule on it, so it
+      // is refused rather than drawn unchecked.
+      {
+        title: 'Show',
+        comparisonId: CMP,
+        viewerId: OWNER,
+        people: [{ id: OWNER }, { name: 'Sam' }],
+      },
+      // …and an id that is present but empty says no more than an absent one.
+      {
+        title: 'Show',
+        comparisonId: CMP,
+        viewerId: OWNER,
+        people: [{ id: '' }],
+      },
       null,
     ]) {
       await expect(

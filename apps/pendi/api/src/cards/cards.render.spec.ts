@@ -301,26 +301,29 @@ describe('the shipped watching card, against the real mint policy', () => {
   /**
    * A spec the REAL card can draw and the REAL policy can check.
    *
-   * Both halves matter. `people` is what `watchingCard.draw`/`alt` read, and the
-   * three identity fields are what the policy reads; a spec satisfying only one
-   * of them is the exact failure this file exists to catch.
+   * Both halves matter, and `people` is now where they MEET: `watchingCard.draw`
+   * and `alt` read each row's `name` and `point`, the policy reads each row's
+   * `id`, and there is no longer a second field naming people for one of them to
+   * be checked against while the other draws something else. A spec satisfying
+   * only one half is the exact failure this file exists to catch.
    */
   const watchingSpec = (
     over: Partial<WatchingCardSpec> = {},
   ): WatchingCardSpec => ({
     comparisonId: CMP,
     viewerId: OWNER,
-    memberIds: [OWNER, FRIEND],
     title: 'Dungeon Meshi',
     unit: 'episodes',
     people: [
       {
+        id: OWNER,
         name: 'Robin',
         joinedAt: '2026-01-01T00:00:00.000Z',
         point: { kind: 'open', furthest: 6 },
         you: true,
       },
       {
+        id: FRIEND,
         name: 'Sam',
         joinedAt: '2026-01-02T00:00:00.000Z',
         point: { kind: 'covered', lastWatched: 'Aug 3, 2025' },
@@ -374,22 +377,39 @@ describe('the shipped watching card, against the real mint policy', () => {
 
   // ── Refusal 1: a spec the card can draw but the policy cannot check ───────
   it('refuses a spec the card draws perfectly but that says nothing checkable', async () => {
-    // THE trap this merge exists to close. Strip the three identity fields and
-    // what is left is a completely valid drawing input — `alt` reads it without
+    // THE trap this merge exists to close. Strip the identity fields and what is
+    // left is a completely valid drawing input — `alt` reads it without
     // complaint — so nothing before the policy objects. Had the card shipped
     // without those fields, this is the shape every real mint would have had,
     // and every one of them would have answered 403.
+    //
+    // Both halves of the identity are stripped, because they now fail
+    // differently: dropping `comparisonId`/`viewerId` leaves the policy with no
+    // question to ask, while dropping the per-row `id` leaves it a question with
+    // no subject. The card cannot tell the difference — it draws a name and a
+    // point either way — which is exactly why the parse has to.
     const { svc, rows } = buildWatching();
     const drawable = watchingSpec();
-    const { comparisonId, viewerId, memberIds, ...rest } = drawable;
-    expect(comparisonId && viewerId && memberIds).toBeTruthy();
+    const { comparisonId, viewerId, ...rest } = drawable;
+    expect(comparisonId && viewerId).toBeTruthy();
+    // The whole spec with ONLY the row ids removed, so this case is refused by
+    // the missing ids and by nothing else — `comparisonId` and `viewerId` are
+    // both still there and both still correct.
+    const anonymous = {
+      ...drawable,
+      people: drawable.people.map(({ id, ...person }) => {
+        expect(id).toBeTruthy();
+        return person;
+      }),
+    };
 
-    // The card is perfectly happy with it — that is the whole hazard.
-    expect(cardRegistry().watching.alt(rest)).toContain('Dungeon Meshi');
-
-    await expect(svc.mint(OWNER, mintReq(rest), ROOT)).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
+    for (const bad of [rest, anonymous]) {
+      // The card is perfectly happy with it — that is the whole hazard.
+      expect(cardRegistry().watching.alt(bad)).toContain('Dungeon Meshi');
+      await expect(svc.mint(OWNER, mintReq(bad), ROOT)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    }
     expect(rows.mint).not.toHaveBeenCalled();
   });
 
@@ -402,22 +422,26 @@ describe('the shipped watching card, against the real mint policy', () => {
     expect(rows.mint).not.toHaveBeenCalled();
   });
 
-  // ── Refusal 3: naming somebody the minter may not name ────────────────────
-  it('refuses to name somebody who has blocked the minter, and mints without them', async () => {
+  // ── Refusal 3: drawing somebody the minter may not name ───────────────────
+  it('refuses to draw somebody who has blocked the minter, and mints without them', async () => {
     const { svc, rows, setBlocked } = buildWatching();
     setBlocked([FRIEND]);
 
+    // Sam's id lives on Sam's DRAWN ROW, so the refusal and the picture are
+    // reading one array. Against the real card this is the composition that
+    // matters: there is no spec that draws this row and is checked as though it
+    // did not, because there is nothing else for the policy to be checking.
     await expect(
       svc.mint(OWNER, mintReq(watchingSpec()), ROOT),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(rows.mint).not.toHaveBeenCalled();
 
-    // And the same person, naming only themselves, is still served — the
+    // And the same person, drawing only themselves, is still served — the
     // refusal is about who appears, not about them.
     const alone = watchingSpec({
-      memberIds: [OWNER],
       people: [
         {
+          id: OWNER,
           name: 'Robin',
           joinedAt: '2026-01-01T00:00:00.000Z',
           point: { kind: 'open', furthest: 6 },
@@ -428,6 +452,73 @@ describe('the shipped watching card, against the real mint policy', () => {
     const ref = await svc.mint(OWNER, mintReq(alone), ROOT);
     expect(ref.alt).toContain('you on 6');
     expect(ref.alt).not.toContain('Sam');
+  });
+
+  // ── #52: no row reaches a pixel without reaching the filter ───────────────
+  it('refuses a row it would really have drawn, with nothing else in the spec naming them', async () => {
+    // The exploit as it ran, put in front of the shipped card rather than a
+    // stub — because the thing that made it exploitable was that the card was
+    // perfectly happy to draw a row the policy never saw.
+    //
+    // Isolation: this fixture's friendship edge stays accepted through a block
+    // (blocking severs the friendship in production, but a circle or a grown
+    // friend-scope comparison leaves both parties live), so the frontier,
+    // comparison-exists, accepted-member and live-consent refusals all pass and
+    // only the visibility filter can fire. Named rather than numbered: this
+    // file's own section headers count its tests, `card-mint-policy.ts` numbers
+    // four rules, and the two do not line up.
+    //
+    // **What is refused here is the ID, not the string 'S'.** `name` is free
+    // client text checked by nothing, so the identical alt is still mintable by
+    // captioning the minter's OWN row 'S'. That is forgery rather than
+    // disclosure and `card-mint-policy.ts` carries the bound; do not read the
+    // assertion below as saying this picture cannot exist.
+    const { svc, rows, setBlocked } = buildWatching();
+    setBlocked([FRIEND]);
+
+    const exploit = {
+      ...watchingSpec({
+        people: [
+          {
+            id: OWNER,
+            name: 'Robin',
+            joinedAt: '2026-01-01T00:00:00.000Z',
+            point: { kind: 'open', furthest: 6 },
+            you: true,
+          },
+          // The blocked person, under an initial that resolves to nobody, at a
+          // position retained from before the block.
+          {
+            id: FRIEND,
+            name: 'S',
+            joinedAt: '2026-01-02T00:00:00.000Z',
+            point: { kind: 'open', furthest: 3 },
+          },
+        ],
+      }),
+      // The old declaration, still present and still naming only the minter.
+      // The server does not read it, so it cannot vouch for the row above.
+      memberIds: [OWNER],
+    };
+
+    // The real card is delighted to publish that row — that is the hazard, and
+    // the assertion has to come from the shipped `alt` rather than be asserted
+    // about it, or this test proves only that a stub said yes.
+    expect(cardRegistry().watching.alt(exploit)).toContain('S on 3');
+
+    await expect(
+      svc.mint(OWNER, mintReq(exploit), ROOT),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(rows.mint).not.toHaveBeenCalled();
+
+    // The other direction, from the identical spec: lift the block and the
+    // picture mints and says exactly what it always would have. Without this
+    // the refusal above is satisfied by a policy that refuses everything.
+    setBlocked([]);
+    const ref = await svc.mint(OWNER, mintReq(exploit), ROOT);
+    expect(ref.alt).toContain('S on 3');
+    const served = await svc.renderById(ref.id);
+    expect(served?.png.subarray(0, 8)).toEqual(PNG_MAGIC);
   });
 
   // ── Every shipped card, not just the reference one ────────────────────────

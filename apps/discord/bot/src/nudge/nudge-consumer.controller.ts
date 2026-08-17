@@ -24,11 +24,19 @@
 //
 // That bound is what makes the symptom that legible, and it is worth knowing
 // why: Nest's default prefetch is 0, meaning UNLIMITED, and under that default a
-// non-acking consumer never stops receiving at all. Nothing appears to be wrong
-// until the unacknowledged messages age out against the queue's TTL and vanish —
-// a slower, quieter version of the same failure with no threshold to observe. So
-// the ack sits in a `finally`: after a delivery, after a decision not to
-// deliver, and after a thrown handler alike.
+// non-acking consumer never stops receiving at all. Nor does the queue's TTL
+// clean up after it — `x-message-ttl` expires messages waiting in the READY
+// state, and a delivered-but-unacked message has left it, so it is not expired
+// while it is outstanding. It stays owned by the channel until the channel
+// closes, at which point the whole outstanding set is requeued at once — and
+// then almost entirely dropped, because a requeued message keeps its ORIGINAL
+// expiry, and anything already past `CHAT_NUDGE_TTL_MS` is discarded when it
+// reaches the head rather than redelivered. So the unbounded version of this
+// failure has no threshold to observe at ANY point: nothing looks wrong, the
+// backlog is invisible while it grows, and what it finally costs is silence
+// rather than a burst — every nudge held longer than ten minutes gone without a
+// line anywhere. So the ack sits in a `finally`: after a delivery, after a
+// decision not to deliver, and after a thrown handler alike.
 //
 // **Nothing is ever nacked or requeued**, and that is the same decision rather
 // than a second one. A nudge is worth ten minutes ("your block starts in ten
