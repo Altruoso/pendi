@@ -98,20 +98,33 @@ export const SELF_ONLY_CARD_KINDS: ReadonlySet<string> = new Set([
  *    can compare the two and refuse when they differ. A spec that simply omitted
  *    it would be one the server had to TRUST to have been built for the right
  *    person.
- *  - `memberIds` — every person the picture names. Without it the block rule is
- *    unenforceable: the server would know the minter is entitled to SOMETHING
- *    and have no way to say who may appear in it, and its only fail-closed move
- *    would be to refuse any comparison containing a blocked pair, including for
- *    the members that pair has nothing to do with.
+ *  - `people`, each row carrying an `id` — **the array the picture is DRAWN
+ *    from, read here as the statement of who the card names.** This used to be a
+ *    separate `memberIds` list, and separating them was the defect: the rule
+ *    filtered the list while the picture was drawn from `people`, whose rows
+ *    carried a display name and no id, so a spec could declare `memberIds:
+ *    [self]`, pass every check, and draw a row labelled with somebody who had
+ *    blocked the minter. Reading the ids OFF the drawn rows makes the checked
+ *    set and the drawn set the same set, and there is no longer a second field
+ *    in which to say something different.
+ *
+ * A row without an id is unresolvable — a display name is not an identity, two
+ * people may share one, and nobody can be looked up by one — so the parse
+ * requires it and a spec missing one is refused rather than drawn unchecked.
+ * `people: []` is allowed and means the picture names nobody: a watcher all of
+ * whose participants are hidden gets a real card saying so, and the minter's own
+ * standing is still checked on its own account by refusals 2 and 3.
  *
  * Zod objects ignore unknown keys, which is what keeps this from becoming a
  * second declaration of the card's spec — the card owns its own shape, and this
- * reads only the fields the ruling turns on.
+ * reads only the fields the ruling turns on. That tolerance also means a client
+ * still sending the old `memberIds` is not rejected for it; it is simply not
+ * read, so a leftover declaration cannot widen what a card may name.
  */
 export const WatchingCardMintFields = z.object({
   comparisonId: z.string().min(1),
   viewerId: z.string().min(1),
-  memberIds: z.array(z.string().min(1)),
+  people: z.array(z.object({ id: z.string().min(1) })),
 });
 
 /** Verifies that `userId` may mint `spec`. Throws to refuse; returns to allow. */
@@ -142,26 +155,33 @@ export interface CardMintPolicy {
  *     not the same fact as the relationship it was granted under still existing.
  *     Someone who has been unfriended or has left the circle would otherwise get
  *     the single un-withdrawable read in the whole feature.
- *  4. **Every person the card names must be visible to the minter** —
+ *  4. **Every person the card DRAWS must be visible to the minter** —
  *     {@link visibleMemberIds}, which subtracts blocks in both directions and
  *     fails closed to "only yourself" when the block list cannot be read. Blocks
  *     sever a friendship but correctly leave a shared circle intact, so in a
  *     circle-scope comparison a blocked pair both stay live; without this the
  *     blocker's name and position could be published by the person they blocked.
- *     Named members must also be `accepted`: drawing somebody who has not agreed
+ *     Drawn members must also be `accepted`: putting somebody who has not agreed
  *     to be in the comparison into a picture posted in a channel is the same
  *     hazard one step earlier.
  *
- * Checks 3 and 4 overlap for a minter naming only themselves — a lapsed member
+ *     **"Draws" is meant literally, and that is the whole of the fix for #52.**
+ *     The set checked here is derived from `spec.people` — the array the
+ *     renderer draws its rows from — rather than from a list declared beside it.
+ *     A row therefore cannot be drawn without being checked, because the drawing
+ *     IS the declaration. See {@link WatchingCardMintFields} for the separated
+ *     version this replaced and the exploit it left open.
+ *
+ * Checks 3 and 4 overlap for a minter drawing only themselves — a lapsed member
  * is absent from `live` and therefore from `nameable` too — but neither implies
  * the other, and the tests are written to separate them. Check 3 alone catches a
- * lapsed member naming somebody who IS still live, and one naming nobody at all;
- * check 4 alone catches a perfectly live member naming someone they have
+ * lapsed member drawing somebody who IS still live, and one drawing nobody at
+ * all; check 4 alone catches a perfectly live member drawing someone they have
  * blocked.
  *
- * **What this verifies, and what it cannot.** It verifies who the card SAYS it
- * names, and that the spec CLAIMS to have been drawn to the minter's own
- * frontier. It does NOT verify the numbers. `spec` arrives from the client and
+ * **What this verifies, and what it cannot.** It verifies who the card draws,
+ * and that the spec CLAIMS to have been drawn to the minter's own frontier. It
+ * does NOT verify the numbers. `spec` arrives from the client and
  * is stored verbatim, so a client that sets `viewerId` to itself and fills in
  * another member's `furthest` passes this gate. That is a real limit, and it is
  * written here rather than papered over because the next person to touch this
@@ -172,26 +192,23 @@ export interface CardMintPolicy {
  * attacker and data they lack; it is what keeps a public, un-withdrawable URL
  * from naming people the minter has no live relationship with.
  *
- * **`memberIds` is a DECLARATION, and nothing here binds it to what gets drawn.
- * This is the sharpest edge of the limit above and it is worth stating on its
- * own, because check 4 reads as stronger than it is.** The rule filters
- * `memberIds`; the picture is drawn from `WatchingCardSpec.people`, whose rows
- * carry a DISPLAY NAME and no id at all. The two are separate fields of one
- * client-supplied object, so a spec may legitimately declare `memberIds: [self]`
- * — which passes every check above — while `people` names somebody else. The
- * concrete case the block rule believes it prevents therefore still has a path:
- * a live member who has been blocked by S can omit S from `memberIds`, draw a
- * row labelled "S" with a position they retained from before the block, and
- * mint it.
+ * **The gap between the drawn set and the checked set is closed, and the shape
+ * of it is worth keeping** — check 4 used to read as stronger than it was.
+ * `WatchingCardSpec` carried a `memberIds` list beside `people`; the rule
+ * filtered the list, the picture was drawn from the array, and the array's rows
+ * carried a display name and no id. Two fields of one client-supplied object, so
+ * a spec could declare `memberIds: [self]` — passing every check above — while
+ * `people` drew somebody else. The concrete case the block rule believed it
+ * prevented had a path straight through it: a live member blocked by S omits S
+ * from `memberIds`, draws a row labelled "S" with a position they retained from
+ * before the block, and mints it.
  *
- * The exposure has the same bound as the numbers above — a minter can only draw
- * what they already hold, and a fabricated row is a picture anybody could have
- * made in any drawing program rather than a disclosure. But it is NOT what
- * check 4's own wording promises, and closing it needs the drawn set and the
- * checked set to be the same set: an id ON each `WatchingCardPerson`, with the
- * named set derived from `people` here instead of trusted from `memberIds`.
- * That is a change to a contract `@pendi/card-images` and the Discord bot both
- * build against, so it is recorded here rather than made in passing.
+ * The cure was not a stricter filter but deleting the second field. `people`
+ * rows carry an id, the named set is derived from them here, and no declaration
+ * survives for the two to disagree about. **The lesson generalises past this
+ * card: a check reading a field ADJACENT to the one that does the work checks
+ * nothing.** A future card that says who it is about anywhere other than in the
+ * material it draws has the same hole, whatever its policy looks like.
  *
  * **The obligation this passes to whoever builds the card.** One of two things
  * must be true, and the card author picks which:
@@ -223,11 +240,14 @@ export class WatchingCardMintPolicy implements CardMintPolicy {
   async authorize(userId: string, spec: unknown): Promise<void> {
     const parsed = WatchingCardMintFields.safeParse(spec);
     // A spec that cannot say which comparison it is of, whose view it was drawn
-    // to, or who it names cannot be checked — so it is refused rather than waved
-    // through. Fail-closed here matters as much as it does in the registry.
+    // to, or who is on each of its rows cannot be checked — so it is refused
+    // rather than waved through. Fail-closed here matters as much as it does in
+    // the registry, and it is why an id is REQUIRED on every drawn person: a row
+    // that declined to say whose it was would otherwise be a row nothing below
+    // could rule on.
     if (!parsed.success) throw new ForbiddenException(REFUSED);
 
-    const { comparisonId, viewerId, memberIds } = parsed.data;
+    const { comparisonId, viewerId, people } = parsed.data;
 
     // Check 1 first: it needs no database round trip, so an attacker asking for
     // somebody else's view learns nothing about whether the comparison exists.
@@ -260,8 +280,18 @@ export class WatchingCardMintPolicy implements CardMintPolicy {
         .filter((m) => m.status === 'accepted' && visible.has(m.user))
         .map((m) => m.user),
     );
-    for (const named of memberIds) {
-      if (!nameable.has(named)) throw new ForbiddenException(REFUSED);
+    // DERIVED from the drawn rows, never from a field beside them. `people` is
+    // the array the card's `draw` and `alt` build every row out of, so a row
+    // that reaches a pixel is a row that reached this loop — the property the
+    // separated `memberIds` could not have, however carefully a client built it.
+    //
+    // The card may draw FEWER rows than this: it caps the picture and says
+    // "+N more" for the overflow. So this checks a superset of what appears,
+    // which is the correct direction — the cap is a layout decision made after
+    // the fact, and a policy that trusted it would be trusting the client's
+    // array length to decide who gets checked.
+    for (const drawn of people) {
+      if (!nameable.has(drawn.id)) throw new ForbiddenException(REFUSED);
     }
   }
 }

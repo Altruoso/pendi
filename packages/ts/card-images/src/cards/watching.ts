@@ -110,6 +110,29 @@ export type WatchingCardPoint =
 
 /** One participant, as drawn. */
 export interface WatchingCardPerson {
+  /**
+   * The `userId` of the person on this row — `MediaComparisonMember.user`.
+   *
+   * **Nothing draws it, and that is exactly why it has to be here.** `draw` and
+   * `alt` read `name` and `point`; this field exists for the mint route, which
+   * has to answer "may the minter publish this person?" and cannot ask that of a
+   * display name — two people may share one, and nobody can be looked up by one.
+   *
+   * It sits ON the row rather than in a list beside `people`, and the list is
+   * what it replaces. `WatchingCardSpec` used to carry a separate `memberIds`
+   * that the mint route filtered against live consent; both were fields of one
+   * client-supplied object, so a spec could declare `memberIds: [self]`, pass
+   * every check, and still draw a row labelled with somebody who had blocked the
+   * minter. The checked set and the drawn set are one set now: a row cannot be
+   * drawn without being checked, because the drawing IS the declaration.
+   *
+   * Required on EVERY row, including the viewer's own. Exempting the `you` row
+   * would buy nothing — its id is already pinned by
+   * {@link WatchingCardSpec.viewerId}, which the route compares against the
+   * session — and would cost the property worth having, which is that every
+   * drawn row is checked with no clause after it.
+   */
+  id: string;
   /** Display name, from `PublicUser`. Unused for the viewer, who is "you". */
   name: string;
   /**
@@ -129,9 +152,10 @@ export interface WatchingCardSpec {
    * Which comparison this is a picture of.
    *
    * **Identity, not content — nothing here is ever drawn.** `draw` and `alt`
-   * read `title`, `people`, `unit` and `note` and nothing else, so this field
-   * and the two below cannot change a pixel or a word. They exist for a reader
-   * that is not this package.
+   * read `title`, `people[].name`, `people[].point`, `unit` and `note` and
+   * nothing else, so this field, {@link WatchingCardSpec.viewerId} and
+   * {@link WatchingCardPerson.id} cannot change a pixel or a word. They exist
+   * for a reader that is not this package.
    *
    * That reader is the mint route. A card image is served from an
    * unauthenticated URL for as long as its row lives, which makes minting the
@@ -142,10 +166,10 @@ export interface WatchingCardSpec {
    * It cannot ask that question of a spec that declines to say which comparison
    * it is of, so a spec without this is refused.
    *
-   * Required rather than optional on purpose. A `watching` spec missing any of
-   * these three parses fine and then 403s at mint — a runtime failure `tsc`
-   * cannot see. Making them required moves that failure to the compiler, at
-   * every site that builds one.
+   * Required rather than optional on purpose. A `watching` spec missing this,
+   * `viewerId`, or an id on any drawn person parses fine and then 403s at mint —
+   * a runtime failure `tsc` cannot see. Making them required moves that failure
+   * to the compiler, at every site that builds one.
    */
   comparisonId: string;
   /**
@@ -161,23 +185,6 @@ export interface WatchingCardSpec {
    * the minter was the viewer.
    */
   viewerId: string;
-  /**
-   * The `userId` of every person in {@link WatchingCardSpec.people}, in any
-   * order.
-   *
-   * **Not a duplicate of `people[].name`.** That is a display name from
-   * `PublicUser` — two people may share one, and nobody can be looked up by it.
-   * The block rule the mint route enforces is a question about identities, so
-   * without ids it has nothing to filter and passes vacuously: the server would
-   * know the minter is entitled to a picture of SOMETHING and have no way to say
-   * who is allowed to appear in it.
-   *
-   * Kept beside `people` rather than folded into it because a person's id is not
-   * a drawing input, and `RenderedCard.digest` covers the spec: threading ids
-   * through the row that carries `point` would put identity inside the thing
-   * whose only job is to describe a mark.
-   */
-  memberIds: string[];
   /**
    * The shared display title, from `MediaComparison.title`.
    *
@@ -195,6 +202,11 @@ export interface WatchingCardSpec {
    * this card sorts by `joinedAt` — so a caller need not pre-sort, and cannot
    * pre-rank. Join the progress array to the member list on `userId` before
    * building this: the two differ in length AND in tiebreaker.
+   *
+   * **This array is also the spec's statement of who the card names**, via each
+   * row's {@link WatchingCardPerson.id}, and the mint route derives its consent
+   * check from exactly this list. So a person appears here or they are not in
+   * the picture; there is no second field in which to say otherwise.
    *
    * A single entry is a complete answer, never an empty state.
    */

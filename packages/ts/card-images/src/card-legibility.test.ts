@@ -425,11 +425,17 @@ describe("what the cards can actually print", () => {
       {
         ...FIXTURES.watching,
         people: Array.from({ length: 9 }, (_, i) => ({
+          id: `user:person-${i}`,
           name: `Person ${i}`,
           joinedAt: `2026-07-0${i + 1}T10:00:00.000Z`,
           point: { kind: "open" as const, furthest: i },
           you: i === 0,
         })),
+        // These are not the fixture's people, so the fixture's `viewerId` is not
+        // theirs either. Nothing here draws it — but a spec whose `you` row and
+        // whose stated viewer are different people is one no mint route would
+        // pass, and a fixture nobody could mint is a bad thing to copy from.
+        viewerId: "user:person-0",
       },
     ],
   };
