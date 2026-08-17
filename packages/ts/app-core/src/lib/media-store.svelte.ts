@@ -112,10 +112,13 @@ class MediaStore {
 		// longer holds and leaves members UNCOVERED who should now be covered.
 		// `patch` is the one write path for an UPDATE; this is the other way a
 		// point moves, and it needs the same line. The server announces this one
-		// too — `DELETE /media/track/:id` fans out the same
-		// `media.comparison.changed` that a mark does, after the delete — under
-		// the same caveat noted in `patch`: nothing subscribes yet, so the local
-		// invalidate is what actually moves this client.
+		// too — untracking fans out the same `media.comparison.changed` that a
+		// mark does, after the delete, from `TrackedMediaService`, so the chat
+		// tool reaches it as well as `DELETE /media/track/:id` — and under the
+		// same reading as in `patch`: `media-comparisons.svelte.ts` does now
+		// subscribe, and this local invalidate is still not redundant, because it
+		// answers the viewer's own write without a round trip and is the only
+		// thing that answers it at all while the stream is down.
 		mediaComparisons.invalidateForMedia(t.id);
 		await this.load(true);
 	}
@@ -129,14 +132,15 @@ class MediaStore {
 		trackerState.invalidateSignal('media', id);
 		// Any comparison this row is bound to is now showing a stale position — the
 		// viewer's own, which is also what its spoiler gate measures everybody else
-		// against. The API publishes `media.comparison.changed` on this write now,
-		// and the marker is inside its own audience, so it would reach this user's
-		// OTHER devices — but nothing subscribes to it yet, which leaves this local
-		// invalidate the only thing that acts on the move. Narrowed to the two
-		// fields that move a position: a cover change or an `openToCompany` toggle
-		// moves nothing. The server deliberately does NOT narrow — it fires on the
-		// whole PATCH — so this line staying is not redundant with the cue even
-		// once something does subscribe.
+		// against. The API publishes `media.comparison.changed` on this write, and
+		// the marker is inside its own audience, so it reaches this user's OTHER
+		// devices — where `media-comparisons.svelte.ts` subscribes to it. This
+		// local invalidate is not redundant with that: it answers the viewer's own
+		// write immediately rather than after a round trip, and it is the only
+		// thing that answers it at all while the stream is down. Narrowed to the
+		// two fields that move a position: a cover change or an `openToCompany`
+		// toggle moves nothing. The server deliberately does NOT narrow — it fires
+		// on the whole PATCH — so the two are not the same line drawn twice.
 		if (input.watchedEpisodes !== undefined || input.completed !== undefined) {
 			mediaComparisons.invalidateForMedia(id);
 		}
