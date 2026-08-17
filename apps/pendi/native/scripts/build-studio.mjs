@@ -22,20 +22,14 @@ import { join } from 'node:path';
 
 const studioOut = fileURLToPath(new URL('../static/tree-studio/', import.meta.url));
 
-const built = spawnSync('pnpm', ['--filter', '@pendi/web', 'build:studio'], {
-	stdio: 'inherit',
-	env: { ...process.env, PENDI_STUDIO_OUT_DIR: studioOut }
-});
-if (built.error) {
-	console.error(built.error.message);
-	process.exit(1);
-}
-if (built.status !== 0) process.exit(built.status ?? 1);
-
-// Force readable modes on the copied tree. `cpSync` into a macOS Docker bind mount
-// (the dev container's `static/`) can read the written files back as `--w-------`,
-// so adapter-static's prerender walk then throws EACCES on `statSync`. An explicit
-// chmod sticks where the implicit copy mode doesn't; a no-op on a normal FS.
+// Force readable modes on BOTH trees this script puts in static/. Copying into a
+// macOS Docker bind mount (the dev container's `static/`) can read the written
+// files back as `--w-------`, so adapter-static's prerender walk then throws
+// EACCES on `statSync`. An explicit chmod sticks where the implicit copy mode
+// doesn't; a no-op on a normal FS. The built studio tree needs this as much as
+// the copied one: 27 of its 31 files are `tree-studio/public` copied verbatim by
+// vite's publicDir step — the same copy primitive — and only 4 (index.html plus
+// the assets/ chunks) are written by the bundler.
 function makeReadable(path) {
 	const st = statSync(path);
 	if (st.isDirectory()) {
@@ -45,6 +39,17 @@ function makeReadable(path) {
 		chmodSync(path, 0o644);
 	}
 }
+
+const built = spawnSync('pnpm', ['--filter', '@pendi/web', 'build:studio'], {
+	stdio: 'inherit',
+	env: { ...process.env, PENDI_STUDIO_OUT_DIR: studioOut }
+});
+if (built.error) {
+	console.error(built.error.message);
+	process.exit(1);
+}
+if (built.status !== 0) process.exit(built.status ?? 1);
+makeReadable(studioOut);
 
 const src = new URL('../../web/static/florasynth/', import.meta.url);
 const dest = new URL('../static/florasynth/', import.meta.url);

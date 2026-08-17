@@ -22,6 +22,7 @@ Thumbs.db
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# Tree Studio bundle (copied from @pendi/web by build:studio)
+# Tree Studio bundle (built from @pendi/web's sources by build:studio) and the
+# florasynth textures it copies from @pendi/web's static/
 static/tree-studio/
 static/florasynth/
