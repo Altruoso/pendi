@@ -31,10 +31,21 @@ const lookup: TokenLookup = (name) =>
 
 describe("oklch → sRGB", () => {
   // Clementine is the one colour in this system with an independently known
-  // answer: the Discord adapter carries it as `0xe1791b`, converted from
-  // `oklch(0.68 0.16 55)` when that constant was written. Landing on the same
-  // value proves the conversion against something nobody in this package chose.
-  it("reproduces the Clementine constant the Discord adapter already holds", () => {
+  // answer. `0xe1791b` is what `oklch(0.68 0.16 55)` was converted to by hand,
+  // outside this package, when the Discord adapter first hard-coded its embed
+  // edge — so landing on it proves the conversion against a value nobody here
+  // chose, which is the whole point of pinning it.
+  //
+  // **The adapter no longer holds this value**, and that is not drift: it now
+  // derives its palette from app.css and lifts three accents to a contrast
+  // floor against Discord's own chrome, clementine among them. The anchor here
+  // is the historical hand conversion, not whatever the adapter currently
+  // draws, so nothing about this test follows that palette. Do not "repair" it
+  // by copying the adapter's new constant — that value is deliberately NOT
+  // `oklch(0.68 0.16 55)`, so it would fail on every channel, and the only way
+  // to make it pass would be to loosen the one externally-anchored check this
+  // package has.
+  it("reproduces the hand conversion of Clementine done outside this package", () => {
     const hex = formatRgba(oklchToRgba(0.68, 0.16, 55));
     const [r, g, b] = [1, 3, 5].map((i) =>
       Number.parseInt(hex.slice(i, i + 2), 16),

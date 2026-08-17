@@ -181,6 +181,19 @@ export type WatchingCardPoint =
  *  caller, and a caller handing over a position-sorted array still gets a
  *  join-ordered picture. */
 export interface WatchingCardPerson {
+  /**
+   * Whose row this is — their `userId`.
+   *
+   * The mint route derives the set it checks against consent from these, so a
+   * row cannot reach a pixel without reaching the filter: the drawing IS the
+   * declaration. It replaced a `memberIds` list that sat beside `people` and
+   * was checked instead of it, which let a card name somebody the checked list
+   * did not mention.
+   *
+   * Required on EVERY row, including the viewer's own, so that every drawn row
+   * is checked with no clause after it.
+   */
+  id: string;
   name: string;
   joinedAt: string;
   point: WatchingCardPoint;
@@ -196,16 +209,22 @@ export interface WatchingCardPerson {
  * finishing), and per-member `total` (two members may honestly disagree, and it
  * publishes a run length nobody typed).
  *
- * **And three are deliberately REQUIRED**, below. This is the only card in the
- * package that names other people, so it is the only one the mint route has a
- * policy for, and a spec that declines to say which comparison it is of, whose
+ * **And three are deliberately REQUIRED**: `comparisonId`, `viewerId`, and an
+ * `id` on every row of {@link WatchingCardSpec.people}. This is the only card in
+ * the package that names other people, so it is the only one the mint route has
+ * a policy for, and a spec that declines to say which comparison it is of, whose
  * view it was drawn to, or who it names is one the server cannot check and
  * therefore refuses. They are required rather than optional so that omitting one
  * is a compile error here instead of a 403 this file would swallow into a
  * permanently picture-less command.
  *
- * None of the three is drawn. The renderer reads `title`, `people`, `unit` and
- * `note` and nothing else; these exist for a reader that is not the renderer.
+ * The third used to be a `memberIds` list beside `people`. It is a per-row id
+ * now because the two lists could disagree: the route filtered the list and the
+ * card published the rows, so a row could name somebody the filter never saw.
+ *
+ * None of the three is drawn. The renderer reads `title`, `people[].name`,
+ * `people[].point`, `unit` and `note` and nothing else; these exist for a reader
+ * that is not the renderer.
  */
 export interface WatchingCardSpec {
   /** Which comparison this is a picture of — `MediaComparison.id`, so membership
@@ -222,15 +241,6 @@ export interface WatchingCardSpec {
    * this is not the caller's own id.
    */
   viewerId: string;
-  /**
-   * The `userId` of every person drawn in {@link WatchingCardSpec.people}.
-   *
-   * Not a duplicate of `people[].name`: that is a display name two people may
-   * share and nobody can be looked up by, and the block rule the mint route
-   * enforces is a question about identities. Built from the same loop that
-   * builds `people`, so the declared set and the drawn set are the same set.
-   */
-  memberIds: string[];
   title: string;
   /** What is being counted — "episodes", "chapters". A point is still a point
    *  without a noun for it. */

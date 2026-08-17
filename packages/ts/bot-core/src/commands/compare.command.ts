@@ -664,17 +664,14 @@ async function renderWatchingCard(ctx: BotCtx, id: string): Promise<Reply> {
   // watcher, a pending invitee or somebody the payload did not carry — none of
   // whom is drawn, because the card draws positions and they have none.
   const people: WatchingCardPerson[] = [];
-  // Collected in the SAME loop, so the set the spec declares and the set the
-  // picture draws cannot come apart. The mint route filters `memberIds` against
-  // who the minter may still name, and it has no way to check `people` — whose
-  // rows carry a display name and no id — so the only thing making that check
-  // mean what it says is that these two are built together, here.
-  const memberIds: string[] = [];
   for (const m of c.members) {
     const p = positions.get(m.user.id);
     if (!p) continue;
-    memberIds.push(m.user.id);
     people.push({
+      // The row carries its own id, which is what the mint route filters
+      // against who the minter may still name. There is no second list to keep
+      // in step with this one: a row that is drawn is a row that was checked.
+      id: m.user.id,
       name: firstName(m.user.name),
       // The card sorts by this ITSELF and never by position, so a caller cannot
       // hand it a ranking even by accident.
@@ -706,7 +703,6 @@ async function renderWatchingCard(ctx: BotCtx, id: string): Promise<Reply> {
         {
           comparisonId: c.id,
           viewerId: me,
-          memberIds,
           title: c.title,
           unit: copy.playlist.partWord(c.mediaKind),
           people,
