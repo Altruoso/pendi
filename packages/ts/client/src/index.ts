@@ -3367,14 +3367,18 @@ export class PendiClient {
    * `watching` card is already made: only a member of the comparison whose
    * consent is still live (re-derived per mint from the friendship or circle
    * edge and the block list, never read off the membership row), naming only
-   * members visible to them — so its spec must carry `comparisonId`, `viewerId`
-   * and `memberIds` for any of that to be checkable.
+   * members visible to them — so its spec must carry `comparisonId`, `viewerId`,
+   * and an id on every drawn person for any of that to be checkable. The route
+   * checks each drawn row rather than a list declared beside the picture, so no
+   * row can be drawn without being checked. It binds **ids**: `people[].name` is
+   * free client text checked by nothing, so a card can display a name its minter
+   * is not entitled to; what it cannot do is carry an unauthorized identity.
    *
-   * That gate checks WHO a card may name, and that `viewerId` is the caller. It
-   * does NOT check the numbers in `spec`, which are stored verbatim — so a card
-   * carrying derived figures about other people needs the server to derive them
-   * instead, or a `verify` hook on the policy. See docs/CARD_IMAGES.md before
-   * adding one.
+   * That gate checks WHOSE ROWS a card may carry, and that `viewerId` is the
+   * caller. It does NOT check the numbers in `spec`, which are stored verbatim
+   * — so a card carrying derived figures about other people needs the server to
+   * derive them instead, or a `verify` hook on the policy. See
+   * docs/CARD_IMAGES.md before adding one.
    *
    * `appearance` is a SNAPSHOT, not a lookup — the picture is drawn in the
    * viewer's theme, and the row keeps what was rendered so an old link can never
