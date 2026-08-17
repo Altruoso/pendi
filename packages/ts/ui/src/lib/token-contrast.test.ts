@@ -53,6 +53,7 @@ import {
 	quantise,
 	relativeLuminance,
 	resolveRgba,
+	rgbaToOklab,
 	stylesheetCascade,
 	type Rgba,
 	type TokenLookup
@@ -415,13 +416,62 @@ describe('the kind family as a bar on its own surface', () => {
 	 * Note where the separation actually LIVES, since it is not where the erosion
 	 * came from: the three sit at 230°, 95° and 55°, so hue and chroma carry it
 	 * almost entirely. Giving Dawn's medium the same lightness as its low leaves
-	 * the pair at 0.1014 — unchanged to four places. This floor therefore bites on
-	 * a hue or chroma convergence, and a pure lightness flatten is the one shape
-	 * of collapse it would NOT catch.
+	 * the pair at 0.1014 — unchanged to four places. So this floor bites on a hue
+	 * or chroma convergence and NOT on a lightness flatten, which destroys a
+	 * different property entirely — the scale's ORDER, guarded separately below.
 	 */
 	it.each(CONCRETE_APPEARANCE_THEMES)(
 		'keeps the three energy levels tellable apart on %s',
 		(theme: ConcreteAppearanceTheme) => expectTellableApart(theme, ENERGY_LEVELS)
+	);
+
+	/**
+	 * The energy scale reads in the right DIRECTION: low < medium ≤ high.
+	 *
+	 * Distinctness is not order, and energy is the one family where order is part
+	 * of the meaning. DESIGN.md calls the levels "low (cool, restful), medium
+	 * (neutral-warm), high (warm, bright)", so a scale whose `medium` outshines
+	 * its `high` is not merely unusual — it says the opposite of what the document
+	 * promises, on a 4px edge whose whole job is to be read at a glance.
+	 *
+	 * **Unguarded, that inversion could return with every other test green**, and
+	 * it is the likeliest regression of the lot: `ensureContrast` moves LIGHTNESS
+	 * ONLY, so the sole axis the correction travels is the sole axis nothing else
+	 * here measures. Raise a raw `--energy-medium` above its `--energy-high` and
+	 * the ratios still clear 3:1, the pairwise separations still clear 0.03 (they
+	 * are carried by hue and chroma, per the note above), and the anti-drift pin
+	 * recomputes the mark from the mutated raw and agrees with it.
+	 *
+	 * This was also the state of the shipped base `:root` block before the
+	 * correction — L 0.70 / 0.75 / 0.72, `medium` above `high` — which is exactly
+	 * the defect being guarded, at 0.03 of lightness.
+	 *
+	 * `medium ≤ high` rather than `<`, because on five of the seven themes it is a
+	 * declared TIE: dusk, dark, contrast, sand and umber all state the two at one
+	 * lightness and separate them by chroma and hue instead. Only Dawn and Light
+	 * (which share the base block) take the correction and come out strictly
+	 * increasing.
+	 */
+	it.each(CONCRETE_APPEARANCE_THEMES)(
+		'keeps the energy scale in order on %s',
+		(theme: ConcreteAppearanceTheme) => {
+			const lookup = lookupFor(theme, 'clementine');
+			const [low, medium, high] = ENERGY_LEVELS.map(
+				(level) => rgbaToOklab(quantise(resolveRgba(`var(--${level}-mark)`, lookup))).L
+			);
+			// Strict, and it has room: the tightest is Dawn's 0.0029, which is the
+			// correction's own doing — the other six run 0.005 to 0.060.
+			expect(medium, `${theme}: medium is not lighter than low`).toBeGreaterThan(low);
+			// A tie may not read as an inversion. Both sides are measured on the
+			// QUANTISED colour, the way every other promise in this file is, and 8
+			// bits per channel is not fine enough to represent a tie exactly:
+			// Contrast declares both at L 0.52 and ships them 0.0012 apart, in the
+			// wrong direction. The worst quantisation-induced L shift over all 7 × 11
+			// marks is 0.0015, so the allowance is 0.002 — a fifth of the 0.011
+			// margin the two strictly-increasing themes actually have, and a
+			// fifteenth of the 0.03 inversion this exists to catch.
+			expect(high, `${theme}: high is darker than medium`).toBeGreaterThan(medium - 0.002);
+		}
 	);
 
 	// …and the measure has to be able to report a failure, or the sweep above is

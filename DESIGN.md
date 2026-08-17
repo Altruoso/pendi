@@ -324,21 +324,35 @@ re-brand. So the things that sit against the accent move instead, by one rule:
   that clears **3:1**. One rule for both families — `ensureContrast` in
   `@pendi/engine`, which `@pendi/card-images` also uses as `CardTheme.mark`.
 
-**Where the two halves live, and why the line falls there.** `@pendi/engine` owns the
-colour ARITHMETIC — `ensureContrast`, the OKLab conversions, the distance measure and
-the app.css cascade reader — because `@pendi/card-images` rasterises cards on a server
-and cannot reach a Svelte package, so a second copy of the rule beside the stylesheet is
-the one drift that would repaint a card away from the app. `@pendi/ui` owns `app.css`
-and the modules that NAME its tokens. Exactly two of those are shared outside the
-package, and both reach `@pendi/app-core` as their own subpath export rather than
-moving: `ENERGY_BORDER` and `KIND_CLASS` in `internal/activity-style.ts`
-(`@pendi/ui/activity-style`) and `COMPARISON_PALETTE` in
-`internal/comparison-palette.ts` (`@pendi/ui/comparison-palette`). A list of
-`var(--kind-work-mark)` strings means nothing without the stylesheet that defines them,
-so it belongs beside it; the rule that PRODUCES those values means the same thing
-everywhere, so it belongs in the engine. `activity-style.ts` also settles it by force —
-it imports lucide components and cannot leave a Svelte package at all, and splitting the
-two halves of one vocabulary across two packages is worse than either home.
+**Where the two halves live, and why the line falls there.** The criterion is **who
+needs the same answer**, not what kind of value it is: `@pendi/engine` takes a thing
+when a NON-SVELTE consumer needs the identical assignment, because that consumer cannot
+reach `@pendi/ui` and a second copy is the drift that repaints a card away from the app.
+
+That is why the colour arithmetic is there — `ensureContrast`, the OKLab conversions,
+the distance measure and the app.css cascade reader, all needed by `@pendi/card-images`,
+which rasterises on a server. **It is not a rule about arithmetic**, and the engine
+proves it: `cycleDonutModel` (`engine/src/cycle-donut.ts`) hands out bare token names —
+`var(--kind-rest)`, `var(--kind-work)`, `var(--leisure)`, `var(--mind)` — because
+`@pendi/bot-core`, which has no Svelte dependency, feeds them to `@pendi/card-images`.
+Token strings live in the engine whenever that is what the criterion says.
+
+Applied to the comparison feature it lands the other way. `COMPARISON_PALETTE`
+(`ui/src/lib/internal/comparison-palette.ts`) has exactly two consumers, `@pendi/ui`'s
+own chart and `@pendi/app-core`, and **both are Svelte packages** — so a subpath export
+(`@pendi/ui/comparison-palette`) already gives them one copy, and moving it would buy
+nothing while separating the list from the stylesheet that gives it meaning. Its
+sibling `internal/activity-style.ts` settles it by force: it names the same `-mark`
+family and imports twelve lucide components, so it can never leave a Svelte package at
+all, and splitting one vocabulary across two packages is worse than either home. (Of
+that file, only `KIND_ICON`/`GOAL_ICON` are used outside `@pendi/ui` — by
+`app-core`'s `event-details.svelte`. `ENERGY_BORDER` and `KIND_CLASS`, the two
+token-naming exports, have no consumer outside this package.)
+
+`comparison-plot.ts` fails the criterion outright: its only consumer is
+`comparison-chart.svelte` beside it, and it is view geometry — LayerCake scale
+behaviour, pixel layout, English prose — not the planning science `@pendi/engine` is
+scoped to.
 
 **Use `-mark` whenever the colour is drawn ON a surface and carries meaning by
 itself** — a dot, a bar, an icon, a rule, a plotted line, a big numeral. Keep
@@ -474,11 +488,14 @@ loudly. Two semantic scales, both low-chroma and theme-aware (defined as tokens,
   above. The five that restate it all declare `low < medium == high`, so none of them
   was ever inverted and none needed the repair. The three stay well apart throughout:
   on Dawn the pairwise separation goes 0.114 / 0.100 / 0.190 raw → 0.101 / 0.099 / 0.191
-  corrected, so the worst pair loses 0.012, and the tightest shipped pair over all seven
+  corrected, so the worst erosion is 0.012, and the tightest shipped pair over all seven
   themes is Contrast's medium↔high at **0.084** — 2.8× the 0.03 floor
   `token-contrast.test.ts` now holds the scale to. Note the lightness axis is not where
   that separation lives: the three sit at 230°, 95° and 55°, and giving Dawn's `medium`
   its `low`'s exact lightness leaves the pair at 0.101, unchanged to three figures.
+  Order is therefore its own guarantee and gets its own guard — the same file asserts
+  `low < medium ≤ high` per theme, because a flatten that reversed the scale would leave
+  every ratio and every separation above intact.
 - **Kind of time**, all visually equal in legitimacy (holistic, not work-first):
   Work · Rest · Movement · Meal · Connection · Personal. Each has a calm hue + one
   lucide icon, one weight. Rest and movement are never visually lesser than work.
