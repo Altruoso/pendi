@@ -108,6 +108,12 @@ describe("the four readings", () => {
   it("says a share and a window, and never a token count or a date", () => {
     const text = words({ entitled: true, usage: ent().usage });
     expect(text).toBe(copy.allowance.left(78, 30));
+    // The window is the one just ELAPSED: `tokensUsed` is spend already on the
+    // clock, over a period that rolls rather than resets. It needs a literal of
+    // its own, because every positive assertion on this line — here and in the
+    // tests below — compares it to the same copy function that produced it, so a
+    // direction flipped in the copy moves both sides together and stays green.
+    expect(text).toContain("the last 30 days");
     // Tokens are a unit nobody thinks in and render nowhere else in the
     // product; a rolling window has no reset to name.
     for (const leak of ["22000", "100000", "token", "resets", "renews"]) {

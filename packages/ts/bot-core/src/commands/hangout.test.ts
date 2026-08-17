@@ -255,6 +255,20 @@ describe("the overlap", () => {
       },
     );
     expect(busy.text).toContain("wider window");
+    // And it points the same way as the other two strings over this read.
+    //
+    // This needs asserting HERE rather than beside them, because `noWindows` is
+    // the `windows.length === 0` branch: it can never share a reply with the
+    // header or the card title, so the disagreement the lookahead test above
+    // watches for is one this string is structurally unable to take part in.
+    // Its claim is one-sided, and so is its guard.
+    //
+    // "wider window" alone does not pin it. That phrase sits outside the window
+    // helper's output, so swapping `window(days)` for `pastWindow(days)` leaves
+    // the line above green while the bot offers to search wider than "the last
+    // 7 days" — of a week that has not happened yet.
+    expect(busy.text).toContain("the next 7 days");
+    expect(busy.text).not.toContain("the last");
   });
 
   it("never names who has not shared", async () => {
