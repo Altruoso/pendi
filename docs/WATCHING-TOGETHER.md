@@ -131,19 +131,31 @@ could not answer is no evidence for it. It can only ever turn a `true` into a
 `false`, never invent a binding, so a read that fails degrades to exactly the
 answer the stored column gave before.
 
-**What that reaches is the mechanism, and not yet the words — say the second
-half out loud, because the first half reads like the whole thing.** The repair
-branch `needsTheirCopy` gates was UNREACHABLE until the pointer was resolved: an
-accepted participant without a copy could not be stored, since `bind` and
-`acceptWithMedia` each write `media` and `kind` in one statement and the service
-refuses the row otherwise. Bringing it to life is the point of resolving the
-pointer. But every string written for that branch was written for the re-add
-cause alone — it tells the reader their copy "was taken off your playlist and
-added back" — so the cause a surface has to assume it is in, a plain untrack, is
-described as something the person did not do. The copy, and the branch behind it,
-are
-app-core's and are recorded there; they are named here so this section is not
-read as saying the surface already says the right thing.
+**Resolving the pointer is what gives the repair branch a server-side cause at
+all.** Nothing could store an accepted participant without a copy — `bind` and
+`acceptWithMedia` each write `media` and `kind` in one statement, and the service
+refuses the row otherwise — so before this, no stored row could make `hasBound`
+false on the viewer's own row, leaving only the mid-join window
+`needsTheirCopy` names, and the surfaces behind it had nothing to answer for. A
+dangling pointer is the cause that makes them load-bearing.
+
+**The surfaces then have to say which cause they are in, and they do.** A repair
+surface may only name what it can see, and what it can see is whether a row for
+this title is on the playlist NOW: after a re-add there is one to point at, after
+a plain untrack there is not, and "link the one on your playlist" is an
+instruction the second person cannot follow. `media-comparison.svelte` and
+`media-comparison-card.svelte` each branch on the viewer's own row for exactly
+that; `bind-media-modal.svelte` already did, which is why it needed no change.
+The rule is `needsTheirCopy`'s to state (`media-comparison-view.ts`), and it
+records all three causes.
+
+**And a dangling binding is not a pending invitation.** The two share a wire
+shape and nothing else: a pending invitee is not in yet, while this person
+accepted and everybody else agreed to an arrangement that includes them. So the
+repair is offered ALONGSIDE the comparison — positions, the exit and their
+steward controls all stay — and never in place of it. Folding the two into one
+"needs me" is the mistake that shape invites, and app-core's surfaces are written
+not to.
 
 **The remainder, stated rather than implied: every OTHER member's `hasBound`
 still reports the stored pointer.** So a companion whose copy is gone reads as

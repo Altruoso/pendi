@@ -35,8 +35,18 @@ import { TrackedMediaRepository } from './media.repository';
  * `TrackedMediaPort` whole. Every other write the controller makes to a tracked
  * row it reaches on the repository directly, announcing nothing — tracking a new
  * title, art, covers, `openToCompany`, `setMeta`, and the heal's completion
- * stamp. That the last of those moves a position anyway is the deliberate open
- * end in docs/MESSAGING.md, not an omission here.
+ * stamp.
+ *
+ * **TWO of those are visible to a comparison anyway, and both belong to the
+ * heal.** Its `persist` callback writes `meta.episodes` through `setMeta`, which
+ * `MediaComparisonsService.readProgress` publishes as
+ * `MediaComparisonMemberProgress.total` — so a show that arrived without a
+ * count gains one, and every companion's view goes from "6 watched" to "6 of
+ * 12" with no cue. Its `complete:` callback writes `completedAt`, which the same
+ * response carries. Neither announces, because the heal also runs from
+ * `GET /media/tracked`, and a repair discovered on one person's READ fanning out
+ * to other people is a decision docs/MESSAGING.md records and holds open — not
+ * one this file makes quietly.
  */
 @Injectable()
 export class TrackedMediaService {

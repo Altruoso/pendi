@@ -304,17 +304,25 @@ Three consequences worth knowing:
   `media-fanout.wiring.esm.spec.ts` asserts: the repository satisfies the same
   port and announces nothing, so `tsc` cannot tell the two bindings apart.
 
-  **Two ends of this are still open, and each is easy to mistake for done.** The
-  lazy heal is silent: `MediaController.healEpisodeCounts`'s `complete:`
-  callback stamps `completedAt`, the field WATCHING-TOGETHER.md singles out as
-  disclosing more than "they finished" — and it announces nothing, because it
-  goes through the repository deliberately. That callback also runs from
-  `GET /media/tracked`, so closing it means deciding that a repair discovered on
-  a READ may fan out to other people. That is a decision to take deliberately,
-  not by swapping which object the call is made on. And **no client subscribes
-  yet**: `comparisons.svelte.ts` calls `onLive('comparison.changed')` for the
-  tracker variant, and nothing calls `onLive` for this one. The event is
-  published and correct; it is not yet delivered end to end.
+  **One end of this is still open, and it is TWO writes rather than the one this
+  paragraph used to name.** Both belong to `MediaController.healEpisodeCounts`,
+  and both go through the repository deliberately. Its `persist` callback writes
+  `meta.episodes` through `setMeta`, which `MediaComparisonsService.readProgress`
+  publishes as `MediaComparisonMemberProgress.total` — TMDB's `/search` omits
+  `number_of_episodes`, so a tracked show lands with no run length and gains one
+  later, taking every companion's view from "6 watched" to "6 of 12" with no cue.
+  Its `complete:` callback stamps `completedAt`, the field WATCHING-TOGETHER.md
+  singles out as disclosing more than "they finished". The heal also runs from
+  `GET /media/tracked`, so closing either means deciding that a repair discovered
+  on somebody's READ may fan out to other people — a decision to take
+  deliberately, not by swapping which object the call is made on.
+
+  The client end is CLOSED. `media-comparisons.svelte.ts` calls
+  `onLive('media.comparison.changed')` and refetches the comparison it names;
+  the tracker variant's listener lives in `comparisons.svelte.ts`. **They are in
+  different files on purpose, and it is worth saying so** — the two stores are
+  separate, so looking for this one beside the tracker's finds nothing and reads
+  exactly like an absence. It read that way here for a while.
 
 - **`subscription.changed` is payload-less on purpose.** The client never
   trusts a value in the event; it refetches `GET /subscription` for the

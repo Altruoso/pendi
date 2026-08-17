@@ -65,11 +65,13 @@ export class MediaController {
      *  the same object a chat turn is handed, so both doors announce alike; see
      *  {@link TrackedMediaService}.
      *
-     *  They are not the only writes on this controller a comparison can see. The
-     *  heal's `complete:` callback stamps `completedAt` — which
-     *  `MediaComparisonMemberProgress` publishes — through `trackedRepo`, and
-     *  announces nothing on purpose: its own comment below says why, and
-     *  docs/MESSAGING.md carries it as an open end still to be decided. */
+     *  They are not the only writes here a comparison can see. The heal below
+     *  makes two more, both through `trackedRepo` and both silent on purpose:
+     *  `persist` writes `meta.episodes`, which surfaces as
+     *  `MediaComparisonMemberProgress.total`, and `complete:` writes
+     *  `completedAt`, which the same response carries. Their own comments say
+     *  why they stay silent, and docs/MESSAGING.md carries both as an open end
+     *  still to be decided. */
     private readonly trackedMedia: TrackedMediaService,
   ) {}
 
@@ -91,6 +93,14 @@ export class MediaController {
       rows,
       (provider, externalId, kind) =>
         this.media.detail(provider, externalId, kind),
+      // The count write, and the FIRST of this heal's two comparison-visible
+      // ones. `meta.episodes` is what `MediaComparisonsService.readProgress`
+      // publishes as `MediaComparisonMemberProgress.total`, so filling it in
+      // takes every companion's view of this person from "6 watched" to "6 of
+      // 12" — a run length their own row may not carry, which `progress`'s doc
+      // and docs/WATCHING-TOGETHER.md both call a real if mild disclosure.
+      // Silent for the same reason `complete:` below is, and recorded with it in
+      // docs/MESSAGING.md.
       (row, meta) => this.trackedRepo.setMeta(userId, row.id, meta),
       {
         // Art rides the probe that already happened: a row missing its cover
@@ -103,11 +113,13 @@ export class MediaController {
         // resolved the completion (shared watched rule) — persist the stamp
         // and keep any linked pursuit in step, since no watch patch is coming.
         //
-        // Through the REPOSITORY, so it announces nothing, and that is the
-        // standing decision rather than an oversight: this callback also runs
-        // from `GET /media/tracked`, so routing it through `TrackedMediaService`
+        // The SECOND comparison-visible write in this heal — `completedAt` is
+        // published by `MediaComparisonMemberProgress` too. Through the
+        // REPOSITORY, so it announces nothing, and that is the standing decision
+        // rather than an oversight: this callback also runs from
+        // `GET /media/tracked`, so routing it through `TrackedMediaService`
         // would mean a repair discovered on somebody's READ fans out to other
-        // people. docs/MESSAGING.md carries that as an open end to be decided
+        // people. docs/MESSAGING.md carries both as an open end to be decided
         // deliberately, not closed by swapping an object here.
         complete: async (row) => {
           await this.trackedRepo.updateProgress(userId, row.id, {
