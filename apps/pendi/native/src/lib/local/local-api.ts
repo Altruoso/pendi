@@ -149,7 +149,7 @@ const LOCAL_IMPORT_FUTURE_DAYS = 400;
  * no redeploy or CDN purge can make it. A device has no such origin — the bark
  * and foliage textures the tree widget loads from `/florasynth/textures/` are
  * files inside the app bundle, put there at build time by
- * `scripts/copy-studio.mjs`, and new bytes arrive by installing a build that
+ * `scripts/build-studio.mjs`, and new bytes arrive by installing a build that
  * replaces them outright. So "nothing to stamp" is the complete answer here, not
  * a degraded one, which is precisely what an empty config says.
  *

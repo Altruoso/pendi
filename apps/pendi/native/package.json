@@ -5,7 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "pnpm build:studio && vite dev --port 5176 --strictPort",
-		"build:studio": "pnpm --filter @pendi/web build:studio && node scripts/copy-studio.mjs",
+		"build:studio": "node scripts/build-studio.mjs",
 		"tauri": "bash ./scripts/tauri.sh",
 		"android:dev": "node scripts/gen-debug-google-services.mjs && bash ./scripts/tauri.sh android dev",
 		"tauri:dev": "bash ./scripts/tauri.sh dev",
