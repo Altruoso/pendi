@@ -129,10 +129,17 @@ export class CardsService {
    * Rendered bytes, keyed by {@link RenderedCard.digest}.
    *
    * Keyed by DIGEST and not by card id, which buys the thing a per-id cache
-   * cannot: two people who mint the same picture in the same theme share one
-   * entry. The digest covers the resolved drawing inputs and the package's
-   * render revision, so a card corrected by a package change stops matching its
-   * old key rather than serving yesterday's bytes.
+   * cannot: two people who mint the same picture in the same theme can share one
+   * entry. The digest covers the whole `spec`, the resolved appearance axes and
+   * the package's render revision, so a card corrected by a package change stops
+   * matching its old key rather than serving yesterday's bytes.
+   *
+   * "Can share", not "do": the spec is covered WHOLE, and for `watching` that
+   * includes three fields no pixel depends on — a comparison id, a viewer id and
+   * an id per drawn row. Two identical-looking cards naming different people
+   * therefore get separate entries. That is the safe direction (a missed hit,
+   * never another person's bytes) and it is argued where the digest is computed,
+   * in `render.ts`.
    */
   private readonly bytesByDigest = new Map<string, Buffer>();
   private cachedBytes = 0;

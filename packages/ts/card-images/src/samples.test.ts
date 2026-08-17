@@ -481,6 +481,7 @@ const WATCHING_SOLO: WatchingCardSpec = watchingSpec({
   unit: "chapters",
   people: [
     {
+      id: "user:robin",
       name: "Robin",
       joinedAt: "2026-07-02T10:00:00.000Z",
       point: { kind: "open", furthest: 4 },
