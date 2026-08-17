@@ -56,6 +56,9 @@
  * on Dawn the tightest pair goes 0.077 → 0.067. Still more than twice the 0.03
  * floor `token-contrast.test.ts` holds them to, and that test now sweeps all
  * eight together rather than only the six kinds, so the erosion cannot creep.
+ * It reads the membership OFF this array rather than listing the eight again:
+ * a restated copy would keep sweeping the old set after somebody swapped a slot
+ * here, holding eight hues apart while the chart drew a ninth nobody measured.
  *
  * **Past the eighth member the colours repeat.** That is survivable only
  * because colour is never the sole carrier of identity here: the legend names
