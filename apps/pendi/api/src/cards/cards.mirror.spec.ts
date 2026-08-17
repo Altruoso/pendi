@@ -73,12 +73,20 @@
 //    object literal `satisfies WatchingCardSpec`, so bot-core's own `tsc` holds
 //    it to the mirror; this file holds the MIRROR to the two definitions. The
 //    chain is exactly as strong as that `satisfies`, and no stronger.
-//  - **Drift inside a type either file imports from elsewhere.** Both spec types
-//    are self-contained today — `string`, `boolean`, `number`, and
-//    `WatchingCardPoint`, which is declared in both files. A member typed by an
-//    imported name would compare equal on the NAME while the two names resolved
-//    to different things, and nothing here would notice. That is the price of
-//    comparing source text rather than types.
+//  - **Any type name the comparison does not itself walk.** {@link
+//    SHARED_INTERFACES} and {@link SHARED_ALIASES} are the whole of what gets
+//    compared, and every other name is matched as TEXT: a member typed by a name
+//    in neither list compares equal on the NAME while the two names resolve to
+//    different things. The mechanism is the text match, not where the name came
+//    from — `IsoDay` declared locally in BOTH files, as `string` in one and as a
+//    template literal in the other, passes here exactly as an imported one
+//    would. Both spec types are self-contained today (`string`, `boolean`,
+//    `number`, and `WatchingCardPoint`, which is in the alias list), so nothing
+//    is hiding behind this now; a member given a new named type needs that name
+//    added to one of the two lists. That is the price of comparing source text
+//    rather than types, and it is the only shape-level gap left — an `extends`
+//    clause and a second merged declaration of the same interface would each
+//    hide members too, so {@link declarationsIn} refuses to read either quietly.
 //  - **An extra field — on purpose.** Zod objects ignore unknown keys and the
 //    renderer reads only the fields it knows, so a leftover the mirror still
 //    sends is not a break. The failure is one-directional and so is this file;
@@ -161,9 +169,26 @@ interface Declarations {
   interfaces: Map<string, Map<string, Member>>;
   /** `type X = …`, printed the same way. */
   aliases: Map<string, string>;
-  /** Members this extractor could not read as plain properties. Never empty
-   *  silently: a method or an index signature would otherwise vanish from the
-   *  comparison, and vanishing is the failure mode this whole file exists for. */
+  /**
+   * Everything this extractor declined to read, and therefore everything the
+   * comparison below is NOT covering. Asserted empty before anything else runs.
+   *
+   * Three ways a member can go missing from a map built out of
+   * `node.members`, and all three are surfaced rather than handled — a
+   * comparison that quietly covers less than it appears to is the exact failure
+   * this whole file exists to prevent:
+   *
+   *  - a member that is not a plain property (a method, an index signature);
+   *  - a member inherited through an `extends` clause, which lives on the base
+   *    and never appears here at all;
+   *  - a member of a second declaration of the same interface, which TypeScript
+   *    MERGES and this map would overwrite.
+   *
+   * Handling them would mean resolving types across files, which is the job of
+   * a type checker and not of this file. Refusing them keeps the guard honest:
+   * a `watching.ts` that grows a base interface fails here, loudly, until
+   * somebody teaches the comparison to follow it.
+   */
   unread: string[];
 }
 
@@ -178,6 +203,19 @@ function declarationsIn(source: ts.SourceFile): Declarations {
 
   source.forEachChild((node) => {
     if (ts.isInterfaceDeclaration(node)) {
+      // Both of these produce an interface whose real shape is WIDER than
+      // `node.members`, and both would otherwise pass every test in this file
+      // while hiding the fields they added. See {@link Declarations.unread}.
+      if (node.heritageClauses?.length) {
+        unread.push(
+          `${node.name.text}: extends a base, whose members this guard does not read`,
+        );
+      }
+      if (interfaces.has(node.name.text)) {
+        unread.push(
+          `${node.name.text}: declared more than once, and this guard reads only one block`,
+        );
+      }
       const members = new Map<string, Member>();
       for (const member of node.members) {
         if (!ts.isPropertySignature(member) || !member.type) {
