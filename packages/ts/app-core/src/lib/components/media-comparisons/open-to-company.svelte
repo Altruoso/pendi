@@ -30,6 +30,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Label } from '@pendi/ui/label';
 	import { Switch } from '@pendi/ui/switch';
+	import { errorMessage } from '$lib/error-message.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import { mediaComparisons } from '$lib/media-comparisons.svelte.js';
 	import { companionsState, firstName } from '$lib/media-comparison-view.js';
@@ -73,8 +74,8 @@
 			// Both directions change who this title's answer contains — the viewer's
 			// own row rides in the same query the friends' rows do.
 			mediaComparisons.invalidateCompanions(item.provider, item.externalId);
-		} catch {
-			toast.error("Couldn't change that just now.");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't change that just now."));
 		} finally {
 			busy = false;
 		}

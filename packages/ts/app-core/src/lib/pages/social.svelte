@@ -31,8 +31,10 @@
 	import { auth, isLoggedInOrLocal } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
+	import { isGone } from '$lib/api-errors.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
-	import { invitedAs, pendingFor, withWhomLabel } from '$lib/comparison-view.js';
+	import { invitedAs, NOT_HERE_ANYMORE, pendingFor, withWhomLabel } from '$lib/comparison-view.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import { onLive } from '$lib/live.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import ConversationRow from '$lib/components/chat/conversation-row.svelte';
@@ -228,8 +230,8 @@
 			await comparisons.accept(acceptTarget.id, { trackerId });
 			toast.success("You're in 🧡");
 			acceptOpen = false;
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			acceptBusy = false;
 		}
@@ -242,8 +244,8 @@
 			// as a watcher, which is exactly what this offer was.
 			await comparisons.accept(c.id, {});
 			toast.success("You're watching along 🧡");
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			watchBusy = watchBusy.filter((x) => x !== c.id);
 		}
@@ -252,8 +254,8 @@
 	async function declineComparison(c: TrackerComparison) {
 		try {
 			await comparisons.decline(c.id);
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 

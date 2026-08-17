@@ -20,6 +20,8 @@
 	import type { MediaComparison } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Plus, Tv } from '@lucide/svelte';
+	import { isGone } from '$lib/api-errors.js';
+	import { errorMessage } from '$lib/error-message.js';
 	import { mediaComparisons } from '$lib/media-comparisons.svelte.js';
 	import {
 		invitedAs,
@@ -27,7 +29,8 @@
 		isWatchingOnly,
 		needsTheirCopy,
 		notInYet,
-		firstName
+		firstName,
+		NOT_HERE_ANY_MORE
 	} from '$lib/media-comparison-view.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
@@ -45,8 +48,11 @@
 	// `!hasBound` alone would be true for a WATCHER forever — they bound nothing
 	// because there was never anything for them to bind — and would sit an
 	// "add this" prompt in front of somebody who asked for none.
+	// NOT joined with `pending` into one "needs me" any more: one of them is not
+	// in yet and the other is already in with a broken pointer, and folding them
+	// together is what cost a dangling member the positions and the way through
+	// to the full view.
 	const dangling = $derived(needsTheirCopy(comparison, currentUserId));
-	const needsMe = $derived(pending || dangling);
 	/** In, and following along without showing any of their own — the one state
 	 *  putting a copy in is an upgrade from. */
 	const watchingOnly = $derived(isWatchingOnly(comparison, currentUserId));
@@ -80,8 +86,8 @@
 				toast.success(wasWatching ? "You're watching this alongside them now 🧡" : 'Linked.');
 			}
 			bindOpen = false;
-		} catch {
-			toast.error("Couldn't save that just now.");
+		} catch (e) {
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't save that just now."));
 		} finally {
 			busy = false;
 		}
@@ -95,8 +101,8 @@
 			await mediaComparisons.accept(comparison.id, {});
 			toast.success("You're following along 🧡");
 			bindOpen = false;
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			busy = false;
 		}
@@ -105,8 +111,8 @@
 	async function decline() {
 		try {
 			await mediaComparisons.decline(comparison.id);
-		} catch {
-			toast.error("Couldn't respond just now.");
+		} catch (e) {
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 </script>
@@ -136,7 +142,12 @@
      package can't type-resolve route params, so opt out of the resolve() rule. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <div class="space-y-2.5 rounded-xl border p-3">
-	{#if needsMe}
+	<!-- **PENDING replaces the card; a DANGLING binding adds a line to it.** An
+	     unanswered offer has no business showing anybody's progress. A member
+	     whose copy came loose is already in, and hiding the positions and the link
+	     to the full view from them took away everything the comparison is over a
+	     broken pointer. Same split as the full view's, for the same reason. -->
+	{#if pending}
 		{@render head()}
 		<p class="text-xs text-muted-foreground">
 			{#if asWatcher}
@@ -149,14 +160,12 @@
 				     watcher who never takes it is in this exactly as much as anybody. -->
 				An invitation to follow along. You'd see how far they've got and show none of your own — and you
 				can put your own copy in whenever you like.
-			{:else if pending}
+			{:else}
 				<!-- Deliberately names nobody. The only field that looks like an author
 				     is `owner`, the historical CREATOR, which happily names somebody who
 				     has since left. This card also already sits on the friend's or
 				     circle's page, which says who it is with better than a name would. -->
 				An invitation to watch this one side by side.
-			{:else}
-				Your copy came loose. Link the one on your playlist now.
 			{/if}
 		</p>
 		<div class="flex flex-wrap gap-2">
@@ -165,13 +174,9 @@
 					{busy ? 'One moment…' : 'Follow along'}
 				</Button>
 			{:else}
-				<Button size="sm" onclick={() => (bindOpen = true)}>
-					{pending ? "I'm watching this too" : 'Link my copy'}
-				</Button>
+				<Button size="sm" onclick={() => (bindOpen = true)}>I'm watching this too</Button>
 			{/if}
-			{#if pending}
-				<Button size="sm" variant="ghost" onclick={decline}>Not now</Button>
-			{/if}
+			<Button size="sm" variant="ghost" onclick={decline}>Not now</Button>
 		</div>
 	{:else}
 		<a
@@ -180,6 +185,32 @@
 		>
 			{@render head()}
 		</a>
+		{#if dangling}
+			<!-- The repair, alongside the comparison rather than instead of it, and
+			     the cause stated only where it is known: a binding dangles when the
+			     copy it pointed at stopped existing, and untracking the title is the
+			     whole of that. So the sentence turns on whether there is a row to
+			     point at — the shape `bind-media-modal.svelte` already uses — because
+			     "link the one on your playlist" is an instruction somebody with
+			     nothing on their playlist cannot follow. -->
+			<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+				<p class="text-xs text-muted-foreground">
+					{ownRow ? 'Your copy came loose.' : 'Your copy came loose when this left your playlist.'}
+				</p>
+				<!-- One label for one act, on both surfaces. The sentence beside it
+				     already carries which state this is, and the modal it opens explains
+				     the no-row case in full; a second word for the same door is how a
+				     card and a page stop describing one thing. -->
+				<Button
+					size="sm"
+					variant="ghost"
+					class="h-8 px-2 text-xs font-normal"
+					onclick={() => (bindOpen = true)}
+				>
+					Link my copy
+				</Button>
+			</div>
+		{/if}
 		<MediaPositions {comparison} {currentUserId} limit={ROWS} />
 		{#if waiting.length}
 			<p class="text-xs text-muted-foreground">

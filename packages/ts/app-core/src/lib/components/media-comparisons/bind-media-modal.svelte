@@ -97,10 +97,19 @@
 		{:else}
 			<!-- Not tracking it yet. No new door, and no apology: adding it is the
 			     ordinary Playlist act, and following along is a whole way to be in
-			     this rather than a consolation. -->
+			     this rather than a consolation.
+			     The alternative named here is the one that EXISTS at this moment, and
+			     the two are not interchangeable. Following along is a real second door
+			     for somebody still answering an invitation, and `onWatchInstead` is
+			     the button that opens it — but at `repair` it is undefined, because
+			     the server refuses participant→watcher outright (COMPARISONS.md: "The
+			     reverse is deliberately not offered"). Naming it there described a
+			     button the person could not see, one tap from the page that names the
+			     real way out. -->
 			<p class="text-sm text-muted-foreground">
-				This isn't on your playlist yet. Add it there and come back to put your copy in — or follow
-				along and put nothing in.
+				This isn't on your playlist yet. Add it there and come back to put your copy in{onWatchInstead
+					? ' — or follow along and put nothing in.'
+					: ' — or step out, and nothing of yours is shown.'}
 			</p>
 			<div class="flex flex-wrap justify-end gap-2">
 				{#if catalogUrl}

@@ -265,10 +265,10 @@
 					Messages · last {CHART_DAYS} days
 				</p>
 				<DuoLineChart
-					primary={{ label: 'You', color: 'var(--kind-connection)', counts: sentCounts }}
+					primary={{ label: 'You', color: 'var(--kind-connection-mark)', counts: sentCounts }}
 					overlay={{
 						label: firstName(friend.user.name),
-						color: 'var(--primary)',
+						color: 'var(--primary-mark)',
 						counts: receivedCounts
 					}}
 					end={chartEnd}

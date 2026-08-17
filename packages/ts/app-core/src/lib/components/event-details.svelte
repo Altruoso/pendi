@@ -352,7 +352,7 @@
 >
 	{#if block}
 		<DetailHero
-			accent="var(--kind-{block.kind})"
+			accent="var(--kind-{block.kind}-mark)"
 			title={block.title}
 			meta={[rangeLabel, `${cap(block.kind)} · ${cap(block.energy)} energy`]}
 		>

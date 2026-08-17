@@ -131,6 +131,48 @@ export function isOwnedBy(c: TrackerComparison, userId: string): boolean {
 }
 
 /**
+ * What this feature says when the thing an act was aimed at is GONE — ended by
+ * its steward, or left behind by the viewer on another device.
+ *
+ * It exists because the API's own 404 detail is `"No such comparison"`, and
+ * `errorMessage` quite correctly passes that through: it opens with a letter, is
+ * not a status phrase, and names no route, so nothing about its SHAPE says it
+ * was never written for a reader. But it is the types' vocabulary and it is a
+ * fragment. So every surface that acts on one of these branches on
+ * {@link isGone} first and says this instead — the sentence form of the same
+ * statement the page's empty state makes as a heading when it settles to `null`.
+ *
+ * `media-comparison-view.ts` carries the same constant in its own words, for the
+ * same reason.
+ */
+export const NOT_HERE_ANYMORE = 'Not here anymore.';
+
+/**
+ * Whether stepping out is a thing this viewer may actually do — the one place
+ * on the client where `c.owner` is the RIGHT field to read.
+ *
+ * The server refuses the exit to the CREATOR alone
+ * (`tracker-comparisons.service.ts`: "You started this one — delete it rather
+ * than leaving it behind."), gating on the persisted member row's `role`, which
+ * is written `owner` only at create and never reassigned. `c.owner` is exactly
+ * that person, so this is the same question the server will be asked.
+ *
+ * **Do not reach for {@link isOwnedBy} here, and the trap is a live one.** That
+ * predicate reads the PROJECTED role, which the server sets for whoever is
+ * currently steward — an heir, once a creator goes quiet. Gating the exit on it
+ * would hide the door from precisely the person the server does let leave, and
+ * corner them into "delete it or stay forever": a worse trap than the one
+ * stewardship exists to undo. The two questions are different facts about
+ * different people and only look alike.
+ *
+ * `media-comparison-view.ts` mirrors this deliberately — one rule, and the two
+ * features may not drift on it.
+ */
+export function canStepOut(c: TrackerComparison, userId: string): boolean {
+	return c.owner !== userId;
+}
+
+/**
  * Who the viewer would be watching this with, named from the ACCEPTED members
  * rather than from `owner` — see the attribution warning above. Returns '' when
  * nobody else is in yet, which is a real state — a pending offer whose inviter

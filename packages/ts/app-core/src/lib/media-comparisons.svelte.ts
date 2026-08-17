@@ -19,24 +19,24 @@
 //    `getMediaComparisonProgress` takes neither, because how far through a
 //    title somebody is has no per-day shape (docs/WATCHING-TOGETHER.md,
 //    §"Position, not pace").
-//  - **There is no live wiring here YET, though the event now exists.**
-//    `RealtimeEvent` carries `comparison.changed` for the TRACKER comparison and
-//    **`media.comparison.changed`** — note the shape of the name, which is not
-//    the `mediaComparison.changed` an earlier draft of this comment predicted —
-//    for this one. Reusing the tracker's event was never an option: the two ids
-//    come from different tables, so an id that collided would make one feature's
-//    event refetch the other feature's row. The API publishes it now — on every
-//    membership change, and on the two writes that move a position, a mark and
-//    an untrack — so the missing half is exactly this one: until something here
-//    subscribes, everything refreshes on the viewer's own writes and on mount.
+//  - **The live event is its OWN, and reusing the tracker's was never an
+//    option.** `RealtimeEvent` carries `comparison.changed` for the TRACKER
+//    comparison and **`media.comparison.changed`** — note the shape of the name,
+//    which is not the `mediaComparison.changed` an earlier draft of this comment
+//    predicted — for this one. The two ids come from different tables, so an id
+//    that collided would make one feature's event refetch the other feature's
+//    row. `#onChanged` below is THIS store's, wired to THIS event; the
+//    identically-named method in comparisons.svelte.ts is the other store's, and
+//    grepping the name finds both — which is the exact cross-table mix-up the two
+//    separate events exist to prevent.
 //
-//    Wiring it means a `start()` here like comparisons.svelte.ts's, composed
-//    from what this store already has: `#invalidateProgress(id)` for a position
-//    that moved, `#forget(id)` / `refreshList()` for membership. **Do not reach
-//    for `#onChanged`** — that method is comparisons.svelte.ts's, the TRACKER
-//    store, wired to `comparison.changed`. Grepping the name FINDS it, in the
-//    store for the other table on the other event, which is the exact
-//    cross-table mix-up the two separate events exist to prevent.
+//    The API publishes it on every membership change and on the two writes that
+//    move a position, a mark and an untrack (`MediaComparisonFanoutService`), and
+//    the fan-out for a mark deliberately includes the marker themselves, for
+//    their other devices. `invalidateForMedia` below still exists alongside it and
+//    is not redundant: it answers the viewer's own write immediately rather than
+//    after a round trip, and it is the only thing that answers it at all when the
+//    stream is down.
 //
 // The pure readings over a comparison — whose row is whose, who is in, and the
 // two rules about what a viewer may be shown of everybody else's position —
@@ -56,6 +56,12 @@ import type {
 import { api, ServerRequiredError } from './api.js';
 import { isGone } from './api-errors.js';
 import { reconcileList } from './comparison-view.js';
+import { connectLive, onLive } from './live.js';
+
+/** How long a burst of live events is allowed to coalesce before the entity is
+ *  re-read. The POSITION refetch is not debounced — that one is what somebody is
+ *  watching. Same figure and same split as comparisons.svelte.ts. */
+const SYNC_DEBOUNCE_MS = 400;
 
 class MediaComparisonsStore {
 	#list = $state<MediaComparison[] | undefined>(undefined);
@@ -67,6 +73,13 @@ class MediaComparisonsStore {
 	/** Keyed by comparison id alone — a position has no window. */
 	#progress = new SvelteMap<string, MediaComparisonProgressResponse | null>();
 	#progressInflight = new Set<string>();
+	/** Ids whose refetch was asked for WHILE one was already in flight, from
+	 *  either of the two directions that can want one: a live event, and
+	 *  `#bumpGen`, which condemns the running request and so owes the position a
+	 *  replacement. The running read re-runs for these when it lands — dropping
+	 *  the request instead strands it, because neither asker asks twice. Same
+	 *  queue and same reason as comparisons.svelte.ts's `#seriesDirty`. */
+	#progressDirty = new Set<string>();
 	/** Ids whose position read has finished, however it finished. Reactive,
 	 *  because a surface reads it to tell a failure from a load in flight. */
 	#progressSettled = new SvelteSet<string>();
@@ -83,13 +96,89 @@ class MediaComparisonsStore {
 	#generation = new Map<string, number>();
 	#listRefreshing = false;
 	#listRefreshDirty = false;
+	#started = false;
+	#unsubs: Array<() => void> = [];
+	#syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 	#gen(id: string): number {
 		return this.#generation.get(id) ?? 0;
 	}
 
+	/**
+	 * Move a comparison past whatever we hold for it — and **owe a read already
+	 * in flight for it a replacement.**
+	 *
+	 * That second half is the whole reason this is a method rather than a `+ 1`.
+	 * A bump CONDEMNS an in-flight request: it lands, fails the `gen !==` guard,
+	 * writes no answer, and its `finally` cannot settle it either, because a read
+	 * whose generation moved says nothing about the current one. So without
+	 * queueing, whoever bumped has silently taken the position's only request
+	 * away, and the column sat blank with NO notice under it — the marker was
+	 * never set — until something unrelated re-rendered.
+	 *
+	 * Putting it HERE rather than at each caller is deliberate. Four paths bump
+	 * (`#absorb` for the user's own write, `#invalidateProgress`, `retryProgress`,
+	 * `#forget`), they are not obviously the same act, and three of them owe the
+	 * replacement. The fourth is `#forget`, which bumps first and clears
+	 * `#progressDirty` afterwards — so it cancels what this queued, which is
+	 * exactly right: there is nothing to re-read for a comparison the viewer is no
+	 * longer in.
+	 */
 	#bumpGen(id: string): void {
 		this.#generation.set(id, this.#gen(id) + 1);
+		if (this.#progressInflight.has(id)) this.#progressDirty.add(id);
+	}
+
+	/** Open the live wiring (idempotent, app-lifetime — several surfaces call
+	 *  it). The twin of comparisons.svelte.ts's `start()`, on this feature's own
+	 *  event; see the header for why the two events cannot be one. */
+	start(): void {
+		if (this.#started) return;
+		this.#started = true;
+		connectLive();
+		this.#unsubs.push(onLive('media.comparison.changed', (ev) => this.#onChanged(ev.comparisonId)));
+	}
+
+	/**
+	 * One live event, for a comparison that moved.
+	 *
+	 * The event is coarse by design — membership, the shared display and "somebody
+	 * marked an episode" all arrive as the same bare id, because a finer one would
+	 * broadcast WHICH member just watched something to everybody on the stream —
+	 * so the response has to cover both halves either way.
+	 */
+	#onChanged(id: string): void {
+		// The positions first, undebounced, because that IS the live update
+		// somebody is watching. Refetched in place rather than invalidated: the
+		// cached answer stays until its replacement lands, so a friend's row does
+		// not blank for the length of a round trip every time anybody marks an
+		// episode. Only for a comparison this store has actually read positions for
+		// — an event about one nobody has open has nothing to refresh, and a read
+		// still in flight is queued by `#fetchProgress` rather than dropped.
+		if (this.#progressSettled.has(id) || this.#progressInflight.has(id)) {
+			void this.#fetchProgress(id);
+		}
+		// Then reconcile the entity itself, coalescing a burst.
+		clearTimeout(this.#syncTimers.get(id));
+		this.#syncTimers.set(
+			id,
+			setTimeout(() => {
+				this.#syncTimers.delete(id);
+				void this.#sync(id);
+			}, SYNC_DEBOUNCE_MS)
+		);
+	}
+
+	async #sync(id: string): Promise<void> {
+		const gen = this.#gen(id);
+		try {
+			this.#absorb(await api.getMediaComparison(id), gen);
+		} catch {
+			// Either we were removed from it (or it was ended), or the request
+			// blipped. The list is authoritative about what we are still in, so ask
+			// it rather than guessing which of the two happened.
+			await this.refreshList();
+		}
 	}
 
 	/** The titles the viewer is watching with somebody, pending offers included.
@@ -204,7 +293,13 @@ class MediaComparisonsStore {
 	 *
 	 * Nothing is lost by keeping it. The marker's job is to stop a re-render
 	 * re-firing a dead endpoint, and this method does not consult it — it calls
-	 * `#fetchProgress` directly, whose only guard is `#progressInflight`.
+	 * `#fetchProgress` directly, whose only guard is `#progressInflight`, and that
+	 * one QUEUES rather than drops, so a second tap during a hanging first is
+	 * answered by a read of its own once the first is discarded. What it does not
+	 * do is wait for that read: this promise resolves when the queueing does, so a
+	 * caller's busy label can flip back while a replacement is still on its way.
+	 * The notice is drawn from the marker and the cached answer rather than from
+	 * the label, so it stays correct throughout either way.
 	 *
 	 * **The cached answer is left alone too, and for the same class of reason.**
 	 * The notice retries BOTH reads, so this is also called when the positions
@@ -233,7 +328,19 @@ class MediaComparisonsStore {
 	}
 
 	async #fetchProgress(id: string): Promise<void> {
-		if (this.#progressInflight.has(id)) return;
+		// A read asked for while one is in flight must be QUEUED, never dropped.
+		// A live event arriving mid-read is about a change that read cannot carry,
+		// and every OTHER caller that arrives mid-flight has already moved the
+		// generation through `#bumpGen`, so the running read is going to be
+		// discarded on arrival. Dropping the new request as well left nothing at
+		// all: no answer written, and no marker either, since `finally` only
+		// settles a read whose generation still matches. A person who tapped retry
+		// twice, or who bound their copy while the first read was still out, got a
+		// blank column with no notice under it and nothing to make it ask again.
+		if (this.#progressInflight.has(id)) {
+			this.#progressDirty.add(id);
+			return;
+		}
 		this.#progressInflight.add(id);
 		const gen = this.#gen(id);
 		try {
@@ -249,9 +356,13 @@ class MediaComparisonsStore {
 			if (err instanceof ServerRequiredError && gen === this.#gen(id)) this.#progress.set(id, null);
 		} finally {
 			this.#progressInflight.delete(id);
+			// A queued read supersedes this answer, so the marker is left to the run
+			// that actually replaces it. Settling here would flash the failure notice
+			// under a request already on its way out.
+			if (this.#progressDirty.delete(id)) void this.#fetchProgress(id);
 			// Only when this answer is still about the current state: a read whose
 			// generation moved on says nothing about whether the CURRENT one settled.
-			if (gen === this.#gen(id)) this.#progressSettled.add(id);
+			else if (gen === this.#gen(id)) this.#progressSettled.add(id);
 		}
 	}
 
@@ -318,9 +429,13 @@ class MediaComparisonsStore {
 	 *  sits on their friend and circle pages for the rest of the session. */
 	#forget(id: string): void {
 		this.#bumpGen(id);
+		clearTimeout(this.#syncTimers.get(id));
+		this.#syncTimers.delete(id);
 		this.#cache.set(id, null);
 		this.#progress.delete(id);
 		this.#progressSettled.delete(id);
+		// Nothing to re-run for a comparison we are no longer in.
+		this.#progressDirty.delete(id);
 		if (this.#list !== undefined) this.#list = this.#list.filter((c) => c.id !== id);
 	}
 
@@ -474,12 +589,16 @@ class MediaComparisonsStore {
 	 * **Called from `media-store.patch`, which is the one write path for a
 	 * tracked row** — every shelf, the backlog's "mark watched" and the detail
 	 * dialog all go through it, so hooking any single component would have left
-	 * the others stale. There is no server event for this feature to hear it
-	 * from (see the header), and `#progress` is a singleton nothing else evicts,
-	 * so without this every position freezes after the first read — including the
-	 * viewer's OWN, which is what the spoiler gate measures against. That is the
-	 * feature failing at the exact moment it matters: a friend stays behind a lid
-	 * the viewer has already caught up to.
+	 * the others stale. `#progress` is a singleton nothing else evicts, so
+	 * without this every position freezes after the viewer's own mark — including
+	 * the viewer's OWN, which is what the spoiler gate measures against. That is
+	 * the feature failing at the exact moment it matters: a friend stays behind a
+	 * lid the viewer has already caught up to.
+	 *
+	 * **Not made redundant by the live wiring**, though the fan-out for a mark
+	 * does reach the marker's own devices (see the header). This answers the
+	 * viewer's own write at once rather than after a round trip, and it is the
+	 * only thing that answers it at all while the stream is down.
 	 */
 	invalidateForMedia(mediaId: string): void {
 		for (const [id, c] of this.#cache) {
@@ -496,6 +615,10 @@ class MediaComparisonsStore {
 		// The marker has to go with the answer, or a read that settled in failure
 		// would keep the next one from ever starting.
 		this.#progressSettled.delete(id);
+		// Nothing else to do about a read already in flight: `#bumpGen` above owes
+		// it a replacement and queues one, because the bump is what condemned it.
+		// This method still fetches nothing of its own — a position nobody has open
+		// is not worth a request, and the next render is the right moment to decide.
 	}
 }
 
