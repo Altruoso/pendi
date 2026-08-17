@@ -200,6 +200,35 @@ describe("the aired / coming split", () => {
     }
   });
 
+  it("names both edges of the window, each pointing its own way", async () => {
+    // The property above is one-sided BY NAME — `START_EDGE` is "today",
+    // "yesterday" or "the last N", so a heading keeps matching it no matter what
+    // the FUTURE side says. Turning `the next ${ahead} days` into `the last`
+    // left the whole suite green: "the last 7 days and the last 14 days" still
+    // starts on a past edge, and nothing else read the sentence.
+    //
+    // Both sides therefore need the mapping pinned, not just the start. A table
+    // rather than a second regex, because the two edges share one line and no
+    // pattern over the whole heading can tell which side a word belongs to —
+    // that ambiguity is precisely what let the defect through.
+    for (const [back, ahead, heading] of [
+      [0, 0, "Your playlist — today."],
+      [0, 1, "Your playlist — today and tomorrow."],
+      [0, 14, "Your playlist — today and the next 14 days."],
+      [1, 0, "Your playlist — since yesterday."],
+      [1, 1, "Your playlist — since yesterday and tomorrow."],
+      [1, 14, "Your playlist — since yesterday and the next 14 days."],
+      [7, 0, "Your playlist — the last 7 days."],
+      [7, 1, "Your playlist — the last 7 days and tomorrow."],
+      [7, 14, "Your playlist — the last 7 days and the next 14 days."],
+    ] as const) {
+      const reply = await run([release()], [media()], { back, ahead });
+      expect(reply.text.split("\n")[0], `back:${back} ahead:${ahead}`).toBe(
+        heading,
+      );
+    }
+  });
+
   it("agrees with the lines beneath it about today", async () => {
     // The exact reported reply: a bare "tomorrow." heading over a release that
     // was already out, with "1 out now" under it and "out today" under that —
@@ -283,6 +312,30 @@ describe("the aired / coming split", () => {
     expect(lines.find((l) => l.includes("caught up"))).toContain(
       "since yesterday",
     );
+  });
+
+  it("reports on the sides of the window somebody actually asked about", async () => {
+    // `none` is the WHOLE reply when nothing lands in the window, so the
+    // header's care about naming the right stretch never reaches the person —
+    // and nothing tested any of its four branches. Telling somebody who asked
+    // for `ahead: 0` that "nothing's due just yet" reports on a future they did
+    // not ask about, which is the defect its own docstring names.
+    //
+    // Tracked rows with no releases in the window is the way in: the join finds
+    // nothing, so the command answers with this line and nothing else.
+    for (const [back, ahead, text] of [
+      [
+        7,
+        14,
+        "Nothing out of your playlist landed in that stretch, and nothing's due just yet.",
+      ],
+      [7, 0, "Nothing out of your playlist landed in that stretch."],
+      [0, 14, "Nothing out of your playlist is due just yet."],
+      [0, 0, "Nothing out of your playlist today."],
+    ] as const) {
+      const reply = await run([], [media()], { back, ahead });
+      expect(reply.text, `back:${back} ahead:${ahead}`).toBe(text);
+    }
   });
 
   it("says nothing about a side of the split that is empty", async () => {
@@ -384,7 +437,18 @@ describe("the join onto tracked rows", () => {
       [media({ completedAt: "2026-08-01T00:00:00.000Z" })],
       { back: 3 },
     );
-    expect(narrow.text).toContain("the last 3 days");
+    // Read off the claim's OWN line, for the same reason the `back: 0` case
+    // below does. `toContain` over the whole reply matched the HEADER, which
+    // says "the last 3 days" about this window three lines up — so the claim's
+    // own direction could invert to "from the next 3 days" and this still
+    // passed. `back >= 2` is the default path (`DEFAULT_BACK` is 7), and it was
+    // the one branch of the three this block did not pin.
+    const narrowClaim = narrow.text
+      .split("\n")
+      .find((l) => l.includes("caught up"));
+    expect(narrowClaim).toBe(
+      "You're caught up on everything from the last 3 days.",
+    );
     expect(narrow.text).not.toContain("everything that's landed");
 
     // A window with no past at all cannot claim days it never looked at. Read

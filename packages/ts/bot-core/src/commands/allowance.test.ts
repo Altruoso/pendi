@@ -185,6 +185,16 @@ describe("one word for one thing", () => {
     // quantities.
     expect(copy.allowance.spent().toLowerCase()).toContain("limit");
     expect(copy.ai.quota().toLowerCase()).toContain("limit");
+    // The second sentence of `spent` is the load-bearing half its docstring
+    // says it is, and its direction is one token wide. Every other assertion on
+    // it — `toContain(copy.allowance.spent())` and `toBe(copy.allowance.spent())`
+    // — compares the line to the function that produced it, so flipping "next"
+    // to "last" moved both sides together and stayed green.
+    //
+    // The window ROLLS: nothing renews on a date, use falls off the back of it,
+    // and the refill is therefore always ahead. Telling somebody who has just
+    // hit their limit that it freed up in the past leaves them nothing to do.
+    expect(copy.allowance.spent()).toContain("over the next few days");
     // And the 429 names the door that answers what it provokes.
     expect(copy.ai.quota()).toContain("/allowance");
   });

@@ -560,6 +560,18 @@ describe("both kinds, one command", () => {
     // the failure was one word inside an otherwise correct sentence.
     expect(reply.text.split("\n")[0]).toBe("Water — the last 14 days:");
 
+    // The same header at its short bounds, which no command reaches: this is
+    // `pastWindow`'s only caller and `WINDOW_DAYS` is fixed at 14, so its one-
+    // and two-day branches are live code nothing exercises. They are where the
+    // mirror is easiest to get backwards — the forward helper reads "today and
+    // tomorrow" at two, and this one has to end today rather than start there.
+    // Called directly, because the window is a constant and no argument reaches
+    // them through the command.
+    expect(copy.compare.metricHeader("Water", 1)).toBe("Water — today:");
+    expect(copy.compare.metricHeader("Water", 2)).toBe(
+      "Water — today and yesterday:",
+    );
+
     expect(nameOrder(reply)).toEqual(["You", "Sam"]);
     // **Bound to the ROW, never to the message.** The fixture reverses `series`
     // against `members` and gives the two people different numbers precisely so
@@ -696,6 +708,51 @@ describe("a metric's rows", () => {
     });
     expect(reply.text).toContain(copy.compare.notInYet("Sam"));
     expect(reply.text).not.toContain(copy.compare.aloneSoFar());
+  });
+
+  it("names an empty row's stretch the way the header above it names it", async () => {
+    // `typical: 0` with `total: 0` is absence across the window rather than a
+    // logged zero, and the row says so. That row and the header three lines up
+    // describe ONE stretch, and the header is retrospective — so a row pointing
+    // forward would contradict it inside a single reply, which is the same
+    // two-sided disagreement that put "the next 14 days" over a fortnight of
+    // medians in the first place.
+    //
+    // Worth rendering rather than trusting: this line existed in the file only
+    // inside the comment recounting that bug, and nothing ever drew it.
+    const ctx = metricCtx(
+      [
+        tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z"),
+        tcMember(SAM, "Sam Rivers", "2026-08-02T00:00:00.000Z"),
+      ],
+      [
+        {
+          userId: ME,
+          counts: {},
+          typical: 6,
+          total: 80,
+          aboveAxis: false,
+          unit: "cups",
+          goal: 8,
+        },
+        {
+          userId: SAM,
+          counts: {},
+          typical: 0,
+          total: 0,
+          aboveAxis: false,
+          unit: "cups",
+          goal: 8,
+        },
+      ],
+    );
+    const reply = await dispatchCommand(ctx, "compare", "open", {
+      what: "Water",
+    });
+    const sam = reply.text.split("\n").find((l) => l.includes("Sam")) ?? "";
+    expect(sam).toBe("• Sam — nothing logged in this stretch");
+    // The header it sits beneath, in the same reply, still points back.
+    expect(reply.text.split("\n")[0]).toBe("Water — the last 14 days:");
   });
 
   it("still says so when there is genuinely nobody else", async () => {
