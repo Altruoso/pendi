@@ -44,6 +44,7 @@ import {
   degrade,
   pagePosition,
   replyCards,
+  type AppearanceAccent,
   type BotButton,
   type BotCard,
   type BotCardField,
@@ -63,13 +64,91 @@ import {
 } from './discord-limits';
 
 /**
- * Clementine, Pendi's default accent, in the sRGB Discord wants.
+ * Discord's two default embed grounds, which is what an edge is actually seen
+ * against.
  *
- * DESIGN.md defines it as `oklch(0.68 0.16 55)`; this is that colour converted,
- * not a hand-picked orange that looks close. One constant, because an embed
- * palette that varies by command is a palette nobody can recognise.
+ * Both of them, always — and this is the fact the whole palette turns on. An
+ * embed is posted into a CHANNEL, so it is rendered once per reader in whatever
+ * Discord theme that reader chose. The minter's Pendi theme is not the reader's
+ * Discord theme and does not predict it, so there is no single ground to tune
+ * for and the honest target is the WORSE of the two.
  */
-export const CLEMENTINE = 0xe1791b;
+export const DISCORD_GROUND = { light: '#F2F3F5', dark: '#2B2D31' } as const;
+
+/**
+ * The floor an edge must clear on BOTH of {@link DISCORD_GROUND}.
+ *
+ * 3:1 is DESIGN.md's own number for a graphical object, borrowed rather than
+ * invented — the alternative was picking a threshold that happened to spare the
+ * values already shipped, which is a rule fitted to its answer and would not
+ * survive the next accent. Every accent can clear it on both grounds by
+ * lightness alone (the ceiling is ~3.5), so it costs no hue and no chroma.
+ */
+export const EDGE_FLOOR = 3;
+
+/**
+ * Each `data-accent` preset as an embed edge, in the sRGB Discord wants.
+ *
+ * **This is the adapter's palette, which is where a colour is allowed to
+ * live** — and, more than that, the only place it CAN be decided: replies.ts
+ * has core hand over a NAME because "each adapter maps that name into its own
+ * palette", and Discord's chrome is the one thing core cannot know. Legibility
+ * against that chrome is therefore this file's question to answer, not a
+ * question it may pass along.
+ *
+ * **These are derived, not chosen.** Each is the `--primary` of the matching
+ * `:root[data-accent='…']` block in `@pendi/ui`'s app.css, taken through
+ * `@pendi/engine`'s `ensureContrast` to {@link EDGE_FLOOR} against whichever of
+ * {@link DISCORD_GROUND} it contrasts with least, then quantised by the same
+ * `formatRgba` that `@pendi/card-images` resolves a card's own colours with.
+ * `renderer.spec.ts` re-runs that derivation against app.css on every test run
+ * and fails on any drift, which is what keeps this table honest — app-css-tokens.ts
+ * calls transcribing these by hand "a manual CASCADE EVALUATION, which is
+ * exactly the kind of thing a person gets right once and never again", and it
+ * is right. Keying the record by `AppearanceAccent` makes a new accent a
+ * compile error here rather than a silent fallback.
+ *
+ * **Three of the seven are moved by the floor**: clementine (2.73 on the light
+ * ground), honey (2.09) and slate (2.30 on the dark ground, where a
+ * near-neutral bar otherwise reads as an edge nobody set). The other four
+ * already cleared it and are untouched.
+ *
+ * **The light family's values, and only those.** app.css lifts five accents for
+ * its dark themes, and carrying that lift here would make every one of them
+ * WORSE by this measure, not better: a lifted colour gains contrast on
+ * Discord's dark ground and loses more on its light one. Clementine's lift
+ * measures 2.01 against the light ground, below every value in this table.
+ */
+export const EMBED_EDGE: Readonly<Record<AppearanceAccent, number>> = {
+  clementine: 0xd87109,
+  sage: 0x5c8e67,
+  terracotta: 0xb95c3a,
+  sky: 0x3590bf,
+  lavender: 0x8a70b8,
+  honey: 0xb1860a,
+  slate: 0x707682,
+};
+
+/**
+ * What an answer with no accent on it draws.
+ *
+ * replies.ts: "Absent is not 'no colour' — it is 'no opinion', and an adapter's
+ * own constant answers it." Clementine is that constant because it is what
+ * `DEFAULT_APPEARANCE.accent` resolves to, so a reply that says nothing and a
+ * reply carrying the default draw the same edge.
+ *
+ * It is no longer `0xe1791b`, which is what this file drew from the day it was
+ * written until the floor above was applied to it. That value is app.css's
+ * clementine exactly, and it measures 2.73:1 against Discord's light ground —
+ * legible, but under the bar the other six are now held to, and keeping one
+ * value out of the rule because it shipped first is how a palette acquires
+ * exceptions nobody can restate later.
+ */
+export const CLEMENTINE = EMBED_EDGE.clementine;
+
+/** The edge for an answer, whether or not it has an opinion about one. */
+const edgeFor = (accent?: AppearanceAccent): number =>
+  accent ? EMBED_EDGE[accent] : CLEMENTINE;
 
 /**
  * How many buttons this adapter admits to, which is one row fewer than Discord
@@ -260,8 +339,11 @@ async function renderFolded(
     rest = chunks.slice(1);
   }
 
+  // Every follow-up carries the parent's accent (replies.ts inherits it when it
+  // folds), and this recurses over them, so one answer's messages agree without
+  // this line having to reach across them.
   const embeds = cards.map((card, i) =>
-    toEmbed(card, i === 0 ? body : undefined),
+    toEmbed(card, i === 0 ? body : undefined, reply.accent),
   );
 
   // Discord counts every embed on a message against one budget and refuses the
@@ -636,15 +718,20 @@ function packEmbeds(embeds: APIEmbed[], firstReserve = 0): APIEmbed[][] {
 }
 
 /** One card as one embed. `body` is the reply's text, for the card that takes
- *  it — see {@link bodyCard}. */
-function toEmbed(card: BotCard, body?: string): APIEmbed {
+ *  it — see {@link bodyCard}. `accent` is the answer's, not the card's: it is a
+ *  fact about the person, so every row of one answer draws the same edge. */
+function toEmbed(
+  card: BotCard,
+  body?: string,
+  accent?: AppearanceAccent,
+): APIEmbed {
   const description = descriptionFor(card, body);
   return {
     title: clamp(card.title, DISCORD_TEXT_LIMITS.embedTitle),
     // A place to GO, on the title. Anything with a verb in it is a button.
     ...(card.url ? { url: card.url } : {}),
     ...(description ? { description } : {}),
-    color: CLEMENTINE,
+    color: edgeFor(accent),
     ...(card.image ? imageFor(card.image) : {}),
     ...(card.fields?.length ? { fields: card.fields.map(toField) } : {}),
   };

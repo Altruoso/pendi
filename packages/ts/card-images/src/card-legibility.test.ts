@@ -425,11 +425,21 @@ describe("what the cards can actually print", () => {
       {
         ...FIXTURES.watching,
         people: Array.from({ length: 9 }, (_, i) => ({
+          id: `user:person-${i}`,
           name: `Person ${i}`,
           joinedAt: `2026-07-0${i + 1}T10:00:00.000Z`,
           point: { kind: "open" as const, furthest: i },
           you: i === 0,
         })),
+        // These are not the fixture's people, so the fixture's `viewerId` — by
+        // definition the id of the person the `you` row belongs to — is not
+        // theirs either. No mint route checks this: it compares `viewerId` to
+        // the session and each row's `id` to who the minter may name, and never
+        // the two to each other (a watcher legitimately has no `you` row at
+        // all). So this is fidelity, not a gate — a fixture is a thing people
+        // copy, and one that contradicts its own field's definition teaches the
+        // contradiction.
+        viewerId: "user:person-0",
       },
     ],
   };

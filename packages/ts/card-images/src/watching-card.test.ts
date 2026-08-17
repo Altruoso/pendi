@@ -288,6 +288,33 @@ describe("the watching card", () => {
     expect(drawnReadings(spec)).toContain("Past your spot");
   });
 
+  // ── Identity rides along, and is never drawn ──────────────────────────────
+  //
+  // `WatchingCardPerson.id` exists for the mint route, which needs the checked
+  // set and the drawn set to be ONE set. The renderer is handed it because a
+  // spec is one object and nothing strips it — so the obligation lands here: a
+  // picture posted into a channel must publish the display name somebody chose
+  // and never the identifier the database knows them by.
+  it("never prints a person's id, on the card or in the alt", () => {
+    // Ids sharing no substring with any drawn word, so a hit is a hit rather
+    // than a coincidence with the name beside it.
+    const spec: WatchingCardSpec = {
+      ...SPEC,
+      people: SPEC.people.map((p, i) => ({ ...p, id: `zzidentity${i}zz` })),
+      viewerId: "zzidentity3zz",
+    };
+    const surfaces = [watchingCard.alt(spec), ...drawnReadings(spec)];
+    for (const person of spec.people) {
+      for (const surface of surfaces) {
+        expect(surface, surface).not.toContain(person.id);
+      }
+    }
+    // The card is genuinely saying things, or the loop above asserted nothing
+    // about four surfaces that happened to be empty.
+    expect(surfaces.join("\n")).toContain("Sam");
+    expect(surfaces.join("\n")).toContain("Dungeon Meshi");
+  });
+
   it("says in words what the picture says", () => {
     expect(watchingCard.alt(SPEC)).toBe(
       `Dungeon Meshi, in episodes — Alex on 6, Sam past your spot (last watched ${LAST_WATCHED_LABEL}), Jo has marked nothing yet, you on 14.`,
@@ -335,6 +362,7 @@ describe("the watching card", () => {
       unit: "chapters",
       people: [
         {
+          id: "user:robin",
           name: "Robin",
           joinedAt: "2026-07-02T10:00:00.000Z",
           point: { kind: "open", furthest: 4 },
@@ -355,11 +383,13 @@ describe("the watching card", () => {
       title: "A long-running thing",
       people: [
         ...Array.from({ length: 8 }, (_, i) => ({
+          id: `user:person-${i}`,
           name: `Person ${i}`,
           joinedAt: `2026-07-0${i + 1}T10:00:00.000Z`,
           point: { kind: "covered" as const },
         })),
         {
+          id: "user:robin",
           name: "Robin",
           joinedAt: "2026-07-20T10:00:00.000Z",
           point: { kind: "open" as const, furthest: 3 },
@@ -408,12 +438,14 @@ describe("the watching card", () => {
       title: "Serial Experiments Lain",
       people: [
         {
+          id: "user:robin",
           name: "Robin",
           joinedAt: "2026-07-01T10:00:00.000Z",
           point: { kind: "open", furthest: 0 },
           you: true,
         },
         {
+          id: "user:alex",
           name: "Alex",
           joinedAt: "2026-07-02T10:00:00.000Z",
           point: { kind: "unmarked" },
@@ -437,12 +469,14 @@ describe("the watching card", () => {
       title: "Dungeon Meshi",
       people: [
         {
+          id: "user:robin",
           name: "Robin",
           joinedAt: "2026-07-01T10:00:00.000Z",
           point: { kind: "open", furthest: 14 },
           you: true,
         },
         {
+          id: "user:alex",
           name: "Alex",
           joinedAt: "2026-07-02T10:00:00.000Z",
           point: { kind: "open", furthest: 14 },

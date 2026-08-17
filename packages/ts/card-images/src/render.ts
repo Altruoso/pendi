@@ -75,12 +75,18 @@ export interface RenderedCard {
   /** What the card says, from {@link CardDefinition.alt}. */
   alt: string;
   /**
-   * A stable digest of everything that went into the picture — and of nothing
-   * that did not.
+   * A stable digest of everything that went into the picture.
    *
    * The cache key a serving layer should use, computed here so two callers
-   * cannot disagree about what "the same card" means. It covers the RESOLVED
-   * drawing inputs rather than the appearance record: `resolvedTheme` is ignored
+   * cannot disagree about what "the same card" means. It covers the whole
+   * `spec`, which for some cards is MORE than the drawing: `watching` carries a
+   * comparison id, a viewer id and an id on every drawn person, none of which
+   * reaches a pixel. That over-covers rather than under-covers — two cards that
+   * look alike but name different people get separate entries, which costs a
+   * cache hit and can never serve one person's bytes under another's card.
+   *
+   * What it deliberately does NOT cover is the appearance record as stored, only
+   * the four axes resolved from it: `resolvedTheme` is ignored
    * by `resolveConcreteTheme` for anyone whose theme is not `system`, so
    * digesting the raw record would give three distinct keys to three records
    * that render byte-identical SVG — and would throw away the entire card cache

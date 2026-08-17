@@ -324,6 +324,36 @@ re-brand. So the things that sit against the accent move instead, by one rule:
   that clears **3:1**. One rule for both families — `ensureContrast` in
   `@pendi/engine`, which `@pendi/card-images` also uses as `CardTheme.mark`.
 
+**Where the two halves live, and why the line falls there.** The criterion is **who
+needs the same answer**, not what kind of value it is: `@pendi/engine` takes a thing
+when a NON-SVELTE consumer needs the identical assignment, because that consumer cannot
+reach `@pendi/ui` and a second copy is the drift that repaints a card away from the app.
+
+That is why the colour arithmetic is there — `ensureContrast`, the OKLab conversions,
+the distance measure and the app.css cascade reader, all needed by `@pendi/card-images`,
+which rasterises on a server. **It is not a rule about arithmetic**, and the engine
+proves it: `cycleDonutModel` (`engine/src/cycle-donut.ts`) hands out bare token names —
+`var(--kind-rest)`, `var(--kind-work)`, `var(--leisure)`, `var(--mind)` — because
+`@pendi/bot-core`, which has no Svelte dependency, feeds them to `@pendi/card-images`.
+Token strings live in the engine whenever that is what the criterion says.
+
+Applied to the comparison feature it lands the other way. `COMPARISON_PALETTE`
+(`ui/src/lib/internal/comparison-palette.ts`) has exactly two consumers, `@pendi/ui`'s
+own chart and `@pendi/app-core`, and **both are Svelte packages** — so a subpath export
+(`@pendi/ui/comparison-palette`) already gives them one copy, and moving it would buy
+nothing while separating the list from the stylesheet that gives it meaning. Its
+sibling `internal/activity-style.ts` settles it by force: it names the same `-mark`
+family and imports twelve lucide components, so it can never leave a Svelte package at
+all, and splitting one vocabulary across two packages is worse than either home. (Of
+that file, only `KIND_ICON`/`GOAL_ICON` are used outside `@pendi/ui` — by
+`app-core`'s `event-details.svelte`. `ENERGY_BORDER` and `KIND_CLASS`, the two
+token-naming exports, have no consumer outside this package.)
+
+`comparison-plot.ts` fails the criterion outright: its only consumer is
+`comparison-chart.svelte` beside it, and it is view geometry — LayerCake scale
+behaviour, pixel layout, English prose — not the planning science `@pendi/engine` is
+scoped to.
+
 **Use `-mark` whenever the colour is drawn ON a surface and carries meaning by
 itself** — a dot, a bar, an icon, a rule, a plotted line, a big numeral. Keep
 `--primary` and the raw `--kind-*` for a FILL with text on top, which is what they are
@@ -407,9 +437,11 @@ untouched, and **35 of the 49** accent pairings and **35 of the 42** kind pairin
 back byte-identical. Only a pairing that actually falls short is overridden.
 `token-contrast.test.ts` (in `@pendi/ui`) enumerates every one of them and measures the
 shipped token's ratio, so a NEW accent or kind inherits the guarantee instead of needing
-a designer to re-check it. It also holds the six corrected kinds apart in OKLab
-(worst pair 0.075 against a 0.03 floor) — pushing four of Dawn's hues toward one
-lightness would pass every contrast number and quietly destroy the colour language.
+a designer to re-check it. It also holds each set of hues that is read together apart in
+OKLab against a 0.03 floor — the six kinds, the eight the comparison chart plots, and
+the three energy levels; see the table below for each one's worst shipped pair. Pushing
+two members of any of them toward one colour would pass every contrast number and
+quietly destroy the colour language.
 
 **The floor is 3:1, for graphical and large-text use only.** Small accent TEXT needs
 4.5:1 and no member of the mark family provides it — a surface that wants
@@ -447,12 +479,23 @@ loudly. Two semantic scales, both low-chroma and theme-aware (defined as tokens,
   energy across the day is legible at a glance — and legible is measured, not assumed:
   the 4px edge (`ENERGY_BORDER`) is a graphical object and draws `--energy-*-mark`, not
   the raw scale, which is the faintest of the three families (`--energy-medium` is
-  2.00:1 on Dawn, the faintest mark in the product). The correction also makes the
-  scale **monotone in lightness** — low < medium < high — where the raw hues had
-  `medium` the lightest of the three at L 0.75, quietly contradicting the "high (warm,
-  bright)" reading above. The three stay well apart while doing it: pairwise separation
-  on Dawn is 0.101 / 0.099 / 0.191 against the raw 0.114 / 0.100 / 0.190, so the worst
-  erosion is 0.012 and all three sit about 3× the 0.03 floor.
+  2.00:1 on Dawn, the faintest mark in the product). The correction fires on **Dawn and
+  Light only** — the other five themes restate the scale at their own lightness, already
+  clear 3:1, and so keep their raw values — and where it fires it also makes the scale
+  **monotone in lightness**, low < medium < high. The base `:root` block those two
+  inherit was the one place that was inverted: it declares L 0.70 / 0.75 / 0.72, putting
+  `medium` above `high` and quietly contradicting the "high (warm, bright)" reading
+  above. The five that restate it all declare `low < medium == high`, so none of them
+  was ever inverted and none needed the repair. The three stay well apart throughout:
+  on Dawn the pairwise separation goes 0.114 / 0.100 / 0.190 raw → 0.101 / 0.099 / 0.191
+  corrected, so the worst erosion is 0.012, and the tightest shipped pair over all seven
+  themes is Contrast's medium↔high at **0.084** — 2.8× the 0.03 floor
+  `token-contrast.test.ts` now holds the scale to. Note the lightness axis is not where
+  that separation lives: the three sit at 230°, 95° and 55°, and giving Dawn's `medium`
+  its `low`'s exact lightness leaves the pair at 0.101, unchanged to three figures.
+  Order is therefore its own guarantee and gets its own guard — the same file asserts
+  `low < medium ≤ high` per theme, because a flatten that reversed the scale would leave
+  every ratio and every separation above intact.
 - **Kind of time**, all visually equal in legitimacy (holistic, not work-first):
   Work · Rest · Movement · Meal · Connection · Personal. Each has a calm hue + one
   lucide icon, one weight. Rest and movement are never visually lesser than work.
@@ -490,10 +533,24 @@ the eleven hues starts: `--energy-medium` **2.00**, `--energy-high` 2.32, `--ene
 marks.
 
 Four of Dawn's six move at once, so the correction carries a second obligation the
-contrast numbers cannot express: **the kinds must stay tellable apart from each other.**
-`token-contrast.test.ts` holds every pair to a minimum OKLab distance (worst 0.075
-against a 0.03 floor), because a palette in which break and connection have converged
-passes every ratio check and has quietly stopped being a colour language.
+contrast numbers cannot express: **hues read against each other must stay tellable
+apart.** `token-contrast.test.ts` holds every pair inside a set to a minimum OKLab
+distance of 0.03, because a palette in which break and connection have converged passes
+every ratio check and has quietly stopped being a colour language. Three sets carry that
+obligation — the groupings whose members a reader has to tell from ONE ANOTHER, which is
+a narrower question than which hues happen to share a screen:
+
+| set read together                    | worst shipped pair                    |
+| ------------------------------------ | ------------------------------------- |
+| the six kinds                        | **0.076** — Light, break ↔ connection |
+| the eight `COMPARISON_PALETTE` plots | **0.066** — Contrast, work ↔ mind     |
+| the three energy levels              | **0.084** — Contrast, medium ↔ high   |
+
+Each is swept across all seven themes. The six kinds and the two lenses are both subsets
+of the plotted eight, so any pair drawn together inside `comparison-chart` is covered by
+that row; the energy scale overlaps neither and needs its own. The plotted set is read
+off `COMPARISON_PALETTE` itself rather than listed a second time, so swapping a slot
+moves the guard with it.
 
 ## Typography
 

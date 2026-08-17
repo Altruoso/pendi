@@ -173,12 +173,19 @@ export const TrackerComparison = z.object({
    * User id of whoever CREATED it. Historical, never reassigned, and identical
    * whoever is asking.
    *
-   * **It is NOT who may act, so never gate an affordance on
-   * `owner === signedInUser`.** That is the viewer's own member row's
-   * `role === 'owner'` (see {@link ComparisonRole}); reading this instead strips
-   * Edit, Invite and Delete from the very person the server would let use them
-   * the moment a creator walks away. Nor is it ATTRIBUTION: "started by" off
-   * this field can credit somebody who left long ago.
+   * **It is NOT who may act on the comparison, so never gate Edit, Invite or
+   * Delete on `owner === signedInUser`.** Those are the viewer's own member
+   * row's `role === 'owner'` (see {@link ComparisonRole}); reading this instead
+   * strips all three from the very person the server would let use them the
+   * moment a creator walks away. Nor is it ATTRIBUTION: "started by" off this
+   * field can credit somebody who left long ago.
+   *
+   * **LEAVE is the exception, and the only one** — the server refuses it to
+   * whoever created the comparison (they delete instead), so THAT affordance is
+   * gated on this field and reading `role` for it is the mistake. `role` says
+   * `owner` for whichever member is currently steward, so a Leave button hidden
+   * on `role` disappears for an heir, who is exactly the person allowed to
+   * leave. See docs/COMPARISONS.md §"Who may act".
    */
   owner: z.string(),
   name: z.string().min(1).max(80),
@@ -317,6 +324,16 @@ export type UpdateComparisonRequest = z.infer<typeof UpdateComparisonRequest>;
  * step. Accepting has its own shape ({@link AcceptComparisonRequest}), since a
  * watcher accepts with no tracker at all.
  *
+ * **This is something a MEMBER does: an unanswered invitation is REFUSED here**,
+ * with a `BadRequestException` from the service. Binding sets `kind` to
+ * participant in the same statement as the tracker, which would overwrite what a
+ * PENDING row is still recording — the watcher door somebody was offered — and
+ * it would not let them in either, because binding never touches `status`. So
+ * read the viewer's own member row's `status` first and send
+ * {@link AcceptComparisonRequest} instead, which carries the same `trackerId`
+ * and settles both at once; the sibling warning on that type is the other half
+ * of the same rule.
+ *
  * **Binding shares the tracker's UNIT and TARGET, not only its daily numbers.**
  * They resolve into this member's criterion ({@link memberCriterion}) and reach
  * everybody as {@link ComparisonMemberSeries.unit} and `.goal`, so a form
@@ -356,6 +373,15 @@ export type BindComparisonTrackerRequest = z.infer<
  * **Which form to offer is on the viewer's OWN member row's `kind`** (see
  * {@link ComparisonMember}), which a PENDING row already carries — read it
  * rather than building a form that can only be refused.
+ *
+ * **This is the only door into a PENDING row, whichever kind it carries.**
+ * {@link BindComparisonTrackerRequest} refuses one — it is a member's call — so
+ * a `trackerId` belongs here while the invitation is unanswered, and the service
+ * writes the acceptance and the binding in one statement rather than leaving a
+ * window where somebody counts as in with no series. On a row that has already
+ * accepted, sending one is exactly a rebind — so a client that always sends the
+ * id HERE is never wrong, and one that always binds is wrong for every pending
+ * invitee.
  *
  * **The pairing is checked by the SERVICE with a `BadRequestException`, not a
  * `.refine()`** — the same reason as {@link CreateComparisonRequest}. Somebody

@@ -680,7 +680,15 @@ export class PendiClient {
   }
 
   /** Resolve a picked candidate to coordinates. Only needed for candidates that
-   *  arrive without inline coords (Google); returns null otherwise. */
+   *  arrive without inline coords (Google). Null covers every way this can fail
+   *  to produce a point — an unresolved id (the server answers an empty body)
+   *  and a failed request alike — because a picker that cannot place one
+   *  candidate should fall back to the others rather than throw. What is unique
+   *  here is the BLANKET catch: this is the only nullable read that turns any
+   *  non-OK into `null`. Others swallow the statuses they name and surface the
+   *  rest — `getAvatarUrl` hides a 403 exactly as it hides a 404 — so read the
+   *  one you are calling rather than assuming a rejection is the only way it
+   *  reports a failure (see {@link getTracker}). */
   async placeDetails(
     id: string,
     opts: { session?: string; language?: string } = {},
@@ -1584,7 +1592,29 @@ export class PendiClient {
     return z.array(Tracker).parse(await this.json(`/tracker`));
   }
 
-  /** One tracker with its series, or null when it doesn't exist. */
+  /**
+   * One tracker with its series.
+   *
+   * **Against the API a missing tracker THROWS — it does not arrive as `null`.**
+   * `GET /tracker/:id` answers a row that is gone with a 404, and this method
+   * surfaces every non-OK as a {@link PendiApiError} carrying `.status`.
+   * So "the tracker was deleted" is `err.status === 404` on the rejection path,
+   * and a caller who writes `(await getTracker(id)) ?? gone` has written a branch
+   * the server can never take.
+   *
+   * The `| null` is not dead, and it belongs to the other end of this port: a
+   * host app may implement the same surface locally (the native shell does, over
+   * its embedded database) and answer `null` for a row it does not have. Both
+   * are legal here, which is precisely why the null cannot be relied on as THE
+   * missing case.
+   *
+   * Nullable reads in this client are not all of one kind, and the split is
+   * deliberate rather than incidental — {@link getLiveFocus} and
+   * {@link getJournal} really do resolve `null` against the API, because their
+   * endpoints answer "nothing is running" and "nothing was written that day"
+   * with an empty 200 on purpose, so neither can be confused with a bad path. A
+   * deleted tracker is not that; it is gone, and 404 is the honest word for it.
+   */
   async getTracker(id: string): Promise<Tracker | null> {
     const raw = await this.json(`/tracker/${encodeURIComponent(id)}`);
     return raw ? Tracker.parse(raw) : null;
@@ -2602,6 +2632,10 @@ export class PendiClient {
    * carried on the pending row itself — read that to decide whether to show a
    * tracker picker or a plain "start watching", rather than building a form
    * that can only be refused.
+   *
+   * A picker shown here sends its choice HERE, not to
+   * {@link bindTrackerComparisonTracker}: that call is for members and refuses a
+   * row that is still pending. This one joins and binds in a single act.
    */
   async acceptTrackerComparison(
     id: string,
@@ -2629,8 +2663,10 @@ export class PendiClient {
     );
   }
 
-  /** Swap which of your OWN trackers counts here. Rebinding is always yours to
-   *  do — no owner approval, and nobody else's binding is yours to change. */
+  /** Swap which of your OWN trackers counts here. No owner approval is involved
+   *  and nobody else's binding is yours to change — but this is a MEMBER's call,
+   *  so a still-pending invitation is refused (400). Answer it with
+   *  {@link acceptTrackerComparison}, which takes the same `trackerId`. */
   async bindTrackerComparisonTracker(
     id: string,
     input: BindComparisonTrackerRequest,
@@ -2762,8 +2798,13 @@ export class PendiClient {
    * body never quietly converts somebody into a watcher.
    *
    * Somebody who does not track the title yet has nothing to send and needs no
-   * special door — they add it to their playlist the ordinary way and then
-   * {@link bindMediaComparisonMedia}, or they accept as a watcher.
+   * special door — they add it to their playlist the ordinary way, then send the
+   * id HERE. Not to {@link bindMediaComparisonMedia}: that call is for members,
+   * and it refuses a row that is still pending. This one takes the same
+   * `mediaId` and does the joining and the binding together. Accepting as a
+   * watcher now and binding once they are in is the other route, but only for
+   * somebody invited to WATCH — a participant invitee sending an empty body is
+   * refused, as the paragraph above says.
    *
    * Which one the viewer was invited as is on their OWN member row's `kind`,
    * carried on the pending row itself.
@@ -2794,11 +2835,13 @@ export class PendiClient {
     );
   }
 
-  /** Point your row at your own copy of the title. Always yours to do, and
-   *  nobody else's binding is yours to change. There is nothing to CHOOSE —
-   *  a playlist holds at most one row per title — so this is a confirmation,
-   *  and the case it genuinely repairs is a binding left dangling by
-   *  untracking the title and adding it back. */
+  /** Point your row at your own copy of the title. Nobody else's binding is
+   *  yours to change — but this is a MEMBER's call, so a still-pending
+   *  invitation is refused (400); answer it with
+   *  {@link acceptMediaComparison}, which takes the same `mediaId`. There is
+   *  nothing to CHOOSE — a playlist holds at most one row per title — so this is
+   *  a confirmation, and the case it genuinely repairs is a binding left
+   *  dangling by untracking the title and adding it back. */
   async bindMediaComparisonMedia(
     id: string,
     input: BindMediaComparisonRequest,
@@ -3324,14 +3367,18 @@ export class PendiClient {
    * `watching` card is already made: only a member of the comparison whose
    * consent is still live (re-derived per mint from the friendship or circle
    * edge and the block list, never read off the membership row), naming only
-   * members visible to them — so its spec must carry `comparisonId`, `viewerId`
-   * and `memberIds` for any of that to be checkable.
+   * members visible to them — so its spec must carry `comparisonId`, `viewerId`,
+   * and an id on every drawn person for any of that to be checkable. The route
+   * checks each drawn row rather than a list declared beside the picture, so no
+   * row can be drawn without being checked. It binds **ids**: `people[].name` is
+   * free client text checked by nothing, so a card can display a name its minter
+   * is not entitled to; what it cannot do is carry an unauthorized identity.
    *
-   * That gate checks WHO a card may name, and that `viewerId` is the caller. It
-   * does NOT check the numbers in `spec`, which are stored verbatim — so a card
-   * carrying derived figures about other people needs the server to derive them
-   * instead, or a `verify` hook on the policy. See docs/CARD_IMAGES.md before
-   * adding one.
+   * That gate checks WHOSE ROWS a card may carry, and that `viewerId` is the
+   * caller. It does NOT check the numbers in `spec`, which are stored verbatim
+   * — so a card carrying derived figures about other people needs the server to
+   * derive them instead, or a `verify` hook on the policy. See
+   * docs/CARD_IMAGES.md before adding one.
    *
    * `appearance` is a SNAPSHOT, not a lookup — the picture is drawn in the
    * viewer's theme, and the row keeps what was rendered so an old link can never

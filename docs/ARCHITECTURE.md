@@ -49,7 +49,7 @@ pendi/
 │   │   ├── app-core/         @pendi/app-core         — the shared application: pages, stores, api layer
 │   │   ├── ui/               @pendi/ui               — shared Svelte component library + design system
 │   │   ├── data/             @pendi/data             — SurrealDB repositories (server + embedded wasm)
-│   │   ├── engine/           @pendi/engine           — the pure planning engine (energy, recommender)
+│   │   ├── engine/           @pendi/engine           — the pure planning engine (energy, recommender) + what a non-Svelte consumer needs the same answer for (colour rule; see DESIGN.md)
 │   │   ├── agent/            @pendi/agent            — LLM tools, persona/context, the streaming tool loop
 │   │   ├── bot-core/         @pendi/bot-core         — platform-agnostic bot SDK (publishable; lands with the bot)
 │   │   ├── billing/          @pendi/billing          — provider-agnostic billing + entitlement core

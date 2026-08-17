@@ -163,9 +163,10 @@ a card that names other people has no other moment at which anything can be
 checked; the cost of the rule is one line per card, and the failure it prevents
 cannot be undone once a link exists. The `watching` rule is already settled:
 only an **accepted** member of the comparison whose consent is still **live**
-may mint one, it may name only members **visible** to them, and it must be drawn
-to their **own** spoiler frontier — so its spec must carry `comparisonId`,
-`viewerId` and `memberIds` for any of that to be checkable.
+may mint one, its rows may be attributed only to members **visible** to them,
+and it must be drawn to their **own** spoiler frontier — so its spec must carry
+`comparisonId`, `viewerId` and an `id` on every person in `people` for any of
+that to be checkable.
 
 Liveness and visibility are not read off the membership row. They are re-derived
 per mint from the friendship or circle edge and the block list, through
@@ -179,7 +180,7 @@ row records that somebody once said yes, which is not the same fact as the
 relationship still existing.
 
 **What the server does not check, and what that costs.** It verifies who a card
-_says_ it names and that the spec _claims_ the minter's own frontier — it
+draws and that the spec _claims_ the minter's own frontier — it
 compares `viewerId` against the session. It does not verify the NUMBERS, because `spec`
 arrives from the client and is stored verbatim, so a client setting `viewerId`
 to itself while filling in another member's `furthest` passes. The exposure is
@@ -191,18 +192,44 @@ server derives what it draws, or `CardMintPolicy` grows a `verify` hook that
 re-derives the covered set. Do not ship a card whose spec carries derived
 numbers about other people until one of those holds.
 
-**And `memberIds` is a declaration, not a binding.** The rule filters
-`memberIds`; the picture is drawn from `people`, whose rows carry a display name
-and no id. Both are fields of one client-supplied object, so a spec can declare
-`memberIds: [self]` — passing every check — while `people` names somebody else.
-A member blocked by S can therefore still omit S from `memberIds`, draw a row
-labelled "S" from a position they retained before the block, and mint it. The
-bound is the same as for the numbers (a minter draws only what they already
-hold, and a fabricated row is not a disclosure), but it is less than the block
-rule's own wording promises. Closing it means making the drawn set and the
-checked set one set — an id on each `WatchingCardPerson`, with the named set
-derived from `people` — which changes a contract `@pendi/card-images` and the
-Discord bot both build against, so it is recorded rather than done in passing.
+**Every drawn row is now attributed to somebody the minter may name — but the
+CAPTION above it is not.** The rule used to filter a `memberIds` list while the
+picture was drawn from `people`, whose rows carried a display name and no id.
+Both were fields of one client-supplied object, so the checked list and the
+drawn array had no relationship at all: a spec could declare `memberIds: [self]`
+and draw four rows carrying four real members' real positions, with the record
+agreeing (#52). The list is gone. Every `WatchingCardPerson` carries an `id`,
+the mint derives its checked set from those rows, and **no row can be drawn
+without being checked** — not "the two sets are equal", since the picture caps
+its rows and the check covers all of them. The general form is worth carrying to
+the next card: **a check that reads a field ADJACENT to the one doing the work
+checks nothing.**
+
+**What that does not reach, stated plainly because it is easy to over-read the
+paragraph above.** `people[].name` is free client text that nothing verifies, as
+are `title` and `note`. A minter can therefore draw a row under their OWN id and
+caption it with somebody else's name, and the served picture is
+character-for-character what the old exploit produced: `… — you on 6, S on 3.`
+The bound is the same one the numbers have — a minter can only draw what they
+already hold, since a member legitimately holds every number in the comparison
+and the CLIENT decides when to say them out loud
+(docs/WATCHING-TOGETHER.md) — so an invented caption is a picture anybody could
+have made in a drawing program. That is **forgery, not disclosure**, and forgery
+is not something a consent filter can prevent: the caption is typed, not
+fetched. What the id binding buys is that no unauthorized **identity** can ride
+on a stored or served card, so a false caption is something the minter signed
+with their own id rather than something the system vouched for. A card that
+needs its captions to be true needs the server to supply them.
+
+The id reaches the renderer and is drawn by nothing — asserted against both
+surfaces a card has, the drawn strings and the `alt`. It is not stripped after
+authorization, deliberately: a stored spec holding display names that resolve to
+nobody is the exact shape the defect had, and **the row already carried these
+exact ids** — `memberIds` was stored verbatim in `spec` like everything else, so
+the stored identity set is identical before and after and the ids have merely
+moved from a list into the rows. `RenderedCard.digest` covers them, which means
+two cards that look alike but name different people get separate cache entries —
+a lost hit rather than a wrong picture.
 
 Two halves, and the asymmetry is the design. Minting is authenticated because
 that is where the owner is decided; serving is not, because the surfaces that

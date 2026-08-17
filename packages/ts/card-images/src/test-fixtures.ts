@@ -206,24 +206,34 @@ export const LAST_WATCHED_LABEL = "Aug 3, 2025";
  * Robin (14, the viewer). By descending position: Sam, Robin, Alex, Jo. No
  * prefix of one is a prefix of the other, and the drawn bars land at roughly
  * 127px, 296px, 0px, 296px — visibly not a staircase.
+ *
+ * **The ids are `user:⟨first name⟩` here as a convenience and NOT as a claim
+ * about the real producer**, where a `userId` is an opaque record id with no
+ * relation to a display name and two people may legitimately share a name. It
+ * works for these fixtures only because their four names are distinct, which
+ * keeps the ids distinct too.
  */
 export const WATCHING_PEOPLE: WatchingCardPerson[] = [
   {
+    id: "user:alex",
     name: "Alex",
     joinedAt: "2026-07-01T10:00:00.000Z",
     point: { kind: "open", furthest: 6 },
   },
   {
+    id: "user:sam",
     name: "Sam",
     joinedAt: "2026-07-02T10:00:00.000Z",
     point: { kind: "covered", lastWatched: LAST_WATCHED_LABEL },
   },
   {
+    id: "user:jo",
     name: "Jo",
     joinedAt: "2026-07-03T10:00:00.000Z",
     point: { kind: "unmarked" },
   },
   {
+    id: "user:robin",
     name: "Robin",
     joinedAt: "2026-07-04T10:00:00.000Z",
     point: { kind: "open", furthest: 14 },
@@ -249,33 +259,29 @@ export const WATCHING_BY_POSITION: WatchingCardPerson[] = [
 export const WATCHING_COMPARISON_ID = "media_comparison:dungeon-meshi";
 
 /**
- * The id a fixture person is given — their display name, lowercased.
+ * A `watching` spec minus the two fields {@link watchingSpec} fills in.
  *
- * A convenience for tests, and NOT a claim about the real producer: a real
- * `userId` is an opaque record id with no relation to a display name, and two
- * people may legitimately share a name. It is used here only because every
- * fixture person's name is distinct, which keeps the derived ids distinct too.
+ * Not "everything drawn", which it used to be and is not any more: each row's
+ * `id` rides along inside `people` and is drawn by nothing. The two omitted
+ * fields are simply the ones a caller should not have to restate.
  */
-export const watchingMemberId = (person: WatchingCardPerson): string =>
-  `user:${person.name.toLowerCase().replace(/\s+/g, "-")}`;
-
-/** Everything a `watching` spec draws — the identity fields are the rest. */
-export type WatchingDrawn = Omit<
-  WatchingCardSpec,
-  "comparisonId" | "viewerId" | "memberIds"
->;
+export type WatchingDrawn = Omit<WatchingCardSpec, "comparisonId" | "viewerId">;
 
 /**
- * A complete `watching` spec from the part of it that gets drawn, with the
- * three identity fields DERIVED from the people it names.
+ * A complete `watching` spec from the part of it that gets drawn, with the two
+ * remaining identity fields filled in.
  *
- * **Derived rather than written out, because the three are not free-standing
- * values — they are statements ABOUT `people`, and a fixture that states them
- * by hand drifts from the array beside it silently.** `memberIds` is supposed
- * to be everyone the picture names and `viewerId` the `you` row; a hand-written
- * triple copied across eight call sites would be right at the first and stale
- * at the rest, which is exactly the fixture-fidelity failure this file's own
- * header opens by recording.
+ * **`viewerId` is DERIVED rather than written out, because it is not a
+ * free-standing value — it is a statement ABOUT `people`, and a fixture that
+ * states it by hand drifts from the array beside it silently.** It is the `you`
+ * row's own id; a hand-written value copied across eight call sites would be
+ * right at the first and stale at the rest, which is exactly the
+ * fixture-fidelity failure this file's own header opens by recording.
+ *
+ * There is nothing left to derive for the set of people a card NAMES. Each
+ * drawn row carries its own `id`, so the spec makes that statement once, in the
+ * array the picture is drawn from — see {@link WatchingCardPerson.id} for the
+ * separate list this replaced and the hole it left open.
  *
  * `viewer` is for the watcher case: somebody bound to the comparison who is
  * drawn in nobody's row, so there is no `you` to read an id off. Without a
@@ -288,21 +294,15 @@ export function watchingSpec(
   drawn: WatchingDrawn,
   viewer?: string,
 ): WatchingCardSpec {
-  const you = drawn.people.find((p) => p.you);
-  const viewerId = viewer ?? (you ? watchingMemberId(you) : undefined);
+  const viewerId = viewer ?? drawn.people.find((p) => p.you)?.id;
   if (!viewerId) {
     throw new Error(
       "watchingSpec: no `you` row and no explicit viewer — a watching spec must say whose view it is.",
     );
   }
-  const memberIds = drawn.people.map(watchingMemberId);
-  // A watcher is a member of the comparison who appears in no drawn row, so
-  // their own id would otherwise be missing from the set the mint route checks.
-  if (!memberIds.includes(viewerId)) memberIds.push(viewerId);
   return {
     comparisonId: WATCHING_COMPARISON_ID,
     viewerId,
-    memberIds,
     ...drawn,
   };
 }
