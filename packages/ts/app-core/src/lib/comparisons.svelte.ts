@@ -244,9 +244,16 @@ class ComparisonsStore {
 	 * and `#series.set` replaces each answer when its replacement lands.
 	 */
 	async retrySeries(id: string): Promise<void> {
-		// Read the settled keys BEFORE the bump, purely so the two halves are
-		// obviously independent: the bump re-issues the in-flight windows, this
-		// re-issues the finished ones, and no window is in both sets.
+		// Read the settled keys BEFORE the bump, so this half is decided by what was
+		// finished when the person pressed the button rather than by what the bump
+		// has since queued.
+		//
+		// A window can be in BOTH halves, and that is ordinary here rather than a
+		// corner: the markers stay through a retry (see above), so a second press
+		// while the first is still out finds the same key settled AND in flight.
+		// Two failed windows draw two notices with independent busy flags, so two
+		// presses are one tap apart. `#seriesDirty` is a set and `#fetchSeries`
+		// dedupes on `#seriesInflight`, so arriving twice costs one request.
 		const keys = [...this.#seriesSettled].filter((k) => k.startsWith(`${id}|`));
 		this.#bumpGen(id);
 		await Promise.all(keys.map((k) => this.#fetchSeries(k)));

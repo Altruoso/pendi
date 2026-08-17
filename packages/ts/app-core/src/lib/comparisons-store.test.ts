@@ -457,6 +457,21 @@ describe('retrySeries', () => {
 		expect(store.seriesSettled(ID, FROM, TO)).toBe(true);
 	});
 
+	/** And when the retry fails too, the notice simply stays: the marker never
+	 *  left, so the sentence and its button are still there to press again. The
+	 *  caller's own busy flag is what flips the label back. */
+	it('leaves the notice standing when the retry fails too', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+
+		await store.retrySeries(ID);
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(true);
+		expect(store.series(ID, FROM, TO)).toBeUndefined();
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(2);
+	});
+
 	/** It re-asks the server, unlike a plain read of a settled failure — the
 	 *  whole point of the button. */
 	it('actually re-asks the server', async () => {
@@ -742,6 +757,59 @@ describe('the live event', () => {
 		expect(h.connectLive).toHaveBeenCalledTimes(1);
 	});
 
+	it('opens the wiring once, however many surfaces ask', async () => {
+		const store = await freshStore();
+		store.start();
+		store.start();
+		expect(h.connectLive).toHaveBeenCalledTimes(1);
+	});
+
+	/**
+	 * The MEMBERSHIP half of the same coarse event, coalesced: several people
+	 * answering an invitation within a second are one re-read of the entity, not
+	 * one each.
+	 *
+	 * Fake timers wrap the DEBOUNCE and nothing else — see `fireAndDrain`.
+	 */
+	it('reconciles the comparison itself, coalescing a burst into one read', async () => {
+		const store = await freshStore();
+		store.start();
+		await vi.waitFor(() => expect(store.get(ID)?.name).toBe('Steps'));
+		expect(h.getTrackerComparison).toHaveBeenCalledTimes(1);
+
+		vi.useFakeTimers();
+		try {
+			const fire = () =>
+				h.live.get('comparison.changed')?.({ type: 'comparison.changed', comparisonId: ID });
+			fire();
+			fire();
+			fire();
+			expect(h.getTrackerComparison).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(500);
+		} finally {
+			vi.useRealTimers();
+		}
+		await vi.waitFor(() => expect(h.getTrackerComparison).toHaveBeenCalledTimes(2));
+	});
+
+	/** When the re-read says the viewer cannot read it any more, the LIST decides
+	 *  — it is authoritative about what they are still in, so a comparison
+	 *  somebody was removed from leaves their page rather than sitting there
+	 *  stale. */
+	it('falls back to the list when the comparison can no longer be read', async () => {
+		const store = await freshStore();
+		store.start();
+		await vi.waitFor(() => expect(store.get(ID)?.name).toBe('Steps'));
+
+		h.getTrackerComparison.mockRejectedValue(
+			new PendiApiError(404, 'Pendi API 404 Not Found for /tracker-comparisons/c1')
+		);
+		await fireAndDrain();
+
+		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
+		expect(h.listTrackerComparisons).toHaveBeenCalled();
+	});
+
 	it('refetches an open window, keeping the old numbers until the new ones land', async () => {
 		const store = await freshStore();
 		store.start();
@@ -776,6 +844,40 @@ describe('the live event', () => {
 		h.getTrackerComparisonSeries.mockResolvedValue(series(42));
 		await fireAndDrain();
 		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(42));
+	});
+
+	/**
+	 * **An event landing on a read still in FLIGHT is queued, not dropped** — the
+	 * case `#seriesDirty` exists for, and the one the tracker suite was missing
+	 * while its media twin had it.
+	 *
+	 * That read went out before the log the event is about, so its answer is
+	 * already behind. Dropping the event loses that log entirely: the running
+	 * request resolves with pre-event data and nothing re-triggers. In a circle
+	 * where several people log within a second, that is the tail of every burst
+	 * silently missing from a chart the page calls live.
+	 */
+	it('queues a second event that arrives while the first refetch is still out', async () => {
+		const store = await freshStore();
+		store.start();
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100));
+
+		// Two people log within a second. The first event's refetch goes out and
+		// hangs; the second lands on top of it.
+		const d = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockReturnValueOnce(d.promise);
+		await fireAndDrain();
+		await fireAndDrain();
+		// The second asked for nothing new — it was queued behind the first.
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(2);
+
+		// The first refetch answers with what it read BEFORE the second log, and
+		// the queued run replaces it with the state that log announced.
+		h.getTrackerComparisonSeries.mockResolvedValue(series(42));
+		d.resolve(series(7));
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(42));
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(3);
 	});
 
 	/** And nothing at all for a comparison no window is open on. An event about

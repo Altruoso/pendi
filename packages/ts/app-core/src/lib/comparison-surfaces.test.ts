@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PendiApiError } from '@pendi/client';
 import { isGone } from './api-errors.js';
 import { errorMessage } from './error-message.js';
+import { NOT_HERE_ANYMORE } from './comparison-view.js';
 import { NOT_HERE_ANY_MORE } from './media-comparison-view.js';
 
 /**
@@ -10,12 +11,20 @@ import { NOT_HERE_ANY_MORE } from './media-comparison-view.js';
  *
  * A tracker comparison and a watching-together comparison are meant to be the
  * same promise about two kinds of thing, and each has a compact CARD and a full
- * PAGE. That is four files saying the same things four times — plus
- * `open-to-company.svelte`, which is a fifth consent act on the same feature —
- * and they had drifted: only the tracker PAGE routed a server refusal to the
- * person it was written for, only the tracker page gated the exit the server
- * refuses to a creator, and both charts drew a loading skeleton over a read that
- * had already failed.
+ * PAGE. That is four files saying the same things four times — plus the requests
+ * INBOX, where a tracker offer is answered before any of them, `open-to-company`,
+ * a fifth consent act on the same feature, and the two components that draw a
+ * window (`comparison-today`, `series-trouble`). They had drifted: only the
+ * tracker page routed a server refusal to the person it was written for, only
+ * the tracker page gated the exit the server refuses to a creator, and both
+ * charts drew a loading skeleton over a read that had already failed.
+ *
+ * **The list itself is the thing most likely to go wrong**, and it has twice: a
+ * rule enforced over a universe that omits the surface still breaking it reads
+ * green and proves nothing. The inbox was missing while `comparison-card.svelte`
+ * pointed at it in a comment ("Same words as the requests inbox"), and it is
+ * where a 404 is MOST likely — an offer to a comparison since deleted, or one
+ * whose friendship lapsed, is exactly what sits unanswered in an inbox.
  *
  * **Scans, for the reason `plate-section-unlink.test.ts` is one**: these are
  * `catch` clauses, branch ORDER and an `{#if}` guard inside `.svelte` files,
@@ -27,13 +36,32 @@ import { NOT_HERE_ANY_MORE } from './media-comparison-view.js';
 const SURFACES = {
 	trackerPage: 'src/lib/pages/comparison.svelte',
 	trackerCard: 'src/lib/components/comparisons/comparison-card.svelte',
+	trackerInbox: 'src/lib/pages/social.svelte',
 	mediaPage: 'src/lib/pages/media-comparison.svelte',
 	mediaCard: 'src/lib/components/media-comparisons/media-comparison-card.svelte',
 	openToCompany: 'src/lib/components/media-comparisons/open-to-company.svelte',
-	trackerToday: 'src/lib/components/comparisons/comparison-today.svelte'
+	trackerToday: 'src/lib/components/comparisons/comparison-today.svelte',
+	trouble: 'src/lib/components/comparisons/series-trouble.svelte'
 } as const;
 
 const src = (f: string) => readFileSync(f, 'utf8');
+
+/**
+ * The three comparison answers inside the inbox, and nothing else in that file.
+ *
+ * `social.svelte` is the whole Social tab: it also answers circle invites,
+ * friend requests and meetups, which are other features with their own rules and
+ * are not this file's business. Scoping to the region keeps the rule honest
+ * instead of either failing on somebody else's `catch` or being dropped for it.
+ */
+function inboxComparisonActions(): string {
+	const s = src(SURFACES.trackerInbox);
+	const from = s.indexOf('async function acceptComparison');
+	const to = s.indexOf('// ── Compose', from);
+	expect(from, 'the inbox still answers comparison offers here').toBeGreaterThan(-1);
+	expect(to).toBeGreaterThan(from);
+	return s.slice(from, to);
+}
 
 describe('a server refusal reaches the person it was written for', () => {
 	/**
@@ -99,8 +127,22 @@ describe('a server refusal reaches the person it was written for', () => {
 
 		// The two sentences the surfaces say instead are the ones their own empty
 		// states say, so the toast and the page a person lands on cannot disagree.
-		expect(src(SURFACES.mediaPage)).toContain(NOT_HERE_ANY_MORE);
-		expect(src(SURFACES.trackerPage)).toContain('Not here anymore');
+		//
+		// Asserted through the CONSTANTS, and as rendered COPY rather than as text
+		// anywhere in the file. Two ways to get this wrong, and this round hit
+		// both: greping for the literal 'Not here anymore' passes whatever the
+		// constant holds, so the heading satisfies it while the toast says
+		// something else; and a bare `toContain(constant)` passes on a substring of
+		// an IDENTIFIER — changing the constant to 'Gone.' was caught by nothing,
+		// because the page imports `isGone`.
+		//
+		// So the check is that the sentence sits between an element's tags. The
+		// tracker constant carries a trailing period its heading does not, because
+		// a toast is a sentence and a heading is not.
+		const copy = (f: string) => src(f).replace(/>\s+/g, '>').replace(/\s+</g, '<');
+		expect(copy(SURFACES.mediaPage)).toContain(`>${NOT_HERE_ANY_MORE}<`);
+		expect(copy(SURFACES.trackerPage)).toContain(`>${NOT_HERE_ANYMORE.replace(/\.$/, '')}<`);
+		expect(NOT_HERE_ANYMORE).toMatch(/\.$/);
 	});
 
 	it.each([SURFACES.trackerPage, SURFACES.trackerCard, SURFACES.mediaPage, SURFACES.mediaCard])(
@@ -117,6 +159,29 @@ describe('a server refusal reaches the person it was written for', () => {
 			expect([...s.matchAll(/toast\.error\((?!isGone)/g)]).toEqual([]);
 		}
 	);
+
+	/**
+	 * **The inbox, which answers a tracker offer before any of the four pages
+	 * do** — and where a 404 is likeliest, because an offer to a comparison since
+	 * ended is exactly what sits unanswered in one.
+	 *
+	 * Scoped to its three comparison functions, because the same file also
+	 * answers circle invites, friend requests and meetups, which are other
+	 * features. That scoping is the point: the alternative, when this file did not
+	 * fit the whole-file rule, was to leave it off the list — which is how it
+	 * stayed the last surface still swallowing the reason while a test called
+	 * "every surface" passed.
+	 */
+	it('the requests inbox answers a comparison offer in the same voice as the card', () => {
+		const region = inboxComparisonActions().replace(/toast\.error\(\s+/g, 'toast.error(');
+		expect(region).not.toMatch(/catch\s*\{/);
+		expect([...region.matchAll(/toast\.error\((?!isGone)/g)]).toEqual([]);
+		expect(src(SURFACES.trackerInbox)).toContain("from '$lib/api-errors.js'");
+		expect(src(SURFACES.trackerInbox)).toContain("from '$lib/error-message.js'");
+		// The three acts it offers, so a fourth added later is not silently exempt.
+		expect(region).toContain('comparisons.accept');
+		expect(region).toContain('comparisons.decline');
+	});
 
 	/**
 	 * A bare `catch {` in front of a `toast.error` is the shape that swallows it:
@@ -229,6 +294,34 @@ describe('a chart that failed says so rather than pulsing forever', () => {
 		// Its own window, not the chart's: `from` here is `todayWindowStart`.
 		expect(s).toContain('comparisons.seriesSettled(comparison.id, from, today)');
 		expect(s).toContain('how everyone is doing today');
+		// **And the failure half of the predicate**, which the marker alone does not
+		// give: `res === null` is the settled no-backend answer, and swapping it in
+		// INVERTS the notice — silent on every real failure, and lit with a live
+		// retry button in the one mode that must draw nothing at all. The page and
+		// the card have this from their branch ORDER; this component has no
+		// skeleton to order against, so it is said here.
+		expect(s).toMatch(/res === undefined &&\s*comparisons\.seriesSettled/);
+	});
+
+	/**
+	 * **The component the sentence actually comes out of.**
+	 *
+	 * The scans above pin what each surface PASSES; nothing pinned that the
+	 * component reads it. Stop interpolating `what` and all three notices —
+	 * card, page and Today — say the same wrong thing at once, which is the exact
+	 * outcome the per-surface prop exists to prevent, with the suite green.
+	 * Likewise the button: it is the whole "way back", and a retry that awaited
+	 * nothing would leave every failed window failed.
+	 */
+	it('the notice says what it was given, and its button really re-asks', () => {
+		const s = src(SURFACES.trouble);
+		expect(s).toMatch(/Couldn't load \{what\}\./);
+		expect(s).toContain('comparisons.retrySeries(comparisonId)');
+		// Awaited, so the caller's own busy label means something.
+		expect(s).toMatch(/await comparisons\.retrySeries\(comparisonId\)/);
+		// And the in-flight affordance the notice is drawn from, both halves.
+		expect(s).toContain('disabled={retrying}');
+		expect(s).toMatch(/retrying \? 'Checking…' : 'Try again'/);
 	});
 
 	it.each([SURFACES.trackerPage, SURFACES.trackerCard])(

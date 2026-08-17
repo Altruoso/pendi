@@ -9,14 +9,21 @@ import { describe, expect, it } from 'vitest';
  * accent rule — is a graphical object and owes 3:1 against that surface (WCAG
  * 2.2 non-text). The raw `--kind-*` hues are not tuned for that job: they are
  * soft block tints meant to sit UNDER text, and measured against Dawn's paper
- * four of the six fall short as a solid mark (break 2.50, movement 2.67,
- * connection 2.76, personal 2.77; work 3.22 and rest clear it), with the
- * cross-budget lens `--mind` at 2.49 the faintest of the eight and `--leisure`
- * at 2.75 among the shortfalls. `@pendi/ui`'s app.css gives each one a `-mark`
- * sibling — same hue and chroma, moved in lightness only, by the smallest step
- * that clears the floor, and IDENTITY wherever the raw hue already clears (so
- * `--kind-work-mark` is `var(--kind-work)` in every theme). That is what makes
- * `-mark` never the wrong choice for a mark.
+ * four of the six fall short as a solid mark (break 2.49, movement 2.65,
+ * connection 2.74, personal 2.77; work 3.21 and rest 3.12 clear it), as do both
+ * cross-budget lenses (`--mind` 2.49, `--leisure` 2.74).
+ *
+ * **`--mind` and `--kind-break` are in a dead heat** — 2.4900 against 2.4902,
+ * two ten-thousandths apart — and the figures are printed to two places here
+ * only because that is how `DESIGN.md:528` prints them. Rounding one to 2.50
+ * erases a tie both that document and `token-contrast.test.ts:178` spend a
+ * sentence on, so the numbers above are copied from it rather than re-derived.
+ *
+ * `@pendi/ui`'s app.css gives each one a `-mark` sibling — same hue and chroma,
+ * moved in lightness only, by the smallest step that clears the floor, and
+ * IDENTITY wherever the raw hue already clears (so `--kind-work-mark` is
+ * `var(--kind-work)` in every theme). That is what makes `-mark` never the wrong
+ * choice for a mark.
  *
  * **Two classes are held back by DESIGN.md and are exempt here by name, not by
  * oversight:**
@@ -110,6 +117,29 @@ function rawHueMarks(text: string): string[] {
 const isHoldout = (file: string, hit: string) =>
 	SMALL_TEXT_HOLDOUTS.some((h) => h === `${file}:${hit}`);
 
+/**
+ * Dawn's measured contrast for each token this file talks about, as
+ * `DESIGN.md` records it.
+ *
+ * Pinned rather than restated, because restating went wrong twice in one
+ * workstream: a set of figures was relayed from one reading, written in here
+ * without being checked against the repo, and left this file and DESIGN.md
+ * disagreeing about a measurement neither had re-derived. A prose number nobody
+ * can fail is a number that drifts.
+ */
+const DAWN_CONTRAST = {
+	'kind-break': '2.49',
+	'kind-movement': '2.65',
+	'kind-connection': '2.74',
+	'kind-personal': '2.77',
+	'kind-rest': '3.12',
+	'kind-work': '3.21',
+	mind: '2.49',
+	leisure: '2.74'
+} as const;
+
+const DESIGN_MD = '../../../DESIGN.md';
+
 describe('kind hues reach a mark only through the mark family', () => {
 	it('finds the .svelte files to scan at all', () => {
 		// Without this the sweep below passes vacuously the day the layout moves.
@@ -125,6 +155,53 @@ describe('kind hues reach a mark only through the mark family', () => {
 				.map((h) => `${f}: ${h}`)
 		);
 		expect(offenders).toEqual([]);
+	});
+
+	/**
+	 * **The figures in the docstring above are DESIGN.md's, not this file's.**
+	 *
+	 * The reason the whole `-mark` family exists is a set of measurements, and
+	 * this file explains itself with them — so a wrong number here is a wrong
+	 * argument, and two documents of record quietly disagreeing is worse than
+	 * either being silent. It happened: figures were relayed from one reading and
+	 * written in without being checked against the repo.
+	 *
+	 * The dead heat is asserted separately because ROUNDING is how it dies.
+	 * `--mind` and `--kind-break` are 0.0002 apart, and printing break as 2.50
+	 * beside mind's 2.49 turns a tie both DESIGN.md and `token-contrast.test.ts`
+	 * spend a sentence on into an ordering that was never measured.
+	 */
+	it('quotes DESIGN.md’s measurements rather than figures of its own', () => {
+		const design = readFileSync(DESIGN_MD, 'utf8');
+		const whole = readFileSync('src/lib/mark-tokens.test.ts', 'utf8');
+		// **The DOCSTRING, not the file.** Every literal this test looks for also
+		// appears in this test — so scanning the whole file, it finds its own
+		// assertions and passes with the prose gutted. It did: deleting the dead
+		// heat from the explanation left the check green, because the check was
+		// reading itself.
+		const prose = whole.slice(0, whole.indexOf('const ROOT'));
+		expect(prose.length).toBeGreaterThan(500);
+		const esc = (f: string) => f.replace('.', '\\.');
+
+		for (const [token, figure] of Object.entries(DAWN_CONTRAST)) {
+			// DESIGN.md prints `--token N.NN` (mind and break to four places).
+			expect(design, `DESIGN.md should measure --${token}`).toMatch(
+				new RegExp('`--' + token + '`\\s+' + esc(figure))
+			);
+			// And the docstring quotes that same figure for it — the kinds by their
+			// short name, the two lenses by their token.
+			const shortName = token.replace('kind-', '');
+			expect(prose, `the docstring should quote ${shortName} as ${figure}`).toMatch(
+				new RegExp('\\b' + shortName + '`?\\s+' + esc(figure))
+			);
+		}
+
+		// The tie itself, which rounding is how you lose.
+		for (const doc of [design, prose]) {
+			expect(doc).toContain('dead heat');
+			expect(doc).toContain('2.4900');
+			expect(doc).toContain('2.4902');
+		}
 	});
 
 	/** The hold-out list has to name something real, or it is a hole that grows

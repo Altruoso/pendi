@@ -197,13 +197,17 @@
 				<p class="text-xs text-muted-foreground">
 					{ownRow ? 'Your copy came loose.' : 'Your copy came loose when this left your playlist.'}
 				</p>
+				<!-- One label for one act, on both surfaces. The sentence beside it
+				     already carries which state this is, and the modal it opens explains
+				     the no-row case in full; a second word for the same door is how a
+				     card and a page stop describing one thing. -->
 				<Button
 					size="sm"
 					variant="ghost"
 					class="h-8 px-2 text-xs font-normal"
 					onclick={() => (bindOpen = true)}
 				>
-					{ownRow ? 'Link my copy' : 'Sort it out'}
+					Link my copy
 				</Button>
 			</div>
 		{/if}

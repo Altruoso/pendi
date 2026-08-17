@@ -570,6 +570,31 @@ describe('a superseded read is replaced', () => {
 		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(1);
 		expect(store.progressSettled(ID)).toBe(false);
 	});
+
+	/**
+	 * And a read that HAD settled in failure is cleared with the comparison, so
+	 * the same id offered again starts from a fresh read rather than from the last
+	 * arrangement's failure.
+	 *
+	 * Distinct from the test above, which only proves the marker was never SET —
+	 * the read there was superseded before it could settle. This one sets it
+	 * first, so `#forget`'s own clear is the thing under test.
+	 */
+	it('clears a settled failure when the comparison is forgotten', async () => {
+		const store = await freshStore();
+		h.getMediaComparisonProgress.mockRejectedValue(new Error('offline'));
+		store.progress(ID);
+		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
+
+		h.declineMediaComparison.mockResolvedValue(undefined);
+		await store.decline(ID);
+		expect(store.progressSettled(ID)).toBe(false);
+
+		// And the next read of that position actually goes out.
+		h.getMediaComparisonProgress.mockResolvedValue(answer());
+		store.progress(ID);
+		await vi.waitFor(() => expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2));
+	});
 });
 
 /**
