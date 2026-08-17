@@ -44,7 +44,8 @@
 			unit: { control: 'inline-radio', options: ['h', 'min'] },
 			color: {
 				control: 'text',
-				description: 'Any CSS color, usually a var(--kind-*) token'
+				description:
+					'Any CSS color, but the bars are marks — pass a var(--kind-*-mark), not the raw hue'
 			},
 			today: { control: 'text', description: 'ISO date that earns the "Today" rail label' },
 			marked: {
@@ -72,7 +73,7 @@
 		args: {
 			data: SLEEP,
 			band: SLEEP_BAND,
-			color: 'var(--kind-rest)',
+			color: 'var(--kind-rest-mark)',
 			today: iso(0),
 			ariaLabel: 'Sleep per night against your comfort band'
 		}
@@ -92,7 +93,7 @@
 		data: YOU_TIME,
 		band: YOU_BAND,
 		aboveOk: true,
-		color: 'var(--kind-personal)',
+		color: 'var(--kind-personal-mark)',
 		ariaLabel: 'You-time per day against the 2-5h band'
 	}}
 />
@@ -104,7 +105,7 @@
 		data: OBLIGATIONS,
 		band: CEILING,
 		mode: 'ceiling',
-		color: 'var(--kind-work)',
+		color: 'var(--kind-work-mark)',
 		ariaLabel: 'Obligation minutes per day against a 9h ceiling'
 	}}
 />
@@ -115,7 +116,7 @@
 		data: MOVEMENT,
 		band: MOVEMENT_BAND,
 		unit: 'min',
-		color: 'var(--kind-movement)',
+		color: 'var(--kind-movement-mark)',
 		dots: MOVEMENT_PLAN,
 		dotLabel: 'planned',
 		ariaLabel: 'Movement minutes recorded, with the planned minutes as dots'

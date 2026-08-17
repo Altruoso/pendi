@@ -393,22 +393,22 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    * progress alike: splitting them would leak WHICH member just watched an
    * episode to everyone on the stream.
    *
-   * **PUBLISHED ON BOTH ITS WRITE SIDES, AND NOTHING SUBSCRIBES YET** — unlike
-   * `comparison.changed` directly above, which is live on both ends.
+   * **Live on both ends**, like `comparison.changed` directly above.
    * `MediaComparisonFanoutService` emits it on every membership change, and on
    * the two app write paths that move where a member stands: an episode marked,
    * and the copy untracked, which moves that member's position to nowhere. The
    * read that resolves that second audience is
    * `MediaComparisonMemberRepository.listByMedia`, which the fan-out now calls
-   * in production.
+   * in production. The receiving end is `media-comparisons.svelte.ts`, which
+   * calls `onLive('media.comparison.changed')` and refetches the single
+   * comparison the id names.
    *
-   * What is missing is the RECEIVING end: nothing calls
-   * `onLive('media.comparison.changed')` on any client, so the cue is correct on
-   * the wire and not yet delivered anywhere — the stores that would act on it
-   * still invalidate themselves locally off their own writes. The two docstrings
-   * are the same shape, so there is nothing at this definition site to tell the
-   * fully-wired neighbour from this half-wired one except this sentence.
-   * docs/MESSAGING.md names the ends that are still open.
+   * Two PUBLISH-side gaps remain, and each is easy to mistake for done: the
+   * `mark_watched` chat tool writes through the repository and never passes the
+   * controller that announces, and the lazy episode-count heal stamps
+   * `completedAt` and announces nothing. Both are named in docs/MESSAGING.md.
+   * Neither is a hole in this variant's delivery — a cue that IS published
+   * arrives — so a client may rely on it and refetch.
    */
   z.object({
     type: z.literal("media.comparison.changed"),

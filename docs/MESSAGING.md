@@ -294,8 +294,11 @@ Three consequences worth knowing:
   "nothing to show" instead of dropping the member). The read that resolves that
   second audience is `MediaComparisonMemberRepository.listByMedia`.
 
-  **Three ends of this are still open, and each is easy to mistake for done.**
-  The `mark_watched` chat tool does NOT reach it: `chat.service.ts` binds
+  **Two ends of this are still open, and each is easy to mistake for done.**
+  Both are on the PUBLISH side; the receiving end is now closed —
+  `media-comparisons.svelte.ts` calls `onLive('media.comparison.changed')` and
+  refetches the single comparison the id names, so a cue that is published does
+  arrive. The `mark_watched` chat tool does NOT reach it: `chat.service.ts` binds
   `trackedMedia` as the raw `TrackedMediaRepository`, so the tool writes straight
   through `updateProgress` and never passes the controller that announces —
   whereas the same file binds `trackers` as `TrackerService`, which does announce,
@@ -306,10 +309,9 @@ Three consequences worth knowing:
   more than "they finished" — and it announces nothing, because that callback
   also runs from `GET /media/tracked`, so closing it means deciding that a
   repair discovered on a READ may fan out to other people. That is a decision to
-  take deliberately, not inside a one-line call. And **no client subscribes
-  yet**: `comparisons.svelte.ts` calls `onLive('comparison.changed')` for the
-  tracker variant, and nothing calls `onLive` for this one. The event is
-  published and correct; it is not yet delivered end to end.
+  take deliberately, not inside a one-line call. Where those two write, the
+  event is not published at all — so this is a gap in what announces, not in
+  what listens, and closing either one needs no client change.
 
 - **`subscription.changed` is payload-less on purpose.** The client never
   trusts a value in the event; it refetches `GET /subscription` for the

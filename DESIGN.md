@@ -401,9 +401,21 @@ surface.** If you find one that is, it is an omission, not an exemption.
 - **`--chart-1..5`**, whose only consumer is outside this package and draws them as
   translucent edges and washes; see the note in `app.css`.
 
-**Outside `@pendi/ui` nothing is wired yet**: `@pendi/app-core` holds roughly 129
-`text-primary` and 94 `bg-primary` occurrences, unaudited, and each needs the same
-mark-or-fill judgement made at the point of use.
+**Outside `@pendi/ui` the colour-language hues are wired and `--primary` is not.**
+`@pendi/app-core` now draws every kind hue that is a MARK from the mark family, in
+both spellings — `var(--kind-…-mark)` and the Tailwind utility — and
+`mark-tokens.test.ts` there sweeps its `.svelte` files and holds it that way, with a
+single named hold-out (an 11px "Going" chip in `hangout-row.svelte`, small text, which
+no member of the mark family can fix).
+
+`--primary` in that package is still unaudited: **132 `text-primary` and 114
+`bg-primary`** occurrences, against exactly one corrected `var(--primary-mark)`. Each
+needs the same mark-or-fill judgement made at the point of use, and the sweep
+deliberately does not cover them — `--primary` is tuned as a button FILL and has
+legitimate uses as one, so a blanket conversion would be wrong. (Counting note: a
+naive `text-primary` grep also catches the 19 `text-primary-foreground` sites and
+reports 151. That token is the text drawn ON a primary fill, a different question with
+a different floor, and it is not part of this backlog.)
 
 **The floor is met on `--background`, `--card` and `--popover`** — not the page alone.
 Every theme's card is lighter than its ground, which on a dark theme is the direction
