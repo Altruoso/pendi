@@ -121,10 +121,18 @@ export interface WatchingCardPerson {
    * It sits ON the row rather than in a list beside `people`, and the list is
    * what it replaces. `WatchingCardSpec` used to carry a separate `memberIds`
    * that the mint route filtered against live consent; both were fields of one
-   * client-supplied object, so a spec could declare `memberIds: [self]`, pass
-   * every check, and still draw a row labelled with somebody who had blocked the
-   * minter. The checked set and the drawn set are one set now: a row cannot be
-   * drawn without being checked, because the drawing IS the declaration.
+   * client-supplied object, so the checked list and the drawn array had no
+   * relationship at all. **No row can be drawn without being checked now** —
+   * not "the two sets are equal", which is a stronger thing that is not true:
+   * the picture caps its rows and the check covers all of them.
+   *
+   * **What that binds is IDENTITY, and not the caption.** `name` beside this is
+   * free client text that nothing verifies, so a row whose `id` the minter is
+   * entitled to name may still be captioned with somebody else's name. What this
+   * field buys is that the record can never attribute a row to a person the
+   * minter had no standing over — a false caption is a forgery the minter signed
+   * with their own id, rather than a publication the system vouched for. See
+   * `card-mint-policy.ts` for the bound on why that is tolerable.
    *
    * Required on EVERY row, including the viewer's own. Exempting the `you` row
    * would buy nothing — its id is already pinned by
@@ -152,10 +160,19 @@ export interface WatchingCardSpec {
    * Which comparison this is a picture of.
    *
    * **Identity, not content — nothing here is ever drawn.** `draw` and `alt`
-   * read `title`, `people[].name`, `people[].point`, `unit` and `note` and
-   * nothing else, so this field, {@link WatchingCardSpec.viewerId} and
-   * {@link WatchingCardPerson.id} cannot change a pixel or a word. They exist
-   * for a reader that is not this package.
+   * read `title`, `unit`, `note` and every field of `people` EXCEPT
+   * {@link WatchingCardPerson.id}, so that id, this field and
+   * {@link WatchingCardSpec.viewerId} cannot change a pixel or a word. They
+   * exist for a reader that is not this package.
+   *
+   * Stated as "every field except `id`" rather than as a list of the ones that
+   * ARE read, because a list goes stale silently and a narrower one is worse
+   * than useless here: `joinedAt` and `you` are both genuinely drawn — the first
+   * decides row order and which rows survive the cap, the second decides the
+   * boundary and who is addressed as "you" — and an enumeration omitting them
+   * would invite the next reader to treat them as identity-only metadata too.
+   * That `id` alone is drawn by nothing is asserted against both surfaces in
+   * `watching-card.test.ts`, not merely claimed here.
    *
    * That reader is the mint route. A card image is served from an
    * unauthenticated URL for as long as its row lives, which makes minting the

@@ -258,7 +258,13 @@ export const WATCHING_BY_POSITION: WatchingCardPerson[] = [
 /** The comparison every watching fixture in this file is a picture of. */
 export const WATCHING_COMPARISON_ID = "media_comparison:dungeon-meshi";
 
-/** Everything a `watching` spec draws — the identity fields are the rest. */
+/**
+ * A `watching` spec minus the two fields {@link watchingSpec} fills in.
+ *
+ * Not "everything drawn", which it used to be and is not any more: each row's
+ * `id` rides along inside `people` and is drawn by nothing. The two omitted
+ * fields are simply the ones a caller should not have to restate.
+ */
 export type WatchingDrawn = Omit<WatchingCardSpec, "comparisonId" | "viewerId">;
 
 /**

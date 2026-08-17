@@ -454,16 +454,25 @@ describe('the shipped watching card, against the real mint policy', () => {
     expect(ref.alt).not.toContain('Sam');
   });
 
-  // ── #52: the drawn set IS the checked set, against the real renderer ──────
+  // ── #52: no row reaches a pixel without reaching the filter ───────────────
   it('refuses a row it would really have drawn, with nothing else in the spec naming them', async () => {
     // The exploit as it ran, put in front of the shipped card rather than a
     // stub — because the thing that made it exploitable was that the card was
     // perfectly happy to draw a row the policy never saw.
     //
     // Isolation: this fixture's friendship edge stays accepted through a block
-    // (blocking severs the friendship in production, but a circle or a
-    // grown friend-scope comparison leaves both parties live), so refusals 1, 2
-    // and 3 all pass and only the visibility filter can fire.
+    // (blocking severs the friendship in production, but a circle or a grown
+    // friend-scope comparison leaves both parties live), so the frontier,
+    // comparison-exists, accepted-member and live-consent refusals all pass and
+    // only the visibility filter can fire. Named rather than numbered: this
+    // file's own section headers count its tests, `card-mint-policy.ts` numbers
+    // four rules, and the two do not line up.
+    //
+    // **What is refused here is the ID, not the string 'S'.** `name` is free
+    // client text checked by nothing, so the identical alt is still mintable by
+    // captioning the minter's OWN row 'S'. That is forgery rather than
+    // disclosure and `card-mint-policy.ts` carries the bound; do not read the
+    // assertion below as saying this picture cannot exist.
     const { svc, rows, setBlocked } = buildWatching();
     setBlocked([FRIEND]);
 

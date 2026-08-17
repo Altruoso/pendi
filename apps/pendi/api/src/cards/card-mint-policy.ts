@@ -99,27 +99,31 @@ export const SELF_ONLY_CARD_KINDS: ReadonlySet<string> = new Set([
  *    it would be one the server had to TRUST to have been built for the right
  *    person.
  *  - `people`, each row carrying an `id` — **the array the picture is DRAWN
- *    from, read here as the statement of who the card names.** This used to be a
- *    separate `memberIds` list, and separating them was the defect: the rule
- *    filtered the list while the picture was drawn from `people`, whose rows
- *    carried a display name and no id, so a spec could declare `memberIds:
- *    [self]`, pass every check, and draw a row labelled with somebody who had
- *    blocked the minter. Reading the ids OFF the drawn rows makes the checked
- *    set and the drawn set the same set, and there is no longer a second field
- *    in which to say something different.
+ *    from, read here as the statement of whose rows the card carries.** This
+ *    used to be a separate `memberIds` list, and separating them was the defect:
+ *    the rule filtered the list while the picture was drawn from `people`, whose
+ *    rows carried a display name and no id, so the checked list and the drawn
+ *    array had no relationship at all. Reading the ids OFF the drawn rows means
+ *    **no row can be drawn without being checked**, and there is no longer a
+ *    second field in which to say something different.
  *
  * A row without an id is unresolvable — a display name is not an identity, two
  * people may share one, and nobody can be looked up by one — so the parse
  * requires it and a spec missing one is refused rather than drawn unchecked.
- * `people: []` is allowed and means the picture names nobody: a watcher all of
- * whose participants are hidden gets a real card saying so, and the minter's own
- * standing is still checked on its own account by refusals 2 and 3.
+ * `people: []` is allowed and means the picture carries nobody's row: a watcher
+ * all of whose participants are hidden gets a real card saying so, and the
+ * minter's own standing is still checked on its own account by the
+ * accepted-member and live-consent refusals.
+ *
+ * **`name` is NOT read here, and cannot be** — see the bound in
+ * {@link WatchingCardMintPolicy}. What an id binds is which PERSON a row is
+ * attributed to; the caption drawn above it is free client text.
  *
  * Zod objects ignore unknown keys, which is what keeps this from becoming a
  * second declaration of the card's spec — the card owns its own shape, and this
  * reads only the fields the ruling turns on. That tolerance also means a client
  * still sending the old `memberIds` is not rejected for it; it is simply not
- * read, so a leftover declaration cannot widen what a card may name.
+ * read, so a leftover declaration cannot widen whose rows a card may carry.
  */
 export const WatchingCardMintFields = z.object({
   comparisonId: z.string().min(1),
@@ -155,22 +159,23 @@ export interface CardMintPolicy {
  *     not the same fact as the relationship it was granted under still existing.
  *     Someone who has been unfriended or has left the circle would otherwise get
  *     the single un-withdrawable read in the whole feature.
- *  4. **Every person the card DRAWS must be visible to the minter** —
- *     {@link visibleMemberIds}, which subtracts blocks in both directions and
- *     fails closed to "only yourself" when the block list cannot be read. Blocks
- *     sever a friendship but correctly leave a shared circle intact, so in a
- *     circle-scope comparison a blocked pair both stay live; without this the
- *     blocker's name and position could be published by the person they blocked.
- *     Drawn members must also be `accepted`: putting somebody who has not agreed
- *     to be in the comparison into a picture posted in a channel is the same
- *     hazard one step earlier.
+ *  4. **Every row the card DRAWS must be attributed to somebody visible to the
+ *     minter** — {@link visibleMemberIds}, which subtracts blocks in both
+ *     directions and fails closed to "only yourself" when the block list cannot
+ *     be read. Blocks sever a friendship but correctly leave a shared circle
+ *     intact, so in a circle-scope comparison a blocked pair both stay live;
+ *     without this the blocker's row could be published by the person they
+ *     blocked. Those members must also be `accepted`: putting somebody who has
+ *     not agreed to be in the comparison into a picture posted in a channel is
+ *     the same hazard one step earlier.
  *
- *     **"Draws" is meant literally, and that is the whole of the fix for #52.**
- *     The set checked here is derived from `spec.people` — the array the
- *     renderer draws its rows from — rather than from a list declared beside it.
- *     A row therefore cannot be drawn without being checked, because the drawing
- *     IS the declaration. See {@link WatchingCardMintFields} for the separated
- *     version this replaced and the exploit it left open.
+ *     **"Draws" is meant literally.** The set checked here is derived from
+ *     `spec.people` — the array the renderer builds its rows from — rather than
+ *     from a list declared beside it, so no row can be drawn without being
+ *     checked. Not "the two sets are equal": the picture caps its rows at six
+ *     and says "+N more", so the check covers a superset, which is the safe
+ *     direction and is argued at the loop itself. See
+ *     {@link WatchingCardMintFields} for the separated version this replaced.
  *
  * Checks 3 and 4 overlap for a minter drawing only themselves — a lapsed member
  * is absent from `live` and therefore from `nameable` too — but neither implies
@@ -179,36 +184,51 @@ export interface CardMintPolicy {
  * all; check 4 alone catches a perfectly live member drawing someone they have
  * blocked.
  *
- * **What this verifies, and what it cannot.** It verifies who the card draws,
- * and that the spec CLAIMS to have been drawn to the minter's own frontier. It
- * does NOT verify the numbers. `spec` arrives from the client and
+ * **What this verifies, and what it cannot.** It verifies whose rows the card
+ * carries, and that the spec CLAIMS to have been drawn to the minter's own
+ * frontier. It does NOT verify the numbers. `spec` arrives from the client and
  * is stored verbatim, so a client that sets `viewerId` to itself and fills in
  * another member's `furthest` passes this gate. That is a real limit, and it is
  * written here rather than papered over because the next person to touch this
- * file will otherwise read the list above as complete. It is bounded — a member
- * already holds every number in the comparison honestly (the server sends them
+ * file will otherwise read the list above as complete. It is bounded by the same
+ * argument the caption is, below — a member already holds every number in the
+ * comparison honestly, so this gate is not what stands between an attacker and
+ * data they lack; it is what keeps a public, un-withdrawable URL from carrying
+ * rows attributed to people the minter has no live relationship with.
+ *
+ * **What check 4 binds is IDENTITY, and it does not bind the CAPTION. Read this
+ * before concluding anything about what a minted picture can say.** `people`
+ * rows carry an `id`, which is checked; they also carry a `name`, which is free
+ * client text that nothing verifies — as are `title` and `note`. So a minter may
+ * still draw a row under their OWN id and caption it with somebody else's name,
+ * and the served picture is character-for-character what the pre-#52 exploit
+ * produced: `… — you on 6, S on 3.`
+ *
+ * **The bound on that, which is the reason it is tolerable and must not be
+ * deleted again:** a minter can only draw what they already hold. A member
+ * legitimately holds every number in the comparison (the server sends them all
  * and the CLIENT decides when to say them out loud, per
- * docs/WATCHING-TOGETHER.md), so this gate is not what stands between an
- * attacker and data they lack; it is what keeps a public, un-withdrawable URL
- * from naming people the minter has no live relationship with.
+ * docs/WATCHING-TOGETHER.md), and a row whose caption they invented is a picture
+ * anybody could have made in any drawing program. That is FORGERY, not
+ * disclosure, and forgery is not a thing a consent filter can prevent — the
+ * caption is typed, not fetched.
  *
- * **The gap between the drawn set and the checked set is closed, and the shape
- * of it is worth keeping** — check 4 used to read as stronger than it was.
- * `WatchingCardSpec` carried a `memberIds` list beside `people`; the rule
- * filtered the list, the picture was drawn from the array, and the array's rows
- * carried a display name and no id. Two fields of one client-supplied object, so
- * a spec could declare `memberIds: [self]` — passing every check above — while
- * `people` drew somebody else. The concrete case the block rule believed it
- * prevented had a path straight through it: a live member blocked by S omits S
- * from `memberIds`, draws a row labelled "S" with a position they retained from
- * before the block, and mints it.
+ * **So state the gain precisely.** Before #52 the checked list and the drawn
+ * array had no relationship, so the rule constrained nothing about the picture
+ * at all — a spec could declare `memberIds: [self]` and draw four rows carrying
+ * four real members' real positions, and the record would agree with it. Now
+ * every drawn row is attributed to somebody the minter was entitled to name, so
+ * **no unauthorized identity can ride on a stored or served card**, and a false
+ * caption is something the minter signed with their own id rather than something
+ * the system vouched for. The picture a reader sees can still lie; the record
+ * behind it can no longer be made to lie along with it.
  *
- * The cure was not a stricter filter but deleting the second field. `people`
- * rows carry an id, the named set is derived from them here, and no declaration
- * survives for the two to disagree about. **The lesson generalises past this
- * card: a check reading a field ADJACENT to the one that does the work checks
- * nothing.** A future card that says who it is about anywhere other than in the
- * material it draws has the same hole, whatever its policy looks like.
+ * **The lesson generalises past this card: a check reading a field ADJACENT to
+ * the one that does the work checks nothing.** A future card that says who it is
+ * about anywhere other than in the material it draws has the same hole, whatever
+ * its policy looks like — and one that needs the CAPTION to be true needs the
+ * server to supply the caption, which is the same obligation stated below for
+ * numbers.
  *
  * **The obligation this passes to whoever builds the card.** One of two things
  * must be true, and the card author picks which:

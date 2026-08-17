@@ -431,10 +431,14 @@ describe("what the cards can actually print", () => {
           point: { kind: "open" as const, furthest: i },
           you: i === 0,
         })),
-        // These are not the fixture's people, so the fixture's `viewerId` is not
-        // theirs either. Nothing here draws it — but a spec whose `you` row and
-        // whose stated viewer are different people is one no mint route would
-        // pass, and a fixture nobody could mint is a bad thing to copy from.
+        // These are not the fixture's people, so the fixture's `viewerId` — by
+        // definition the id of the person the `you` row belongs to — is not
+        // theirs either. No mint route checks this: it compares `viewerId` to
+        // the session and each row's `id` to who the minter may name, and never
+        // the two to each other (a watcher legitimately has no `you` row at
+        // all). So this is fidelity, not a gate — a fixture is a thing people
+        // copy, and one that contradicts its own field's definition teaches the
+        // contradiction.
         viewerId: "user:person-0",
       },
     ],

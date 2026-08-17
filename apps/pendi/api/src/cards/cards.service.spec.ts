@@ -547,8 +547,8 @@ describe('a watching card', () => {
    *
    * A viewer who is drawn in no row is a WATCHER, which is why `draws` defaults
    * to the viewer rather than being required to contain them: a watcher binds
-   * nothing, appears nowhere, and their own standing is checked by refusals 2
-   * and 3 rather than by appearing in this list.
+   * nothing, appears nowhere, and their own standing is checked by the
+   * accepted-member and live-consent refusals rather than by appearing here.
    */
   const spec = (
     comparisonId: string,
@@ -618,20 +618,23 @@ describe('a watching card', () => {
   });
 
   it('refuses when the comparison row is gone but its membership rows are not', async () => {
-    // Refusal 2 on its own, and it had no test of its own before this one.
+    // The comparison-exists guard on its own, and it had no test of its own
+    // before this one. (Named rather than numbered: `card-mint-policy.ts`
+    // numbers four refusals and this guard is not one of them, so a number here
+    // would mean a different thing in each file that used it.)
     //
     // The unknown-comparison case above reaches it — but an unknown comparison
-    // has no member rows either, so `mine` is undefined and refusal 3 answers
-    // first. That case therefore passes with the `!comparison` guard deleted,
-    // which is a mutation the suite used to survive.
+    // has no member rows either, so `mine` is undefined and the accepted-member
+    // refusal answers first. That case therefore passes with the `!comparison`
+    // guard deleted, which is a mutation the suite used to survive.
     //
     // Rows outliving their parent is a real state — a delete that did not
     // finish, one table restored without the other — and it is the only shape
-    // that gets PAST refusal 3 with nothing to compare against: the minter is
-    // present and `accepted`, so the comparison's own absence is all that is
-    // left to refuse them. Without the guard, `liveMemberIds` is handed a null
-    // comparison and the route answers a 500 instead of the one refusal every
-    // other path answers.
+    // that gets PAST the accepted-member refusal with nothing to compare
+    // against: the minter is present and `accepted`, so the comparison's own
+    // absence is all that is left to refuse them. Without the guard,
+    // `liveMemberIds` is handed a null comparison and the route answers a 500
+    // instead of the one refusal every other path answers.
     const w = build(watchingRegistry);
     w.rosters.set(CMP, [
       {
@@ -774,9 +777,13 @@ describe('a watching card', () => {
     // A circle-scope comparison keeps a blocked pair BOTH live — blocking severs
     // a friendship and correctly leaves a shared circle alone — so every other
     // refusal passes here and only the per-viewer visibility filter can fire:
-    // the frontier is the minter's own (1), they are `accepted` (2), and they
-    // are live (3). That is what makes this test about the derivation and not
-    // about a neighbour's coverage.
+    // the frontier is the minter's own, the comparison exists, and they are
+    // `accepted` and live. That is what makes this test about the derivation and
+    // not about a neighbour's coverage.
+    //
+    // What this pins is that a row's ID cannot escape the filter. It does NOT
+    // pin the LABEL, which nothing checks — see the bound in
+    // `card-mint-policy.ts`.
     const w = build(watchingRegistry);
     w.circleComparison(CMP, OWNER, [FRIEND]);
     w.blockedFor.set(OWNER, [FRIEND]);
