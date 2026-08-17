@@ -102,6 +102,36 @@ Because it is doing three things the identity cannot:
   points at nothing. That is why `BindMediaComparisonRequest` exists at all when
   there is nothing to choose.
 
+### Who is told about a dangling binding
+
+Nobody is notified, and that is deliberate. The person untracked their own copy
+a moment ago, so a push restating it carries no news and only pressure — the
+"no guilt, no urgency" DESIGN.md holds every surface to, and the same refusal to
+chase that `lastWatchedDay` makes below. Telling their COMPANIONS would announce
+a change to somebody's private playlist, which is the exact disclosure the
+coarse `media.comparison.changed` event exists to prevent (docs/MESSAGING.md).
+What is owed is not an alarm but an accurate answer when somebody asks.
+
+So the wire carries it, in the one place it is actionable: **the viewer's own
+member row resolves its binding rather than reporting the stored column.**
+`MediaComparisonsService.toWire` reads the row behind their pointer, and answers
+`hasBound: false` with no `mediaId` when it is gone. That is what makes the
+repair reachable — only you can re-bind your own copy, and a client told
+`hasBound: true` has no reason to offer it. The read fails OPEN: `false` is a
+positive claim that a copy is not on somebody's playlist, and a database that
+could not answer is no evidence for it.
+
+**The remainder, stated rather than implied: every OTHER member's `hasBound`
+still reports the stored pointer.** So a companion whose copy is gone reads as
+bound, which `MediaComparisonMember` glosses as "has not started" rather than
+"does not have this on their playlist" — the one distinction that field exists
+to draw. Resolving it for everybody would put a point read per member on every
+comparison read, `list` included, to draw a distinction on other people's rows
+that the viewer cannot act on. Their position already reads as nothing to show
+rather than as having left, which is the answer this feature promises for an
+absent row. `TrackerComparisonsService.toWire` reports its `hasBound` the same
+stored-pointer way, for a tracker that was deleted rather than re-mintable.
+
 ### Title and art are a display snapshot, not identity
 
 `title`, `imageUrl` and `url` are copied from the creator's row at creation.

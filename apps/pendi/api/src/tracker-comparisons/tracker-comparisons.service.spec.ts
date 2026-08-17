@@ -2503,6 +2503,56 @@ describe('TrackerComparisonsService', () => {
     expect(chart.series.map((s) => s.userId)).toEqual([OWNER]);
   });
 
+  it('keeps an ACCEPTED participant with no tracker out of the series, with every neighbouring clause satisfied', async () => {
+    // The binding clause on its own. Each of its neighbours already has a test —
+    // `isComparisonParticipant(m.kind)` the watcher cases, `m.status` the
+    // invitation case, `ctx.visible.has(m.user)` the block cases — but every one
+    // of those leaves its member out through the clause it names, so none of
+    // them notices `m.tracker` being deleted from the filter. Here every other
+    // clause is arranged to PASS: accepted, participant, visible to this viewer,
+    // and the viewer accepted. The pointer is the only thing left that can
+    // exclude the row.
+    //
+    // Accepted-with-no-tracker is not reachable through this service — `bind`
+    // and `acceptWithTracker` each write the tracker and the kind in one
+    // statement, and accepting without one is the WATCHER door — so the row goes
+    // straight into the store, exactly as the two cases above it do, and for the
+    // same reason: the filter is the last thing standing between a stored
+    // inconsistency and a member being drawn as a flat line they never logged.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 3 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 5 } },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    const row = w.members.get(memberKey(cmp.id, FRIEND));
+    delete (row as { tracker?: string }).tracker;
+    // Asserted, not assumed: a test that passed because one of THESE excluded
+    // the row would be pinning a clause it does not name.
+    expect(row?.status).toBe('accepted');
+    expect(row?.kind).toBe('participant');
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    // The members list filters on the visible set alone, so FRIEND appearing
+    // here is the proof that `ctx.visible.has(m.user)` is not what dropped them.
+    expect(chart.comparison.members.map((m) => m.user.id).sort()).toEqual(
+      [OWNER, FRIEND].sort(),
+    );
+    expect(
+      chart.comparison.members.find((m) => m.user.id === FRIEND)?.kind,
+    ).toBe('participant');
+    expect(chart.series.map((s) => s.userId)).toEqual([OWNER]);
+  });
+
   it('reads a row written before watchers existed as a participant', async () => {
     // The back-compat case the predicate exists for, and the one no write path
     // can produce any more: every stored row that predates the `kind` column

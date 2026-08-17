@@ -727,6 +727,34 @@ export class MediaComparisonsService {
     };
   }
 
+  /**
+   * Whether a binding still names a copy this person has.
+   *
+   * The read behind {@link toWire}'s resolved `hasBound`. Untracking a title
+   * leaves the membership row's `media` pointer aimed at a row that is gone, and
+   * adding the title back mints a NEW id rather than restoring the old one — so
+   * "a pointer is stored" and "there is a copy" are two different facts, and
+   * only this asks the second one.
+   *
+   * **It fails OPEN, which is the opposite of {@link readProgress}'s rule and
+   * deliberately so.** There, a row that is gone and a read that failed are both
+   * "nothing to say about them right now", and neither claims anything. Here
+   * `false` is a positive claim — that somebody's copy is not on their playlist
+   * — and a database that could not answer is no evidence for it. The
+   * repository returns `null` for a row that is not there without throwing, so a
+   * throw is infrastructure and nothing else.
+   */
+  private async bindingLives(
+    userId: string,
+    mediaId: string,
+  ): Promise<boolean> {
+    try {
+      return (await this.tracked.byId(userId, mediaId)) !== null;
+    } catch {
+      return true;
+    }
+  }
+
   // ── Finding out you are watching the same thing ────────────────────────────
 
   /**
@@ -1117,6 +1145,24 @@ export class MediaComparisonsService {
    * turn a shared title into a handle on the library behind it; everyone else's
    * row carries `hasBound` and nothing more.
    *
+   * **And the viewer's own binding is RESOLVED, not merely reported.** A member
+   * row keeps its `media` pointer when the copy behind it is untracked — the
+   * dangle docs/WATCHING-TOGETHER.md describes, and the state
+   * `BindMediaComparisonRequest` exists to repair — so a stored pointer is not
+   * the same fact as a copy on the playlist. Reporting the column would tell
+   * somebody their binding is fine while it names a row that is gone, and hide
+   * the one repair only they can make. So their own row is read: `hasBound`
+   * false and no `mediaId` when the pointer no longer resolves.
+   *
+   * **Only their own**, and that asymmetry is a cost decision stated rather than
+   * hidden. Resolving everybody's would put a point read per member on every
+   * comparison read including `list`, to draw a distinction on other people's
+   * rows that the viewer cannot act on — you can only re-bind your own copy.
+   * So a member whose copy is gone still reads as `hasBound: true` to everyone
+   * else, which `MediaComparisonMember` documents as "has not started" rather
+   * than "does not have this on their playlist". That remainder is written down
+   * in docs/WATCHING-TOGETHER.md; it is not closed here.
+   *
    * `kind` is expressly NOT confined that way, and must not be. Anybody whose
    * progress is in this is owed the knowledge of who receives it, and a watcher
    * the participants cannot pick out is the exact shape this feature exists to
@@ -1146,6 +1192,12 @@ export class MediaComparisonsService {
   ): Promise<MediaComparison> {
     const shown = memberRows.filter((m) => visible.has(m.user));
     const users = await this.userResolver.resolve(shown.map((m) => m.user));
+    // One read per call to this method at most, and only when the viewer has a
+    // pointer to check — so `list` pays one per comparison, not one per member.
+    const myMedia = shown.find((m) => m.user === viewerId)?.media;
+    const mineLives = myMedia
+      ? await this.bindingLives(viewerId, myMedia)
+      : false;
     const members: MediaComparisonMember[] = shown
       .flatMap((m) => {
         const user = users.get(m.user);
@@ -1161,8 +1213,10 @@ export class MediaComparisonsService {
               ? 'owner'
               : 'member') as ComparisonRole,
             joinedAt: m.joinedAt,
-            hasBound: !!m.media,
-            ...(m.user === viewerId && m.media ? { mediaId: m.media } : {}),
+            hasBound: m.user === viewerId ? mineLives : !!m.media,
+            ...(m.user === viewerId && m.media && mineLives
+              ? { mediaId: m.media }
+              : {}),
           },
         ];
       })
