@@ -58,6 +58,7 @@ import {
 	type TokenLookup
 } from '@pendi/engine';
 import { describe, expect, it } from 'vitest';
+import { COMPARISON_PALETTE } from './internal/comparison-palette.js';
 
 const APP_CSS = resolve(dirname(fileURLToPath(import.meta.url)), './app.css');
 const cascade = stylesheetCascade(readFileSync(APP_CSS, 'utf8'));
@@ -68,16 +69,18 @@ const MARK_MIN = 3;
 const FILL_MIN = 4.5;
 
 /**
- * How far apart two corrected kind hues must stay in OKLab.
+ * How far apart two hues of the same SET must stay in OKLab.
  *
  * The correction moves four of Dawn's six kinds at once, all toward the same
- * end of the lightness axis, so "every kind clears 3:1" can be satisfied by a
- * palette in which two kinds have become the same colour — the contrast numbers
- * all pass and the language stops working. Measured worst pair is ~0.075, so
- * this floor has real headroom and still bites on a correction that flattened
- * two kinds together. Matches `card-legibility.test.ts`'s own guard.
+ * end of the lightness axis, so "every hue clears 3:1" can be satisfied by a
+ * palette in which two of them have become the same colour — the contrast
+ * numbers all pass and the language stops working. Three sets are read against
+ * each other and each is swept below; measured worst pairs are 0.076 (six
+ * kinds), 0.066 (eight plotted) and 0.084 (three energy levels), so this floor
+ * has real headroom and still bites on a correction that flattened a pair
+ * together. Matches `card-legibility.test.ts`'s own guard.
  */
-const KIND_MIN_DISTANCE = 0.03;
+const HUE_MIN_DISTANCE = 0.03;
 
 /**
  * The surfaces a mark has to stay legible on.
@@ -144,6 +147,19 @@ const KINDS = [
 ] as const;
 
 /**
+ * The three energy levels. Held apart from each other for the same reason the
+ * kinds are: they are one SCALE, read against itself.
+ *
+ * `ENERGY_BORDER` (`internal/activity-style.ts`) draws them as a 4px left edge,
+ * and in all three of its consumers — `day-timeline`, `layered-timeline` and
+ * `day-plan-calendar` — that edge is the block's ONLY energy treatment: no
+ * label, no icon, nothing in the accessible name. So two levels that converged
+ * would leave those surfaces claiming a distinction they no longer draw, with
+ * no second cue to fall back on.
+ */
+const ENERGY_LEVELS = ['energy-low', 'energy-medium', 'energy-high'] as const;
+
+/**
  * Every hue that takes the mark correction: the six kinds, the two cross-budget
  * LENSES, and the three ENERGY levels.
  *
@@ -162,17 +178,11 @@ const KINDS = [
  * heat, 0.0002 apart. Leaving energy out would have meant one rule reaching 8
  * of the 11 hues and skipping the 3 worst.
  */
-const MARK_HUES = [
-	...KINDS,
-	'leisure',
-	'mind',
-	'energy-low',
-	'energy-medium',
-	'energy-high'
-] as const;
+const MARK_HUES = [...KINDS, 'leisure', 'mind', ...ENERGY_LEVELS] as const;
 
 /**
- * The eight hues `comparison-chart` plots together as series lines.
+ * The hues `comparison-chart` plots together as series lines — READ OFF the
+ * palette it actually draws, never listed again here.
  *
  * Held apart as a set because they are read against each other on one plot —
  * the same obligation the six kinds carry, over a different membership. The
@@ -180,8 +190,19 @@ const MARK_HUES = [
  * eight falls from 0.0770 to 0.0672 on Dawn (leisure against kind-rest). Still
  * far above the floor, but unguarded it is exactly the drift that would let a
  * future regeneration flatten a lens onto a kind.
+ *
+ * Deriving the membership rather than restating it is the other half of that
+ * guard. A hand-written copy would keep passing after somebody swapped a
+ * palette slot — the sweep would hold the OLD eight apart while the chart drew
+ * a ninth hue nothing had measured. The regex throws rather than mangles, so a
+ * palette entry that stops being a `--*-mark` token is a failure here instead
+ * of a silently truncated name.
  */
-const PLOTTED_TOGETHER = [...KINDS, 'leisure', 'mind'] as const;
+const PLOTTED_TOGETHER = COMPARISON_PALETTE.map((value) => {
+	const named = /^var\(--(.+)-mark\)$/.exec(value);
+	if (!named) throw new Error(`COMPARISON_PALETTE entry is not a --*-mark token: ${value}`);
+	return named[1];
+});
 
 /** The tokens `<html>` computes for one appearance, through the real cascade. */
 function lookupFor(theme: ConcreteAppearanceTheme, accent: AccentName): TokenLookup {
@@ -322,42 +343,85 @@ describe('the kind family as a bar on its own surface', () => {
 		);
 	});
 
-	it.each(CONCRETE_APPEARANCE_THEMES)(
-		'keeps the eight plotted hues tellable apart on %s',
-		(theme: ConcreteAppearanceTheme) => {
-			const lookup = lookupFor(theme, 'clementine');
-			const marks: { kind: string; rgba: Rgba }[] = PLOTTED_TOGETHER.map((kind) => ({
-				kind,
-				rgba: quantise(resolveRgba(`var(--${kind}-mark)`, lookup))
-			}));
-			for (let i = 0; i < marks.length; i++) {
-				for (let j = i + 1; j < marks.length; j++) {
-					expect(
-						oklabDistance(marks[i].rgba, marks[j].rgba),
-						`${theme}: ${marks[i].kind} vs ${marks[j].kind}`
-					).toBeGreaterThan(KIND_MIN_DISTANCE);
-				}
+	/**
+	 * Every pair in one set, measured against the floor.
+	 *
+	 * The SEPARATION is what is asserted, never the colours themselves. Pinning
+	 * the shipped literals would pass by construction and say nothing about
+	 * whether a reader can still tell two of them apart; this is the number that
+	 * moves when a regeneration flattens a pair together.
+	 *
+	 * One helper for all three sets, because the obligation is one rule over
+	 * three memberships — three copies of the loop is how a fourth set arrives
+	 * with a floor of its own.
+	 */
+	function expectTellableApart(theme: ConcreteAppearanceTheme, hues: readonly string[]): void {
+		const lookup = lookupFor(theme, 'clementine');
+		const marks: { hue: string; rgba: Rgba }[] = hues.map((hue) => ({
+			hue,
+			rgba: quantise(resolveRgba(`var(--${hue}-mark)`, lookup))
+		}));
+		for (let i = 0; i < marks.length; i++) {
+			for (let j = i + 1; j < marks.length; j++) {
+				expect(
+					oklabDistance(marks[i].rgba, marks[j].rgba),
+					`${theme}: ${marks[i].hue} vs ${marks[j].hue}`
+				).toBeGreaterThan(HUE_MIN_DISTANCE);
 			}
 		}
+	}
+
+	/**
+	 * The plotted set is whatever `COMPARISON_PALETTE` names, and every member of
+	 * it takes the correction this file measures.
+	 *
+	 * Both halves matter. Without the count and the distinctness check, a palette
+	 * that had lost or repeated a slot would still sweep green over the survivors;
+	 * without the `MARK_HUES` check, a palette naming a hue with no `-mark`
+	 * sibling would resolve to nothing and be measured against nothing.
+	 */
+	it('plots exactly eight distinct hues, all of them corrected here', () => {
+		expect(PLOTTED_TOGETHER).toHaveLength(8);
+		expect(new Set(PLOTTED_TOGETHER).size).toBe(8);
+		for (const hue of PLOTTED_TOGETHER) expect(MARK_HUES).toContain(hue);
+	});
+
+	it.each(CONCRETE_APPEARANCE_THEMES)(
+		'keeps the eight plotted hues tellable apart on %s',
+		(theme: ConcreteAppearanceTheme) => expectTellableApart(theme, PLOTTED_TOGETHER)
 	);
 
 	it.each(CONCRETE_APPEARANCE_THEMES)(
 		'keeps the six kinds tellable apart on %s',
-		(theme: ConcreteAppearanceTheme) => {
-			const lookup = lookupFor(theme, 'clementine');
-			const marks: { kind: string; rgba: Rgba }[] = KINDS.map((kind) => ({
-				kind,
-				rgba: quantise(resolveRgba(`var(--${kind}-mark)`, lookup))
-			}));
-			for (let i = 0; i < marks.length; i++) {
-				for (let j = i + 1; j < marks.length; j++) {
-					expect(
-						oklabDistance(marks[i].rgba, marks[j].rgba),
-						`${theme}: ${marks[i].kind} vs ${marks[j].kind}`
-					).toBeGreaterThan(KIND_MIN_DISTANCE);
-				}
-			}
-		}
+		(theme: ConcreteAppearanceTheme) => expectTellableApart(theme, KINDS)
+	);
+
+	/**
+	 * The third set, and the one that had no guard at all until now.
+	 *
+	 * Neither sweep above covers it: `PLOTTED_TOGETHER` is the chart's eight and
+	 * `KINDS` is the six, and energy is in neither. It needs its own because the
+	 * three levels are a SCALE — the only thing separating "low" from "high" on a
+	 * 4px edge is the colour, so a pair that converged would not merely look
+	 * duller, it would stop answering the question the edge is drawn to answer.
+	 *
+	 * Nothing is close to breaking today: the tightest shipped pair over all seven
+	 * themes is Contrast's medium↔high at 0.084, 2.8× the floor, and the
+	 * correction costs Dawn's worst pair 0.012 (0.114 → 0.101). The guard is for
+	 * the regeneration that has not happened yet — every ratio in this file would
+	 * stay green through a collapse, because two levels at one colour each clear
+	 * 3:1 perfectly well.
+	 *
+	 * Note where the separation actually LIVES, since it is not where the erosion
+	 * came from: the three sit at 230°, 95° and 55°, so hue and chroma carry it
+	 * almost entirely. Giving Dawn's medium the same lightness as its low leaves
+	 * the pair at 0.1014 — unchanged to four places. This floor therefore bites on
+	 * a hue or chroma convergence, and a pure lightness flatten is the one shape
+	 * of collapse it would NOT catch.
+	 */
+	it.each(CONCRETE_APPEARANCE_THEMES)(
+		'keeps the three energy levels tellable apart on %s',
+		(theme: ConcreteAppearanceTheme) => expectTellableApart(theme, ENERGY_LEVELS)
 	);
 
 	// …and the measure has to be able to report a failure, or the sweep above is
