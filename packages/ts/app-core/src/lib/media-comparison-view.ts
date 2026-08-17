@@ -94,10 +94,22 @@ export function isWatchingOnly(c: MediaComparison, userId: string): boolean {
 }
 
 /**
- * The viewer accepted as a participant and their row still points at nothing —
- * either mid-join, or a binding they broke by untracking the title and adding
- * it back, which mints a new row id and leaves the membership pointing at a
- * record that no longer exists.
+ * The viewer accepted as a participant and their row still points at nothing.
+ *
+ * **Three causes, and the copy on a repair surface may only name the one it can
+ * see.** Mid-join is the first. The other two are both "the copy it pointed at
+ * stopped existing", and they differ in what is on the playlist NOW: untracking
+ * the title and adding it back mints a new row id, so there is a row to point
+ * at; a plain untrack leaves none, and an instruction to "link the one on your
+ * playlist" is then something the person cannot follow. An earlier draft of this
+ * doc recorded only the re-add, and three surfaces wrote copy from it.
+ *
+ * A dangling binding is NOT the same page-state as a pending invitation, and
+ * nothing may fold the two into one "needs me": a pending invitee is not in yet,
+ * while this person accepted and everybody else agreed to an arrangement that
+ * includes them. Their power over their own row stays total either way
+ * (docs/COMPARISONS.md), so the repair is offered ALONGSIDE the comparison, not
+ * instead of it.
  *
  * **The `kind` check is the whole point, and `!hasBound` alone is the bug it
  * exists to prevent.** A watcher's `hasBound` is false forever and means
@@ -125,6 +137,24 @@ export function needsTheirCopy(c: MediaComparison, userId: string): boolean {
 export function isOwnedBy(c: MediaComparison, userId: string): boolean {
 	return viewerRow(c, userId)?.role === 'owner';
 }
+
+/**
+ * What this feature says when the thing an act was aimed at is GONE — deleted
+ * by its steward, or left behind by the viewer on another device.
+ *
+ * It exists because the API's own 404 detail is `"No such comparison"`, and
+ * `errorMessage` quite correctly passes that through: it opens with a letter, is
+ * not a status phrase, and names no route, so nothing about its SHAPE says it
+ * was never written for a reader. But it is the types' vocabulary — "comparison"
+ * is a word this product never says out loud, on a feature it calls watching
+ * together — and it is a fragment. So every surface that acts on one of these
+ * branches on {@link isGone} first and says this instead, which is the same
+ * sentence the page's own empty state uses when it settles to `null`.
+ *
+ * One string, so the toast somebody gets for tapping Step out on something a
+ * steward just ended cannot drift from the page they land on a moment later.
+ */
+export const NOT_HERE_ANY_MORE = "This one isn't here any more.";
 
 /**
  * Whether stepping out is a thing this viewer may actually do — the one place

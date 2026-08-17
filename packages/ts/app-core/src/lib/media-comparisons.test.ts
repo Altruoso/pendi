@@ -541,21 +541,34 @@ describe('a superseded read is replaced', () => {
 		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
 	});
 
-	/** And nothing is queued for a comparison the viewer has just left — there is
-	 *  no position left to read, and asking for one would 404 on a page that has
-	 *  already moved on. */
-	it('queues nothing for a comparison that was forgotten mid-read', async () => {
+	/**
+	 * **`#forget` is the one bump that owes nothing back**, and it has to cancel
+	 * what the bump queued rather than merely not queueing itself. The setup
+	 * matters: a write lands first, so there IS a queued read to cancel — without
+	 * it `#forget`'s `#progressDirty.delete` would be dead code that could be
+	 * removed with the suite still green.
+	 *
+	 * The marker goes too: a settled window with no answer means "that read
+	 * failed", and a comparison the viewer simply left never failed at anything.
+	 */
+	it('cancels the queued read, and settles nothing, for a comparison forgotten mid-read', async () => {
 		const store = await freshStore();
 		const d = deferred<MediaComparisonProgressResponse>();
 		h.getMediaComparisonProgress.mockReturnValueOnce(d.promise);
 		store.progress(ID);
 
+		// A write while the read is out: this is what puts the id on the queue.
+		h.acceptMediaComparison.mockResolvedValue(comparison());
+		await store.accept(ID, { mediaId: 'm1' });
+
+		// And then the viewer steps away from it entirely.
 		h.declineMediaComparison.mockResolvedValue(undefined);
 		await store.decline(ID);
 
 		d.resolve(answer());
 		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
 		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(1);
+		expect(store.progressSettled(ID)).toBe(false);
 	});
 });
 
@@ -573,6 +586,37 @@ describe('a superseded read is replaced', () => {
  * the response has to cover both halves of what it can mean.
  */
 describe('the live event', () => {
+	/**
+	 * Put the event on the wire and let its own debounce run out inside THIS
+	 * test.
+	 *
+	 * `#onChanged` schedules a 400ms entity re-read. A test that fires and then
+	 * ends leaves that timer armed on the real clock, and it lands inside
+	 * whichever test happens to be running 400ms later — where it calls the
+	 * SHARED `h.getMediaComparison` and counts against that test's own
+	 * assertions. `vi.clearAllMocks()` in `beforeEach` cannot help: the call
+	 * arrives after it. It is the shape that passes alone and fails once the file
+	 * runs under parallel load, which is how it was found — two red runs in
+	 * eight, on a test whose subject was nowhere near the failure.
+	 *
+	 * Fake timers wrap the FIRING and nothing else. `freshStore` resets the module
+	 * registry and re-imports the store, and the first read settles on a promise
+	 * chain; doing either under fake timers makes the test depend on how much of
+	 * that work the runner schedules as a macrotask.
+	 */
+	async function fireAndDrain(): Promise<void> {
+		vi.useFakeTimers();
+		try {
+			h.live.get('media.comparison.changed')?.({
+				type: 'media.comparison.changed',
+				comparisonId: ID
+			});
+			await vi.advanceTimersByTimeAsync(500);
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+
 	/**
 	 * **The event's NAME is the load-bearing part.** `comparison.changed` — the
 	 * one the tracker store listens for — carries an id addressing a different
@@ -609,10 +653,7 @@ describe('the live event', () => {
 
 		const d = deferred<MediaComparisonProgressResponse>();
 		h.getMediaComparisonProgress.mockReturnValue(d.promise);
-		h.live.get('media.comparison.changed')?.({
-			type: 'media.comparison.changed',
-			comparisonId: ID
-		});
+		await fireAndDrain();
 
 		// Mid-flight: still the numbers the person was reading a moment ago.
 		expect(store.progress(ID)?.progress[0].furthest).toBe(3);
@@ -636,11 +677,37 @@ describe('the live event', () => {
 		await vi.waitFor(() => expect(store.progressSettled(ID)).toBe(true));
 
 		h.getMediaComparisonProgress.mockResolvedValue(answer());
-		h.live.get('media.comparison.changed')?.({
-			type: 'media.comparison.changed',
-			comparisonId: ID
-		});
+		await fireAndDrain();
 		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(3));
+	});
+
+	/**
+	 * **An event landing on a read still in FLIGHT is queued, not ignored.**
+	 *
+	 * That read went out before the change the event is about, so its answer is
+	 * already behind — and it is the one moment the settled marker cannot speak
+	 * for, since nothing has settled yet. Dropping the event here loses the mark
+	 * that caused it entirely: the running read resolves with pre-event numbers
+	 * and nothing re-triggers.
+	 */
+	it('queues an event that arrives while the first read is still out', async () => {
+		const store = await freshStore();
+		store.start();
+		const d = deferred<MediaComparisonProgressResponse>();
+		h.getMediaComparisonProgress.mockReturnValueOnce(d.promise);
+		store.progress(ID);
+		expect(store.progressSettled(ID)).toBe(false);
+
+		await fireAndDrain();
+
+		const moved = answer();
+		moved.progress = [{ userId: 'u1', watched: 9, furthest: 9 }];
+		h.getMediaComparisonProgress.mockResolvedValue(moved);
+		// The pre-event read lands first and is honest about its own moment; the
+		// queued one replaces it with what the event was announcing.
+		d.resolve(answer());
+		await vi.waitFor(() => expect(store.progress(ID)?.progress[0].furthest).toBe(9));
+		expect(h.getMediaComparisonProgress).toHaveBeenCalledTimes(2);
 	});
 
 	/** And nothing at all for a comparison this store has never read a position
@@ -649,10 +716,7 @@ describe('the live event', () => {
 	it('asks for nothing when no position is being held', async () => {
 		const store = await freshStore();
 		store.start();
-		h.live.get('media.comparison.changed')?.({
-			type: 'media.comparison.changed',
-			comparisonId: ID
-		});
+		await fireAndDrain();
 		expect(h.getMediaComparisonProgress).not.toHaveBeenCalled();
 	});
 
@@ -661,51 +725,60 @@ describe('the live event', () => {
 	 * answering an invitation within a second are one re-read of the entity, not
 	 * one each.
 	 */
+	/**
+	 * Fake timers wrap the DEBOUNCE and nothing else, deliberately. `freshStore`
+	 * resets the module registry and re-imports the store, and the first read
+	 * settles on a promise chain; doing either under fake timers makes the test
+	 * depend on how much of that work the runner happens to schedule as a
+	 * macrotask, which is exactly the shape that passes alone and fails once the
+	 * suite is running in parallel.
+	 */
 	it('reconciles the comparison itself, coalescing a burst into one read', async () => {
+		const store = await freshStore();
+		store.start();
+		await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+		expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
+
 		vi.useFakeTimers();
 		try {
-			const store = await freshStore();
-			store.start();
-			await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
-			expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
-
 			const fire = h.live.get('media.comparison.changed');
 			fire?.({ type: 'media.comparison.changed', comparisonId: ID });
 			fire?.({ type: 'media.comparison.changed', comparisonId: ID });
 			fire?.({ type: 'media.comparison.changed', comparisonId: ID });
+			// Three events, and nothing has been re-read yet.
 			expect(h.getMediaComparison).toHaveBeenCalledTimes(1);
-
 			await vi.advanceTimersByTimeAsync(500);
-			expect(h.getMediaComparison).toHaveBeenCalledTimes(2);
 		} finally {
 			vi.useRealTimers();
 		}
+		// One re-read for the burst, not one each.
+		await vi.waitFor(() => expect(h.getMediaComparison).toHaveBeenCalledTimes(2));
 	});
 
 	/** When the re-read says the viewer is not in it any more, the LIST decides —
 	 *  it is authoritative about what they are still in, so a comparison somebody
 	 *  was removed from leaves their page rather than sitting there stale. */
 	it('falls back to the list when the comparison can no longer be read', async () => {
+		const store = await freshStore();
+		store.start();
+		await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
+
+		h.getMediaComparison.mockRejectedValue(
+			new PendiApiError(404, 'Pendi API 404 Not Found for /media-comparisons/c1')
+		);
 		vi.useFakeTimers();
 		try {
-			const store = await freshStore();
-			store.start();
-			await vi.waitFor(() => expect(store.get(ID)?.title).toBe('Frieren'));
-
-			h.getMediaComparison.mockRejectedValue(
-				new PendiApiError(404, 'Pendi API 404 Not Found for /media-comparisons/c1')
-			);
 			h.live.get('media.comparison.changed')?.({
 				type: 'media.comparison.changed',
 				comparisonId: ID
 			});
 			await vi.advanceTimersByTimeAsync(500);
-
-			expect(h.listMediaComparisons).toHaveBeenCalled();
-			expect(store.get(ID)).toBeNull();
 		} finally {
 			vi.useRealTimers();
 		}
+
+		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
+		expect(h.listMediaComparisons).toHaveBeenCalled();
 	});
 });
 

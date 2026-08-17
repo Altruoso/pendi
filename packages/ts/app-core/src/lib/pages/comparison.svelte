@@ -59,6 +59,7 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { comparisonEditPatch, EditComparisonForm, INVITE_MAX } from '$lib/comparison-forms.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { isGone } from '$lib/api-errors.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import {
 		canStepOut,
@@ -67,6 +68,7 @@
 		isPendingFor,
 		isWatchingOnly,
 		memberUnit,
+		NOT_HERE_ANYMORE,
 		seriesColors,
 		viewerRow
 	} from '$lib/comparison-view.js';
@@ -250,7 +252,7 @@
 				await comparisons.update(id, patch);
 				editOpen = false;
 			} catch (e) {
-				toast.error(errorMessage(e, "Couldn't save that just now."));
+				toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't save that just now."));
 			}
 		}
 	});
@@ -323,7 +325,7 @@
 			toast.success(chosen.length === 1 ? 'Offer sent.' : `${chosen.length} offers sent.`);
 			inviteOpen = false;
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't send those just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't send those just now."));
 		} finally {
 			inviting = false;
 		}
@@ -345,7 +347,7 @@
 			acceptOpen = false;
 			toast.success(trackerId ? "You're in 🧡" : "You're watching along 🧡");
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			accepting = false;
 		}
@@ -356,7 +358,7 @@
 			await comparisons.decline(id);
 			void goto(resolve('/social'), { replaceState: true });
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 
@@ -380,7 +382,7 @@
 			rebindOpen = false;
 			toast.success(wasWatching ? "You're comparing alongside them now 🧡" : 'Tracker set.');
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't change that just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't change that just now."));
 		} finally {
 			rebinding = false;
 		}
@@ -391,7 +393,7 @@
 			await comparisons.leave(id);
 			void goto(resolve('/social'), { replaceState: true });
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't step out just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't step out just now."));
 		}
 	}
 
@@ -400,7 +402,7 @@
 			await comparisons.remove(id);
 			void goto(resolve('/social'), { replaceState: true });
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't delete that just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't delete that just now."));
 		}
 	}
 </script>
@@ -560,7 +562,7 @@
 					<!-- Ordered ahead of the skeleton on purpose: both states read
 					     `undefined` off `res`, and the skeleton is only honest while
 					     something is still on its way. -->
-					<SeriesTrouble comparisonId={id} {windowDays} />
+					<SeriesTrouble comparisonId={id} what={`the last ${windowDays} days`} />
 				{:else if res === undefined}
 					<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
 				{/if}

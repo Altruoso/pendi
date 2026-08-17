@@ -52,9 +52,11 @@ class ComparisonsStore {
 	/** Keyed `id|from|to`, mirroring tracker-state's series cache. */
 	#series = new SvelteMap<string, ComparisonSeriesResponse | null>();
 	#seriesInflight = new Set<string>();
-	/** Windows whose refetch was asked for WHILE one was already in flight. The
-	 *  running fetch re-runs for these when it lands, because the request came
-	 *  from a live event — a log we would otherwise never draw. */
+	/** Windows whose refetch was asked for WHILE one was already in flight, from
+	 *  either of the two directions that can want one: a live event (a log we
+	 *  would otherwise never draw) and `#bumpGen`, which condemns the running
+	 *  request and so owes the window a replacement. The running fetch re-runs
+	 *  for these when it lands. */
 	#seriesDirty = new Set<string>();
 	/** Windows whose read has FINISHED, however it finished. Reactive, because a
 	 *  surface reads it to tell a failure from a load still in flight — the same
@@ -88,8 +90,32 @@ class ComparisonsStore {
 		return this.#generation.get(id) ?? 0;
 	}
 
+	/**
+	 * Move a comparison past whatever we hold for it — and **owe every read
+	 * already in flight for it a replacement.**
+	 *
+	 * That second half is the whole reason this is a method rather than a `+ 1`.
+	 * A bump CONDEMNS an in-flight request: it lands, fails the `gen !==` guard,
+	 * writes no answer, and its `finally` cannot settle it either, because a read
+	 * whose generation moved says nothing about the current one. So without
+	 * queueing, whoever bumped has silently taken a window's only request away
+	 * and left the surface an unexplained blank with nothing left to ask again —
+	 * the exact defect `#fetchProgress`'s queue exists to close in the sibling
+	 * store, arrived at from the other side.
+	 *
+	 * Putting it HERE rather than at each caller is deliberate. Four paths bump
+	 * (`#absorb` for the user's own write, `#invalidateSeries`, `retrySeries`,
+	 * `#forget`), they are not obviously the same act, and three of them owe the
+	 * replacement. The fourth is `#forget`, which bumps first and clears
+	 * `#seriesDirty` afterwards — so it cancels what this queued, which is
+	 * exactly right: there is nothing to re-read for a comparison the viewer is
+	 * no longer in.
+	 */
 	#bumpGen(id: string): void {
 		this.#generation.set(id, this.#gen(id) + 1);
+		for (const key of this.#seriesInflight) {
+			if (key.startsWith(`${id}|`)) this.#seriesDirty.add(key);
+		}
 	}
 
 	/** Open the live wiring (idempotent, app-lifetime — several pages call it). */
@@ -191,8 +217,13 @@ class ComparisonsStore {
 	 * of them at once — the Today rows read a fixed fortnight while Looking back
 	 * reads whichever window the control is on — and a person pressing "Try
 	 * again" is asking for the surface to work, not for one of two requests they
-	 * cannot see. Every window this store has already settled goes again; one
-	 * still in flight is left to the request it already has.
+	 * cannot see. Every window this store has already settled goes again, and one
+	 * still in FLIGHT is re-issued too, by the bump below: it has no marker to be
+	 * found by, and the bump has just condemned the request it had, so leaving it
+	 * alone would strand the very window the person is looking at. That is the
+	 * ordinary case here, not a corner — the two windows fail independently, so a
+	 * chart that failed fast puts this button on screen while the fortnight is
+	 * still out.
 	 *
 	 * **The markers STAY, and that is the whole of the difference from
 	 * `#invalidateSeries`.** The failure notice is rendered FROM `seriesSettled`,
@@ -213,8 +244,11 @@ class ComparisonsStore {
 	 * and `#series.set` replaces each answer when its replacement lands.
 	 */
 	async retrySeries(id: string): Promise<void> {
-		this.#bumpGen(id);
+		// Read the settled keys BEFORE the bump, purely so the two halves are
+		// obviously independent: the bump re-issues the in-flight windows, this
+		// re-issues the finished ones, and no window is in both sets.
 		const keys = [...this.#seriesSettled].filter((k) => k.startsWith(`${id}|`));
+		this.#bumpGen(id);
 		await Promise.all(keys.map((k) => this.#fetchSeries(k)));
 	}
 
@@ -258,10 +292,11 @@ class ComparisonsStore {
 			// the true thing to say. This is the same reconcile `#sync` falls back to,
 			// reached here because the series read is the one that noticed.
 			//
-			// It cannot loop. `refreshList` is deduped, the marker set just below
-			// stops this window asking again, and the only path that clears that
-			// marker is `#forget` — which drops the comparison, and every caller of
-			// `series()` is gated on holding one.
+			// It cannot loop. `refreshList` is deduped, and the marker set just below
+			// stops this window asking again. Two paths clear that marker —
+			// `#invalidateSeries`, which only runs on a write the viewer just made,
+			// and `#forget`, which drops the comparison; and after a `#forget` every
+			// caller of `series()` is gated on holding one, so nothing asks.
 			else if (isGone(err)) void this.refreshList();
 		} finally {
 			this.#seriesInflight.delete(key);

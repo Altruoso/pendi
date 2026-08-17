@@ -30,12 +30,14 @@
 	import { Plus } from '@lucide/svelte';
 	import { parseDate } from '@internationalized/date';
 	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { isGone } from '$lib/api-errors.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import {
 		invitedAs,
 		isPendingFor,
 		isWatchingOnly,
 		needsATracker,
+		NOT_HERE_ANYMORE,
 		notInYet,
 		seriesColors,
 		TODAY_WINDOW_DAYS,
@@ -189,7 +191,7 @@
 			}
 			pickOpen = false;
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't save that just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't save that just now."));
 		} finally {
 			busy = false;
 		}
@@ -203,7 +205,7 @@
 			await comparisons.accept(comparison.id, {});
 			toast.success("You're watching along 🧡");
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			busy = false;
 		}
@@ -213,7 +215,7 @@
 		try {
 			await comparisons.decline(comparison.id);
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 </script>
@@ -322,10 +324,10 @@
 		{:else if seriesFailed}
 			<!-- Ordered ahead of the skeleton on purpose: both states read
 			     `undefined` off `res`, and the skeleton is only honest while
-			     something is still on its way. Same notice and same words as the full
-			     view's — a person meets this failure on a card and again on the page,
-			     and it is one thing either way. -->
-			<SeriesTrouble comparisonId={comparison.id} windowDays={days} />
+			     something is still on its way. Same notice and same sentence as the
+			     full view's — a person meets this failure on a card and again on the
+			     page, and it is one thing either way. -->
+			<SeriesTrouble comparisonId={comparison.id} what={`the last ${days} days`} />
 		{:else if res === undefined}
 			<div class="h-16 animate-pulse rounded-lg bg-muted"></div>
 		{/if}

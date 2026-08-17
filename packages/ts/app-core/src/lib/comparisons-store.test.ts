@@ -40,7 +40,12 @@ const h = vi.hoisted(() => {
 			vi.fn<
 				(id: string, from: string, to: string, tz: number) => Promise<ComparisonSeriesResponse>
 			>(),
-		updateTrackerComparison: vi.fn<(id: string, patch: unknown) => Promise<TrackerComparison>>()
+		updateTrackerComparison: vi.fn<(id: string, patch: unknown) => Promise<TrackerComparison>>(),
+		deleteTrackerComparison: vi.fn<(id: string) => Promise<void>>(),
+		connectLive: vi.fn<() => void>(),
+		/** Whatever the store subscribed to, by event type — so a test can put the
+		 *  real event on the wire instead of calling the handler it wishes existed. */
+		live: new Map<string, (ev: { type: string; comparisonId: string }) => void>()
 	};
 });
 
@@ -55,12 +60,25 @@ vi.mock('./api.js', () => ({
 			h.bindTrackerComparisonTracker(id, input),
 		getTrackerComparisonSeries: (id: string, from: string, to: string, tz: number) =>
 			h.getTrackerComparisonSeries(id, from, to, tz),
-		updateTrackerComparison: (id: string, patch: unknown) => h.updateTrackerComparison(id, patch)
+		updateTrackerComparison: (id: string, patch: unknown) => h.updateTrackerComparison(id, patch),
+		deleteTrackerComparison: (id: string) => h.deleteTrackerComparison(id)
 	}
 }));
 
 vi.mock('./auth.svelte.js', () => ({ auth: { user: { id: 'u1' } } }));
-vi.mock('./live.js', () => ({ connectLive: () => {}, onLive: () => () => {} }));
+
+// The live module opens a real SSE stream, so it is stubbed — but the stub KEEPS
+// what was subscribed to, keyed by event type, so the tests below can put the
+// actual event on the wire. A no-op stub made this store's whole live path
+// unreachable from a test, which is how `#onChanged` came to carry an untested
+// claim while its media twin was pinned.
+vi.mock('./live.js', () => ({
+	connectLive: () => h.connectLive(),
+	onLive: (type: string, handler: (ev: { type: string; comparisonId: string }) => void) => {
+		h.live.set(type, handler);
+		return () => h.live.delete(type);
+	}
+}));
 vi.mock('svelte-sonner', () => ({ toast: Object.assign(() => {}, { success: () => {} }) }));
 
 const ID = 'c1';
@@ -120,6 +138,7 @@ function deferred<T>() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	h.live.clear();
 	h.getTrackerComparison.mockResolvedValue(comparison());
 	h.listTrackerComparisons.mockResolvedValue([]);
 	h.getTrackerComparisonSeries.mockResolvedValue(series());
@@ -506,5 +525,266 @@ describe('retrySeries', () => {
 		await inFlight;
 		// Replaced when its replacement lands, never blanked in between.
 		expect(store.series(ID, FROM, TO)?.series[0].total).toBe(42);
+	});
+
+	/**
+	 * **A superseded answer must not land, and the generation bump is the only
+	 * thing stopping it.**
+	 *
+	 * The person: taps retry, the network hangs, and the attempt they gave up on
+	 * finally answers with numbers the replacement was meant to supply. The three
+	 * responses differ deliberately, so "the stale one wrote back" and "the
+	 * replacement wrote" cannot be the same number — which is what makes this
+	 * fail when the bump, or the `gen !==` write-back guard, is removed.
+	 */
+	it('drops an answer whose generation moved on while it was in flight', async () => {
+		const store = await freshStore();
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100));
+
+		// Retry #1 goes out and hangs, carrying numbers that will be stale by the
+		// time they arrive. Its REPLACEMENT then fails, deliberately: with a
+		// replacement that succeeded, the stale write would be overwritten a
+		// moment later and the assertion could no longer see whether it happened.
+		const d = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockReturnValueOnce(d.promise);
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		const first = store.retrySeries(ID);
+
+		// Retry #2 moves the generation out from under it.
+		await store.retrySeries(ID);
+
+		d.resolve(series(9999));
+		await first;
+		await vi.waitFor(() => expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(3));
+
+		// The numbers the person had before the retries. `9999` here means the
+		// superseded attempt wrote back.
+		expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100);
+	});
+
+	/**
+	 * **THE STRAND, and the reason the bump owes a replacement.**
+	 *
+	 * A window still on its FIRST read has no settled marker, so re-requesting
+	 * "everything settled" cannot find it — and the bump has just condemned the
+	 * one request it had. Left alone, that window ends with no answer, no marker,
+	 * nothing in flight and no entry in either set, so `series()` never asks
+	 * again and `#onChanged` cannot reach it either: a permanent silent blank,
+	 * which is the defect this whole marker exists to end.
+	 *
+	 * It is the ORDINARY interleaving, not a corner. The page draws two windows
+	 * with independent reads — the Today rows a fixed fortnight, the chart
+	 * whichever window the control is on — so a chart that fails fast puts "Try
+	 * again" on screen while the fortnight is still out, and the tap lands
+	 * exactly here.
+	 */
+	it('re-issues a window still on its first read when a retry condemns it', async () => {
+		const store = await freshStore();
+		const OTHER_FROM = '2026-07-29';
+
+		// The fortnight hangs; the chart's window fails fast and settles, which is
+		// what puts the notice and its button on screen.
+		const slow = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockImplementation((_id, from) =>
+			from === OTHER_FROM ? slow.promise : Promise.reject(new TypeError('Failed to fetch'))
+		);
+		store.series(ID, FROM, TO);
+		store.series(ID, OTHER_FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+		expect(store.seriesSettled(ID, OTHER_FROM, TO)).toBe(false);
+
+		h.getTrackerComparisonSeries.mockResolvedValue(series(7));
+		await store.retrySeries(ID);
+
+		// The condemned first read comes back, is discarded, and the replacement
+		// the bump owed it goes out.
+		slow.resolve(series(1));
+
+		// **Asserted through `seriesSettled` and the call count, never by reading
+		// `series()`.** That accessor FETCHES on a miss, so polling it would issue
+		// the very replacement this test is asking whether the store issued —
+		// healing the defect from inside the assertion and passing either way. The
+		// real surface has no such second chance: its `$derived` last re-ran while
+		// the doomed read was still in flight, when `series()` could only skip, and
+		// a discarded read writes nothing reactive to wake it again.
+		await vi.waitFor(() => expect(store.seriesSettled(ID, OTHER_FROM, TO)).toBe(true));
+		// The failed window, the condemned window, the retry, and the replacement.
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(4);
+		expect(store.series(ID, OTHER_FROM, TO)?.series[0].total).toBe(7);
+	});
+});
+
+/**
+ * The same strand from the WRITE side, and the state a dropped comparison must
+ * settle into.
+ *
+ * Every path that moves a comparison past what we hold for it goes through
+ * `#bumpGen`, and a bump condemns any read already out for it. Three of the four
+ * owe that read a replacement; the fourth — `#forget` — owes it nothing, and
+ * must not leave a marker behind either.
+ */
+describe('a bump owes an in-flight read a replacement', () => {
+	/**
+	 * `update`, `accept` and `bind` all invalidate the windows and none of them
+	 * fetches one. Landing on a read already in flight, they used to leave that
+	 * window with no answer, no marker and no request — and unreachable by a live
+	 * event, since it is in neither the cached nor the settled set.
+	 *
+	 * Nothing calls `series()` again here ON PURPOSE: a surface's `$derived`
+	 * re-ran when the write cleared the caches, and could only skip, because the
+	 * doomed read was still in flight at that moment.
+	 */
+	it('sends a replacement after a write supersedes a read in flight, unasked', async () => {
+		const store = await freshStore();
+		const d = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockReturnValueOnce(d.promise);
+		store.series(ID, FROM, TO);
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(1);
+
+		h.updateTrackerComparison.mockResolvedValue(comparison());
+		h.getTrackerComparisonSeries.mockResolvedValue(series(42));
+		await store.update(ID, { name: 'Paces' });
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(false);
+
+		d.resolve(series(9999));
+
+		// Through the marker and the count, not through `series()` — that accessor
+		// fetches on a miss, so polling it would issue the replacement this test is
+		// asking whether the store issued, and pass either way.
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(2);
+		expect(store.series(ID, FROM, TO)?.series[0].total).toBe(42);
+	});
+
+	/**
+	 * **`#forget` is the one bump that owes nothing**, and the marker must go with
+	 * the comparison. A window left settled here would say "this read failed"
+	 * about a comparison the viewer is simply not in any more — and would stop the
+	 * next read ever starting if they were invited back.
+	 */
+	it('queues nothing, and settles nothing, for a comparison forgotten mid-read', async () => {
+		const store = await freshStore();
+		const d = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockReturnValueOnce(d.promise);
+		store.series(ID, FROM, TO);
+
+		h.deleteTrackerComparison.mockResolvedValue(undefined);
+		await store.remove(ID);
+
+		d.resolve(series());
+		await vi.waitFor(() => expect(store.get(ID)).toBeNull());
+		expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(1);
+		// Not settled: the read was superseded, not failed, and there is nothing
+		// here to have failed about.
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(false);
+	});
+
+	/** And a window that HAD settled in failure is cleared with the comparison, so
+	 *  the same id offered again starts from a fresh read rather than from the
+	 *  last session's failure. */
+	it('clears a settled failure when the comparison is forgotten', async () => {
+		const store = await freshStore();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+
+		h.deleteTrackerComparison.mockResolvedValue(undefined);
+		await store.remove(ID);
+		expect(store.seriesSettled(ID, FROM, TO)).toBe(false);
+
+		// And the next read of that window actually goes out.
+		h.getTrackerComparisonSeries.mockResolvedValue(series());
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(h.getTrackerComparisonSeries).toHaveBeenCalledTimes(2));
+	});
+});
+
+/**
+ * **The receiving end of `comparison.changed`.**
+ *
+ * The event is coarse by design — membership, settings and "somebody logged" all
+ * arrive as the same id — so the response covers both halves: the open windows
+ * now, undebounced, because that IS the live update somebody is watching, and
+ * the entity behind a debounce.
+ */
+describe('the live event', () => {
+	/**
+	 * Put the event on the wire and let its own debounce run out inside THIS
+	 * test.
+	 *
+	 * `#onChanged` schedules a 400ms entity re-read. A test that fires and then
+	 * ends leaves that timer armed on the real clock, and it lands inside
+	 * whichever test happens to be running 400ms later — where it calls the
+	 * SHARED mocks and counts against that test's own assertions.
+	 * `vi.clearAllMocks()` in `beforeEach` cannot help: the call arrives after it.
+	 * It is the shape that passes alone and fails under parallel load, on a test
+	 * whose subject is nowhere near the failure.
+	 *
+	 * Fake timers wrap the FIRING and nothing else: `freshStore` resets the module
+	 * registry and re-imports the store, and doing that under fake timers makes
+	 * the test depend on how much of the work the runner schedules as a macrotask.
+	 */
+	async function fireAndDrain(): Promise<void> {
+		vi.useFakeTimers();
+		try {
+			h.live.get('comparison.changed')?.({ type: 'comparison.changed', comparisonId: ID });
+			await vi.advanceTimersByTimeAsync(500);
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+
+	it('subscribes to this feature’s own event', async () => {
+		const store = await freshStore();
+		store.start();
+		expect([...h.live.keys()]).toEqual(['comparison.changed']);
+		expect(h.connectLive).toHaveBeenCalledTimes(1);
+	});
+
+	it('refetches an open window, keeping the old numbers until the new ones land', async () => {
+		const store = await freshStore();
+		store.start();
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100));
+
+		const d = deferred<ComparisonSeriesResponse>();
+		h.getTrackerComparisonSeries.mockReturnValue(d.promise);
+		await fireAndDrain();
+		// Mid-flight: still the numbers the person was reading a moment ago.
+		expect(store.series(ID, FROM, TO)?.series[0].total).toBe(100);
+
+		d.resolve(series(42));
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(42));
+	});
+
+	/**
+	 * **A window that FAILED is restarted too, and it is the half that has to be
+	 * spelled out.** A failed window holds no answer, so `#series` does not know
+	 * about it at all — and the settled marker is what stops a re-render asking
+	 * again, so this event is one of the few things left that can restart it. An
+	 * event arriving is also evidence the server is reachable, which is exactly
+	 * when a failed read is worth repeating.
+	 */
+	it('restarts a window whose read had failed', async () => {
+		const store = await freshStore();
+		store.start();
+		h.getTrackerComparisonSeries.mockRejectedValue(new TypeError('Failed to fetch'));
+		store.series(ID, FROM, TO);
+		await vi.waitFor(() => expect(store.seriesSettled(ID, FROM, TO)).toBe(true));
+
+		h.getTrackerComparisonSeries.mockResolvedValue(series(42));
+		await fireAndDrain();
+		await vi.waitFor(() => expect(store.series(ID, FROM, TO)?.series[0].total).toBe(42));
+	});
+
+	/** And nothing at all for a comparison no window is open on. An event about
+	 *  one nobody is looking at has nothing to refresh, and asking would spend a
+	 *  request per event per comparison the viewer happens to be in. */
+	it('asks for no window when none is held', async () => {
+		const store = await freshStore();
+		store.start();
+		await fireAndDrain();
+		expect(h.getTrackerComparisonSeries).not.toHaveBeenCalled();
 	});
 });

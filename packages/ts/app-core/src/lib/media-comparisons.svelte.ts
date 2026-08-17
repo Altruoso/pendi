@@ -73,12 +73,12 @@ class MediaComparisonsStore {
 	/** Keyed by comparison id alone — a position has no window. */
 	#progress = new SvelteMap<string, MediaComparisonProgressResponse | null>();
 	#progressInflight = new Set<string>();
-	/** Ids whose refetch was asked for WHILE one was already in flight. The
-	 *  running read re-runs for these when it lands — dropping the request
-	 *  instead would strand it, because the thing that asked (a live event, a
-	 *  retry) does not ask twice and the running read is about to be discarded
-	 *  for having a superseded generation. Same queue and same reason as
-	 *  comparisons.svelte.ts's `#seriesDirty`. */
+	/** Ids whose refetch was asked for WHILE one was already in flight, from
+	 *  either of the two directions that can want one: a live event, and
+	 *  `#bumpGen`, which condemns the running request and so owes the position a
+	 *  replacement. The running read re-runs for these when it lands — dropping
+	 *  the request instead strands it, because neither asker asks twice. Same
+	 *  queue and same reason as comparisons.svelte.ts's `#seriesDirty`. */
 	#progressDirty = new Set<string>();
 	/** Ids whose position read has finished, however it finished. Reactive,
 	 *  because a surface reads it to tell a failure from a load in flight. */
@@ -104,8 +104,29 @@ class MediaComparisonsStore {
 		return this.#generation.get(id) ?? 0;
 	}
 
+	/**
+	 * Move a comparison past whatever we hold for it — and **owe a read already
+	 * in flight for it a replacement.**
+	 *
+	 * That second half is the whole reason this is a method rather than a `+ 1`.
+	 * A bump CONDEMNS an in-flight request: it lands, fails the `gen !==` guard,
+	 * writes no answer, and its `finally` cannot settle it either, because a read
+	 * whose generation moved says nothing about the current one. So without
+	 * queueing, whoever bumped has silently taken the position's only request
+	 * away, and the column sat blank with NO notice under it — the marker was
+	 * never set — until something unrelated re-rendered.
+	 *
+	 * Putting it HERE rather than at each caller is deliberate. Four paths bump
+	 * (`#absorb` for the user's own write, `#invalidateProgress`, `retryProgress`,
+	 * `#forget`), they are not obviously the same act, and three of them owe the
+	 * replacement. The fourth is `#forget`, which bumps first and clears
+	 * `#progressDirty` afterwards — so it cancels what this queued, which is
+	 * exactly right: there is nothing to re-read for a comparison the viewer is no
+	 * longer in.
+	 */
 	#bumpGen(id: string): void {
 		this.#generation.set(id, this.#gen(id) + 1);
+		if (this.#progressInflight.has(id)) this.#progressDirty.add(id);
 	}
 
 	/** Open the live wiring (idempotent, app-lifetime — several surfaces call
@@ -307,16 +328,15 @@ class MediaComparisonsStore {
 	}
 
 	async #fetchProgress(id: string): Promise<void> {
-		// A read asked for while one is in flight must be QUEUED, never dropped,
-		// and the reason is specific to how everything else here supersedes: every
-		// caller that arrives mid-flight (`retryProgress`, `#invalidateProgress`
-		// and the live event behind it) has ALREADY moved the generation, so the
-		// running read is going to be discarded on arrival. Dropping the new
-		// request as well left nothing at all: no answer written, and no marker
-		// either, since `finally` only settles a read whose generation still
-		// matches. A person who tapped retry twice, or who bound their copy while
-		// the first read was still out, got a blank column with no notice under it
-		// and nothing to make it ask again.
+		// A read asked for while one is in flight must be QUEUED, never dropped.
+		// A live event arriving mid-read is about a change that read cannot carry,
+		// and every OTHER caller that arrives mid-flight has already moved the
+		// generation through `#bumpGen`, so the running read is going to be
+		// discarded on arrival. Dropping the new request as well left nothing at
+		// all: no answer written, and no marker either, since `finally` only
+		// settles a read whose generation still matches. A person who tapped retry
+		// twice, or who bound their copy while the first read was still out, got a
+		// blank column with no notice under it and nothing to make it ask again.
 		if (this.#progressInflight.has(id)) {
 			this.#progressDirty.add(id);
 			return;
@@ -595,16 +615,10 @@ class MediaComparisonsStore {
 		// The marker has to go with the answer, or a read that settled in failure
 		// would keep the next one from ever starting.
 		this.#progressSettled.delete(id);
-		// **A read already in flight is proof somebody is looking**, and the bump
-		// above has just condemned it: it will be discarded on arrival, writing
-		// neither an answer nor a marker. This method deliberately fetches nothing
-		// of its own — a position nobody has open is not worth a request, and the
-		// next render is the right moment to decide — but the next render already
-		// happened, when these two caches were cleared, and at that moment the
-		// doomed read was still in flight so `progress()` could only skip. Queueing
-		// is what turns the write into the replacement read; without it the column
-		// stayed blank with no notice under it until some unrelated re-render.
-		if (this.#progressInflight.has(id)) this.#progressDirty.add(id);
+		// Nothing else to do about a read already in flight: `#bumpGen` above owes
+		// it a replacement and queues one, because the bump is what condemned it.
+		// This method still fetches nothing of its own — a position nobody has open
+		// is not worth a request, and the next render is the right moment to decide.
 	}
 }
 

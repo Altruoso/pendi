@@ -131,6 +131,23 @@ export function isOwnedBy(c: TrackerComparison, userId: string): boolean {
 }
 
 /**
+ * What this feature says when the thing an act was aimed at is GONE — ended by
+ * its steward, or left behind by the viewer on another device.
+ *
+ * It exists because the API's own 404 detail is `"No such comparison"`, and
+ * `errorMessage` quite correctly passes that through: it opens with a letter, is
+ * not a status phrase, and names no route, so nothing about its SHAPE says it
+ * was never written for a reader. But it is the types' vocabulary and it is a
+ * fragment. So every surface that acts on one of these branches on
+ * {@link isGone} first and says this instead — the sentence form of the same
+ * statement the page's empty state makes as a heading when it settles to `null`.
+ *
+ * `media-comparison-view.ts` carries the same constant in its own words, for the
+ * same reason.
+ */
+export const NOT_HERE_ANYMORE = 'Not here anymore.';
+
+/**
  * Whether stepping out is a thing this viewer may actually do — the one place
  * on the client where `c.owner` is the RIGHT field to read.
  *

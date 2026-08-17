@@ -38,6 +38,7 @@
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import { ExternalLink, Pencil, Plus, Tv } from '@lucide/svelte';
 	import { auth } from '$lib/auth.svelte.js';
+	import { isGone } from '$lib/api-errors.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import { media } from '$lib/media-store.svelte.js';
 	import { mediaComparisons } from '$lib/media-comparisons.svelte.js';
@@ -49,6 +50,7 @@
 		isWatchingOnly,
 		needsTheirCopy,
 		notInYet,
+		NOT_HERE_ANY_MORE,
 		withWhomLabel
 	} from '$lib/media-comparison-view.js';
 	import BackButton from '$lib/components/back-button.svelte';
@@ -68,8 +70,12 @@
 	const me = $derived(auth.user?.id ?? '');
 
 	const pending = $derived(!!c && isPendingFor(c, me));
+	/** Accepted, and their row points at a copy that no longer exists. NOT the
+	 *  same page-state as `pending`, and there is deliberately no `needsMe` here
+	 *  joining the two any more: one of them is not in yet and the other is
+	 *  already in with a broken pointer, and folding them together is what cost a
+	 *  dangling member the exit and the member list. */
 	const dangling = $derived(!!c && needsTheirCopy(c, me));
-	const needsMe = $derived(pending || dangling);
 	const watchingOnly = $derived(!!c && isWatchingOnly(c, me));
 	const asWatcher = $derived(!!c && pending && invitedAs(c, me) === 'watcher');
 	// Stewardship, never `c.owner` — the creator field is historical and happily
@@ -111,7 +117,7 @@
 			}
 			bindOpen = false;
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't save that just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't save that just now."));
 		} finally {
 			busy = false;
 		}
@@ -125,7 +131,7 @@
 			toast.success("You're following along 🧡");
 			bindOpen = false;
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			busy = false;
 		}
@@ -137,7 +143,7 @@
 			await mediaComparisons.decline(c.id);
 			await goto(resolve('/social'));
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 
@@ -147,7 +153,7 @@
 			await mediaComparisons.leave(c.id);
 			await goto(resolve('/social'));
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't step out just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't step out just now."));
 		}
 	}
 
@@ -157,7 +163,7 @@
 			await mediaComparisons.remove(c.id);
 			await goto(resolve('/social'));
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't end it just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't end it just now."));
 		}
 	}
 
@@ -180,7 +186,9 @@
 					toast.success('Updated.');
 					editOpen = false;
 				} catch (e) {
-					toast.error(errorMessage(e, "Couldn't save that just now."));
+					toast.error(
+						isGone(e) ? NOT_HERE_ANY_MORE : errorMessage(e, "Couldn't save that just now.")
+					);
 				}
 			}
 		}
@@ -253,7 +261,17 @@
 			</div>
 		</div>
 
-		{#if needsMe}
+		<!-- **PENDING is the only state that replaces the page; a DANGLING binding
+		     adds to it.** They are not the same kind of thing and were treated as
+		     one. Somebody who has not answered has no business reading anybody's
+		     progress, so an unanswered offer is the whole page. Somebody whose copy
+		     came loose is already IN: they accepted, everybody else agreed to an
+		     arrangement that includes them, and their power over their own row is
+		     total regardless (docs/COMPARISONS.md). Hiding the page from them took
+		     away the exit, the end-it control if they were the steward, and the sight
+		     of everyone they are in it with — over a broken pointer they may not even
+		     want to repair. -->
+		{#if pending}
 			<div class="space-y-2.5 rounded-xl border p-4">
 				<p class="text-sm text-muted-foreground">
 					{#if asWatcher}
@@ -261,11 +279,8 @@
 						     leaving the one-way arrangement looking final. -->
 						An invitation to follow along. You'd see how far they've got and show none of your own — and
 						you can put your own copy in whenever you like.
-					{:else if pending}
-						An invitation to watch this one side by side.
 					{:else}
-						Your copy came loose — this was taken off your playlist and added back. Link the one you
-						have now.
+						An invitation to watch this one side by side.
 					{/if}
 				</p>
 				<div class="flex flex-wrap gap-2">
@@ -274,16 +289,35 @@
 							{busy ? 'One moment…' : 'Follow along'}
 						</Button>
 					{:else}
-						<Button onclick={() => (bindOpen = true)}>
-							{pending ? "I'm watching this too" : 'Link my copy'}
-						</Button>
+						<Button onclick={() => (bindOpen = true)}>I'm watching this too</Button>
 					{/if}
-					{#if pending}
-						<Button variant="ghost" onclick={decline}>Not now</Button>
-					{/if}
+					<Button variant="ghost" onclick={decline}>Not now</Button>
 				</div>
 			</div>
 		{:else}
+			{#if dangling}
+				<!-- The repair, offered ALONGSIDE everything else rather than instead of
+				     it. The cause is stated only where it is known: a binding dangles
+				     when the copy it pointed at stopped existing, and untracking the
+				     title is the whole of that — adding it back afterwards is one way it
+				     happens and not the only one. So the sentence turns on whether there
+				     is a row to point at, exactly as `bind-media-modal.svelte` already
+				     does; naming a re-add to somebody who simply untracked it describes
+				     a thing they did not do. -->
+				<div class="space-y-2.5 rounded-xl border p-4">
+					<p class="text-sm text-muted-foreground">
+						{#if ownRow}
+							Your copy came loose — this points your row at the one on your playlist now.
+						{:else}
+							Your copy came loose when this left your playlist. Add it back there and come back to
+							link it — or step out, and nothing of yours is shown.
+						{/if}
+					</p>
+					<div class="flex flex-wrap gap-2">
+						<Button onclick={() => (bindOpen = true)}>Link my copy</Button>
+					</div>
+				</div>
+			{/if}
 			<div class="space-y-3">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 					Where everyone is
