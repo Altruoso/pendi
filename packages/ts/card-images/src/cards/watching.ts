@@ -114,9 +114,16 @@ export interface WatchingCardPerson {
    * The `userId` of the person on this row — `MediaComparisonMember.user`.
    *
    * **Nothing draws it, and that is exactly why it has to be here.** `draw` and
-   * `alt` read `name` and `point`; this field exists for the mint route, which
-   * has to answer "may the minter publish this person?" and cannot ask that of a
-   * display name — two people may share one, and nobody can be looked up by one.
+   * `alt` read every OTHER field on this row — `name`, `joinedAt` and `point`
+   * all reach the picture, and so does `you` — and they never read this one.
+   * Stated as "every field except `id`" rather than as a list of the ones that
+   * ARE read, for the reason {@link WatchingCardSpec.comparisonId} gives at
+   * length: a subset goes stale silently, and one omitting `joinedAt` or `you`
+   * teaches the next reader that they are identity-only metadata too.
+   *
+   * It exists for the mint route, which has to answer "may the minter attribute
+   * a row to this person?" and cannot ask that of a display name — two people
+   * may share one, and nobody can be looked up by one.
    *
    * It sits ON the row rather than in a list beside `people`, and the list is
    * what it replaces. `WatchingCardSpec` used to carry a separate `memberIds`
@@ -177,11 +184,17 @@ export interface WatchingCardSpec {
    * That reader is the mint route. A card image is served from an
    * unauthenticated URL for as long as its row lives, which makes minting the
    * only moment at which anything about it can be checked — and this is the one
-   * card in the package that names OTHER PEOPLE. `apps/pendi/api/src/cards/card-mint-policy.ts`
-   * therefore re-derives, at mint, whether the minter is still entitled to name
-   * everyone the picture names; see docs/CARD_IMAGES.md §"The privacy story".
-   * It cannot ask that question of a spec that declines to say which comparison
-   * it is of, so a spec without this is refused.
+   * card in the package that carries OTHER PEOPLE's rows.
+   * `apps/pendi/api/src/cards/card-mint-policy.ts` therefore re-derives, at
+   * mint, whether the minter is still entitled to attribute a row to each
+   * {@link WatchingCardPerson.id} in `people`. It does NOT check what those rows
+   * are captioned — `name`, `title` and `note` are unread there — so a picture
+   * can still say a name the minter typed; that file carries the bound on why
+   * that is forgery rather than disclosure, and docs/CARD_IMAGES.md §"The
+   * privacy story" says the same thing in product terms.
+   *
+   * It cannot ask its question at all of a spec that declines to say which
+   * comparison it is of, so a spec without this is refused.
    *
    * Required rather than optional on purpose. A `watching` spec missing this,
    * `viewerId`, or an id on any drawn person parses fine and then 403s at mint —
@@ -220,10 +233,16 @@ export interface WatchingCardSpec {
    * pre-rank. Join the progress array to the member list on `userId` before
    * building this: the two differ in length AND in tiebreaker.
    *
-   * **This array is also the spec's statement of who the card names**, via each
-   * row's {@link WatchingCardPerson.id}, and the mint route derives its consent
-   * check from exactly this list. So a person appears here or they are not in
-   * the picture; there is no second field in which to say otherwise.
+   * **This array is also the spec's statement of whose rows the card carries**,
+   * via each row's {@link WatchingCardPerson.id}, and the mint route derives its
+   * consent check from exactly this list. So no row can be drawn without being
+   * checked; there is no second field in which to declare something else.
+   *
+   * That is a statement about ATTRIBUTION and not about the words on the
+   * picture. A row's `name` is caption text nobody verifies, so a card can
+   * perfectly well print a name belonging to somebody absent from this array —
+   * what it cannot do is attribute a row to them. `WatchingCardPerson.id` and
+   * `card-mint-policy.ts` both spell out the difference and why it is tolerable.
    *
    * A single entry is a complete answer, never an empty state.
    */
