@@ -1,4 +1,5 @@
 import { BaseRepository } from "../base.repository";
+import { MAX_IN_LIST, queryInChunks } from "../internal/query";
 
 /** A registered push target. `token` is the FCM/APNs token OR — for webpush —
  *  the subscription endpoint (its natural unique key), with the keys alongside. */
@@ -96,14 +97,23 @@ export class DeviceTokenRepository extends BaseRepository {
     throw lastErr;
   }
 
-  /** All registered targets for a set of users (the broadcast fan-out). */
+  /**
+   * All registered targets for a set of users (the broadcast fan-out).
+   *
+   * Chunked at {@link MAX_IN_LIST}, because this is the read whose audience is
+   * a whole circle: past that length the `IN` list stops using
+   * `device_token_user` and scans every token in the deployment. Callers treat
+   * the result as a bag of targets, so the chunk order it arrives in is not
+   * something any of them can observe.
+   */
   async listForUsers(userIds: string[]): Promise<DeviceTokenRow[]> {
-    if (!userIds.length) return [];
-    const [rows] = await this.db.query<[unknown[]]>(
+    const rows = await queryInChunks<unknown>(
+      this.db,
+      userIds,
+      "ids",
       `SELECT *, meta::id(id) AS id FROM device_token WHERE user IN $ids;`,
-      { ids: userIds },
     );
-    return (rows ?? []).flatMap((r) => {
+    return rows.flatMap((r) => {
       const row = this.toRow(r);
       return row ? [row] : [];
     });
@@ -114,18 +124,25 @@ export class DeviceTokenRepository extends BaseRepository {
    * sensitive sends resolve a user's wall clock from this when the profile
    * location carries no `timezone` — which, on a Google-Places deployment, is
    * nearly everyone. Users with no zone-carrying device are simply absent.
+   *
+   * Chunked at {@link MAX_IN_LIST}. The cron paths hand this thousands of
+   * candidates at a time, so a single `IN` list would scan rather than seek on
+   * every sweep. `ORDER BY lastSeenAt` still decides the winner per user
+   * because `chunkIds` dedupes first: one user's rows never span two chunks, so
+   * the last row seen for them is still their newest.
    */
   async timezonesForUsers(userIds: string[]): Promise<Map<string, string>> {
-    if (!userIds.length) return new Map();
-    const [rows] = await this.db.query<[unknown[]]>(
+    const rows = await queryInChunks<unknown>(
+      this.db,
+      userIds,
+      "ids",
       `SELECT user, timezone, lastSeenAt FROM device_token
         WHERE user IN $ids AND timezone != NONE
         ORDER BY lastSeenAt ASC;`,
-      { ids: userIds },
     );
     // Ascending order means the newest write per user lands last and wins.
     const out = new Map<string, string>();
-    for (const raw of rows ?? []) {
+    for (const raw of rows) {
       const p = this.plain(raw);
       if (!p || typeof p.user !== "string" || typeof p.timezone !== "string") {
         continue;

@@ -2,6 +2,7 @@ import { MediaRelease, TrackedMedia, localDayISO } from "@pendi/types";
 import { RecordId } from "surrealdb";
 import { BaseRepository } from "../base.repository";
 import type { DbHandle } from "../db-handle";
+import { MAX_IN_LIST, queryInChunks } from "../internal/query";
 import { ActivityCounterRepository } from "./activity-counter.repository";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
@@ -194,13 +195,15 @@ export class TrackedMediaRepository extends BaseRepository {
    * method cannot see a friendship or a block. `MediaCompanionsResponse` in
    * `@pendi/types` states all four clauses together.
    *
-   * On the plan: the bounded id list drives the read rather than a scan of every
-   * row that ever named this title — the planner answers `user IN $uids` as a
-   * UNION of per-candidate `tracked_media_user` seeks (verified on the pinned
-   * 3.1.3; `tracked_media_unique` is not what serves it, despite leading with
-   * the same column). `user` is matched as a plain id STRING because that is the
-   * only form the single write choke (`track`) produces — the same assumption
-   * `usersTracking` makes when it skips anything else.
+   * On the plan: the id list drives the read rather than a scan of every row
+   * that ever named this title — the planner answers `user IN $uids` as a UNION
+   * of per-candidate `tracked_media_user` seeks (verified on the pinned 3.1.3;
+   * `tracked_media_unique` is not what serves it, despite leading with the same
+   * column). That union is what a list longer than {@link MAX_IN_LIST} loses,
+   * and the candidate set here is the viewer's whole friends list, so the read
+   * goes out in chunks of that size. `user` is matched as a plain id STRING
+   * because that is the only form the single write choke (`track`) produces —
+   * the same assumption `usersTracking` makes when it skips anything else.
    */
   async openCompanions(
     provider: string,
@@ -212,15 +215,18 @@ export class TrackedMediaRepository extends BaseRepository {
     // The viewer rides along in the same lookup, so the symmetry check costs a
     // set membership rather than a round trip. They are excluded from the
     // ANSWER below regardless of how they got into the candidate list.
-    const uids = [...new Set([viewerUserId, ...candidateUserIds])];
-    const [rows] = await this.db.query<[Array<{ user?: unknown }>]>(
+    const uids = [viewerUserId, ...candidateUserIds];
+    const rows = await queryInChunks<{ user?: unknown }>(
+      this.db,
+      uids,
+      "uids",
       `SELECT user FROM tracked_media
         WHERE user IN $uids AND provider = $provider AND externalId = $eid
           AND openToCompany = true;`,
-      { uids, provider, eid: externalId },
+      { provider, eid: externalId },
     );
     const open = new Set<string>();
-    for (const row of rows ?? []) {
+    for (const row of rows) {
       if (typeof row.user === "string") open.add(row.user);
     }
     // Fail CLOSED, and before anything is reported: a viewer who has not opened
@@ -229,7 +235,7 @@ export class TrackedMediaRepository extends BaseRepository {
     const allowed = new Set(candidateUserIds);
     allowed.delete(viewerUserId);
     const out = new Set<string>();
-    for (const row of rows ?? []) {
+    for (const row of rows) {
       // Re-check membership in TS as well: the predicate is the gate, and a
       // second reading of it costs nothing next to the thing it protects.
       if (typeof row.user === "string" && allowed.has(row.user)) {
@@ -557,7 +563,18 @@ export class ReleaseNoticeRepository extends BaseRepository {
     });
   }
 
-  /** Most recent delivery instant per user (batched) — the cap's input. */
+  /**
+   * Most recent delivery instant per user (batched) — the cap's input.
+   *
+   * **Deliberately NOT chunked at `MAX_IN_LIST`**, and for the same reason
+   * `StoryRepository.listActiveByAuthors` is not: verified on the pinned 3.1.3,
+   * this statement is served by `release_notice_status`, seeking on the literal
+   * `status = 'sent'`, and `user IN $ids` is only a filter on top. So the id
+   * list never drove the plan and cannot fall off the 32-id cliff, while
+   * splitting it would repeat that one seek per chunk. Measured against 40 000
+   * notices over 3000 users, a batch of 80 took 102 ms as one statement and
+   * 232 ms as three chunks; at 160, 223 ms against 530 ms.
+   */
   async lastSentAtForUsers(userIds: string[]): Promise<Map<string, string>> {
     if (!userIds.length) return new Map();
     const [rows] = await this.db.query<[unknown[]]>(

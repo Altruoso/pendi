@@ -1,6 +1,11 @@
 import { type ChatPlatformKind, IntegrationLink } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
-import { resultCarrying, runQuery } from "../internal/query";
+import {
+  chunkIds,
+  MAX_IN_LIST,
+  resultCarrying,
+  runQuery,
+} from "../internal/query";
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
@@ -20,30 +25,6 @@ const nowIso = () => new Date().toISOString();
  *  (`AvailabilityMarksRepository.atomically`, `CalendarRepository`). */
 const atomically = (stmts: readonly string[]): string =>
   ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n");
-
-/**
- * How many ids one `WHERE user IN …` may carry before the planner stops using
- * the index.
- *
- * Measured on the pinned engine (surrealdb/surrealdb:v3.1.3): a list of 32 ids
- * or fewer plans as a `UnionIndexScan` — one `IndexScan` per id, through
- * `integration_link_user` — and **33 flips the whole statement to a full
- * `TableScan`**. The trigger is the LIST LENGTH, not the table size: the same
- * flip happens on a four-row table and on a fifty-thousand-row one.
- *
- * That makes the naive one-statement batch worst exactly where it matters most,
- * because the audiences that get near the limit are the ones that pass it — a
- * story shared with forty friends, a message to a circle of sixty. So
- * {@link IntegrationLinkRepository.listForUsers} splits its audience into
- * chunks of this size instead of trusting one long list.
- *
- * Measured, not assumed: against 50 000 rows, an audience of 64 took 9.72 ms as
- * a single statement and 1.59 ms as two chunks (SurrealDB's own reported time,
- * medians of seven), returning identical rows. The gap widens as the table
- * grows, because a scan costs the whole table while the chunks cost only the
- * audience.
- */
-const MAX_IN_LIST = 32;
 
 /**
  * A stored link, plus the owner the wire shape deliberately omits.
@@ -375,15 +356,12 @@ export class IntegrationLinkRepository extends BaseRepository {
   async listForUsers(
     userIds: string[],
   ): Promise<Map<string, IntegrationLink[]>> {
-    // Deduplicated BEFORE chunking. A repeated id would otherwise land in two
-    // chunks, be answered twice, and have its links appended twice — and on
-    // this read a duplicated link is a duplicated DM, not a duplicated row.
-    const unique = [...new Set(userIds)];
-    if (!unique.length) return new Map();
-    const chunks: string[][] = [];
-    for (let i = 0; i < unique.length; i += MAX_IN_LIST) {
-      chunks.push(unique.slice(i, i + MAX_IN_LIST));
-    }
+    // `chunkIds` deduplicates BEFORE chunking. A repeated id would otherwise
+    // land in two chunks, be answered twice, and have its links appended twice
+    // — and on this read a duplicated link is a duplicated DM, not a duplicated
+    // row.
+    const chunks = chunkIds(userIds);
+    if (!chunks.length) return new Map();
     // Concurrent rather than sequential: the SDK multiplexes these over the one
     // socket it already holds, so this is a pipeline and not a connection
     // storm, while a serial loop would pay a full round trip per chunk. Order
