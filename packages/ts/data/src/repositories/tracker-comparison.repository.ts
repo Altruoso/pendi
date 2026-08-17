@@ -87,7 +87,7 @@ export interface ComparisonMemberRow {
   user: string;
   /** The tracker THIS member bound. Absent until a participant picks one — and
    *  permanently absent for a watcher, who has nothing to bind — which is what
-   *  the wire's `hasBound` reports. Indexed on its own: every tracker write
+   *  the wire's `hasBound` reports. Indexed beside `user`: every tracker write
    *  asks "who is comparing this series" to decide who gets the live update. */
   tracker?: string;
   status: ComparisonMemberStatus;
@@ -291,21 +291,12 @@ export class ComparisonMemberRepository extends BaseRepository {
    * membership row that somehow named a tracker its user does not own would
    * otherwise turn one person's log into another person's series.
    *
-   * **This read is NOT served by `tracker_comparison_member_tracker`, despite
-   * what this comment used to say.** The claim was that the narrow index "sorts
-   * before the `_user` one, which is how the planner picks it"; that is
-   * backwards. Verified on the pinned 3.1.3: where several indexes cover a
-   * predicate column the planner takes the alphabetically LAST, so `_tracker`
-   * sorting before `_user` means it is never chosen, and this plans as a scan of
-   * the user index plus a filter — the same failure the rename block in
-   * schema.ts records for `pursuit`/`time_slice`.
-   *
-   * The fix is a single composite named to sort AFTER `_user`, and it is
-   * deliberately not made here: renaming a shipped index is a behaviour change
-   * that belongs in its own commit, with its own reindex. See #207, which
-   * carries the controls and the exact fix.
-   * `media_comparison_member_user_media` is the corrected shape; follow that
-   * one rather than copying the pair below.
+   * Served by `tracker_comparison_member_user_tracker`, the single composite
+   * that replaced this table's narrow `_tracker` + `_user` pair (#207). Both
+   * columns are bound, so the read is one seek rather than the scan-plus-filter
+   * of the user's rows it used to be — measured on the pinned 3.1.3 at 234µs
+   * against 5230µs for a member of 3000 comparisons. schema.ts carries the
+   * measurement and the naming rule behind it.
    */
   async listByTracker(
     userId: string,
