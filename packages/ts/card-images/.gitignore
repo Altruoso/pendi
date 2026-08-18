@@ -1,0 +1,4 @@
+# Rendered by `pnpm --filter @pendi/card-images samples` (and by the test run).
+# Derived from the card definitions and the token table, both of which are in
+# git; a PNG that changes on every layout tweak is an unreadable diff.
+samples/

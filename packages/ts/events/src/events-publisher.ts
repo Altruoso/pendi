@@ -29,10 +29,10 @@ import {
  * navigation).
  *
  * NOTE: this publisher is bound to the REALTIME topic exchange only. The durable
- * command tier (future reward/promo flows) rides a SEPARATE exchange
- * (`COMMANDS_EXCHANGE`) with acks — it needs its own client and is intentionally
- * NOT wired here yet; add a dedicated durable publisher when the first command
- * handler lands, so a command can never leak onto the best-effort realtime path.
+ * command tier rides a SEPARATE exchange (`COMMANDS_EXCHANGE`) with acks and its
+ * own client, and has its own class — `CommandsPublisher` — precisely so a
+ * command can never leak onto the best-effort realtime path. Anything that must
+ * not be dropped goes there, not here.
  */
 @Injectable()
 export class EventsPublisher

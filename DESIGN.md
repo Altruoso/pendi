@@ -45,9 +45,17 @@ orthogonal axes on `<html>` so users mix freely:
 1. **Theme preset** → neutral/surface tokens.
    `data-theme="dawn|dusk|light|dark|contrast|sand|umber"`. Dark-family themes
    (dusk, dark, umber) also carry the `dark` class so Tailwind `dark:` variants work.
-2. **Accent preset** → `--primary`, `--primary-foreground`, `--ring` only.
-   `data-accent="clementine|sage|terracotta|sky|lavender|honey|slate"`. Any accent
-   works on any theme; we verify AA for every pairing.
+2. **Accent preset** → `--primary`, `--primary-foreground`, `--ring`, plus the derived
+   `--primary-mark`. `data-accent="clementine|sage|terracotta|sky|lavender|honey|slate"`.
+   Every accent composes with every theme, but **do NOT assume a pairing is AA just
+   because these tokens exist.** What holds is narrower and worth stating exactly:
+   `--primary` under `--primary-foreground` is AA on all 14 accent × family pairings,
+   and `--primary-mark` clears 3:1 on all 49 theme × accent pairings. What does NOT
+   hold: **raw `--primary` drawn as a mark is still 2.72:1 on the default pairing**, so
+   it is only legible where a surface has been moved onto `--primary-mark`; `--ring` is
+   **unmeasured** and is 1.73:1 on Dawn × Clementine; and small accent TEXT owes 4.5:1,
+   which no member of the family provides. Draw a mark with `--primary-mark` and a fill
+   with `--primary`; see "Accent presets" below for where each is wired.
 3. **Style preset** → how surfaces are DRAWN: edges and elevation, never color.
    `data-style="default|neobrutalist"`, absent when default (same convention as
    `data-app-font`). This is the one structural axis; see below.
@@ -260,9 +268,224 @@ morning" without shouting. All selectable:
 | Honey                    | `oklch(0.74 0.13 85)`  | sunny              |
 | Slate                    | `oklch(0.50 0.02 265)` | neutral / no-color |
 
-`--primary-foreground` is a near-white tuned warm to the accent; `--ring` is the accent
-at ~0.55 alpha. On dark themes lift accent L by ~0.08. Every accent must clear AA on its
-theme's surface for text/icon use.
+`--ring` is the accent at ~0.55 alpha. On dark themes lift accent L by ~0.08 — a policy
+that covers **five** of the seven: Clementine, Sage, Terracotta, Sky, Lavender. (Sky and
+Lavender were the two it used to skip.) The other two carry no lift, and neither omission
+is an oversight. **Honey** is already the lightest accent at L 0.74 and clears the mark
+floor on every dark surface with room to spare — 7.12 on Dusk's ground, 6.38 on its card.
+**Slate** is the achromatic accent with the least room to move, and a lift is not the
+tool it needs: it is the one accent still short on a dark ground, so its dark-family
+correction is a `--primary-mark` cell instead, which is why all three dark cells of that
+table are Slate.
+
+**`--primary-foreground` is a dark ink tuned to the accent's own hue, not a near-white.**
+It was near-white, and that was the fill failure below. Honey always was a dark ink —
+it was the one light-family accent that passed — and every dark-family lift already
+pairs its accent with one, so this completes a pattern rather than inventing one. Each
+ink keeps its accent's hue at low chroma, so a Sky button still reads blue.
+
+**Both of `--primary`'s jobs were under-contrasted, and both are now fixed.** The
+measurements below are the state BEFORE the fix, kept because they are the reason the
+mark family exists; each line says where it landed.
+
+- **As a mark on `--background`** (an icon, a dot, a bar, a numeral): of the 49
+  theme × accent pairings, **11 fall below the 3:1 floor** for a graphical object or
+  large text, including the shipped default. Dawn × Clementine is **2.72:1**; the
+  range runs down to Sand × Honey at **1.72:1** (also Dawn × Honey 2.09, Light ×
+  Honey 2.32, Contrast × Clementine 2.77, Contrast × Honey 2.13, Sand × Clementine
+  2.25, Sand × Sage 2.83, Sand × Sky 2.65, Dusk × Slate 2.75, Umber × Slate 2.95).
+  app.css overrides **14**, not 11, for two reasons: the mark family is guaranteed on
+  `--card` and `--popover` too (Dark × Slate clears 3:1 on the ground at 3.35 and not
+  on a card at 2.96), and each value carries a one-byte conversion allowance (Light ×
+  Clementine and Sand × Lavender clear the bare floor and not the allowance).
+- **As a fill under `--primary-foreground`** (the job the token is actually tuned
+  for): **7 of the 14 accent × family pairings fall below 4.5:1**, which is the bar,
+  because the dominant consumer is `Button` — `bg-primary text-primary-foreground` at
+  `text-sm`, i.e. 14px. On the LIGHT family: Clementine **2.93:1** (the default
+  accent, and low enough to fail even the 3:1 large-text floor), Sky 3.45, Sage 3.71,
+  Lavender 4.00, Terracotta 4.39. On the DARK family: Sky 3.45 and Lavender 4.00.
+  Honey (6.32) and Slate (5.66) clear it in both.
+
+**The two axes do NOT pull in opposite directions on light paper.** An earlier version
+of this document said they did — that a mark wants `--primary` darker while the fill's
+contrast against a near-white ink gets worse with every step. Measured, that is
+backwards: on light paper with a near-white ink, darkening the accent improves BOTH
+(Dawn × Clementine goes mark 2.72 → 3.01 _and_ fill 2.93 → 3.24). The real rule is
+that the two fight only when `--primary-foreground` sits on the SAME side of
+`--primary` as the mark push travels — light paper with a dark ink (Honey), or dark
+paper with a near-white one (Slate, Sky, Lavender on the dark family). Of the pairings
+the mark rule moves, the fill improved on 5 and worsened on 7.
+
+**Neither axis is repaired by moving `--primary`, and that is a deliberate choice.**
+`--primary` is the colour the person picked. Darkening it until white text works would
+repaint every button, ring, link and mark in the app to fix the contrast of some text
+sitting on it — it was measured (Clementine would go L 0.68 → 0.571) and rejected as a
+re-brand. So the things that sit against the accent move instead, by one rule:
+
+- **The fill** lifts `--primary-foreground` — lightness only, smallest step — to
+  **4.5:1**. Landed: Clementine 2.93 → 4.90, Sage 3.71 → 4.53, Sky 3.46 → 4.54,
+  Lavender 4.00 → 4.51, Terracotta 4.39 → 4.50. Sky and Lavender additionally take the
+  dark-family lift they were always missing (→ 5.90 and 5.26).
+- **The mark** gets its own token rather than changing the accent: `--primary-mark`
+  and `--kind-*-mark`, the same colour moved in lightness only by the smallest step
+  that clears **3:1**. One rule for both families — `ensureContrast` in
+  `@pendi/engine`, which `@pendi/card-images` also uses as `CardTheme.mark`.
+
+**Where the two halves live, and why the line falls there.** The criterion is **who
+needs the same answer**, not what kind of value it is: `@pendi/engine` takes a thing
+when a NON-SVELTE consumer needs the identical assignment, because that consumer cannot
+reach `@pendi/ui` and a second copy is the drift that repaints a card away from the app.
+
+That is why the colour arithmetic is there — `ensureContrast`, the OKLab conversions,
+the distance measure and the app.css cascade reader, all needed by `@pendi/card-images`,
+which rasterises on a server. **It is not a rule about arithmetic**, and the engine
+proves it: `cycleDonutModel` (`engine/src/cycle-donut.ts`) hands out bare token names —
+`var(--kind-rest)`, `var(--kind-work)`, `var(--leisure)`, `var(--mind)` — because
+`@pendi/bot-core`, which has no Svelte dependency, feeds them to `@pendi/card-images`.
+Token strings live in the engine whenever that is what the criterion says.
+
+Applied to the comparison feature it lands the other way. `COMPARISON_PALETTE`
+(`ui/src/lib/internal/comparison-palette.ts`) has exactly two consumers, `@pendi/ui`'s
+own chart and `@pendi/app-core`, and **both are Svelte packages** — so a subpath export
+(`@pendi/ui/comparison-palette`) already gives them one copy, and moving it would buy
+nothing while separating the list from the stylesheet that gives it meaning. Its
+sibling `internal/activity-style.ts` settles it by force: it names the same `-mark`
+family and imports twelve lucide components, so it can never leave a Svelte package at
+all, and splitting one vocabulary across two packages is worse than either home. (Of
+that file, only `KIND_ICON`/`GOAL_ICON` are used outside `@pendi/ui` — by
+`app-core`'s `event-details.svelte`. `ENERGY_BORDER` and `KIND_CLASS`, the two
+token-naming exports, have no consumer outside this package.)
+
+`comparison-plot.ts` fails the criterion outright: its only consumer is
+`comparison-chart.svelte` beside it, and it is view geometry — LayerCake scale
+behaviour, pixel layout, English prose — not the planning science `@pendi/engine` is
+scoped to.
+
+**Use `-mark` whenever the colour is drawn ON a surface and carries meaning by
+itself** — a dot, a bar, an icon, a rule, a plotted line, a big numeral. Keep
+`--primary` and the raw `--kind-*` for a FILL with text on top, which is what they are
+tuned for.
+
+Wired in `@pendi/ui`: `section-header`'s icons; the plotted lines in `energy-curve`,
+`pursuit-pace` and `sparkline`; `day-timeline`'s now-line, its dot, its rings on the
+current/focused/dragged block and its focus pulse; `day-plan-calendar`'s today ring;
+`layered-timeline`'s hover ring; `step-progress`, `progress` and `slider`'s fills and
+thumb; `trial-timeline`'s step dot and icon; `switch`'s checked track; the Pendi
+wordmark on the welcome splash; `info-hint`'s focus ring; **every full-alpha accent
+stroke in `sleep-schedule-ring` and `clock-range-dial`** — the night crescent, the span
+arc, the drag handles and the endpoint dots, all of which are solid strokes on a
+`fill-card` face; and every series in `comparison-chart` (via `COMPARISON_PALETTE`,
+which names the eight `-mark` hues). `cycle-summary`'s legend dot draws
+`--kind-break-mark`, and `ENERGY_BORDER` draws the energy scale's `-mark` members.
+
+**Still raw inside `@pendi/ui`, and each for a stated reason.** This list covers the
+whole colour language, not just the accent — raw `--primary`, `--kind-*`, `--energy-*`,
+`--leisure` and `--mind` alike. **Nothing left below is a solid, full-alpha mark on a
+surface.** If you find one that is, it is an omission, not an exemption.
+
+- **A fill with text on it**, which is the job `--primary` is tuned for: `slider`'s
+  value bubble. It cannot take the mark — `--primary-foreground` on `--primary-mark`
+  falls to 3.43 — which is why that one control draws both accents; see the note in
+  `slider.svelte`.
+- **Translucent tints and washes**, where the token never touches the surface directly:
+  `bg-primary/10` and `/20` (`pill-tabs`, `weekday-picker`, `trial-timeline`,
+  `tabs-trigger`, the timeline's hover and copy affordances), `bg-kind-*/15`
+  (`activity-style`'s chip fills), `sleep-schedule-ring`'s `stroke-primary/20` sleep
+  band, the timeline's `color-mix(… , transparent)` block edges and its `opacity-25`
+  melatonin pattern. A mark token measured against a surface says nothing about a 15%
+  wash OF that colour ON it — that is a question about the composited colour and needs
+  its own measurement.
+- **Small text**, which owes 4.5:1 that no mark provides — see the table below. This
+  includes the kind-coloured chip labels (`activity-style`'s `text-kind-*`), not only
+  the accent ones.
+- **Decorative illustration tints**: `welcome-splash` and `loader` seed their spot
+  colours from `var(--kind-…, var(--primary))`. These are washes inside a drawing that
+  carries no information alone. (The splash's WORDMARK is a different matter and does
+  draw the mark — 28px semibold is large text, so 3:1 applies.)
+- **`--ring`**, the focus token, which is unmeasured and short — see above. Note this is
+  the TOKEN: `info-hint`'s `focus-visible:ring-primary` drew the raw accent at full
+  alpha, which is measurable and was short, and now draws the mark.
+- **`--chart-1..5`**, whose only consumer is outside this package and draws them as
+  translucent edges and washes; see the note in `app.css`.
+
+**Outside `@pendi/ui` the colour-language hues are wired and `--primary` is not.**
+`@pendi/app-core` now draws every kind hue that is a MARK from the mark family, in
+both spellings — `var(--kind-…-mark)` and the Tailwind utility — and
+`mark-tokens.test.ts` there sweeps its `.svelte` files and holds it that way, with a
+single named hold-out (an 11px "Going" chip in `hangout-row.svelte`, small text, which
+no member of the mark family can fix).
+
+`--primary` in that package is still unaudited: **132 `text-primary` and 114
+`bg-primary`** occurrences, against exactly one corrected `var(--primary-mark)`. Each
+needs the same mark-or-fill judgement made at the point of use, and the sweep
+deliberately does not cover them — `--primary` is tuned as a button FILL and has
+legitimate uses as one, so a blanket conversion would be wrong. (Counting note: a
+naive `text-primary` grep also catches the 19 `text-primary-foreground` sites and
+reports 151. That token is the text drawn ON a primary fill, a different question with
+a different floor, and it is not part of this backlog.)
+
+**The floor is met on `--background`, `--card` and `--popover`** — not the page alone.
+Every theme's card is lighter than its ground, which on a dark theme is the direction
+that costs a lightened mark its contrast (Dusk × Slate: 2.75 on the ground, 2.46 on a
+card).
+
+**And it is met with a one-byte allowance**, which is the other reason the override
+list is longer than the raw failure count. These values and every surface are authored
+in `oklch()`; the browser converts them with CSS Color 4 gamut mapping while
+`ensureContrast` uses a chroma-halving search, and nothing pins the two to the same
+byte. A value sized to land exactly on 3.0 would ship under the floor if one channel
+rounded the other way — invisibly, because the suite measures our conversion and not
+the painted pixel. So each is sized to hold with both colours moved one byte toward
+each other, which costs thousandths of a lightness step.
+
+**Open: the marketing landing app solved the fill axis the other way, in light mode.**
+`apps/pendi/landing` is deliberately self-contained — its own `app.css`, no workspace
+deps, so Vercel can build that directory alone — and it never imports
+`@pendi/ui/styles`. In LIGHT mode it took the route this work rejected: it darkened the
+accent to `oklch(0.57 0.16 55)` and kept a near-white ink, measuring 4.56:1. The app
+keeps the true Clementine at `oklch(0.68 0.16 55)` and inked it dark, at 4.90. So the
+marketing CTA and the in-app button are two different oranges with **opposite ink
+polarity** — but only in light mode. In DARK mode the two already agree: the landing
+declares `oklch(0.76 0.15 60)` over a dark ink at 7.01:1, which is the app's own
+dusk/dark Clementine and the same ratio to three figures. Both are accessible. Someone
+should decide which one Clementine is in light mode — a product call, flagged rather
+than taken.
+
+Cost to the accent's identity stays small, which is the point: hue and chroma are
+untouched, and **35 of the 49** accent pairings and **35 of the 42** kind pairings come
+back byte-identical. Only a pairing that actually falls short is overridden.
+`token-contrast.test.ts` (in `@pendi/ui`) enumerates every one of them and measures the
+shipped token's ratio, so a NEW accent or kind inherits the guarantee instead of needing
+a designer to re-check it. It also holds each set of hues that is read together apart in
+OKLab against a 0.03 floor — the six kinds, the eight the comparison chart plots, and
+the three energy levels; see the table below for each one's worst shipped pair. Pushing
+two members of any of them toward one colour would pass every contrast number and
+quietly destroy the colour language.
+
+**The floor is 3:1, for graphical and large-text use only.** Small accent TEXT needs
+4.5:1 and no member of the mark family provides it — a surface that wants
+accent-coloured body copy must raise its own floor or not use the accent.
+
+Where a colour-only label had no other cue, it was made a real fill rather than left
+short: the timeline's "done" chip measured 2.89:1 at 11px with colour as its ONLY
+difference from "skipped", and is now `bg-primary text-primary-foreground` at 4.90.
+
+**The accent-coloured small text that remains is a known shortfall.** Each is measured
+against the ground it actually sits on, because a tint under the label pulls that ground
+toward it — the same mechanism that made the "done" chip a fill. On Dawn × Clementine:
+
+| site                                               | ground          | measured      |
+| -------------------------------------------------- | --------------- | ------------- |
+| `button.svelte:19`, `badge.svelte:14` (`link`)     | page            | **2.72**      |
+| `pill-tabs.svelte:144`, `weekday-picker.svelte:90` | `bg-primary/10` | **2.50–2.64** |
+| `ui/tabs/tabs-trigger.svelte:22` (active)          | `bg-primary/20` | **2.28–2.39** |
+| `day-plan-calendar.svelte` today numeral           | `bg-card`       | **3.26**      |
+
+(The ranges are page-ground to card-ground; the numeral draws `--primary-mark` and so
+clears the 3:1 mark floor, but not the 4.5:1 text one.) Each keeps a non-colour cue — an
+underline, a tint, a ring, a filled pill — so none is a colour-only signal, which is why
+they are listed rather than converted. Closing them means dropping the accent from the
+text, and that is a component decision, not a token.
 
 ## Energy & kinds of time (Pendi's signature color language)
 
@@ -272,13 +495,89 @@ loudly. Two semantic scales, both low-chroma and theme-aware (defined as tokens,
 
 - **Energy** of a block: `low` (cool, restful), `medium` (neutral-warm), `high` (warm,
   bright). Used as a soft left-edge accent or tint on the block, so the shape of one's
-  energy across the day is legible at a glance.
+  energy across the day is legible at a glance — and legible is measured, not assumed:
+  the 4px edge (`ENERGY_BORDER`) is a graphical object and draws `--energy-*-mark`, not
+  the raw scale, which is the faintest of the three families (`--energy-medium` is
+  2.00:1 on Dawn, the faintest mark in the product). The correction fires on **Dawn and
+  Light only** — the other five themes restate the scale at their own lightness, already
+  clear 3:1, and so keep their raw values — and where it fires it also makes the scale
+  **monotone in lightness**, low < medium < high. The base `:root` block those two
+  inherit was the one place that was inverted: it declares L 0.70 / 0.75 / 0.72, putting
+  `medium` above `high` and quietly contradicting the "high (warm, bright)" reading
+  above. The five that restate it all declare `low < medium == high`, so none of them
+  was ever inverted and none needed the repair. The three stay well apart throughout:
+  on Dawn the pairwise separation goes 0.114 / 0.100 / 0.190 raw → 0.101 / 0.099 / 0.191
+  corrected, so the worst erosion is 0.012, and the tightest shipped pair over all seven
+  themes is Contrast's medium↔high at **0.084** — 2.8× the 0.03 floor
+  `token-contrast.test.ts` now holds the scale to. Note the lightness axis is not where
+  that separation lives: the three sit at 230°, 95° and 55°, and giving Dawn's `medium`
+  its `low`'s exact lightness leaves the pair at 0.101, unchanged to three figures.
+  Order is therefore its own guarantee and gets its own guard — the same file asserts
+  `low < medium ≤ high` per theme, because a flatten that reversed the scale would leave
+  every ratio and every separation above intact.
 - **Kind of time**, all visually equal in legitimacy (holistic, not work-first):
   Work · Rest · Movement · Meal · Connection · Personal. Each has a calm hue + one
   lucide icon, one weight. Rest and movement are never visually lesser than work.
 
 These are comfort cues, not alarms. No saturated reds for "behind"; a missed block reads
 as neutral/past, never as failure.
+
+**Drawn as a solid bar, a kind hue takes the same correction the accent does.** The
+`--kind-*` values are tuned as soft block tints sitting _under_ text and beside an icon;
+asked to carry meaning alone, **6 of the 42 theme × kind pairings fell below 3:1**, all
+of them on **Light and Dawn** and including the shipped default — Dawn's `--kind-break`
+at **2.49:1**, `--kind-movement` 2.65, `--kind-connection` 2.74, `--kind-personal` 2.76,
+with Light's break at 2.77 and movement at 2.94. (Not "the two lightest themes": High
+contrast's paper is lighter than Dawn's — 0.912 relative luminance against 0.895 — and
+has no kind failure at all, because its whole palette was already tuned darker.) So each
+has a `--kind-*-mark` sibling, produced by the _same_ `ensureContrast` rule as
+`--primary-mark` — one rule for both families, never two hand-tuned tables. 35 of the 42
+come back byte-identical; the seventh override, Light's `--kind-connection`, clears the
+bare floor at 3.05 and not the one-byte conversion allowance.
+
+**The two cross-budget lenses and the three energy levels take the correction too.**
+None of the five is a kind of time — the lenses are character, and energy is a property
+OF a block — but the rule is about the JOB, not the taxonomy, and all five are drawn as
+graphical objects carrying meaning alone: `comparison-chart` plots the six kinds and two
+lenses as series lines, and `ENERGY_BORDER` draws the energy scale as a 4px left edge on
+every block in `day-timeline`, `layered-timeline` and `day-plan-calendar`.
+
+They also fail hardest. Measured bare against Dawn's `--background`, the full ranking of
+the eleven hues starts: `--energy-medium` **2.00**, `--energy-high` 2.32, `--energy-low`
+2.37, `--mind` 2.4900, `--kind-break` 2.4902, `--kind-movement` 2.65, `--leisure` 2.74,
+`--kind-connection` 2.74, `--kind-personal` 2.76 — then `--kind-rest` 3.12 and
+`--kind-work` 3.21 clear it. So the faintest mark in the product is an energy level, and
+`--mind` and `--kind-break` are a dead heat 0.0002 apart. Every one of the eleven has a
+`-mark` sibling from the same rule; `COMPARISON_PALETTE` and `ENERGY_BORDER` name the
+marks.
+
+**Every ratio in this section is measured on the QUANTISED colour** — both sides
+converted to sRGB and rounded to 8 bits per channel, which is what a screen actually
+paints and what `token-contrast.test.ts` measures everywhere. The convention is stated
+because it decides figures at the second decimal: unquantised, `--kind-personal` reads
+2.77 rather than 2.76, and `--mind`/`--kind-break` are 0.0079 apart rather than the
+0.0002 that makes them a dead heat at all. `design-figures.test.ts` re-derives this
+whole section from `app.css` under that convention on every run.
+
+Four of Dawn's six move at once, so the correction carries a second obligation the
+contrast numbers cannot express: **hues read against each other must stay tellable
+apart.** `token-contrast.test.ts` holds every pair inside a set to a minimum OKLab
+distance of 0.03, because a palette in which break and connection have converged passes
+every ratio check and has quietly stopped being a colour language. Three sets carry that
+obligation — the groupings whose members a reader has to tell from ONE ANOTHER, which is
+a narrower question than which hues happen to share a screen:
+
+| set read together                    | worst shipped pair                    |
+| ------------------------------------ | ------------------------------------- |
+| the six kinds                        | **0.076** — Light, break ↔ connection |
+| the eight `COMPARISON_PALETTE` plots | **0.066** — Contrast, work ↔ mind     |
+| the three energy levels              | **0.084** — Contrast, medium ↔ high   |
+
+Each is swept across all seven themes. The six kinds and the two lenses are both subsets
+of the plotted eight, so any pair drawn together inside `comparison-chart` is covered by
+that row; the energy scale overlaps neither and needs its own. The plotted set is read
+off `COMPARISON_PALETTE` itself rather than listed a second time, so swapping a slot
+moves the guard with it.
 
 ## Typography
 

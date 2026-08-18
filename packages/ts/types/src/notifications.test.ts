@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_NUDGE_EXCLUDED,
+  isChatNudgeExcluded,
   NotificationCategory,
   NotificationPrefs,
   NotificationQuietHours,
@@ -34,6 +36,56 @@ describe("mediaReleases notification wiring", () => {
   });
 });
 
+describe("the chat-nudge channel switch", () => {
+  it("is opt-IN: nobody is enrolled by having linked an account", () => {
+    // Every link that existed before this key was connected so the PERSON could
+    // ask the bot things. A `.default(true)` would have read those as consent to
+    // be spoken to FIRST, and the only opt-out such a person has short of
+    // finding this screen is disconnecting the account they wanted for
+    // something else.
+    expect(NotificationPrefs.parse({}).chatNudges).toBe(false);
+    expect(NotificationPrefs.parse({ chatNudges: true }).chatNudges).toBe(true);
+  });
+
+  it("is a channel, not a category — and must never become one", () => {
+    // `notifyUsers` suppresses on `prefs[category] === false`, so a pref key
+    // that WAS a category name would silently start gating every transport.
+    expect(NotificationCategory.options).not.toContain("chatNudges");
+    expect(Object.keys(NotificationPrefs.shape)).toContain("chatNudges");
+  });
+
+  it("withholds billing, the one category with no switch of its own", () => {
+    // The argument in full: `billing` has no `NotificationPrefs` key (a
+    // pre-charge notice is legally required) AND is quiet-hours exempt. On a
+    // channel whose only opt-out is unlinking, that composes into a charge DM
+    // at 3am that nobody can turn off. It still reaches email, the inbox and
+    // every device, which is all "required" ever asked for.
+    expect(isChatNudgeExcluded("billing")).toBe(true);
+    expect(NotificationPrefs.shape).not.toHaveProperty("billing");
+  });
+
+  it("withholds nothing else — the list is an argument, not a habit", () => {
+    // Pinned as an exact set: a category quietly added here would stop reaching
+    // a channel its owner opted into, and silence is the one bug class that
+    // never reports itself.
+    expect([...CHAT_NUDGE_EXCLUDED]).toEqual(["billing"]);
+    for (const category of NotificationCategory.options) {
+      if (category === "billing") continue;
+      expect(isChatNudgeExcluded(category)).toBe(false);
+    }
+  });
+
+  it("inverts QUIET_HOURS_EXEMPT's polarity, which is why it is named apart", () => {
+    // Membership in that list means "send it anyway"; membership in this one
+    // means "withhold it". `billing` is in BOTH, and reading either as the other
+    // sends a notice somewhere it was never allowed to go.
+    expect(isQuietHoursExempt("billing")).toBe(true);
+    expect(isChatNudgeExcluded("billing")).toBe(true);
+    expect(isQuietHoursExempt("reminders")).toBe(true);
+    expect(isChatNudgeExcluded("reminders")).toBe(false);
+  });
+});
+
 describe("the comparison push kind", () => {
   /**
    * Every kind that existed before `comparison` was added, written out rather
@@ -57,25 +109,35 @@ describe("the comparison push kind", () => {
     "billing",
   ] as const;
 
-  it("is the only addition: every earlier kind survives, none was renamed", () => {
+  /**
+   * Every kind added since, in the order they landed. Kept as a separate list
+   * so the equality below stays an EXACT set rather than decaying into a
+   * superset check: each entry here is a change somebody had to write down.
+   */
+  const KINDS_ADDED_SINCE = ["comparison", "rhythmNudge", "mediaComparison"];
+
+  it("is additive only: every earlier kind survives, none was renamed", () => {
     // The strong form of "additive only". A superset check alone would pass a
     // rename that also kept the old value; an exact set equality against
-    // (old ∪ {comparison}) admits exactly one change and names it.
+    // (old ∪ additions) admits only changes that were named.
     expect(new Set(PushNotificationData.shape.kind.options)).toEqual(
-      new Set([...KINDS_BEFORE_COMPARISON, "comparison"]),
+      new Set([...KINDS_BEFORE_COMPARISON, ...KINDS_ADDED_SINCE]),
     );
     for (const kind of KINDS_BEFORE_COMPARISON) {
       expect(PushNotificationData.safeParse({ kind }).success).toBe(true);
     }
   });
 
-  it("keeps `billing` last, with `comparison` beside its category neighbours", () => {
+  it("keeps `billing` last, with both comparison kinds beside their category", () => {
     // The enum's own comment claims this list runs in NotificationCategory's
     // relative order with `billing` last in both. Pin the half a careless
-    // append would break, in both lists.
+    // append would break, in both lists. `comparison` and `mediaComparison`
+    // share the `comparisons` category, so they sit together and immediately
+    // before `billing`.
     const kinds = PushNotificationData.shape.kind.options;
     expect(kinds.at(-1)).toBe("billing");
-    expect(kinds.at(-2)).toBe("comparison");
+    expect(kinds.at(-2)).toBe("mediaComparison");
+    expect(kinds.at(-3)).toBe("comparison");
     expect(NotificationCategory.options.at(-1)).toBe("billing");
     expect(NotificationCategory.options.at(-2)).toBe("comparisons");
   });
@@ -126,6 +188,82 @@ describe("the comparison push kind", () => {
     expect(
       PushNotificationData.safeParse({ kind: "someFutureKind" }).success,
     ).toBe(false);
+  });
+});
+
+describe("the media-comparison push kind", () => {
+  it("is its own kind, so an id is never read against the wrong table", () => {
+    // The whole reason this value exists. `comparison`'s written tap contract
+    // resolves `entityId` against `tracker_comparison`; a media comparison's id
+    // sent under it would open the wrong record, which is why those invitations
+    // shipped with the id WITHHELD until now.
+    expect(PushNotificationData.shape.kind.options).toContain(
+      "mediaComparison",
+    );
+    const parsed = PushNotificationData.parse({
+      kind: "mediaComparison",
+      actorId: "u-2",
+      entityId: "mcmp-1",
+      collapseKey: "media-comparison-invite-mcmp-1",
+    });
+    expect(parsed.kind).toBe("mediaComparison");
+    // `/social/watch/mcmp-1` — the id a router needs, under a kind that names
+    // the table it belongs to.
+    expect(parsed.entityId).toBe("mcmp-1");
+  });
+
+  it("still parses the id-less payload every earlier invitation sent", () => {
+    // BACK-COMPAT, OLD PAYLOAD → NEW SCHEMA. Watching-together invitations are
+    // sitting in inbox rows and on devices right now saying `comparison` with no
+    // `entityId` at all. They must keep parsing, and they must keep landing on
+    // `/social` rather than becoming `/social/compare/undefined` — which is what
+    // the optional-id guard in all three routers is for.
+    const stored = { kind: "comparison", actorId: "u-2" };
+    const parsed = PushNotificationData.parse(stored);
+    expect(parsed.kind).toBe("comparison");
+    expect(parsed.entityId).toBeUndefined();
+  });
+});
+
+describe("the rhythms category", () => {
+  it("is opt-IN: Pendi picks this moment, so nobody is enrolled by a deploy", () => {
+    expect(NotificationCategory.options).toContain("rhythms");
+    // A prefs row written before this category existed lacks the key, so the
+    // schema default IS the retroactive-consent decision. Pendi chooses when a
+    // rhythm nudge fires, entirely on its own, so it must be false.
+    expect(NotificationPrefs.parse({}).rhythms).toBe(false);
+    expect(NotificationPrefs.parse({ rhythms: true }).rhythms).toBe(true);
+  });
+
+  it("is not quiet-hours exempt — nothing here is worth waking somebody for", () => {
+    // The exempt list is three arguments, and none of them reaches this. The
+    // user did not pick the instant (that is `reminders`), and there is no
+    // per-row flag making each nudge its own act of consent (that is
+    // `planBlocks`). A lapsed practice can wait until morning.
+    expect(isQuietHoursExempt("rhythms")).toBe(false);
+  });
+
+  it("may reach a linked chat account, because it has a switch of its own", () => {
+    // The exclusion rule is "a category with NO switch must not reach a channel
+    // with no opt-out". This one has a switch, and it is opt-IN besides — so
+    // somebody hearing it in a DM has said yes twice, once to `chatNudges` and
+    // once here. Withholding it would silence the channel a gentle "pick it back
+    // up" reads best on.
+    expect(isChatNudgeExcluded("rhythms")).toBe(false);
+    expect(NotificationPrefs.shape).toHaveProperty("rhythms");
+  });
+
+  it("accepts the rhythmNudge push kind, id or no id", () => {
+    // The kind interpolates no id (no per-rhythm route exists on any client), so
+    // both shapes are valid and both route to the same place. A publisher SHOULD
+    // still send one, the way `reminder` does, so the tap can land one day.
+    expect(PushNotificationData.parse({ kind: "rhythmNudge" }).kind).toBe(
+      "rhythmNudge",
+    );
+    expect(
+      PushNotificationData.parse({ kind: "rhythmNudge", entityId: "rhy-1" })
+        .entityId,
+    ).toBe("rhy-1");
   });
 });
 

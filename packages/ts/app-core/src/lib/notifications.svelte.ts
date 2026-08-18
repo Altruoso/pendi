@@ -342,10 +342,20 @@ function deepLinkForPush(data?: Record<string, string>): string | null {
 			// Land ON the block: the Your-day surface for its date, scrolled and
 			// pulsed to the block itself. Mirrors the projects tab's deep link.
 			return planBlockPath(data);
+		case 'rhythmNudge':
+			// Rhythms are listed and edited on Life › You, and no page exists for one
+			// on its own — so no id is read here even when one travelled.
+			return '/life?tab=you';
 		case 'comparison':
 			// Open the comparison the notice is about. Without an id there is no
 			// page to open, so fall back to the surface that lists them.
 			return data.entityId ? `/social/compare/${data.entityId}` : '/social';
+		case 'mediaComparison':
+			// The watching-together twin, and a DIFFERENT route on purpose: this id
+			// names a media comparison, which `/social/compare` would resolve against
+			// the tracker table. Same optional-id guard as its neighbour — the set of
+			// publishers grows without this router being told.
+			return data.entityId ? `/social/watch/${data.entityId}` : '/social';
 		default:
 			return null;
 	}

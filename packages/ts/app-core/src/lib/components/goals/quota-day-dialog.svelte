@@ -223,7 +223,7 @@
 						<li class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
 							<span
 								class="size-2 shrink-0 rounded-full"
-								style="background: var(--kind-{b.kind})"
+								style="background: var(--kind-{b.kind}-mark)"
 								aria-hidden="true"
 							></span>
 							<span class="min-w-0 flex-1 truncate">{b.title}</span>

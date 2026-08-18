@@ -45,6 +45,7 @@
 	} from '$lib/comparison-view.js';
 	import { localDateStr } from '$lib/local-date.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
+	import SeriesTrouble from './series-trouble.svelte';
 
 	let {
 		comparison,
@@ -74,6 +75,23 @@
 	const today = localDateStr();
 	const from = todayWindowStart(today);
 	const res = $derived(comparisons.series(comparison.id, from, today));
+
+	/**
+	 * This surface's read is OVER and there is nothing to draw — a failure, as
+	 * opposed to one still in flight, which `res` alone cannot tell apart because
+	 * both are `undefined`.
+	 *
+	 * It carries its OWN notice rather than leaning on the chart's, and that is
+	 * the whole reason it is here: the window above is this surface's alone, so
+	 * on the full view it can fail while the chart's window succeeds. Every row
+	 * then sat at a blank with no notice anywhere on the page and nothing to
+	 * press — the silent blank the marker exists to end, one read over. `null` is
+	 * deliberately not this: it is the settled "no comparison backend in this
+	 * mode", which draws nothing at all.
+	 */
+	const seriesFailed = $derived(
+		res === undefined && comparisons.seriesSettled(comparison.id, from, today)
+	);
 
 	const colors = $derived(
 		seriesColors(
@@ -272,5 +290,12 @@
 		<p class="text-xs text-muted-foreground">
 			{hidden} more {hidden === 1 ? 'person' : 'people'} in this one.
 		</p>
+	{/if}
+	{#if seriesFailed}
+		<!-- The blank rows above explained, in this surface's own words: what is
+		     missing here is where everyone has got to today, not a span of days.
+		     The retry asks for every window this comparison has open, so pressing
+		     it also fixes a chart that failed alongside. -->
+		<SeriesTrouble comparisonId={comparison.id} what="how everyone is doing today" />
 	{/if}
 </div>

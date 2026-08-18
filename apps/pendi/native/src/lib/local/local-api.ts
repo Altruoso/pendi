@@ -18,6 +18,7 @@ import type {
 	CreateTrackerRequest,
 	UpdateTrackerRequest,
 	IngestTrackerRequest,
+	LogTrackerRequest,
 	CreateTrackerGroupRequest,
 	UpdateTrackerGroupRequest,
 	MarkActivityRequest,
@@ -41,6 +42,7 @@ import type {
 import {
 	LIBRARY_TREE_BLOB_MIME,
 	journalPreview,
+	localDayISO,
 	trackerWithSignal,
 	TRACKER_SIGNALS
 } from '@pendi/types';
@@ -147,7 +149,7 @@ const LOCAL_IMPORT_FUTURE_DAYS = 400;
  * no redeploy or CDN purge can make it. A device has no such origin — the bark
  * and foliage textures the tree widget loads from `/florasynth/textures/` are
  * files inside the app bundle, put there at build time by
- * `scripts/copy-studio.mjs`, and new bytes arrive by installing a build that
+ * `scripts/build-studio.mjs`, and new bytes arrive by installing a build that
  * replaces them outright. So "nothing to stamp" is the complete answer here, not
  * a degraded one, which is precisely what an empty config says.
  *
@@ -681,6 +683,29 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		bindTrackerComparisonTracker: () => serverOnly('Tracker comparisons'),
 		inviteToTrackerComparison: () => serverOnly('Tracker comparisons'),
 		getTrackerComparisonSeries: () => serverOnly('Tracker comparisons'),
+		// Watching a title together is the same story over the playlist: the
+		// agreement is between two ACCOUNTS, and there is nobody on a
+		// single-device profile to agree with. The playlist itself is entirely
+		// local and loses nothing — tracking, marking episodes and the whole
+		// Continue rail all run on device; only watching a title WITH someone is
+		// server-bound, and it says so plainly instead of crashing.
+		//
+		// `findMediaCompanions` belongs here for a second reason as well: its
+		// answer is drawn from the viewer's FRIENDS, and a standalone profile has
+		// no friend list to draw from, so there is nothing it could return but an
+		// empty list dressed up as an answer.
+		listMediaComparisons: () => serverOnly('Watching together'),
+		getMediaComparison: () => serverOnly('Watching together'),
+		createMediaComparison: () => serverOnly('Watching together'),
+		updateMediaComparison: () => serverOnly('Watching together'),
+		deleteMediaComparison: () => serverOnly('Watching together'),
+		acceptMediaComparison: () => serverOnly('Watching together'),
+		declineMediaComparison: () => serverOnly('Watching together'),
+		leaveMediaComparison: () => serverOnly('Watching together'),
+		bindMediaComparisonMedia: () => serverOnly('Watching together'),
+		inviteToMediaComparison: () => serverOnly('Watching together'),
+		getMediaComparisonProgress: () => serverOnly('Watching together'),
+		findMediaCompanions: () => serverOnly('Watching together'),
 		// Messaging is a hosted, multi-user feature — standalone shows only the
 		// on-device AI conversation, so the list is empty here and sends/reads of
 		// human threads are server-bound (the unified tab gates them by mode).
@@ -718,6 +743,23 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		deleteLibraryItem: () => serverOnly('Emoji library'),
 		// Live updates need a server to push from — standalone is single-device.
 		subscribeUpdates: () => serverOnly('Live updates'),
+		// A card image is a picture reached by URL, and the URL is the point: the
+		// id is a capability an image proxy fetches with no session, from an
+		// origin. A standalone profile has no origin, so a minted link would name
+		// nowhere.
+		//
+		// A stub here rather than a `KnownUnimplemented` entry, deliberately. That
+		// list costs a `TypeError` no `instanceof ServerRequiredError` branch
+		// catches, and it is only safe when nothing reachable calls the member —
+		// which is a claim about surfaces that do not exist yet, since every card
+		// surface is still being built on top of this contract, in `app-core`,
+		// which standalone shares. `serverOnly` is the answer that stays true as
+		// those land.
+		//
+		// Nothing is taken away: a card is a picture OF numbers already on the
+		// person's screen, made to travel to a channel a serverless device cannot
+		// reach in the first place.
+		mintCardImage: () => serverOnly('Card images'),
 		// Stories are a hosted, multi-user feature — empty on standalone so the
 		// rings simply don't render; posting/viewing others' is server-bound.
 		getStoryFeed: async () => [],
@@ -1045,6 +1087,27 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		recordFocus: (input: Record<string, unknown>) =>
 			repos.focusSessions.record(LOCAL_USER, input as never),
 
+		// The SERVER-synced live timer. Its whole purpose is that a phone, a laptop
+		// and a chat bot see the SAME running session, which is a connected-mode
+		// fact rather than something one device can stand in for. Standalone keeps
+		// its own local timer and still records finished runs through `recordFocus`
+		// above, so nothing a person can DO is lost here — what is unavailable is
+		// the sharing.
+		getLiveFocus: () => serverOnly('A shared live timer'),
+		startFocus: () => serverOnly('A shared live timer'),
+		pauseFocus: () => serverOnly('A shared live timer'),
+		resumeFocus: () => serverOnly('A shared live timer'),
+		updateLiveFocus: () => serverOnly('A shared live timer'),
+		stopFocus: () => serverOnly('A shared live timer'),
+
+		// Chat-platform links are collaboration by definition: they exist so
+		// something OUTSIDE this device can act for you.
+		getIntegrationLinkRequest: () => serverOnly('Chat integrations'),
+		listIntegrations: () => serverOnly('Chat integrations'),
+		approveIntegrationLink: () => serverOnly('Chat integrations'),
+		deleteIntegrationLink: () => serverOnly('Chat integrations'),
+		lookupIntegrationUser: () => serverOnly('Chat integrations'),
+
 		// ── Pursuits & quotas (fully on-device — docs/GOALS.md) ─────────────
 		logCycleActuals: (input: LogCycleActualsRequest) =>
 			repos.cycleLogs.upsertFor(LOCAL_USER, input),
@@ -1102,6 +1165,24 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return trackerWithSignal(current);
 		},
 		deleteTracker: (id: string) => repos.trackers.remove(LOCAL_USER, id),
+		// The atomic tap. On the server this is one transaction because a phone, a
+		// tab and a bot can all log the same second; on ONE device there is a single
+		// writer, so reading the day and writing it back is the same thing — and the
+		// capability stays whole rather than becoming a connected-mode feature. The
+		// rules are the shared ones: signed delta, floor at 0, a 0 removes the day,
+		// manual trackers only.
+		logTracker: async (id: string, input: LogTrackerRequest) => {
+			const current = await repos.trackers.get(LOCAL_USER, id);
+			if (!current) throw new Error('Tracker not found');
+			if (current.source !== 'manual') throw new Error('Only manual trackers can be logged');
+			const date = input.date ?? localDayISO();
+			const counts = { ...current.data.counts };
+			const next = Math.max(0, (counts[date] ?? 0) + input.delta);
+			if (next > 0) counts[date] = next;
+			else delete counts[date];
+			await repos.trackers.setData(LOCAL_USER, id, { counts, notes: current.data.notes }, nowIso());
+			return { date, value: next };
+		},
 		ingestTracker: async (id: string, input: IngestTrackerRequest) => {
 			const current = await repos.trackers.get(LOCAL_USER, id);
 			if (!current) throw new Error('Tracker not found');

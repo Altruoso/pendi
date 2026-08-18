@@ -24,12 +24,18 @@
  * — the DEFAULT accent — with `--kind-break` at 55°. On **Dawn and Light** (the
  * bare `:root` block, which `light` does not override) Sky is
  * `oklch(0.62 0.11 235)` and so is `--kind-work`: the same three numbers, so
- * the two lines are one colour. Elsewhere they stay close rather than equal —
- * `contrast` and `sand` restate `--kind-work` at their own lightness and
- * chroma, and on the dark families Sky keeps 0.62 (it has no dark override)
- * against `--kind-work`'s 0.7 at the same hue. A Sky user comparing with a
- * single friend is the most ordinary configuration this feature has, and it is
- * the one that breaks. So the accent tokens stay out, and the `--kind-*` family
+ * the two lines are one colour. **The dark families are no better, and for the
+ * opposite reason to the one you would guess:** Sky does have a dark override,
+ * and it is what closes the gap rather than opening it. The ~0.08 lift moves Sky
+ * to `oklch(0.7 0.11 235)` — `--kind-work`'s own lightness at `--kind-work`'s own
+ * hue — leaving the pair 0.0095 apart in OKLab on `dusk` and `dark` and 0.0288 on
+ * `umber`, all three INSIDE the 0.03 floor `token-contrast.test.ts` holds a
+ * plotted set to. Only `contrast` and `sand` genuinely separate the two, by
+ * restating `--kind-work` at their own lightness and chroma (ΔE 0.142 and 0.101).
+ * So on five of the seven themes a Sky accent and `--kind-work` are the same line
+ * or indistinguishable from it. A Sky user comparing with a single friend is the
+ * most ordinary configuration this feature has, and it is the one that breaks.
+ * So the accent tokens stay out, and the `--kind-*` family
  * plus `--leisure` and `--mind` supply eight fixed hues instead — all defined
  * in every theme block, so the palette still follows `data-theme` while owing
  * nothing to `data-accent`.
@@ -49,10 +55,16 @@
  *    `--kind-rest` 300°) is about 30° apart.
  *
  * Hue angle is the pessimistic reading, because lightness and chroma separate
- * these too. Minimum pairwise OKLab ΔE over all eight slots runs 0.069 (dusk,
- * leisure/rest) to 0.082 — and the theme with the tightest ANGLES, `sand`, is
- * the best-separated of the six perceptually, which is exactly why the angle
- * figures above must not be read as the whole story in either direction.
+ * these too. Minimum pairwise OKLab ΔE over all eight slots runs **0.066**
+ * (contrast, work/mind) to **0.076** (light, leisure/rest) — measured on the
+ * `-mark` members these slots actually name. The correction costs a little of
+ * this, since it moves lightness and these are separated partly BY lightness:
+ * on Dawn the tightest pair goes 0.077 → 0.067. Still more than twice the 0.03
+ * floor `token-contrast.test.ts` holds them to, and that test now sweeps all
+ * eight together rather than only the six kinds, so the erosion cannot creep.
+ * It reads the membership OFF this array rather than listing the eight again:
+ * a restated copy would keep sweeping the old set after somebody swapped a slot
+ * here, holding eight hues apart while the chart drew a ninth nobody measured.
  *
  * **Past the eighth member the colours repeat.** That is survivable only
  * because colour is never the sole carrier of identity here: the legend names
@@ -69,13 +81,25 @@
  * list where the viewer is not first, which is why every surface passes explicit
  * colours and the positional default is only ever a floor.
  */
+/**
+ * The MARK members, not the raw hues.
+ *
+ * A series line is a graphical object drawn on the chart's own surface, so it
+ * owes 3:1 there — and the raw hues do not pay it: on Dawn, `--mind` measures
+ * 2.49 and `--leisure` 2.74 against the page, bare. The `-mark` sibling is the
+ * same hue and chroma moved in lightness only, so the palette keeps every one
+ * of the HUE-ANGLE separations described above exactly; the perceptual ΔE it
+ * costs a little, and the paragraph above states the measured figure rather
+ * than claiming otherwise. Of the 56 theme × token pairings, 11 are corrected
+ * and 45 resolve to the identical colour.
+ */
 export const COMPARISON_PALETTE = [
-	'var(--kind-work)',
-	'var(--kind-break)',
-	'var(--kind-movement)',
-	'var(--leisure)',
-	'var(--mind)',
-	'var(--kind-connection)',
-	'var(--kind-rest)',
-	'var(--kind-personal)'
+	'var(--kind-work-mark)',
+	'var(--kind-break-mark)',
+	'var(--kind-movement-mark)',
+	'var(--leisure-mark)',
+	'var(--mind-mark)',
+	'var(--kind-connection-mark)',
+	'var(--kind-rest-mark)',
+	'var(--kind-personal-mark)'
 ] as const;

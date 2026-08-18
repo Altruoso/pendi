@@ -278,6 +278,52 @@ Three consequences worth knowing:
   members logs into the tracker bound to it. That is deliberately not two
   events: the client's response to either is the same refetch, and splitting
   them would leak _which_ member logged to everyone on the stream.
+  `media.comparison.changed` is the same argument for a title watched together —
+  membership, settings, and a member marking progress, all under one event, so
+  the stream never says who just watched an episode. **It is a separate variant
+  and not a second publisher of `comparison.changed`**, because that event's
+  `comparisonId` addresses `tracker_comparison`: one event carrying ids from two
+  tables hands every client an id it cannot tell apart, and the refetch goes to
+  the wrong endpoint silently, since a miss is indistinguishable from a
+  comparison that was deleted. `MediaComparisonFanoutService` publishes it on
+  every membership change, and on the two writes that move where a member
+  stands: an episode marked and the copy untracked (which moves that member's
+  position to nowhere — the membership row outlives the copy with its pointer
+  dangling, so `listByMedia` still resolves the audience and the progress read
+  answers "nothing to show" instead of dropping the member). The read that
+  resolves that second audience is
+  `MediaComparisonMemberRepository.listByMedia`.
+
+  **Each of those two writes has two doors, and the cue is issued once for
+  both.** `TrackedMediaService` (`apps/pendi/api/src/media/`) owns
+  `updateProgress` and `untrack` and announces off them, so
+  `PATCH`/`DELETE /media/track/:id` and the `mark_watched` / `untrack_media` chat
+  tools all reach the same announcement — the shape `TrackerService` already had
+  on the tracker side, and the reason that side never grew the equivalent hole.
+  `chat.service.ts` binds that service as the `trackedMedia` port, which is what
+  `media-fanout.wiring.esm.spec.ts` asserts: the repository satisfies the same
+  port and announces nothing, so `tsc` cannot tell the two bindings apart.
+
+  **One end of this is still open, and it is TWO writes rather than the one this
+  paragraph used to name.** Both belong to `MediaController.healEpisodeCounts`,
+  and both go through the repository deliberately. Its `persist` callback writes
+  `meta.episodes` through `setMeta`, which `MediaComparisonsService.readProgress`
+  publishes as `MediaComparisonMemberProgress.total` — TMDB's `/search` omits
+  `number_of_episodes`, so a tracked show lands with no run length and gains one
+  later, taking every companion's view from "6 watched" to "6 of 12" with no cue.
+  Its `complete:` callback stamps `completedAt`, the field WATCHING-TOGETHER.md
+  singles out as disclosing more than "they finished". The heal also runs from
+  `GET /media/tracked`, so closing either means deciding that a repair discovered
+  on somebody's READ may fan out to other people — a decision to take
+  deliberately, not by swapping which object the call is made on.
+
+  The client end is CLOSED. `media-comparisons.svelte.ts` calls
+  `onLive('media.comparison.changed')` and refetches the comparison it names;
+  the tracker variant's listener lives in `comparisons.svelte.ts`. **They are in
+  different files on purpose, and it is worth saying so** — the two stores are
+  separate, so looking for this one beside the tracker's finds nothing and reads
+  exactly like an absence. It read that way here for a while.
+
 - **`subscription.changed` is payload-less on purpose.** The client never
   trusts a value in the event; it refetches `GET /subscription` for the
   authoritative entitlement.

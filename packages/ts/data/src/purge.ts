@@ -56,6 +56,12 @@ export const STATEMENTS: readonly string[] = [
   `DELETE notification WHERE user = $uid;`,
   `DELETE type::record('notification_prefs', $uid);`,
   `DELETE type::record('notification_quiet_hours', $uid);`,
+  `DELETE type::record('appearance_prefs', $uid);`,
+  // Purged BY the owner column, not through whatever the picture was of: a row
+  // reachable only through a parent leaks every orphan, permanently — and a
+  // card image outliving its account is a picture of a deleted person still
+  // answering on a public URL.
+  `DELETE card_image WHERE ${USER_WHERE};`,
   `DELETE chat_message WHERE ${USER_WHERE};`,
   `DELETE type::record('health_snapshot', $uid);`,
   `DELETE type::record('dashboard', $uid);`,
@@ -106,6 +112,37 @@ export const STATEMENTS: readonly string[] = [
   `DELETE tracker_comparison_member WHERE user = $uid
      OR comparison IN $delComparisonIds;`,
   `DELETE tracker_comparison WHERE meta::id(id) IN $delComparisonIds;`,
+  // Watching a title together — the same three statements over the media
+  // comparison, and HERE for the same reason: the collection reads `circle`,
+  // and the circle rows are deleted two statements below. Move this block after
+  // them and the subquery silently returns nothing, stranding every
+  // circle-scoped comparison of a departing owner.
+  //
+  // A separate `LET` from the tracker block's rather than one shared list,
+  // because the two id spaces are different tables: a `meta::id` collision
+  // between a `tracker_comparison` and a `media_comparison` is unlikely rather
+  // than impossible, and reusing one variable would make it a cross-table
+  // delete. Same shape, separate scope.
+  //
+  // What goes and what stays is the tracker block's answer exactly: every
+  // comparison the user OWNS, every comparison scoped to a circle they own, and
+  // their own membership row in anyone else's — leaving other people's
+  // comparisons standing, minus this user's row and progress. The
+  // `scope = 'circle'` guard is what makes `audienceId` mean a circle id, and is
+  // not redundant: the column is keyed by the scope enum, so the day a second
+  // audience stores ITS id there this predicate still selects only circles.
+  //
+  // `tracked_media` is purged separately above, which is deliberate and not a
+  // gap: a member row points AT a media row, so dropping the membership is what
+  // ends the sharing, and the library going with it is the same delete either
+  // way.
+  `LET $delMediaComparisonIds = (SELECT VALUE meta::id(id) FROM media_comparison
+     WHERE owner = $uid
+       OR (scope = 'circle'
+           AND audienceId IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid)));`,
+  `DELETE media_comparison_member WHERE user = $uid
+     OR comparison IN $delMediaComparisonIds;`,
+  `DELETE media_comparison WHERE meta::id(id) IN $delMediaComparisonIds;`,
   `DELETE circle_member WHERE user = $uid
      OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
   `DELETE circle WHERE owner = $uid;`,
@@ -125,6 +162,33 @@ export const STATEMENTS: readonly string[] = [
   // row: these outlive the day they were made on, so reaching them through a
   // plan or an override would strand every one of them permanently.
   `DELETE plan_conflict_decision WHERE ${USER_WHERE};`,
+  // Chat-platform links, and the live focus timer.
+  //
+  // Both are purged BY COLUMN even though `focus_state`'s record id is the user
+  // id: the column is what makes the delete independent of the id convention,
+  // so a row written by any future door still goes. Deleting the link rows is
+  // also what makes the departing account unreachable from the platform — a
+  // bot asking "who is this?" afterwards resolves nobody.
+  //
+  // DELIBERATE EXCEPTION — `integration_link_request` is NOT here, and has no
+  // `user` column to purge by, because no Pendi user exists yet when the row is
+  // written: a pending approval names a PLATFORM account, and only the approval
+  // that consumes it decides whose it was.
+  //
+  // What that leaves behind, stated exactly rather than waved away: an approval
+  // this person STARTED and never completed keeps its `platform`,
+  // `platformUserId`, an optional display `label`, and a code hash. That is a
+  // third-party handle and a name they chose to show a bot — no Pendi identity,
+  // nothing that links it back to the deleted account, and nothing that can be
+  // approved onto it (approval requires a signed-in user, and there is no
+  // longer one). It is not zero data; it is data that no longer names anybody.
+  //
+  // And the sweep bound is a CALL, not a clock: expired rows go when the next
+  // `createRequest` runs, so a deployment where nobody starts another link
+  // keeps them indefinitely. Correct for the retention promise (they name no
+  // user), worth knowing before anyone cites this as a TTL.
+  `DELETE integration_link WHERE ${USER_WHERE};`,
+  `DELETE focus_state WHERE ${USER_WHERE};`,
 ];
 
 /** All `$uid`-parameterized statements, ready to join into one query() call. */
@@ -171,6 +235,8 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "notification",
   "notification_prefs",
   "notification_quiet_hours",
+  "appearance_prefs",
+  "card_image",
   "chat_message",
   "health_snapshot",
   "dashboard",
@@ -187,6 +253,8 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "availability_mark",
   "tracker_comparison",
   "tracker_comparison_member",
+  "media_comparison",
+  "media_comparison_member",
   "hangout",
   "invite",
   "circle_member",
@@ -199,4 +267,6 @@ export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "calendar_source",
   "calendar_feed",
   "plan_conflict_decision",
+  "integration_link",
+  "focus_state",
 ]);

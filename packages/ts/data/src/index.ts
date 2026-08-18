@@ -119,6 +119,16 @@ export {
   type TrackerComparisonRow,
   type ComparisonMemberRow,
 } from "./repositories/tracker-comparison.repository";
+export {
+  MediaComparisonRepository,
+  MediaComparisonMemberRepository,
+  type MediaComparisonRow,
+  type MediaComparisonMemberRow,
+} from "./repositories/media-comparison.repository";
+export {
+  CardImageRepository,
+  type CardImageRow,
+} from "./repositories/card-image.repository";
 export { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 export {
   DayCopyRepository,
@@ -203,4 +213,15 @@ export {
   ExternalEventRepository,
   type CalendarSyncStamp,
 } from "./repositories/calendar.repository";
+export {
+  IntegrationLinkRepository,
+  type IntegrationLinkRow,
+  type IntegrationLinkInput,
+  type IntegrationLinkRequestRow,
+  type IntegrationLinkRequestInput,
+} from "./repositories/integration-link.repository";
+export {
+  FocusStateRepository,
+  type LiveFocusPatch,
+} from "./repositories/focus-state.repository";
 export { canonicalizeEmail } from "./canonical-email";

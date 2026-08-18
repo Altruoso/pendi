@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { GOAL_HEADROOM_SCALE, fractionBand } from '@pendi/types';
+import { resolveRgba, stylesheetCascade } from '@pendi/engine';
+import {
+	CONCRETE_APPEARANCE_THEMES,
+	GOAL_HEADROOM_SCALE,
+	fractionBand,
+	isDarkAppearanceTheme
+} from '@pendi/types';
 import {
 	AVATAR_GAP,
 	AVATAR_MAX_SIZE,
@@ -1302,22 +1310,72 @@ describe('paletteColor', () => {
 			// --chart-N is an alias layer whose first slot is the accent; the
 			// palette names its tokens directly so no indirection can reintroduce it.
 			expect(color).not.toMatch(/--chart-\d/);
-			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)\)$/);
+			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)-mark\)$/);
 		}
 	});
 
 	it('names only tokens the design system actually defines, in every theme', () => {
 		// A typo (--kind-leisure for --leisure) resolves to nothing and paints an
 		// invisible line, which no type or lint check would catch. Each token must
-		// also be defined in EVERY theme block, or the palette silently loses a
-		// member on dusk/dark rather than on the theme it was written against.
-		const css = readFileSync('src/lib/app.css', 'utf8');
+		// also resolve in EVERY theme, or the palette silently loses a member on
+		// dusk/dark rather than on the theme it was written against.
+		//
+		// Resolved through the real cascade rather than grepped for `: oklch` in
+		// the stylesheet text. The mark family is deliberately mostly IDENTITY —
+		// `--kind-work-mark: var(--kind-work)` in `:root`, overridden with a
+		// literal only where a theme's paper needs one — so a text search for a
+		// literal per theme block reports a token that resolves perfectly well as
+		// missing. Asking the cascade catches a dangling `var()` chain, which the
+		// text search could not.
+		//
+		// It does NOT subsume the per-theme check, though, and the test below is
+		// the other half: every theme resolves these, so a hue that lost its own
+		// per-theme value would still resolve here — by silently inheriting
+		// `:root`'s Dawn-tuned one.
+		const css = readFileSync(
+			resolve(dirname(fileURLToPath(import.meta.url)), '../app.css'),
+			'utf8'
+		);
+		const cascade = stylesheetCascade(css);
+		for (const theme of CONCRETE_APPEARANCE_THEMES) {
+			const tokens = cascade({
+				theme,
+				accent: 'clementine',
+				style: 'default',
+				appFont: 'default',
+				dark: isDarkAppearanceTheme(theme)
+			});
+			for (const color of COMPARISON_PALETTE) {
+				expect(
+					() => resolveRgba(color, (name) => tokens[name]),
+					`${color} should resolve on ${theme}`
+				).not.toThrow();
+			}
+		}
+	});
+
+	it('gives every palette hue its own value in every theme that restates them', () => {
+		// The half the cascade check cannot see. A hue that lost its per-theme
+		// literal still RESOLVES everywhere — it just quietly inherits `:root`'s
+		// Dawn-tuned value, so Dusk would plot a series in a hue tuned for linen
+		// paper and every test would stay green.
+		//
+		// Measured on the RAW hues rather than the `-mark` siblings, because the
+		// marks are deliberately identity in most themes and have no per-theme
+		// literal to count. The raw hues are what the marks resolve through, so
+		// this guards the same property one level down: `--kind-work` is restated
+		// in every theme block that restates the colour language, and every other
+		// member of the palette must appear exactly as often.
+		const css = readFileSync(
+			resolve(dirname(fileURLToPath(import.meta.url)), '../app.css'),
+			'utf8'
+		);
 		const blocks = css.match(/^\t--kind-work: oklch/gm)?.length ?? 0;
 		expect(blocks).toBeGreaterThan(0);
 		for (const color of COMPARISON_PALETTE) {
-			const token = color.slice('var('.length, -1);
-			const defined = css.match(new RegExp(`^\\t${token}: oklch`, 'gm'))?.length ?? 0;
-			expect(defined, `${token} should be defined in all ${blocks} theme blocks`).toBe(blocks);
+			const raw = color.slice('var('.length, -'-mark)'.length);
+			const defined = css.match(new RegExp(`^\\t${raw}: oklch`, 'gm'))?.length ?? 0;
+			expect(defined, `${raw} should be declared in all ${blocks} theme blocks`).toBe(blocks);
 		}
 	});
 });

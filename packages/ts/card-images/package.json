@@ -1,0 +1,54 @@
+{
+  "name": "@pendi/card-images",
+  "version": "0.0.1",
+  "description": "Pendi's design system, drawn to a PNG on a server. Resolves a person's stored appearance (theme, accent, style, typeface) into real colours and renders a card image with satori + resvg — no DOM, no browser. Platform-agnostic: a Discord embed, a web share card and an email all draw the same picture.",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": {
+        "import": "./dist/index.d.mts",
+        "require": "./dist/index.d.ts"
+      },
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
+    "tokens": "UPDATE_TOKENS=1 vitest run theme-tokens",
+    "samples": "vitest run samples",
+    "format": "biome format --write .",
+    "format:check": "biome ci --linter-enabled=false --assist-enabled=false .",
+    "lint": "biome ci --formatter-enabled=false --assist-enabled=false ."
+  },
+  "dependencies": {
+    "@fontsource/atkinson-hyperlegible": "^5.2.8",
+    "@fontsource/fraunces": "^5.3.0",
+    "@fontsource/inter": "^5.2.8",
+    "@fontsource/opendyslexic": "^5.2.5",
+    "@fontsource/space-grotesk": "^5.3.0",
+    "@pendi/engine": "workspace:*",
+    "@pendi/types": "workspace:*",
+    "@resvg/resvg-js": "^2.6.2",
+    "satori": "^0.29.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.0",
+    "@types/node": "^22.10.7",
+    "tsdown": "^0.22.3",
+    "typescript": "^5.9.2",
+    "vitest": "^4.0.18"
+  }
+}

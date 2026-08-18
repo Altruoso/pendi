@@ -27,12 +27,12 @@
 			<li class="flex gap-3.5">
 				<div class="flex flex-col items-center">
 					<span
-						class="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-full"
+						class="bg-primary/10 text-primary-mark flex size-9 shrink-0 items-center justify-center rounded-full"
 					>
 						{#if Icon}
 							<Icon class="size-4.5" />
 						{:else}
-							<span class="bg-primary size-1.5 rounded-full" aria-hidden="true"></span>
+							<span class="bg-primary-mark size-1.5 rounded-full" aria-hidden="true"></span>
 						{/if}
 					</span>
 					{#if i < steps.length - 1}

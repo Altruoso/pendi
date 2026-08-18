@@ -14,6 +14,8 @@ import {
   AvatarUrlResponse,
   BalanceDay,
   BalanceReflectionResponse,
+  CardImageRef,
+  type CreateCardImageRequest,
   ChatCapabilities,
   ChatCommitRequest,
   type ChatLookupResult,
@@ -110,6 +112,13 @@ import {
   type CreateComparisonRequest,
   type InviteToComparisonRequest,
   type UpdateComparisonRequest,
+  MediaComparison,
+  MediaComparisonProgressResponse,
+  MediaCompanionsResponse,
+  type AcceptMediaComparisonRequest,
+  type BindMediaComparisonRequest,
+  type CreateMediaComparisonRequest,
+  type UpdateMediaComparisonRequest,
   DashboardState,
   FeedRecommendation,
   FocusSession,
@@ -194,6 +203,18 @@ import {
   EntitlementDTO,
   PublicBillingConfig,
   UsageSummary,
+  LiveFocusSession,
+  StopFocusResponse,
+  type StartFocusRequest,
+  type StopFocusRequest,
+  type UpdateLiveFocusRequest,
+  LogTrackerResponse,
+  type LogTrackerRequest,
+  IntegrationLink,
+  IntegrationLinkRequestInfo,
+  IntegrationLookupResponse,
+  type ApproveIntegrationLinkRequest,
+  type ChatPlatformKind,
 } from "@pendi/types";
 
 /** Body for sending a DM or circle message (text and/or attachments + replies).
@@ -660,7 +681,15 @@ export class PendiClient {
   }
 
   /** Resolve a picked candidate to coordinates. Only needed for candidates that
-   *  arrive without inline coords (Google); returns null otherwise. */
+   *  arrive without inline coords (Google). Null covers every way this can fail
+   *  to produce a point — an unresolved id (the server answers an empty body)
+   *  and a failed request alike — because a picker that cannot place one
+   *  candidate should fall back to the others rather than throw. What is unique
+   *  here is the BLANKET catch: this is the only nullable read that turns any
+   *  non-OK into `null`. Others swallow the statuses they name and surface the
+   *  rest — `getAvatarUrl` hides a 403 exactly as it hides a 404 — so read the
+   *  one you are calling rather than assuming a rejection is the only way it
+   *  reports a failure (see {@link getTracker}). */
   async placeDetails(
     id: string,
     opts: { session?: string; language?: string } = {},
@@ -1404,6 +1433,59 @@ export class PendiClient {
     return z.array(FocusSession).parse(await this.json(`/focus${qs}`));
   }
 
+  // ── The LIVE pomodoro (server-held, so every device agrees) ───────────────
+  //
+  // The timer is one row on the server, not a countdown in a component: a
+  // phone, a laptop and a chat bot all render the SAME session, and none of
+  // them ticks. Callers derive what to draw from the row plus their own clock
+  // (`deriveFocusNow`, @pendi/types), which is why nothing here streams.
+  //
+  // Every mutation carries the `version` the caller last rendered. A 409
+  // `FOCUS_VERSION_CONFLICT` means somebody else moved first — and the error
+  // body carries the FRESH state, so the right response is to re-render from
+  // it rather than to retry. `PendiApiError` exposes `status`, `code` and
+  // `detail` for exactly that branch. A 409 `FOCUS_ALREADY_ACTIVE` from
+  // {@link startFocus} is the other one: ask, then send `replace: true`.
+
+  /** The running timer, or null when there isn't one. */
+  async getLiveFocus(): Promise<LiveFocusSession | null> {
+    const raw = await this.json(`/focus/live`);
+    return raw ? LiveFocusSession.parse(raw) : null;
+  }
+
+  /** Begin a run. 409 `FOCUS_ALREADY_ACTIVE` unless `replace` is set. */
+  async startFocus(input: StartFocusRequest): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(await this.post(`/focus/live/start`, input));
+  }
+
+  /** Hold the current phase, keeping its remainder. */
+  async pauseFocus(version: number): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(
+      await this.post(`/focus/live/pause`, { version }),
+    );
+  }
+
+  /** Pick the held phase back up from where it stopped. */
+  async resumeFocus(version: number): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(
+      await this.post(`/focus/live/resume`, { version }),
+    );
+  }
+
+  /** Re-point a running timer at a to-do or a plan block — or, with an explicit
+   *  `null`, at nothing. Absent leaves it; `null` REMOVES it. */
+  async updateLiveFocus(
+    patch: UpdateLiveFocusRequest,
+  ): Promise<LiveFocusSession> {
+    return LiveFocusSession.parse(await this.patch(`/focus/live`, patch));
+  }
+
+  /** End the run. `recorded` comes back only when something was worth keeping
+   *  — an abandon, or a finish with no completed interval, records nothing. */
+  async stopFocus(input: StopFocusRequest): Promise<StopFocusResponse> {
+    return StopFocusResponse.parse(await this.post(`/focus/live/stop`, input));
+  }
+
   async getExamPlans(): Promise<ExamPlan[]> {
     return z.array(ExamPlan).parse(await this.json(`/exams/plans`));
   }
@@ -1541,7 +1623,29 @@ export class PendiClient {
     return z.array(Tracker).parse(await this.json(`/tracker`));
   }
 
-  /** One tracker with its series, or null when it doesn't exist. */
+  /**
+   * One tracker with its series.
+   *
+   * **Against the API a missing tracker THROWS — it does not arrive as `null`.**
+   * `GET /tracker/:id` answers a row that is gone with a 404, and this method
+   * surfaces every non-OK as a {@link PendiApiError} carrying `.status`.
+   * So "the tracker was deleted" is `err.status === 404` on the rejection path,
+   * and a caller who writes `(await getTracker(id)) ?? gone` has written a branch
+   * the server can never take.
+   *
+   * The `| null` is not dead, and it belongs to the other end of this port: a
+   * host app may implement the same surface locally (the native shell does, over
+   * its embedded database) and answer `null` for a row it does not have. Both
+   * are legal here, which is precisely why the null cannot be relied on as THE
+   * missing case.
+   *
+   * Nullable reads in this client are not all of one kind, and the split is
+   * deliberate rather than incidental — {@link getLiveFocus} and
+   * {@link getJournal} really do resolve `null` against the API, because their
+   * endpoints answer "nothing is running" and "nothing was written that day"
+   * with an empty 200 on purpose, so neither can be confused with a bad path. A
+   * deleted tracker is not that; it is gone, and 404 is the honest word for it.
+   */
   async getTracker(id: string): Promise<Tracker | null> {
     const raw = await this.json(`/tracker/${encodeURIComponent(id)}`);
     return raw ? Tracker.parse(raw) : null;
@@ -1563,6 +1667,27 @@ export class PendiClient {
 
   async deleteTracker(id: string): Promise<void> {
     await this.del(`/tracker/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Move ONE day by a signed amount — the tap.
+   *
+   * Use this and not {@link updateTracker} for anything a person taps:
+   * `updateTracker` replaces the whole series, so two taps that both read `3`
+   * both write `4` and one of them is lost. The delta is applied server-side to
+   * whatever is stored, and the response is what the day now reads.
+   *
+   * Negative undoes; the result floors at 0, and a 0 result leaves the day
+   * un-logged rather than storing a zero. Manual trackers only — a derived
+   * tracker's days are computed from its signal spec.
+   */
+  async logTracker(
+    id: string,
+    input: LogTrackerRequest,
+  ): Promise<LogTrackerResponse> {
+    return LogTrackerResponse.parse(
+      await this.post(`/tracker/${encodeURIComponent(id)}/log`, input),
+    );
   }
 
   /** Merge/replace external dated readings (the "api" source's write path). */
@@ -2538,6 +2663,10 @@ export class PendiClient {
    * carried on the pending row itself — read that to decide whether to show a
    * tracker picker or a plain "start watching", rather than building a form
    * that can only be refused.
+   *
+   * A picker shown here sends its choice HERE, not to
+   * {@link bindTrackerComparisonTracker}: that call is for members and refuses a
+   * row that is still pending. This one joins and binds in a single act.
    */
   async acceptTrackerComparison(
     id: string,
@@ -2565,8 +2694,10 @@ export class PendiClient {
     );
   }
 
-  /** Swap which of your OWN trackers counts here. Rebinding is always yours to
-   *  do — no owner approval, and nobody else's binding is yours to change. */
+  /** Swap which of your OWN trackers counts here. No owner approval is involved
+   *  and nobody else's binding is yours to change — but this is a MEMBER's call,
+   *  so a still-pending invitation is refused (400). Answer it with
+   *  {@link acceptTrackerComparison}, which takes the same `trackerId`. */
   async bindTrackerComparisonTracker(
     id: string,
     input: BindComparisonTrackerRequest,
@@ -2622,6 +2753,200 @@ export class PendiClient {
       await this.json(
         `/tracker-comparisons/${encodeURIComponent(id)}/series?${q}`,
       ),
+    );
+  }
+
+  // ── Watching together (one title, side by side) ──────────────────────────
+
+  /**
+   * The same block again over a TITLE rather than a metric, and deliberately
+   * the same shape: every method is a MANUAL door, anything that changes the
+   * shared subject is the STEWARD's (ask the viewer's own member row's
+   * `role === 'owner'`, never `comparison.owner`), and anything a member does
+   * to their OWN row is always theirs. Everything but the three exits answers
+   * with the whole comparison; decline, leave and delete answer with nothing.
+   *
+   * Two differences worth carrying into a UI. **Inviting takes
+   * `InviteToComparisonRequest` — the tracker comparison's own type**, because
+   * naming people and the kind they join as is one question with one answer;
+   * there is no `InviteToMediaComparisonRequest` to look for. And **progress is
+   * a POSITION, not a series**: {@link getMediaComparisonProgress} takes no
+   * window, because how far through a title somebody is has no per-day shape
+   * (see `MediaComparisonMemberProgress`).
+   */
+
+  /** Every title the signed-in user is watching with somebody, pending
+   *  invitations included — a pending row is how the invitation is surfaced. */
+  async listMediaComparisons(): Promise<MediaComparison[]> {
+    return z
+      .array(MediaComparison)
+      .parse(await this.json(`/media-comparisons`));
+  }
+
+  async getMediaComparison(id: string): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.json(`/media-comparisons/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /** Start one, binding your own copy in the same act. The TITLE is derived
+   *  from `mediaId` — the server reads the identity off your row rather than
+   *  taking it twice and having to choose when the two disagree. */
+  async createMediaComparison(
+    input: CreateMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(await this.post(`/media-comparisons`, input));
+  }
+
+  /** Refresh the shared DISPLAY (steward only) — a stale title, or art the
+   *  creator's row lacked. A merge: an omitted key keeps what is stored, and
+   *  `imageUrl: null` drops the shared art back to each viewer's own. The
+   *  title's identity is not patchable at all; a different title is a different
+   *  comparison. */
+  async updateMediaComparison(
+    id: string,
+    patch: UpdateMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.patch(`/media-comparisons/${encodeURIComponent(id)}`, patch),
+    );
+  }
+
+  /** Steward only — ends it for everybody. A member who wants out uses
+   *  {@link leaveMediaComparison}. */
+  async deleteMediaComparison(id: string): Promise<void> {
+    await this.del(`/media-comparisons/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Accept an invitation.
+   *
+   * `mediaId` is OPTIONAL, and its absence is the whole of how somebody joins
+   * as a WATCHER — following how far the others have got while showing none of
+   * their own. Send one to join as a participant, which is also how a person
+   * invited to watch chooses to take part instead. Whoever was invited as a
+   * PARTICIPANT must send one and the server refuses them without it: an empty
+   * body never quietly converts somebody into a watcher.
+   *
+   * Somebody who does not track the title yet has nothing to send and needs no
+   * special door — they add it to their playlist the ordinary way, then send the
+   * id HERE. Not to {@link bindMediaComparisonMedia}: that call is for members,
+   * and it refuses a row that is still pending. This one takes the same
+   * `mediaId` and does the joining and the binding together. Accepting as a
+   * watcher now and binding once they are in is the other route, but only for
+   * somebody invited to WATCH — a participant invitee sending an empty body is
+   * refused, as the paragraph above says.
+   *
+   * Which one the viewer was invited as is on their OWN member row's `kind`,
+   * carried on the pending row itself.
+   */
+  async acceptMediaComparison(
+    id: string,
+    input: AcceptMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.post(
+        `/media-comparisons/${encodeURIComponent(id)}/accept`,
+        input,
+      ),
+    );
+  }
+
+  async declineMediaComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/media-comparisons/${encodeURIComponent(id)}/decline`,
+      {},
+    );
+  }
+
+  async leaveMediaComparison(id: string): Promise<void> {
+    await this.postVoid(
+      `/media-comparisons/${encodeURIComponent(id)}/leave`,
+      {},
+    );
+  }
+
+  /** Point your row at your own copy of the title. Nobody else's binding is
+   *  yours to change — but this is a MEMBER's call, so a still-pending
+   *  invitation is refused (400); answer it with
+   *  {@link acceptMediaComparison}, which takes the same `mediaId`. There is
+   *  nothing to CHOOSE — a playlist holds at most one row per title — so this is
+   *  a confirmation, and the case it genuinely repairs is a binding left
+   *  dangling by untracking the title and adding it back. */
+  async bindMediaComparisonMedia(
+    id: string,
+    input: BindMediaComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.patch(
+        `/media-comparisons/${encodeURIComponent(id)}/media`,
+        input,
+      ),
+    );
+  }
+
+  /** Invite more people (steward). Takes the tracker comparison's
+   *  `InviteToComparisonRequest`, which is the same request — ids, not emails,
+   *  and anyone on either side of a block with the caller is skipped in
+   *  silence. */
+  async inviteToMediaComparison(
+    id: string,
+    input: InviteToComparisonRequest,
+  ): Promise<MediaComparison> {
+    return MediaComparison.parse(
+      await this.post(
+        `/media-comparisons/${encodeURIComponent(id)}/invite`,
+        input,
+      ),
+    );
+  }
+
+  /**
+   * Where each participant has got to: how much they have marked, how far in
+   * they are, and whether they have finished.
+   *
+   * **No window, and no `tz`** — unlike the tracker comparison's series, which
+   * buckets days in the caller's local reckoning. A position is a single state,
+   * so there are no local days to bucket; the one day-shaped field
+   * (`lastWatchedDay`) is already in its OWNER's local reckoning, recorded when
+   * they marked it.
+   *
+   * Not every member appears: a watcher shows nothing, so they are in
+   * `comparison.members` and nowhere in `progress`, which is why the two are
+   * joined on `userId` and never by index. **The whole payload is PER-VIEWER** —
+   * members hidden from the signed-in user are absent — so a cache holding it by
+   * comparison id alone is only ever safe within one signed-in session.
+   */
+  async getMediaComparisonProgress(
+    id: string,
+  ): Promise<MediaComparisonProgressResponse> {
+    return MediaComparisonProgressResponse.parse(
+      await this.json(`/media-comparisons/${encodeURIComponent(id)}/progress`),
+    );
+  }
+
+  /**
+   * Which friends are also watching one title and are open to company on it —
+   * the step BEFORE any comparison exists, and the answer to "we're watching
+   * the same thing?".
+   *
+   * It carries no progress and never will: where somebody has got to is what a
+   * comparison is for, and a comparison is accepted before it is read.
+   *
+   * **The answer is empty unless the viewer's OWN row for the title is
+   * `openToCompany` too.** The disclosure is symmetric by design — nobody
+   * learns what is on somebody's playlist without being findable on it
+   * themselves — so an empty list is the ordinary answer, and a surface meeting
+   * it should offer the toggle rather than report a failure. `MediaCompanion`
+   * in `@pendi/types` states all four consent clauses.
+   */
+  async findMediaCompanions(
+    provider: string,
+    externalId: string,
+  ): Promise<MediaCompanionsResponse> {
+    const q = `provider=${encodeURIComponent(provider)}&externalId=${encodeURIComponent(externalId)}`;
+    return MediaCompanionsResponse.parse(
+      await this.json(`/media-comparisons/companions?${q}`),
     );
   }
 
@@ -3044,17 +3369,155 @@ export class PendiClient {
     await this.del(`/library/items/${encodeURIComponent(id)}`);
   }
 
+  // ── Card images (a picture Pendi drew, reachable by URL) ──────────────────
+
+  /**
+   * Mint a card image and get back the URL that serves it.
+   *
+   * The one door: everything else about a card is a GET of PNG bytes at
+   * `CardImageRef.url`, unauthenticated by design, because the surfaces that
+   * need the picture (a Discord embed, an image proxy) carry no session and can
+   * never present one. **The id in that URL IS the capability** — a CSPRNG token
+   * minted here and derived from nothing — so this method is where the whole
+   * access-control story happens, and it is why the request names neither the id
+   * nor the owner. A caller that could name either could mint a link to somebody
+   * else's picture. See docs/CARD_IMAGES.md §"Serving the bytes".
+   *
+   * `kind` selects a card from `@pendi/card-images`'s registry and `spec` is
+   * parsed against THAT card's schema on the far side, which is why `spec` is
+   * `unknown` here: typing it would put every card in one declaration and make
+   * two authors adding two cards conflict on it.
+   *
+   * **Adding a card to that registry is not enough to make it mintable.** The
+   * API refuses any kind nobody has classified — `apps/pendi/api/src/cards/
+   * card-mint-policy.ts` — because a card's `spec` arrives from the client, so
+   * a card that names other people needs something server-side to check who is
+   * allowed to publish it. A new card is one line there: either "this spec is
+   * only ever the minter's own material", or a policy that verifies their
+   * standing. The refusal is a 400 that says so by name. The rule for a
+   * `watching` card is already made: only a member of the comparison whose
+   * consent is still live (re-derived per mint from the friendship or circle
+   * edge and the block list, never read off the membership row), naming only
+   * members visible to them — so its spec must carry `comparisonId`, `viewerId`,
+   * and an id on every drawn person for any of that to be checkable. The route
+   * checks each drawn row rather than a list declared beside the picture, so no
+   * row can be drawn without being checked. It binds **ids**: `people[].name` is
+   * free client text checked by nothing, so a card can display a name its minter
+   * is not entitled to; what it cannot do is carry an unauthorized identity.
+   *
+   * That gate checks WHOSE ROWS a card may carry, and that `viewerId` is the
+   * caller. It does NOT check the numbers in `spec`, which are stored verbatim
+   * — so a card carrying derived figures about other people needs the server to
+   * derive them instead, or a `verify` hook on the policy. See
+   * docs/CARD_IMAGES.md before adding one.
+   *
+   * `appearance` is a SNAPSHOT, not a lookup — the picture is drawn in the
+   * viewer's theme, and the row keeps what was rendered so an old link can never
+   * silently repaint. A caller with no appearance to hand (a bot, a job) passes
+   * `DEFAULT_APPEARANCE` (`@pendi/types`) rather than guessing.
+   *
+   * What comes back is short-lived (`ttlSeconds`, 24h by default), and expiry is
+   * honest about its one limit: it stops the origin serving the bytes, and it
+   * does nothing about a copy an image proxy already took. Say the whole card in
+   * words as well — bot-core's floor is that `CardImageRef.alt` stands alone.
+   */
+  async mintCardImage(input: CreateCardImageRequest): Promise<CardImageRef> {
+    return CardImageRef.parse(await this.post(`/cards`, input));
+  }
+
+  // ── Chat-platform integrations ────────────────────────────────────────────
+  //
+  // The USER-authed surface. A bot starts a link and then hands its owner a
+  // URL; the approval happens in that person's own browser, signed in as
+  // themselves.
+  //
+  // The service trio — starting a link, checking its status, minting a session
+  // — is authed by a shared secret and is deliberately NOT here. `PendiClient`
+  // is user-session shaped: giving it methods that need a secret would put that
+  // secret one careless import away from a browser bundle. A bot raw-fetches
+  // `/integrations/service/*` with its own header (docs/BOT.md).
+  //
+  // `lookupIntegrationUser` is NOT part of that trio. Resolving a tagged person
+  // is done with the INVOKER's own minted session, and the API answers only for
+  // someone they are already friends with — so it stays here, where a user
+  // session belongs.
+
+  /**
+   * What a pending link code is asking for, so the approval page can name it
+   * before anybody clicks: the platform and the label the bot supplied, and
+   * nothing else.
+   *
+   * A spent or expired code is a 404 (a `PendiApiError` with `status` 404) —
+   * the page's answer is to ask for a fresh link from the bot.
+   */
+  async getIntegrationLinkRequest(
+    code: string,
+  ): Promise<IntegrationLinkRequestInfo> {
+    return IntegrationLinkRequestInfo.parse(
+      await this.json(`/integrations/request?code=${encodeURIComponent(code)}`),
+    );
+  }
+
+  /** Every platform account this person has connected. */
+  async listIntegrations(): Promise<IntegrationLink[]> {
+    return z.array(IntegrationLink).parse(await this.json(`/integrations`));
+  }
+
+  /** Approve a pending link, as the signed-in user. Single-use: the code is
+   *  spent by the attempt, so a failure means asking the bot for a new one. */
+  async approveIntegrationLink(
+    input: ApproveIntegrationLinkRequest,
+  ): Promise<IntegrationLink> {
+    return IntegrationLink.parse(
+      await this.post(`/integrations/approve`, input),
+    );
+  }
+
+  /** Disconnect one link — the bot stops being able to act as this person on
+   *  that platform, immediately. */
+  async deleteIntegrationLink(id: string): Promise<void> {
+    await this.del(`/integrations/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Who a platform id belongs to — "the person I just tagged, is that someone I
+   * can plan with?".
+   *
+   * Called with the INVOKER's own session, never a service secret, and answered
+   * only when the target has linked that platform account AND has an accepted
+   * friendship with the caller. Both halves matter: a platform id maps to a
+   * person's real name, so an unauthenticated or ungated version of this would
+   * be a people-search primitive built out of somebody's Discord handle. It
+   * says a name and nothing else, for someone who already knows them.
+   */
+  async lookupIntegrationUser(
+    platform: ChatPlatformKind,
+    platformUserId: string,
+  ): Promise<IntegrationLookupResponse> {
+    const q = `platform=${encodeURIComponent(platform)}&platformUserId=${encodeURIComponent(platformUserId)}`;
+    return IntegrationLookupResponse.parse(
+      await this.json(`/integrations/lookup?${q}`),
+    );
+  }
+
   /**
    * One conversational turn, streamed. Yields typed events: `text` deltas,
    * `tool_start`/`tool_result` activity, `plan_updated` (refresh the day!),
    * `error`, and a final `done`. `health` is the compact device summary
    * (native mobile) so the assistant plans with real sleep/workout data.
+   *
+   * `opts.lookups` says whether THIS caller can answer a mid-turn `lookup`
+   * event — the browser-side media search the server delegates back over the
+   * stream, run on the user's own IP with no key. It defaults to true because
+   * every app shell can. A caller that consumes the stream without a lookup
+   * handler must pass `false`: the server otherwise waits on an answer that
+   * will never arrive, and the turn stalls rather than degrading.
    */
   async *chatStream(
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
-    opts?: { onboarding?: boolean },
+    opts?: { onboarding?: boolean; lookups?: boolean },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -3081,9 +3544,10 @@ export class PendiClient {
         // First-run setup: the server opens by asking about commitments,
         // practices, and amenities, and fills each via the tools.
         ...(opts?.onboarding ? { onboarding: true } : {}),
-        // This client answers mid-turn `lookup` events (browser-side keyless
-        // media search on the user's own IP) — see the pendi-chat handler.
-        lookups: true,
+        // Whether this client answers mid-turn `lookup` events (browser-side
+        // keyless media search on the user's own IP) — see the pendi-chat
+        // handler. True unless the caller says it cannot.
+        lookups: opts?.lookups ?? true,
       }),
       signal,
     });

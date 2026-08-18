@@ -128,9 +128,10 @@ export class ComparisonFanoutService {
    * Whether this person is in any comparison at all.
    *
    * The cheap early-out for a write path that would otherwise enumerate
-   * something to find out there was nobody to tell — one indexed read against
-   * `tracker_comparison_member_user`, and for the overwhelming majority of
-   * users the answer is no.
+   * something to find out there was nobody to tell — one indexed read, a
+   * prefix seek on `tracker_comparison_member_user_tracker` (the composite
+   * leads with `user`, so binding `user` alone still seeks rather than scans),
+   * and for the overwhelming majority of users the answer is no.
    */
   async participates(userId: string): Promise<boolean> {
     return (await this.members.listByUser(userId)).length > 0;

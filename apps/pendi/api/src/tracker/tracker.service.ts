@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import {
   Tracker,
   TrackerData,
@@ -6,11 +11,14 @@ import {
   type CreateTrackerRequest,
   type CreateTrackerGroupRequest,
   type IngestTrackerRequest,
+  type LogTrackerRequest,
+  type LogTrackerResponse,
   type TrackerGroup,
   type TrackerSystem,
   type UpdateTrackerRequest,
   type UpdateTrackerGroupRequest,
 } from '@pendi/types';
+import { localDayOf } from '@pendi/engine';
 import {
   TrackerRepository,
   TrackerGroupRepository,
@@ -236,6 +244,44 @@ export class TrackerService {
     if (!updated) throw new NotFoundException('Tracker not found');
     this.announce(userId, id);
     return trackerWithSignal(updated);
+  }
+
+  /**
+   * Move ONE day by a signed amount — the tap.
+   *
+   * The distinction from {@link update} is the whole reason this exists.
+   * `update` writes the series WHOLESALE, which is right for an edit made in a
+   * form and a lost update for a tap: two taps both read `3`, both write `4`,
+   * and one is simply gone. With a phone widget, a browser tab and a chat bot
+   * all able to log the same second, that race is ordinary rather than
+   * theoretical — so the arithmetic happens where the data is, in one
+   * transaction, and the value that comes back is what the row now holds.
+   *
+   * The day is the caller's LOCAL day: `date` when they named one (a caller
+   * that names a date has already decided which day it means), otherwise today
+   * bucketed by their `tz` offset — the `getTimezoneOffset()` convention the
+   * series endpoints already use, positive WEST of UTC. A tap at 11pm belongs to
+   * the day the person is living in, not the one the server is.
+   *
+   * The comparison fan-out fires exactly as it does for a form edit: a logged
+   * day changes what this person's series SAYS, and everyone charting alongside
+   * them is owed the same redraw whichever door the number came through.
+   */
+  async log(
+    userId: string,
+    id: string,
+    req: LogTrackerRequest,
+  ): Promise<LogTrackerResponse> {
+    const date = req.date ?? localDayOf(new Date().toISOString(), req.tz ?? 0);
+    const out = await this.trackers.logDelta(userId, id, date, req.delta);
+    if (out === 'not-found') throw new NotFoundException('Tracker not found');
+    if (out === 'not-manual') {
+      throw new BadRequestException(
+        "This tracker is derived from your activity — it doesn't take manual logs",
+      );
+    }
+    this.announce(userId, id);
+    return out;
   }
 
   /** The derived per-day series for a `derived` tracker; `{}` otherwise (manual/

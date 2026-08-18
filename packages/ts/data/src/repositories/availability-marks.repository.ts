@@ -1,5 +1,6 @@
 import { isOrderedClockWindow, mergeClockWindows } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
+import { MAX_IN_LIST, queryInChunks } from "../internal/query";
 
 /** One hand-marked "I'm free here" window. A user may draw SEVERAL on a date;
  *  every write re-merges the date through `mergeClockWindows` before it is
@@ -120,19 +121,28 @@ export class AvailabilityMarksRepository extends BaseRepository {
       );
   }
 
-  /** Every listed user's marks inside [from, to] (inclusive local dates) —
-   *  one query for a whole graph view (me + friend, or a circle's members).
-   *  Served by `availability_mark_user_date`. */
+  /**
+   * Every listed user's marks inside [from, to] (inclusive local dates) — the
+   * graph view for me + a friend, or for a circle's members.
+   *
+   * Served by `availability_mark_user_date`, but only in chunks of
+   * {@link MAX_IN_LIST}: a circle has no membership cap, and one `IN` list
+   * longer than that stops using the index altogether and scans the table. The
+   * order the caller sees comes from `rows()` sorting in TS, so splitting the
+   * read across chunks costs it nothing.
+   */
   async listByUsers(
     userIds: string[],
     from: string,
     to: string,
   ): Promise<AvailabilityMarkRow[]> {
-    if (!userIds.length) return [];
-    const [rows] = await this.db.query<[Record<string, unknown>[]]>(
+    const rows = await queryInChunks<Record<string, unknown>>(
+      this.db,
+      userIds,
+      "uids",
       `SELECT ${FIELDS} FROM availability_mark
         WHERE user IN $uids AND date >= $from AND date <= $to;`,
-      { uids: userIds, from, to },
+      { from, to },
     );
     return this.rows(rows);
   }

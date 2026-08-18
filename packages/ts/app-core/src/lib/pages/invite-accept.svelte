@@ -40,7 +40,7 @@
 			</div>
 		{:else}
 			<div
-				class="flex size-12 items-center justify-center rounded-full bg-kind-connection/15 text-kind-connection"
+				class="flex size-12 items-center justify-center rounded-full bg-kind-connection/15 text-kind-connection-mark"
 			>
 				<Check class="size-6" />
 			</div>

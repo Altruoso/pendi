@@ -2138,6 +2138,68 @@ describe('TrackerComparisonsService', () => {
     expect(row?.tracker).toBe('t-friend');
   });
 
+  it('leaves a watcher invitation offering the watcher door after a bind is turned down', async () => {
+    // The whole point of recording the kind on the PENDING row: it says what
+    // was offered until the person answers it. Binding is not an answer — it
+    // never touches `status` — so letting it write `kind: 'participant'` would
+    // close the door they were actually offered without them agreeing to be
+    // seen, by a step they took before deciding anything.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 3 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 5 } },
+      },
+    });
+    const cmp = await w.svc.create(
+      OWNER,
+      friendReq({ inviteAs: 'watcher' }) as never,
+    );
+
+    await expect(
+      w.svc.bind(FRIEND, cmp.id, { trackerId: 't-friend' } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const row = w.members.get(memberKey(cmp.id, FRIEND));
+    expect(row?.kind).toBe('watcher');
+    expect(row?.status).toBe('pending');
+    expect(row?.tracker).toBeUndefined();
+
+    // …and the door that was offered still opens, which is the property the
+    // refusal exists to keep.
+    await w.svc.accept(FRIEND, cmp.id, {} as never);
+    const answered = w.members.get(memberKey(cmp.id, FRIEND));
+    expect(answered?.kind).toBe('watcher');
+    expect(answered?.status).toBe('accepted');
+  });
+
+  it('turns down a bind on an invitation to participate too, and names the step that settles it', async () => {
+    // One rule for every unanswered invitation, not one per kind. Binding
+    // cannot accept anybody, so a pending bind that "worked" left this person
+    // exactly where it found them — invited, invisible to the chart, and
+    // believing otherwise. The refusal points at the door that does the whole
+    // thing in one act.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+
+    const message = await refusal(
+      w.svc.bind(FRIEND, cmp.id, { trackerId: 't-friend' } as never),
+    );
+    expect(message).toBe(
+      'Accept the invitation first — the same tracker can come with it.',
+    );
+    expect(w.members.get(memberKey(cmp.id, FRIEND))?.tracker).toBeUndefined();
+
+    // And that door does take the tracker, so the refusal is directions rather
+    // than a wall.
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    const answered = w.members.get(memberKey(cmp.id, FRIEND));
+    expect(answered?.status).toBe('accepted');
+    expect(answered?.tracker).toBe('t-friend');
+  });
+
   it('lets a watcher who already accepted become a participant later', async () => {
     // The same upgrade taken slowly: watch first, contribute when ready.
     const w = build({
@@ -2400,6 +2462,94 @@ describe('TrackerComparisonsService', () => {
       '2026-08-07',
       0,
     );
+    expect(chart.series.map((s) => s.userId)).toEqual([OWNER]);
+  });
+
+  it('keeps an unanswered invitation out of the series even though it carries a tracker', async () => {
+    // The accepted filter, on its own. Every other test in the row passes here
+    // by construction — the kind is `participant`, the tracker is bound and
+    // readable, the friendship is live and nobody is blocked — so the only
+    // thing that can leave this member out is the status, and it must.
+    //
+    // Nothing writes this row any more — the guard on `bind` closed the route
+    // that could, so this is defence in depth rather than a live case. Whether
+    // one is STORED anywhere is a question about production data that this file
+    // cannot answer, and the filter does not rest on the answer: it is the last
+    // thing standing between a stored inconsistency and somebody's days going
+    // in front of people who never asked for them.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 3 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 5 } },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    const row = w.members.get(memberKey(cmp.id, FRIEND));
+    expect(row?.status).toBe('pending');
+    expect(row?.kind).toBe('participant');
+    w.members.set(memberKey(cmp.id, FRIEND), {
+      ...(row as NonNullable<typeof row>),
+      tracker: 't-friend',
+    });
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    expect(chart.series.map((s) => s.userId)).toEqual([OWNER]);
+  });
+
+  it('keeps an ACCEPTED participant with no tracker out of the series, with every neighbouring clause satisfied', async () => {
+    // The binding clause on its own. Each of its neighbours already has a test —
+    // `isComparisonParticipant(m.kind)` the watcher cases, `m.status` the
+    // invitation case, `ctx.visible.has(m.user)` the block cases — but every one
+    // of those leaves its member out through the clause it names, so none of
+    // them notices `m.tracker` being deleted from the filter. Here every other
+    // clause is arranged to PASS: accepted, participant, visible to this viewer,
+    // and the viewer accepted. The pointer is the only thing left that can
+    // exclude the row.
+    //
+    // Accepted-with-no-tracker is not reachable through this service — `bind`
+    // and `acceptWithTracker` each write the tracker and the kind in one
+    // statement, and accepting without one is the WATCHER door — so the row goes
+    // straight into the store, exactly as the two cases above it do, and for the
+    // same reason: the filter is the last thing standing between a stored
+    // inconsistency and a member being drawn as a flat line they never logged.
+    const w = build({
+      friends: [[OWNER, FRIEND, 'accepted']],
+      trackers: {
+        [OWNER]: { 't-owner': { '2026-08-01': 3 } },
+        [FRIEND]: { 't-friend': { '2026-08-01': 5 } },
+      },
+    });
+    const cmp = await w.svc.create(OWNER, friendReq() as never);
+    await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
+    const row = w.members.get(memberKey(cmp.id, FRIEND));
+    delete (row as { tracker?: string }).tracker;
+    // Asserted, not assumed: a test that passed because one of THESE excluded
+    // the row would be pinning a clause it does not name.
+    expect(row?.status).toBe('accepted');
+    expect(row?.kind).toBe('participant');
+
+    const chart = await w.svc.series(
+      OWNER,
+      cmp.id,
+      '2026-08-01',
+      '2026-08-07',
+      0,
+    );
+    // The members list filters on the visible set alone, so FRIEND appearing
+    // here is the proof that `ctx.visible.has(m.user)` is not what dropped them.
+    expect(chart.comparison.members.map((m) => m.user.id).sort()).toEqual(
+      [OWNER, FRIEND].sort(),
+    );
+    expect(
+      chart.comparison.members.find((m) => m.user.id === FRIEND)?.kind,
+    ).toBe('participant');
     expect(chart.series.map((s) => s.userId)).toEqual([OWNER]);
   });
 

@@ -46,6 +46,8 @@ import {
   ConversationReadRepository,
   FriendshipRepository,
   TrackerComparisonRepository,
+  MediaComparisonRepository,
+  MediaComparisonMemberRepository,
   HangoutRepository,
   InviteRepository,
   MessageRepository,
@@ -136,6 +138,8 @@ export class CirclesService {
     private readonly userResolver: UserResolver,
     private readonly trackerComparisons: TrackerComparisonRepository,
     private readonly comparisonMembers: ComparisonMemberRepository,
+    private readonly mediaComparisons: MediaComparisonRepository,
+    private readonly mediaComparisonMembers: MediaComparisonMemberRepository,
     @Optional() @Inject(MAIL_SENDER) private readonly mail?: MailSender,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
@@ -253,12 +257,25 @@ export class CirclesService {
     // A circle-scoped comparison outlives its circle as a group nobody is in
     // any more, so it goes with it — member rows first, since the comparison
     // row is what names them and dropping it first would orphan them forever.
+    //
+    // BOTH comparison families, and they are two different tables with two
+    // different id spaces: a media comparison scoped to this circle is exactly
+    // as unreachable once the circle is gone, and leaving it behind would strand
+    // rows nothing can ever name again. (The account purge already deletes both
+    // — purge.ts — so a circle deletion that only swept one of them would be the
+    // odd path out.)
     for (const comparison of await this.trackerComparisons.listByAudienceId(
       circleId,
     )) {
       await this.comparisonMembers.removeAllForComparison(comparison.id);
     }
     await this.trackerComparisons.removeByAudienceId(circleId);
+    for (const comparison of await this.mediaComparisons.listByAudienceId(
+      circleId,
+    )) {
+      await this.mediaComparisonMembers.removeAllForComparison(comparison.id);
+    }
+    await this.mediaComparisons.removeByAudienceId(circleId);
     const memberIds = (await this.members.listByCircle(circleId)).map(
       (m) => m.user,
     );

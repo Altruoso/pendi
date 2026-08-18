@@ -56,7 +56,7 @@
 
 <div class="flex items-center gap-3 rounded-xl border p-3" class:opacity-70={archived}>
 	<div
-		class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-connection/15 text-kind-connection"
+		class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-connection/15 text-kind-connection-mark"
 	>
 		{#if recurring}<Repeat class="size-4" />{:else}<CalendarHeart class="size-4" />{/if}
 	</div>

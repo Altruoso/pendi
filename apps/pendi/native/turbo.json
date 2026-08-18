@@ -1,0 +1,37 @@
+{
+	"$schema": "https://turbo.build/schema.json",
+	"extends": ["//"],
+	"tasks": {
+		// `build` runs `build:studio` first (scripts/build-studio.mjs), which builds the
+		// Tree Studio bundle out of @pendi/web's sources and copies that package's
+		// florasynth textures in. Those files sit outside this package, and @pendi/native
+		// does not depend on @pendi/web — the two shells build concurrently, which is why
+		// the studio is built straight into this package via PENDI_STUDIO_OUT_DIR rather
+		// than shared — so without declaring them nothing puts them in this task's hash.
+		// Two failures follow. A studio edit gets answered with a cached `build/` older
+		// than its source; and because @pendi/web's own hash does cover these files, such
+		// a change rebuilds web's copy while native keeps a stale one, so the shells stop
+		// shipping the one identical bundle vite.studio.config.ts describes.
+		//
+		// $TURBO_DEFAULT$ keeps this package's own files in the set. Beside it: tree-studio/
+		// is the vite root, vite.studio.config.ts the config, static/florasynth/ the textures
+		// build-studio.mjs copies in, package.json the script it spawns, and tsconfig.json the
+		// TS transform options — `useDefineForClassFields` and `target` there each change the
+		// emitted bundle. That is the coverage established by differential test, not a closed
+		// set: a file can be read and still leave the bundle byte-identical under a harmless
+		// edit, so nothing here proves an undeclared path inert. Kept this narrow so everyday
+		// @pendi/web work — routes, components, its SvelteKit build — still hits the cache
+		// here. What the bundle imports, @pendi/florasynth and @pendi/types, needs no glob:
+		// both are in this package's dependency closure and hash through the package graph.
+		"build": {
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/apps/pendi/web/tree-studio/**",
+				"$TURBO_ROOT$/apps/pendi/web/vite.studio.config.ts",
+				"$TURBO_ROOT$/apps/pendi/web/tsconfig.json",
+				"$TURBO_ROOT$/apps/pendi/web/static/florasynth/**",
+				"$TURBO_ROOT$/apps/pendi/web/package.json"
+			]
+		}
+	}
+}

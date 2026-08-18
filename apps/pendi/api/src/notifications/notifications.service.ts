@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   DeviceTokenRepository,
   NotificationRepository,
@@ -16,6 +16,7 @@ import {
   type RegisterDeviceRequest,
   type UnregisterDeviceRequest,
 } from '@pendi/types';
+import { CHAT_NUDGE_SINK, type ChatNudgeSink } from './chat-nudge.port';
 import { ApnsSender } from './senders/apns.sender';
 import { FcmSender } from './senders/fcm.sender';
 import { WebPushSender } from './senders/web-push.sender';
@@ -42,6 +43,11 @@ export class NotificationsService {
     fcm: FcmSender,
     apns: ApnsSender,
     web: WebPushSender,
+    // Required rather than `@Optional()`: `NotificationsModule` always binds
+    // this token (to the no-op where there is no broker), so a graph that
+    // cannot resolve it is a wiring bug worth failing on at boot rather than a
+    // channel that silently says nothing.
+    @Inject(CHAT_NUDGE_SINK) private readonly chat: ChatNudgeSink,
   ) {
     this.senders = { fcm, apns, webpush: web };
   }
@@ -126,7 +132,7 @@ export class NotificationsService {
    * it never mentioned. **Which keys the caller "actually sent" is decided at
    * the door, by `UpdateNotificationPrefsRequest`** — the merge here can only
    * be as honest as the shape that feeds it, and a `NotificationPrefs.partial()`
-   * hands this method all twelve keys at their defaults however partial the
+   * hands this method every key at its default however partial the
    * body was. The boolean filter below is a second belt, not the rule.
    */
   async setPrefs(
@@ -271,8 +277,23 @@ export class NotificationsService {
     }
     if (!allowed.length) return { delivered: 0, suppressed, failed: 0 };
 
+    // The chat channel, BEFORE the device guard below — and the order is the
+    // whole point. That guard returns the moment nobody in the batch has a
+    // registered device, which is exactly the population reachable only through
+    // a linked chat account; a fan-out placed after it passes every test and
+    // silently skips those people in production. The sink applies the three
+    // gates the notifier cannot (the `chatNudges` opt-in, the category
+    // exclusion, and quiet hours against the link's own zone) and never throws;
+    // the `.catch` is the port's contract restated rather than trusted.
+    const nudged = await this.chat
+      .nudgeUsers(allowed, payload, category)
+      .catch(() => 0);
+
     const tokens = await this.deviceTokens.listForUsers(allowed);
-    if (!tokens.length) return { delivered: 0, suppressed, failed: 0 };
+    // Carries `nudged`: it is optional, so dropping it here would be invisible
+    // rather than a type error, and it would go missing for precisely the
+    // device-less people the chat channel exists to serve.
+    if (!tokens.length) return { delivered: 0, suppressed, failed: 0, nudged };
 
     let delivered = 0;
     let failed = 0;
@@ -295,7 +316,10 @@ export class NotificationsService {
         }
       }),
     );
-    return { delivered, suppressed, failed };
+    // `nudged` rides beside the device counts and is never summed into
+    // `delivered`: both queue senders read `delivered > 0` as "recorded, stop
+    // retrying", and a nudge is an unobservable publish onto an exchange.
+    return { delivered, suppressed, failed, nudged };
   }
 
   /**
@@ -356,4 +380,30 @@ export interface DeliveryOutcome {
   delivered: number;
   suppressed: number;
   failed: number;
+  /**
+   * Chat identities this notice was handed to the durable bus for (see
+   * `chat-nudge.port.ts`). Absent or `0` both mean no chat identity was
+   * reached, and no caller may distinguish them — "nobody has linked an
+   * account" and "this deployment does not deliver to chat" are the same fact
+   * from here.
+   *
+   * **It is never added to `delivered`, and that is a hard contract.**
+   * `delivered` means a push transport ACCEPTED this for a device, and the
+   * plan-block and release queues read `delivered > 0` as "recorded, stop
+   * retrying". A nudge is a publish onto an exchange: this process cannot see
+   * whether an adapter was running, whether a queue was bound, or whether the
+   * platform accepted the DM — RabbitMQ discards a message with no bound queue
+   * without saying so. Folding an unobservable enqueue into `delivered` would
+   * let a queue mark somebody told on the strength of a message that may never
+   * have existed, and would silently change the meaning of a field every
+   * existing call site already reads.
+   *
+   * `failed` stays untouched for the mirror-image reason: a user with no linked
+   * chat account has not failed at anything, and `failed` carries the "prune
+   * this token" flavour that has no chat equivalent. `suppressed` is unchanged
+   * because preferences and quiet hours are counted before either fan-out and
+   * gate both channels identically — which is the whole point of this being a
+   * channel rather than a second notification system.
+   */
+  nudged?: number;
 }

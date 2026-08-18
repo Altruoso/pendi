@@ -33,9 +33,11 @@ jobs:
             packages/ts/types/dist
             packages/ts/client/dist
             packages/ts/app-core/dist
+            packages/ts/bot-core/dist
             packages/ts/ui/dist
             apps/pendi/api/dist
             apps/pendi/web/build
             apps/pendi/native/build
+            apps/discord/bot/dist
           include-hidden-files: true
           if-no-files-found: ignore

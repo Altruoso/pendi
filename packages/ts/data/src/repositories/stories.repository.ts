@@ -91,7 +91,29 @@ export class StoryRepository extends BaseRepository {
     });
   }
 
-  /** Active stories authored by any of `authorIds` (the feed candidate set). */
+  /**
+   * Active stories authored by any of `authorIds` (the feed candidate set).
+   *
+   * **Deliberately NOT chunked at `MAX_IN_LIST`, unlike the other batched user
+   * reads in this package — chunking this one makes it slower.** The
+   * candidate list is unbounded (a whole friends list plus circle-mates), so the
+   * shape looks identical to the reads that do chunk, and the difference is only
+   * visible in the plan.
+   *
+   * Verified on the pinned 3.1.3: this statement is served by `story_active`
+   * (`status, expiresAt`), which binds both of its columns from the two literal
+   * predicates, and `user IN $authors` is applied as a FILTER on top. The id
+   * list therefore never drove the plan and has no cliff to fall off — while
+   * splitting it would repeat that same `story_active` seek once per chunk.
+   * Measured against 40 000 stories over 3000 users, an audience of 80 took
+   * 27.9 ms as one statement and 70.7 ms as three chunks; at 160 it was 28.4 ms
+   * against 74.1 ms. The single statement stays flat because the seek is the
+   * cost and it happens once.
+   *
+   * `ReleaseNoticeRepository.lastSentAtForUsers` is the same case for the same
+   * reason. Before chunking any `IN` list, EXPLAIN it: the split only pays where
+   * the id column's own index is what the planner was using.
+   */
   async listActiveByAuthors(
     authorIds: string[],
     nowIso: string,

@@ -7,7 +7,7 @@
 	import { Button } from '@pendi/ui/button';
 	import { Pencil } from '@lucide/svelte';
 	import type { LifeEditRequest } from '$lib/life-intent.svelte.js';
-	import { ANCHOR_META } from './anchor-meta.js';
+	import { ANCHOR_META, FORM_EDIT_ANCHORS } from './anchor-meta.js';
 
 	let {
 		card,
@@ -19,6 +19,11 @@
 
 	const meta = $derived(ANCHOR_META[card.anchor]);
 	const Icon = $derived(meta.icon);
+	// The same gate the preview card states as the rule: offer the hand-off only
+	// where a manual surface can receive it. A caller passing `onEdit` says the
+	// CHAT can route an intent, not that this anchor has anywhere to route it —
+	// `settings` and `block` never did, and drew a button that went nowhere.
+	const canEdit = $derived(FORM_EDIT_ANCHORS.has(card.anchor));
 </script>
 
 <div class="w-fit max-w-full min-w-56 rounded-xl border bg-card p-3">
@@ -41,7 +46,7 @@
 			{/each}
 		</dl>
 	{/if}
-	{#if onEdit}
+	{#if onEdit && canEdit}
 		<div class="mt-2 flex justify-end border-t pt-2">
 			<Button
 				variant="ghost"

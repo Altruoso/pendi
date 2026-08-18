@@ -17,8 +17,10 @@
 		Library,
 		CreditCard,
 		ChevronRight,
+		MessagesSquare,
 		Sunrise
 	} from '@lucide/svelte';
+	import { api } from '$lib/api.js';
 	import { auth } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import CalendarFeedRow from '$lib/components/settings/calendar-feed-row.svelte';
@@ -31,10 +33,21 @@
 	const serverBacked = runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 	const isNative = !!runtime.notifications();
 
+	// How many chat apps are connected, for the row's trailing hint. Zero and
+	// "couldn't ask" both read as no hint at all — the page itself is the honest
+	// place for either answer.
+	let integrationCount = $state(0);
+
 	onMount(() => {
 		// Web push state lives in the service worker — a local read (no fetch),
 		// so the Notifications row can say On/Off honestly on first paint.
 		if (serverBacked && !isNative) void notifications.refreshWebState().catch(() => {});
+		if (serverBacked) {
+			void api
+				.listIntegrations()
+				.then((rows) => (integrationCount = rows.length))
+				.catch(() => {});
+		}
 	});
 
 	const sections: {
@@ -89,6 +102,15 @@
 			title: 'Library'
 		},
 		{
+			// Connected-mode only — a chat bot exists so something OUTSIDE your
+			// device can act for you, which a standalone profile has nothing to be
+			// (docs/BOT.md). Filtered out below alongside Subscription.
+			href: '/settings/integrations',
+			icon: MessagesSquare,
+			title: 'Integrations',
+			value: () => (integrationCount > 0 ? `${integrationCount} connected` : undefined)
+		},
+		{
 			// Native mobile only — filtered out below when no health bridge.
 			href: '/settings/health',
 			icon: HeartPulse,
@@ -137,6 +159,7 @@
 		sections
 			.filter((s) => s.href !== '/settings/health' || health.visible)
 			.filter((s) => s.href !== '/settings/subscription' || !local)
+			.filter((s) => s.href !== '/settings/integrations' || !local)
 	);
 
 	async function logout() {

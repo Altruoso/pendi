@@ -55,6 +55,18 @@ const CATEGORY_CTA: Record<RhythmCategory, string> = {
 const cadenceOf = (r: Rhythm): number =>
   r.cadenceDays ?? CATEGORY_CADENCE_DAYS[r.category];
 
+/**
+ * The gap this rhythm is judged against — the user's own `cadenceDays`, or the
+ * gentle per-category default when they never set one.
+ *
+ * Exported because the staleness question is asked outside the recommender too:
+ * the rhythm-nudge publisher (`apps/pendi/api/src/rhythms`) decides whether a
+ * practice has gone quiet ENOUGH to reach out about, and it has to measure that
+ * against the same gap this file ranks by. Re-declaring the defaults over there
+ * would let the two drift, so the number has one home and this is it.
+ */
+export const cadenceDaysOf = (r: Rhythm): number => cadenceOf(r);
+
 const isOutdoor = (r: Rhythm): boolean =>
   r.category === "outdoor" || r.tags.includes("outdoor");
 

@@ -305,6 +305,55 @@ export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
 });
 export type UpdateTrackerRequest = z.infer<typeof UpdateTrackerRequest>;
 
+/**
+ * Move ONE day's number by a signed amount — the tap, and the only write that
+ * is safe to make from two places at once.
+ *
+ * {@link UpdateTrackerRequest} carries the whole series and replaces it
+ * wholesale, which is right for an edit made in a form (a removed day must
+ * really disappear) and wrong for a tap: two taps that both read `3` both write
+ * `4`, and one of them is simply gone. A delta is applied by the server against
+ * whatever it currently holds, so the phone, the web tab and a chat bot can all
+ * log a glass of water in the same second and the count reaches five.
+ *
+ * The rules the endpoint applies, stated once here so every door agrees:
+ *
+ * - **`delta` is signed.** Negative is the undo of a mis-tap, not a separate
+ *   verb, so nothing needs to remember what the previous value was.
+ * - **The result floors at 0.** A tracker counts doings; -1 pushups is not a
+ *   reading, and clamping is what makes "undo one more time than I logged"
+ *   harmless rather than a number nobody can explain.
+ * - **A result of 0 DELETES the day key**, so an over-undone day reads as
+ *   un-logged (which is what the heatmap's empty cell means) rather than as a
+ *   deliberate zero sitting in the series.
+ * - **Only `manual` trackers accept it.** A derived tracker's days are computed
+ *   from its signal spec on every read, so a written value would be overwritten
+ *   by arithmetic; an external one belongs to its ingesting caller.
+ *
+ * `date` ABSENT means today — resolved with the caller's `tz` offset below
+ * rather than on the server's clock, because a tap at 11pm belongs to the day
+ * the person is living in ({@link localDayISO} states the same rule).
+ */
+export const LogTrackerRequest = z.object({
+  /** The local day to move. Absent = today, bucketed by `tz`. */
+  date: z.iso.date().optional(),
+  delta: z.number().finite().min(-10000).max(10000),
+  /** The client's `getTimezoneOffset()` in minutes — the series endpoints'
+   *  existing convention. Used ONLY when `date` is absent; a caller that names
+   *  a date has already decided which day it means. */
+  tz: z.number().int().optional(),
+});
+export type LogTrackerRequest = z.infer<typeof LogTrackerRequest>;
+
+/** The day that moved and what it now reads — the authoritative post-write
+ *  value, so a client renders the server's answer instead of its own guess.
+ *  `value: 0` means the day key was removed (see {@link LogTrackerRequest}). */
+export const LogTrackerResponse = z.object({
+  date: z.iso.date(),
+  value: z.number(),
+});
+export type LogTrackerResponse = z.infer<typeof LogTrackerResponse>;
+
 /** External/API ingestion: merge (default) or replace dated readings. This is
  *  the shape the "api" source documents to callers. */
 export const IngestTrackerRequest = z.object({

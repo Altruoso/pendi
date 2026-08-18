@@ -78,6 +78,14 @@ export * from "./circles.js";
 // Todos, reminders, focus sessions, exam plans, and the journal.
 export * from "./todos.js";
 
+// The live pomodoro one person is inside right now, and the pure function that
+// says what it means at a given instant.
+export * from "./focus.js";
+
+// Linking a chat-platform account to a Pendi account, and the short-lived
+// sessions a bot exchanges that link for.
+export * from "./integrations.js";
+
 // The catalog of ambient signals a tracker can be fed from.
 export * from "./tracker-signals.js";
 
@@ -87,7 +95,8 @@ export * from "./trackers.js";
 // Ephemeral 24h stories and who may see one.
 export * from "./stories.js";
 
-// Push notifications across a person's devices, and quiet hours.
+// Notifications across a person's devices and linked chat accounts: categories,
+// the channel switch, and quiet hours.
 export * from "./notifications.js";
 
 // Server-published branding: support links, welcome kit, assets.
@@ -101,3 +110,14 @@ export * from "./calendar.js";
 
 // One metric watched side by side: members, band, and the DTOs.
 export * from "./comparisons.js";
+
+// One TITLE watched together: the same consent vocabulary as above (it imports
+// those enums rather than restating them), over a shared playlist item.
+export * from "./media-comparisons.js";
+
+// What a person's Pendi looks like — the four `<html>` axes, stored so
+// something other than their own browser can draw it.
+export * from "./appearance.js";
+
+// A picture Pendi drew, and the unguessable link that reaches it.
+export * from "./card-images.js";

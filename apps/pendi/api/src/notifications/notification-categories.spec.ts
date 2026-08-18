@@ -12,6 +12,7 @@ jest.mock('../auth/auth.guard', () => ({
 }));
 
 import { NotificationPrefs, resolveNotificationPrefs } from '@pendi/types';
+import { NOOP_CHAT_NUDGE_SINK } from './chat-nudge.port';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { notifyFriendChange } from './friend-notice';
@@ -63,6 +64,13 @@ describe('notification categories', () => {
       expect(prefs.planBlocks).toBe(false);
       expect(prefs.dayBrief).toBe(false);
       expect(prefs.mediaReleases).toBe(false);
+      // `rhythms` is the most product-initiated of the lot — Pendi decides on
+      // its own that a practice has gone quiet — so a `.default(true)` here
+      // would enrol every account that predates the category into a nudge
+      // nobody asked for. The test is named for the whole class; it has to
+      // assert the whole class, or the one member whose default matters most
+      // is the one it silently stops covering.
+      expect(prefs.rhythms).toBe(false);
     });
 
     it('treats an absent blob as all defaults rather than throwing', () => {
@@ -102,6 +110,7 @@ describe('notification categories', () => {
         fcm as never,
         off as never,
         web as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       return { svc, sent, notifications };
     }
@@ -166,6 +175,7 @@ describe('notification categories', () => {
         fcm as never,
         { transport: 'apns', enabled: false, send: jest.fn() } as never,
         { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       const out = await svc.notifyUsers(
         ['ok', 'muted'],
@@ -193,6 +203,7 @@ describe('notification categories', () => {
         { transport: 'fcm', enabled: false, send: jest.fn() } as never,
         { transport: 'apns', enabled: false, send: jest.fn() } as never,
         { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       return { svc, saved };
     }
@@ -238,8 +249,8 @@ describe('notification categories', () => {
      *
      * The ROUTE parses first, and it parsed with `NotificationPrefs.partial()`.
      * `.partial()` marks a key optional but leaves its `.default()` firing, so
-     * a body naming one category arrived at `setPrefs` as all twelve at their
-     * defaults, every one of them a boolean, and the merge dutifully layered
+     * a body naming one category arrived at `setPrefs` as EVERY key at its
+     * default, every one of them a boolean, and the merge dutifully layered
      * the lot over what was stored. These go through the real controller, so
      * the parse is part of what is under test.
      */
@@ -258,6 +269,7 @@ describe('notification categories', () => {
         { transport: 'fcm', enabled: false, send: jest.fn() } as never,
         { transport: 'apns', enabled: false, send: jest.fn() } as never,
         { transport: 'webpush', enabled: false, send: jest.fn() } as never,
+        NOOP_CHAT_NUDGE_SINK,
       );
       return { ctrl: new NotificationsController(svc), saved };
     }
@@ -273,18 +285,22 @@ describe('notification categories', () => {
     });
 
     it('does not force the opt-INs off through the PUT route', async () => {
-      // The other direction, and the quieter one: three categories default to
-      // FALSE, so a partial body used to switch off a daily note the person had
-      // deliberately invited.
+      // The other direction, and the quieter one: every opt-IN category
+      // defaults to FALSE, so a partial body used to switch off a daily note
+      // the person had deliberately invited. Seed and assert ALL of them —
+      // an opt-IN missing from this list is one the regression can come back
+      // through, and the list grows every time a category is added.
       const { ctrl } = route({
         dayBrief: true,
         planBlocks: true,
         mediaReleases: true,
+        rhythms: true,
       });
       const out = await ctrl.setPrefs({ stories: false }, 'u1');
       expect(out.dayBrief).toBe(true);
       expect(out.planBlocks).toBe(true);
       expect(out.mediaReleases).toBe(true);
+      expect(out.rhythms).toBe(true);
     });
 
     it('still writes the categories the body did name', async () => {

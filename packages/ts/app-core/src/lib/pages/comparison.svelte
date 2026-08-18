@@ -59,13 +59,16 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { comparisonEditPatch, EditComparisonForm, INVITE_MAX } from '$lib/comparison-forms.js';
 	import { comparisons } from '$lib/comparisons.svelte.js';
+	import { isGone } from '$lib/api-errors.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import {
+		canStepOut,
 		invitedAs,
 		isOwnedBy,
 		isPendingFor,
 		isWatchingOnly,
 		memberUnit,
+		NOT_HERE_ANYMORE,
 		seriesColors,
 		viewerRow
 	} from '$lib/comparison-view.js';
@@ -74,6 +77,7 @@
 	import BackButton from '$lib/components/back-button.svelte';
 	import BindTrackerModal from '$lib/components/comparisons/bind-tracker-modal.svelte';
 	import ComparisonToday from '$lib/components/comparisons/comparison-today.svelte';
+	import SeriesTrouble from '$lib/components/comparisons/series-trouble.svelte';
 	import { memberAvatars } from '$lib/components/comparisons/member-avatars.svelte.js';
 
 	let { id }: { id: string } = $props();
@@ -100,6 +104,11 @@
 	// because `comparison.owner` is the historical creator and may name somebody who
 	// has since left. Named for what it gates so it cannot drift back.
 	const canManage = $derived(!!comparison && isOwnedBy(comparison, currentUserId));
+	/** Whether stepping out is offered at all. The server refuses it to the
+	 *  CREATOR alone, who ends it instead, so `canStepOut` reads `owner` — the one
+	 *  question on this page that field is the right answer to, and deliberately
+	 *  not `canManage` above, which an heir steward also has. */
+	const canLeave = $derived(!!comparison && canStepOut(comparison, currentUserId));
 	const mine = $derived(comparison ? viewerRow(comparison, currentUserId) : undefined);
 	const pending = $derived(!!comparison && isPendingFor(comparison, currentUserId));
 	/** In, and reading without contributing — the one state binding a tracker is
@@ -112,6 +121,17 @@
 	const res = $derived(
 		view === 'ready' && comparison && joined ? comparisons.series(id, from, to) : undefined
 	);
+
+	/**
+	 * The chart's read is OVER and there is nothing to draw — a failure, as
+	 * opposed to a load still in flight, which `res` alone cannot tell apart
+	 * because both are `undefined`.
+	 *
+	 * `null` is deliberately not this. That is the settled "no comparison backend
+	 * in this mode", and the answer to it is to draw nothing at all rather than to
+	 * report a failure — the same distinction the member list below already draws.
+	 */
+	const seriesFailed = $derived(res === undefined && comparisons.seriesSettled(id, from, to));
 
 	const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
 	const nameOf = (u: PublicUser) => (u.id === currentUserId ? 'You' : firstName(u.name));
@@ -232,7 +252,7 @@
 				await comparisons.update(id, patch);
 				editOpen = false;
 			} catch (e) {
-				toast.error(errorMessage(e, "Couldn't save that just now."));
+				toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't save that just now."));
 			}
 		}
 	});
@@ -305,7 +325,7 @@
 			toast.success(chosen.length === 1 ? 'Offer sent.' : `${chosen.length} offers sent.`);
 			inviteOpen = false;
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't send those just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't send those just now."));
 		} finally {
 			inviting = false;
 		}
@@ -327,7 +347,7 @@
 			acceptOpen = false;
 			toast.success(trackerId ? "You're in 🧡" : "You're watching along 🧡");
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		} finally {
 			accepting = false;
 		}
@@ -338,7 +358,7 @@
 			await comparisons.decline(id);
 			void goto(resolve('/social'), { replaceState: true });
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't respond just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't respond just now."));
 		}
 	}
 
@@ -362,7 +382,7 @@
 			rebindOpen = false;
 			toast.success(wasWatching ? "You're comparing alongside them now 🧡" : 'Tracker set.');
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't change that just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't change that just now."));
 		} finally {
 			rebinding = false;
 		}
@@ -373,7 +393,7 @@
 			await comparisons.leave(id);
 			void goto(resolve('/social'), { replaceState: true });
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't step out just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't step out just now."));
 		}
 	}
 
@@ -382,7 +402,7 @@
 			await comparisons.remove(id);
 			void goto(resolve('/social'), { replaceState: true });
 		} catch (e) {
-			toast.error(errorMessage(e, "Couldn't delete that just now."));
+			toast.error(isGone(e) ? NOT_HERE_ANYMORE : errorMessage(e, "Couldn't delete that just now."));
 		}
 	}
 </script>
@@ -519,9 +539,7 @@
 					aria-label="How far back to look"
 				/>
 
-				{#if res === undefined}
-					<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
-				{:else if res}
+				{#if res}
 					<!-- The label names who is actually PLOTTED, which is the people
 					     contributing a series — a watcher has none, so "everyone watching"
 					     named precisely the members absent from this chart, and a screen
@@ -540,6 +558,13 @@
 						ariaLabel={`${comparison.name} per day for everyone putting one in, last ${windowDays} days`}
 						class="h-56"
 					/>
+				{:else if seriesFailed}
+					<!-- Ordered ahead of the skeleton on purpose: both states read
+					     `undefined` off `res`, and the skeleton is only honest while
+					     something is still on its way. -->
+					<SeriesTrouble comparisonId={id} what={`the last ${windowDays} days`} />
+				{:else if res === undefined}
+					<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
 				{/if}
 
 				<!-- Everyone in it, in the order the server sent them. Never sorted. -->
@@ -579,7 +604,7 @@
 		<!-- A component renders only when it has something to do: a viewer who has
 		     not answered yet manages nothing and has nothing to step out of, so this
 		     is not an empty toolbar under their invitation. -->
-		{#if canManage || (mine && joined && comparison.owner !== currentUserId)}
+		{#if canManage || (mine && joined && canLeave)}
 			<section class="mt-7 flex flex-col items-start gap-1">
 				{#if canManage}
 					<Button variant="ghost" class="gap-1.5" onclick={openEdit}>
@@ -600,11 +625,13 @@
 				{/if}
 				<!-- Leaving is always one tap away, and it never asks why — including for
 				     an HEIR steward, who can edit this one but never asked to look after
-				     it. `owner` is legitimate here and nowhere else on this page: the
-				     server refuses the exit to the CREATOR alone (they delete instead),
-				     and that field is exactly who the creator is. Management stays gated
-				     on the viewer's own role, which is stewardship and a different fact. -->
-				{#if mine && joined && comparison.owner !== currentUserId}
+				     it. `canStepOut` reads `owner`, which is legitimate here and nowhere
+				     else on this page: the server refuses the exit to the CREATOR alone
+				     (they delete instead), and that field is exactly who the creator is.
+				     Management stays gated on the viewer's own role, which is stewardship
+				     and a different fact. The predicate is shared with the
+				     watching-together page, which had the same rule and no gate at all. -->
+				{#if mine && joined && canLeave}
 					<Button
 						variant="ghost"
 						class="gap-1.5 text-muted-foreground"

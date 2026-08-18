@@ -34,14 +34,49 @@ Three consequences worth stating out loud:
 - **Edits are retroactive AND future.** Any date key can be set. There is no
   "today only" write path, because remembering yesterday is the ordinary case
   and forbidding it would make the honest number the hard one to record.
-- **A write REPLACES the blob wholesale**, never a nested merge. A merge cannot
+- **An EDIT replaces the blob wholesale**, never a nested merge. A merge cannot
   express deletion, so removing a day would silently keep it. Whole-blob writes
-  are what make "I logged that on the wrong date" fixable.
+  are what make "I logged that on the wrong date" fixable. A TAP is the one
+  exception, and has its own door — see below.
 
 Days are LOCAL days. `localDayISO()` is the one canonical helper, and both the
 capture table and the heatmap bucket through it. `new Date().toISOString()
 .slice(0, 10)` is the UTC day, and using it lands an evening action on
 tomorrow's cell for everybody west of UTC.
+
+### The tap is a delta, not a write
+
+`POST /tracker/:id/log { delta, date?, tz? }` moves ONE day by a signed amount,
+server-side, in one transaction — and it exists because the whole-blob rule
+above cannot express a tap safely.
+
+Replacing the series means reading it, adding one, and writing it back. Two taps
+that both read `3` both write `4`, and one of them is simply gone. That is not a
+theoretical race: a phone widget, a browser tab and a chat bot can all log the
+same glass of water in the same second, and the whole point of the bot is that it
+acts while the person is somewhere else. So the arithmetic happens where the data
+is, and the response is what the day now reads rather than what the client
+guessed.
+
+Four rules every door agrees on, stated once here and once on
+`LogTrackerRequest`:
+
+- **`delta` is signed.** Negative is the undo of a mis-tap, not a second verb, so
+  nothing has to remember the previous value.
+- **The result floors at 0.** A tracker counts doings; -1 pushups is not a
+  reading, and clamping makes over-undoing harmless rather than inexplicable.
+- **A result of 0 REMOVES the day key**, so an over-undone day reads as
+  un-logged — which is what the heatmap's empty cell already means — rather than
+  as a deliberate zero.
+- **Manual trackers only.** A `derived` tracker's days are computed from its
+  signal spec on every read, so a written value would be overwritten by
+  arithmetic; an `external` one belongs to the caller that ingests it. "Manual"
+  is judged the way `TrackerSource` judges it — absent, `manual`, or the legacy
+  `self` — so trackers made before that rename stay tappable.
+
+Everything else still goes through the wholesale write: an edit made in a form,
+a retroactive correction, a deleted day. The delta is for the gesture that says
+"one more", and nothing else.
 
 ## Where the numbers come from
 

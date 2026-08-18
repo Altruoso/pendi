@@ -333,7 +333,7 @@
 			<CycleBandChart
 				data={byRange(youTimeDays)}
 				band={youBand}
-				color="var(--kind-personal)"
+				color="var(--kind-personal-mark)"
 				{today}
 				marked={todayMarked}
 				aboveOk
@@ -349,7 +349,7 @@
 			<CycleBandChart
 				data={byRange(socialDays)}
 				band={socialBand}
-				color="var(--kind-connection)"
+				color="var(--kind-connection-mark)"
 				{today}
 				marked={todayMarked}
 				onSelect={openQuota('social')}
@@ -364,7 +364,7 @@
 			<CycleBandChart
 				data={byRange(obligatedDays)}
 				band={{ min: 0, max: obligatedCeiling }}
-				color="var(--kind-work)"
+				color="var(--kind-work-mark)"
 				{today}
 				marked={todayMarked}
 				mode="ceiling"
@@ -381,7 +381,7 @@
 			<CycleBandChart
 				data={byRange(leisureDays)}
 				band={leisureBand}
-				color="var(--leisure)"
+				color="var(--leisure-mark)"
 				{today}
 				marked={todayMarked}
 				onSelect={openQuota('leisure')}
@@ -396,7 +396,7 @@
 			<CycleBandChart
 				data={byRange(mindDays)}
 				band={{ min: 0 }}
-				color="var(--mind)"
+				color="var(--mind-mark)"
 				{today}
 				marked={todayMarked}
 				aboveOk
@@ -414,7 +414,7 @@
 				dots={byRange(movementCommitted)}
 				dotLabel="committed"
 				band={movementBand}
-				color="var(--kind-movement)"
+				color="var(--kind-movement-mark)"
 				{today}
 				marked={todayMarked}
 				aboveOk

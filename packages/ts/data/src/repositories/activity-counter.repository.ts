@@ -67,6 +67,41 @@ export class ActivityCounterRepository extends BaseRepository {
     return out;
   }
 
+  /**
+   * The most recent LOCAL DAY this (user, kind, ref) saw any activity, or
+   * `undefined` when it has never been written.
+   *
+   * Fills `MediaComparisonMemberProgress.lastWatchedDay` (`@pendi/types`), and a
+   * DAY is the finest truth there is to fill it with: this table buckets by the
+   * acting user's own local day and keeps no clock time, so anything typed as a
+   * timestamp downstream would be inventing precision.
+   *
+   * `ORDER BY day DESC LIMIT 1` rather than an aggregate — `day` is a
+   * `YYYY-MM-DD` string, whose lexicographic order IS its chronological order,
+   * and the sort runs straight down `activity_counter_key`'s
+   * `(user, kind, ref, day)` prefix. The "sort in TS" rule the two series
+   * readers above follow is about ordering an AGGREGATE; there is none here.
+   *
+   * **`undefined` is not "never did this".** A row marked before this capture
+   * existed, or through a path that did not write it, leaves nothing behind —
+   * which is why the wire field it feeds is optional and why nothing may render
+   * its absence, or its age, as a lapse.
+   */
+  async lastDay(
+    userId: string,
+    kind: string,
+    ref: string,
+  ): Promise<string | undefined> {
+    const [rows] = await this.db.query<[Array<{ day?: string }>]>(
+      `SELECT day FROM activity_counter
+         WHERE user = $u AND kind = $k AND ref = $r
+         ORDER BY day DESC LIMIT 1;`,
+      { u: userId, k: kind, r: ref },
+    );
+    const day = rows?.[0]?.day;
+    return typeof day === "string" ? day : undefined;
+  }
+
   /** BATCHED per-ref series for a kind over [from, to] — one round-trip instead of
    *  one query per ref (a "family"/"any anime" tracker folds many refs). With
    *  `refs` non-empty: `ref → day → count`, every requested ref present (empty when

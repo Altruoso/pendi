@@ -38,7 +38,14 @@ import {
 import { UserResolver } from '../db/user-resolver.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TrackerService } from '../tracker/tracker.service';
+// `stewardOf` moved beside the two audience rules it is computed from, because
+// media comparisons derive stewardship from the same three columns and a second
+// copy would be a second answer to "who may act". Re-exported below so the
+// symbol stays importable from where it has always lived.
+import { stewardOf } from './comparison-audience';
 import { ComparisonFanoutService } from './comparison-fanout.service';
+
+export { stewardOf };
 
 const nowIso = (): string => new Date().toISOString();
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -440,6 +447,18 @@ export class TrackerComparisonsService {
    * Swap which of your own trackers feeds this comparison — and, if you were
    * only watching, become a participant in the same act.
    *
+   * **This is something a MEMBER does, so an unanswered invitation is refused
+   * here.** {@link ComparisonMemberRepository.bind} writes `kind: 'participant'`
+   * in the same statement as the tracker, which is right for somebody who is
+   * already in and wrong for a PENDING row: that row records what was OFFERED
+   * until it is answered, and overwriting it would take the watcher door away
+   * from somebody who was invited to watch — converting them into a member whose
+   * days are on show without them ever agreeing to be seen. Refusing costs that
+   * person nothing, because binding never touches `status`: a pending bind left
+   * them exactly as pending as it found them, out of every series and out of
+   * {@link series} itself. The one act that settles the arrangement is
+   * {@link accept}, and it carries a `trackerId` of its own.
+   *
    * Ownership is re-checked here and not just on accept: the bind is the ONLY
    * thing that decides whose series other people see.
    *
@@ -457,6 +476,11 @@ export class TrackerComparisonsService {
     req: BindComparisonTrackerRequest,
   ): Promise<TrackerComparison> {
     const ctx = await this.loadForMember(userId, id);
+    if (ctx.me.status !== 'accepted') {
+      throw new BadRequestException(
+        'Accept the invitation first — the same tracker can come with it.',
+      );
+    }
     await this.requireOwnTracker(userId, req.trackerId);
     await this.members.bind(id, userId, req.trackerId);
 
@@ -1155,70 +1179,6 @@ export class TrackerComparisonsService {
       /* best-effort */
     }
   }
-}
-
-/**
- * Who currently looks after a comparison.
- *
- * Normally the person who started it. But a circle-scope comparison's owner is
- * live only while they are still in its circle, and when they leave, every
- * owner-only act — rename, retarget, invite, delete — would otherwise belong to
- * somebody no living member can reach. The comparison would sit in the circle
- * as an unadministerable fixture until the circle itself was deleted, and the
- * survivors' only move would be to leave it one at a time. PRODUCT.md's "Pendi
- * proposes; the person decides" does not survive a shared artifact nobody can
- * decide anything about.
- *
- * So stewardship is DERIVED, not transferred: when the recorded owner is not
- * live, it falls to the earliest-joined member who is (ties broken by user id,
- * so every caller and every viewer computes the same answer). Three properties
- * follow, and each of them is why this is derivation rather than a write:
- *
- *  - **It is reversible.** An owner who rejoins the circle is steward again,
- *    which is exactly how the rest of this feature treats a relationship coming
- *    back. A persisted hand-over would make a temporary absence permanent.
- *  - **It cannot be missed.** A transfer only fires on the departures somebody
- *    remembered to hook; this is a function of the current state, so it is
- *    already correct for every route out of a circle, present and future.
- *  - **It fits the frozen contract.** `tracker_comparison.owner` is documented
- *    as the CREATOR and is what account deletion purges by;
- *    `TrackerComparisonRepository` offers no way to write it, and inventing one
- *    would change what purge means. See the hand-off: a persisted transfer is a
- *    foundation decision, not this track's.
- *
- * When nobody is live, the creator is returned — no living person matches it,
- * so nothing is administerable, which is the honest answer for a comparison
- * with nobody left in it. The circle cascade and the account purge collect it.
- *
- * **A WATCHER is as eligible as anybody, and the filter below deliberately does
- * not mention `kind`.** Stewardship and kind are independent axes (see
- * `ComparisonRole`): one is who may rename, retarget, invite and delete, the
- * other is who is in the numbers, and stewardship grants no access to anybody's
- * days — `kind` alone gates those. Skipping watchers would mean a comparison
- * whose only live members are watchers has no reachable steward and can never
- * be renamed or deleted, which is precisely the unadministerable fixture this
- * function exists to prevent. That arrangement is not exotic: one person
- * logging with everybody else keeping them honest is what `inviteAs: "watcher"`
- * is FOR, and it becomes watchers-only the moment the one participant's
- * friendship lapses.
- *
- * This is the rule `ComparisonRole` and `UpdateComparisonRequest` publish to
- * clients, and the one `TrackerComparisonRepository.patch` names as its caller;
- * all three say steward rather than owner because of what happens here.
- */
-export function stewardOf(
-  comparison: Pick<TrackerComparisonRow, 'owner'>,
-  members: readonly ComparisonMemberRow[],
-  live: ReadonlySet<string>,
-): string {
-  if (live.has(comparison.owner)) return comparison.owner;
-  const heir = members
-    .filter((m) => m.status === 'accepted' && live.has(m.user))
-    .sort(
-      (a, b) =>
-        a.joinedAt.localeCompare(b.joinedAt) || a.user.localeCompare(b.user),
-    )[0];
-  return heir?.user ?? comparison.owner;
 }
 
 /**

@@ -52,6 +52,14 @@ import type {
   MediaKind,
   MediaSearchResponse,
   ChatCard,
+  Tracker,
+  LogTrackerRequest,
+  LogTrackerResponse,
+  LiveFocusSession,
+  StartFocusRequest,
+  StopFocusRequest,
+  StopFocusResponse,
+  MutualFreeWindow,
 } from "@pendi/types";
 
 export interface PlansPort {
@@ -287,6 +295,60 @@ export interface GameClassifierPort {
   classify(title: string): Promise<ClassifyGameResponse>;
 }
 
+/** Named metrics and their series. `log` moves ONE day by a signed amount in a
+ *  single transaction — never read-modify-write, which loses concurrent taps. */
+export interface TrackersPort {
+  list(userId: string): Promise<Tracker[]>;
+  log(
+    userId: string,
+    id: string,
+    req: LogTrackerRequest,
+  ): Promise<LogTrackerResponse>;
+}
+
+/**
+ * The live pomodoro. Start and stop only — deliberately no pause/resume.
+ *
+ * Every tool needs a manual door, but not every manual action needs a tool: a
+ * pause is a sub-second press on a timer the person is already looking at, and
+ * routing it through a language model adds a round trip, a confirmation and a
+ * whole class of misunderstanding to a gesture that was instant. See docs/BOT.md
+ * § "Why there will be no pause_focus LLM tool".
+ */
+export interface FocusPort {
+  get(userId: string): Promise<LiveFocusSession | null>;
+  start(userId: string, req: StartFocusRequest): Promise<LiveFocusSession>;
+  stop(userId: string, req: StopFocusRequest): Promise<StopFocusResponse>;
+}
+
+/**
+ * What a runtime throws from a port it cannot actually serve — today only
+ * {@link FocusPort}, on a standalone profile with no Pendi server behind it.
+ *
+ * It exists so that "this device can't do that" and "that went wrong" stay
+ * distinguishable. The focus tools catch exactly THIS and answer in words; a
+ * blanket try/catch in its place would swallow the errors that carry real
+ * meaning — a `FOCUS_ALREADY_ACTIVE` conflict is something the model must hear
+ * and relay, not something to paper over with an apology about connectivity.
+ */
+export class PortUnavailableError extends Error {
+  constructor(message = "That needs a Pendi server connection.") {
+    super(message);
+    this.name = "PortUnavailableError";
+  }
+}
+
+/** Friends, and when two people are both free. Free/busy only — never a block
+ *  title, because "when are you free" must not become "what are you doing". */
+export interface SocialAvailabilityPort {
+  listFriends(userId: string): Promise<Array<{ id: string; name: string }>>;
+  mutualAvailability(
+    userId: string,
+    otherId: string,
+    days?: number,
+  ): Promise<MutualFreeWindow[]>;
+}
+
 export interface WeatherPort {
   forLocationOnDate(
     location: GeoLocation,
@@ -328,6 +390,20 @@ export interface ToolCtx {
   projects: ProjectsPort;
   weather: WeatherPort;
   mediaSearch: MediaSearchPort;
+  trackers: TrackersPort;
+  focus: FocusPort;
+  /**
+   * Friends and mutual free time — OPTIONAL, like `health`, because it is the
+   * one port a runtime can genuinely lack rather than merely stub.
+   *
+   * Other people's calendars live on a server by definition: an on-device
+   * profile has no friends list to read and nothing to intersect, so the tool
+   * that needs this says "that needs a server connection" and returns a normal
+   * outcome. A required port would force that runtime to supply a fake one, and
+   * a fake would answer "you have no mutual free time" — which is a wrong
+   * answer, not a missing feature.
+   */
+  social?: SocialAvailabilityPort;
 }
 
 /** What a tool run hands back to the loop + the UI chips. */
@@ -340,6 +416,20 @@ export interface ToolOutcome {
   mutatedDate?: string;
   /** Rich card for the chat UI only — the model never sees it. */
   card?: ChatCard;
+  /**
+   * Extra input to freeze into a PREVIEW card's commit call, merged over the
+   * arguments the model sent.
+   *
+   * It exists for the facts a tool learns while building the preview that the
+   * model never supplied and could not have — chiefly WHICH row was previewed.
+   * A per-card Confirm replays the frozen input verbatim, so without this the
+   * commit re-resolves the target and can act on a different one than the
+   * person reviewed (`stop_focus` and a timer that turned over between the two).
+   *
+   * Ignored on any outcome whose card is not a preview: there is no commit to
+   * carry it, and a committed card is already the record of what happened.
+   */
+  commitInput?: Record<string, unknown>;
 }
 
 export interface LlmTool {

@@ -15,7 +15,7 @@
 		data,
 		band,
 		unit = 'h',
-		color = 'var(--kind-rest)',
+		color = 'var(--kind-rest-mark)',
 		today,
 		marked,
 		mode = 'band',
@@ -31,7 +31,13 @@
 		/** Comfort band in minutes; `max` omitted → open-topped (a floor). */
 		band: { min: number; max?: number; target?: number };
 		unit?: 'h' | 'min';
-		/** Any CSS color — usually a `var(--kind-*)` token. */
+		/** Any CSS color, but it is drawn as a MARK: the bars carry their meaning
+		 *  alone, so this owes 3:1 against the surface and takes a member of the
+		 *  `-mark` family — `var(--kind-*-mark)`, `var(--leisure-mark)`,
+		 *  `var(--mind-mark)` — never the raw hue beside it, which is tuned as a
+		 *  block tint to sit UNDER text and falls short of that floor for four of
+		 *  the six kinds. Every caller passes one; see DESIGN.md § "Accent
+		 *  presets". */
 		color?: string;
 		/** ISO date to mark as today — drives the "Today" label on the rail. */
 		today?: string;

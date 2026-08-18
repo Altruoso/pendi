@@ -8,7 +8,9 @@ import {
   ExamPlan,
   ExamSlot,
   ExamSlotInput,
+  MediaComparison,
   NotificationPrefs,
+  UpdateMediaComparisonRequest,
   UpdateExamPlanRequest,
   UpdateNotificationPrefsRequest,
   UpdateProjectMemberRequest,
@@ -190,12 +192,16 @@ describe("UpdateExamPlanRequest.examDate — a date entered by mistake", () => {
  * The same `.partial()` + `.default()` trap, at the one live site the first
  * sweep did not reach.
  *
- * `NotificationPrefs.partial().parse({ messages: false })` returns all TWELVE
- * keys at their defaults, and `NotificationsService.setPrefs` layers what it is
+ * `NotificationPrefs.partial().parse({ messages: false })` returns EVERY key at
+ * its default, and `NotificationsService.setPrefs` layers what it is
  * handed over what is stored — so naming one category reset every other one:
- * the three opt-INs forced off, and anything the user had silenced resurrected
- * to `true`, which `resolveNotificationPrefs` cannot repair because a written
+ * the opt-INs forced off, and anything the user had silenced resurrected to
+ * `true`, which `resolveNotificationPrefs` cannot repair because a written
  * `true` is an explicit answer rather than an absence.
+ *
+ * The count grows with the schema, and the growth is the hazard: `chatNudges`
+ * arrived opt-IN, so the same bug now also silently un-links somebody's chat
+ * channel from a request that never mentioned it.
  */
 describe("UpdateNotificationPrefsRequest — absent means absent", () => {
   it("carries only the categories the caller named", () => {
@@ -206,11 +212,12 @@ describe("UpdateNotificationPrefsRequest — absent means absent", () => {
   });
 
   it("is what NotificationPrefs.partial() is not", () => {
-    // The comparison IS the test: the shape that looks right returns twelve
-    // decisions nobody made.
+    // The comparison IS the test: the shape that looks right returns a full
+    // blob of decisions nobody made. Counted off the schema rather than
+    // hardcoded, so adding a key cannot quietly weaken this to a subset check.
     expect(
       Object.keys(NotificationPrefs.partial().parse({ messages: false })),
-    ).toHaveLength(12);
+    ).toHaveLength(Object.keys(NotificationPrefs.shape).length);
     expect(
       Object.keys(UpdateNotificationPrefsRequest.parse({ messages: false })),
     ).toHaveLength(1);
@@ -443,5 +450,74 @@ describe("the ones that stay merely optional, and why", () => {
     expect(UpdateTrackedRequest.safeParse({ imageUrl: null }).success).toBe(
       false,
     );
+  });
+
+  it("UpdateTrackedRequest keeps openToCompany a plain boolean, not a clearable", () => {
+    // Absent and `false` already mean the same thing to every reader, so a
+    // third spelling would be a third state nobody needs. What matters is that
+    // `false` is REPRESENTABLE: withdrawing consent has to keep working, and a
+    // set-only flag is a privacy switch with no off.
+    expect(
+      UpdateTrackedRequest.safeParse({ openToCompany: null }).success,
+    ).toBe(false);
+    expect(UpdateTrackedRequest.parse({ openToCompany: false })).toEqual({
+      openToCompany: false,
+    });
+    expect(UpdateTrackedRequest.parse({ openToCompany: true })).toEqual({
+      openToCompany: true,
+    });
+  });
+});
+
+describe("UpdateMediaComparisonRequest — the display, and only the display", () => {
+  it("clears imageUrl with an explicit null", () => {
+    // Absent leaves the shared art alone; `null` drops it and every client
+    // falls back to whatever the viewer's own row shows. Without the clear
+    // there is no way back from a snapshot taken off a row that had bad art.
+    threeBranches(UpdateMediaComparisonRequest, "imageUrl", "https://x/y.jpg");
+  });
+
+  it("keeps title un-clearable — a comparison with no title is not one", () => {
+    expect(
+      UpdateMediaComparisonRequest.safeParse({ title: null }).success,
+    ).toBe(false);
+    expect(UpdateMediaComparisonRequest.safeParse({ title: "" }).success).toBe(
+      false,
+    );
+    expect(UpdateMediaComparisonRequest.parse({ title: "Frieren" }).title).toBe(
+      "Frieren",
+    );
+  });
+
+  it("borrows the entity's own field schemas rather than restating them", () => {
+    // Same object on both doors, so a bound can never drift between what a
+    // comparison stores and what an edit accepts.
+    expect(UpdateMediaComparisonRequest.shape.title.unwrap()).toBe(
+      MediaComparison.shape.title,
+    );
+  });
+
+  /**
+   * The load-bearing absence. A steward may refresh what the group READS and
+   * nothing about WHAT is being compared: repointing a comparison at a
+   * different title would retarget every other member's consent at something
+   * they never agreed to watch, exactly as swapping its audience would.
+   */
+  it("cannot patch the title's identity, by any spelling", () => {
+    for (const field of ["mediaKind", "provider", "externalId", "url"]) {
+      expect(
+        field in UpdateMediaComparisonRequest.shape,
+        `UpdateMediaComparisonRequest must not expose ${field}`,
+      ).toBe(false);
+    }
+    // Zod strips unknown keys rather than throwing, so the proof that it is
+    // unpatchable is that the key does not survive the parse into the payload
+    // a service would spread into a MERGE.
+    const parsed = UpdateMediaComparisonRequest.parse({
+      title: "Frieren",
+      provider: "anilist",
+      externalId: "999",
+    }) as Record<string, unknown>;
+    expect(parsed).toEqual({ title: "Frieren" });
   });
 });

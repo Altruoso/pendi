@@ -14,6 +14,9 @@ import {
   TrackerGroupRepository,
   TrackerComparisonRepository,
   ComparisonMemberRepository,
+  MediaComparisonRepository,
+  MediaComparisonMemberRepository,
+  CardImageRepository,
   ActivityCounterRepository,
   DashboardRepository,
   DayCopyRepository,
@@ -73,6 +76,8 @@ import {
   CalendarSourceRepository,
   ExternalEventRepository,
   PlanConflictDecisionRepository,
+  IntegrationLinkRepository,
+  FocusStateRepository,
 } from '@pendi/data';
 import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
@@ -94,6 +99,9 @@ const simpleRepos = [
   TrackerGroupRepository,
   TrackerComparisonRepository,
   ComparisonMemberRepository,
+  MediaComparisonRepository,
+  MediaComparisonMemberRepository,
+  CardImageRepository,
   ActivityCounterRepository,
   ReminderRepository,
   FocusSessionRepository,
@@ -150,6 +158,8 @@ const simpleRepos = [
   CalendarSourceRepository,
   ExternalEventRepository,
   PlanConflictDecisionRepository,
+  IntegrationLinkRepository,
+  FocusStateRepository,
 ] as const;
 
 /**

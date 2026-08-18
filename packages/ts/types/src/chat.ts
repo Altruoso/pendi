@@ -26,6 +26,14 @@ export const ChatCardAnchor = z.enum([
   "project",
   "settings",
   "profile",
+  // A named metric and its series, and the live pomodoro. Both are anchors in
+  // their own right rather than borrowings: a tracker log filed under `rhythm`
+  // would offer an "Edit in form" button that opens the rhythm editor and
+  // matches on LABEL, so it lands on somebody's unrelated rhythm or nowhere at
+  // all, and a timer filed under `settings` refreshes the settings pane while
+  // the timer it changed sits somewhere else. See docs/BOT.md.
+  "tracker",
+  "focus",
 ]);
 export type ChatCardAnchor = z.infer<typeof ChatCardAnchor>;
 
@@ -371,6 +379,51 @@ export const RealtimeEvent = z.discriminatedUnion("type", [
    *  for both — splitting them would leak WHICH member logged to everyone on
    *  the stream. */
   z.object({ type: z.literal("comparison.changed"), comparisonId: z.string() }),
+  /**
+   * A MEDIA comparison the user takes part in moved: membership, settings, or a
+   * member marking progress on the title bound to it.
+   *
+   * Its own event rather than a second publisher of `comparison.changed`,
+   * because that event's `comparisonId` addresses `tracker_comparison`. One
+   * event carrying ids from two tables would hand every client an id it cannot
+   * tell apart, and the refetch it triggers would go to the wrong endpoint —
+   * silently, since a miss looks like a comparison that was deleted.
+   *
+   * Coarse like its neighbour, and deliberately ONE event for membership and
+   * progress alike: splitting them would leak WHICH member just watched an
+   * episode to everyone on the stream.
+   *
+   * **Live on both ends**, like `comparison.changed` directly above.
+   * `MediaComparisonFanoutService` emits it on every membership change, and on
+   * the two app write paths that move where a member stands: an episode marked,
+   * and the copy untracked, which moves that member's position to nowhere. The
+   * read that resolves that second audience is
+   * `MediaComparisonMemberRepository.listByMedia`, which the fan-out now calls
+   * in production. The receiving end is `media-comparisons.svelte.ts`, which
+   * calls `onLive('media.comparison.changed')` and refetches the single
+   * comparison the id names.
+   *
+   * Two PUBLISH-side gaps remain, and each is easy to mistake for done: the
+   * `mark_watched` chat tool writes through the repository and never passes the
+   * controller that announces, and the lazy episode-count heal stamps
+   * `completedAt` and announces nothing. Both are named in docs/MESSAGING.md.
+   * Neither is a hole in this variant's delivery — a cue that IS published
+   * arrives — so a client may rely on it and refetch.
+   */
+  z.object({
+    type: z.literal("media.comparison.changed"),
+    comparisonId: z.string(),
+  }),
+  /** The signed-in user's LIVE focus timer moved: started, paused, resumed,
+   *  re-pointed or stopped — from another device, or from a chat platform.
+   *  Payload-less on purpose, and doubly so here: a timer's meaning is derived
+   *  from the stored row and one clock, so a client that patched from an event
+   *  would be counting on its own again. Refetch `GET /focus/live`. */
+  z.object({ type: z.literal("focus.changed") }),
+  /** The user's linked chat-platform accounts changed — a new link approved, or
+   *  one revoked (possibly by an approval that MOVED it to another account).
+   *  Payload-less: refetch `GET /integrations`. */
+  z.object({ type: z.literal("integrations.changed") }),
 ]);
 export type RealtimeEvent = z.infer<typeof RealtimeEvent>;
 

@@ -62,6 +62,10 @@ import { updateUnderstandingTool } from "./update-understanding.llm.tool";
 import { setAboutYouTool } from "./set-about-you.llm.tool";
 import { setBreaksTool } from "./set-breaks.llm.tool";
 import { markWatchedTool } from "./mark-watched.llm.tool";
+import { logTrackerTool } from "./log-tracker.llm.tool";
+import { startFocusTool } from "./start-focus.llm.tool";
+import { stopFocusTool } from "./stop-focus.llm.tool";
+import { getMutualAvailabilityTool } from "./get-mutual-availability.llm.tool";
 
 export type { LlmTool, ToolCtx, ToolOutcome } from "./types";
 
@@ -123,6 +127,15 @@ export const LLM_TOOLS: LlmTool[] = [
   setAboutYouTool,
   setBreaksTool,
   markWatchedTool,
+  // Trackers, the live timer, and mutual free time — the capabilities a chat
+  // platform reaches through a bot, each one a door onto something the app
+  // already does by hand. `get_mutual_availability` carries no `confirm`
+  // because it writes nothing, which is also what keeps it out of
+  // COMMITTABLE_TOOLS below.
+  logTrackerTool,
+  startFocusTool,
+  stopFocusTool,
+  getMutualAvailabilityTool,
 ];
 
 export const CHAT_TOOLS: Anthropic.Tool[] = LLM_TOOLS.map((t) => t.declaration);

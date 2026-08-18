@@ -7,7 +7,7 @@ import type {
 } from '@pendi/data';
 
 /**
- * The consent vocabulary of a comparison, as two pure functions.
+ * The consent vocabulary of a comparison, as three pure functions.
  *
  * They are free functions taking their dependencies as an argument, rather than
  * methods on the service that composes them, so the rule can be read and TESTED
@@ -18,7 +18,7 @@ import type {
  * not the comparisons service, owns them is a dependency cycle, and that story
  * is told where it belongs, in `comparison-fanout.module.ts`.
  *
- * The split between the two matters and is easy to get backwards:
+ * The split between the first two matters and is easy to get backwards:
  *
  *  - {@link liveMemberIds} is ABSOLUTE and viewer-independent — "is this person
  *    still in this comparison's audience at all". It decides who may open the
@@ -27,11 +27,48 @@ import type {
  *    THIS one see". Only blocks make the two differ, and they must: a block is
  *    between two people, and it cannot be allowed to evict either of them from
  *    a circle they both still belong to.
+ *
+ * {@link stewardOf} sits beside them because it answers the third question the
+ * same rows decide — "who may act on this" — and it reads nothing the other two
+ * do not.
+ *
+ * **All three are generic over WHICH comparison, and that is deliberate rather
+ * than incidental.** Tracker comparisons and media comparisons are two subjects
+ * under one consent model (docs/COMPARISONS.md), so the parameters below name
+ * only the columns each function actually reads: a scope, an audience id, an
+ * owner, and — off a member row — a user, a status and a joined-at. Both
+ * features' rows satisfy them without either being converted into the other's
+ * shape, which is what keeps a fix to the rule from landing in one feature and
+ * missing the other. Widening these signatures is how the media comparison
+ * reuses this file; a second copy of it would be the drift AI.md's reuse rule
+ * exists to prevent.
  */
 export interface ComparisonAudienceDeps {
   friendships: Pick<FriendshipRepository, 'between'>;
   circleMembers: Pick<CircleMembershipRepository, 'get'>;
 }
+
+/**
+ * The audience columns of a comparison row, whatever its subject — a scope, the
+ * one id that scope reads, and the creator who anchors a friend-scope audience.
+ * `TrackerComparisonRow` and `MediaComparisonRow` both satisfy it structurally.
+ */
+export type ComparisonAudienceRow = Pick<
+  TrackerComparisonRow,
+  'scope' | 'audienceId' | 'owner'
+>;
+
+/** The only column {@link liveMemberIds} reads off a membership row. Named
+ *  rather than taken as a whole row so that "which member table" is not part of
+ *  the consent rule's contract. */
+export type AudienceMemberRow = Pick<ComparisonMemberRow, 'user'>;
+
+/** What {@link stewardOf} additionally needs: whether a member has accepted,
+ *  and when their row started meaning what it means. */
+export type StewardMemberRow = Pick<
+  ComparisonMemberRow,
+  'user' | 'status' | 'joinedAt'
+>;
 
 /**
  * Which members still have LIVE consent — re-derived from the friendship /
@@ -74,8 +111,8 @@ export interface ComparisonAudienceDeps {
  */
 export async function liveMemberIds(
   deps: ComparisonAudienceDeps,
-  comparison: Pick<TrackerComparisonRow, 'scope' | 'audienceId' | 'owner'>,
-  members: readonly ComparisonMemberRow[],
+  comparison: ComparisonAudienceRow,
+  members: readonly AudienceMemberRow[],
 ): Promise<Set<string>> {
   const live = new Set<string>();
   if (comparison.scope === 'circle') {
@@ -158,4 +195,73 @@ export async function visibleMemberIds(
     .catch(() => [...live].filter((id) => id !== viewerId));
   const hidden = new Set(blocked);
   return new Set([...live].filter((id) => !hidden.has(id)));
+}
+
+/**
+ * Who currently looks after a comparison.
+ *
+ * Normally the person who started it. But a circle-scope comparison's owner is
+ * live only while they are still in its circle, and when they leave, every
+ * owner-only act — rename, retarget, invite, delete — would otherwise belong to
+ * somebody no living member can reach. The comparison would sit in the circle
+ * as an unadministerable fixture until the circle itself was deleted, and the
+ * survivors' only move would be to leave it one at a time. PRODUCT.md's "Pendi
+ * proposes; the person decides" does not survive a shared artifact nobody can
+ * decide anything about.
+ *
+ * So stewardship is DERIVED, not transferred: when the recorded owner is not
+ * live, it falls to the earliest-joined member who is (ties broken by user id,
+ * so every caller and every viewer computes the same answer). Three properties
+ * follow, and each of them is why this is derivation rather than a write:
+ *
+ *  - **It is reversible.** An owner who rejoins the circle is steward again,
+ *    which is exactly how the rest of this feature treats a relationship coming
+ *    back. A persisted hand-over would make a temporary absence permanent.
+ *  - **It cannot be missed.** A transfer only fires on the departures somebody
+ *    remembered to hook; this is a function of the current state, so it is
+ *    already correct for every route out of a circle, present and future.
+ *  - **It fits the frozen contract.** `tracker_comparison.owner` and
+ *    `media_comparison.owner` are both documented as the CREATOR and are what
+ *    account deletion purges by; neither repository offers a way to write the
+ *    column, and inventing one would change what purge means.
+ *
+ * When nobody is live, the creator is returned — no living person matches it,
+ * so nothing is administerable, which is the honest answer for a comparison
+ * with nobody left in it. The circle cascade and the account purge collect it.
+ *
+ * **A WATCHER is as eligible as anybody, and the filter below deliberately does
+ * not mention `kind`.** Stewardship and kind are independent axes (see
+ * `ComparisonRole`): one is who may rename, retarget, invite and delete, the
+ * other is who is in the numbers, and stewardship grants no access to anybody's
+ * days or anybody's position — `kind` alone gates those. Skipping watchers
+ * would mean a comparison whose only live members are watchers has no reachable
+ * steward and can never be renamed or deleted, which is precisely the
+ * unadministerable fixture this function exists to prevent. That arrangement is
+ * not exotic: one person logging with everybody else keeping them honest is
+ * what `inviteAs: "watcher"` is FOR, and it becomes watchers-only the moment
+ * the one participant's friendship lapses.
+ *
+ * This is the rule `ComparisonRole`, `UpdateComparisonRequest` and
+ * `UpdateMediaComparisonRequest` publish to clients, and the one both
+ * comparison repositories' `patch` names as its caller; all of them say steward
+ * rather than owner because of what happens here.
+ *
+ * It lives beside {@link liveMemberIds} rather than in either service because
+ * BOTH comparison features derive stewardship the same way, off the same three
+ * columns. A copy in each would be two answers to "who may act", and the first
+ * bug fixed in one of them would stay open in the other.
+ */
+export function stewardOf(
+  comparison: Pick<ComparisonAudienceRow, 'owner'>,
+  members: readonly StewardMemberRow[],
+  live: ReadonlySet<string>,
+): string {
+  if (live.has(comparison.owner)) return comparison.owner;
+  const heir = members
+    .filter((m) => m.status === 'accepted' && live.has(m.user))
+    .sort(
+      (a, b) =>
+        a.joinedAt.localeCompare(b.joinedAt) || a.user.localeCompare(b.user),
+    )[0];
+  return heir?.user ?? comparison.owner;
 }

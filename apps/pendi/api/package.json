@@ -35,6 +35,7 @@
     "@nestjs/schedule": "^6.1.3",
     "@pendi/agent": "workspace:*",
     "@pendi/billing": "workspace:*",
+    "@pendi/card-images": "workspace:*",
     "@pendi/data": "workspace:*",
     "@pendi/engine": "workspace:*",
     "@pendi/events": "workspace:*",

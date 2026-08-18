@@ -4,6 +4,10 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "lib": ["ES2022"],
+    // Tests only: `color.test.ts` reads app.css off disk to walk every real
+    // theme token. Nothing under src/ that ships imports a node builtin — the
+    // engine stays pure and runs on-device unchanged.
+    "types": ["node"],
     "declaration": true,
     "strict": true,
     "esModuleInterop": true,

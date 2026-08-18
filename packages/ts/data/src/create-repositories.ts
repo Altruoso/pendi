@@ -58,6 +58,10 @@ import {
   ComparisonMemberRepository,
   TrackerComparisonRepository,
 } from "./repositories/tracker-comparison.repository";
+import {
+  MediaComparisonMemberRepository,
+  MediaComparisonRepository,
+} from "./repositories/media-comparison.repository";
 import { ActivityCounterRepository } from "./repositories/activity-counter.repository";
 import { DayCopyRepository } from "./repositories/day-copy.repository";
 import { UserRepository } from "./repositories/user.repository";
@@ -99,6 +103,8 @@ import {
   CalendarSourceRepository,
   ExternalEventRepository,
 } from "./repositories/calendar.repository";
+import { IntegrationLinkRepository } from "./repositories/integration-link.repository";
+import { FocusStateRepository } from "./repositories/focus-state.repository";
 
 /** The full repository set over one connection. */
 export interface PendiRepositories {
@@ -132,6 +138,11 @@ export interface PendiRepositories {
    *  per participant recording which of their own trackers feeds it. */
   trackerComparisons: TrackerComparisonRepository;
   comparisonMembers: ComparisonMemberRepository;
+  /** One TITLE watched together, plus the row per member recording which of
+   *  their own playlist rows is bound to it. Same consent machinery as the
+   *  tracker comparison above; different subject. */
+  mediaComparisons: MediaComparisonRepository;
+  mediaComparisonMembers: MediaComparisonMemberRepository;
   activityCounters: ActivityCounterRepository;
   friendships: FriendshipRepository;
   meetups: MeetupRepository;
@@ -174,6 +185,12 @@ export interface PendiRepositories {
   calendarFeeds: CalendarFeedRepository;
   calendarSources: CalendarSourceRepository;
   externalEvents: ExternalEventRepository;
+  /** Chat-platform accounts a person has connected, and the pending approvals
+   *  that become them. */
+  integrationLinks: IntegrationLinkRepository;
+  /** The ONE live pomodoro a person is inside right now — the finished runs it
+   *  leaves behind live in `focusSessions`. */
+  focusState: FocusStateRepository;
 }
 
 export function createRepositories(handle: DbHandle): PendiRepositories {
@@ -227,6 +244,8 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     trackerGroups: new TrackerGroupRepository(handle),
     trackerComparisons: new TrackerComparisonRepository(handle),
     comparisonMembers: new ComparisonMemberRepository(handle),
+    mediaComparisons: new MediaComparisonRepository(handle),
+    mediaComparisonMembers: new MediaComparisonMemberRepository(handle),
     activityCounters: new ActivityCounterRepository(handle),
     friendships: new FriendshipRepository(handle),
     meetups: new MeetupRepository(handle),
@@ -269,5 +288,7 @@ export function createRepositories(handle: DbHandle): PendiRepositories {
     calendarFeeds: new CalendarFeedRepository(handle),
     calendarSources: new CalendarSourceRepository(handle),
     externalEvents: new ExternalEventRepository(handle),
+    integrationLinks: new IntegrationLinkRepository(handle),
+    focusState: new FocusStateRepository(handle),
   };
 }

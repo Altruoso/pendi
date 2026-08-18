@@ -357,13 +357,29 @@ export async function runChatTurn(
           // per-card Confirm re-issues just this one tool with confirm:true —
           // instead of a vague "yes" that would commit every pending preview in
           // the turn (the reported "one confirm added four entries" bug).
+          //
+          // `commitInput` is folded in over the model's arguments so the frozen
+          // call can also carry what the TOOL learned while previewing — which
+          // row it was actually looking at. Without it the commit re-resolves
+          // its target and can act on a different one than the person read.
           const card =
             outcome.card?.kind === "preview"
               ? {
                   ...outcome.card,
                   commit: {
                     tool: tu.name,
-                    input: commitInputFor(tu.name, tu.input),
+                    // The write flag is applied LAST, over the merged
+                    // arguments — so what the tool learned still overrides what
+                    // the model sent, but neither can unset the flag. Merging
+                    // `commitInput` after `commitInputFor` instead would let a
+                    // `confirm: false` freeze a card that commits nothing,
+                    // leaving the gate standing only on the commit sites'
+                    // re-application — which reads as redundant and would take
+                    // the gate with it the day somebody tidies it away.
+                    input: commitInputFor(tu.name, {
+                      ...(tu.input as Record<string, unknown>),
+                      ...(outcome.commitInput ?? {}),
+                    }),
                   },
                 }
               : outcome.card;

@@ -29,12 +29,12 @@
 	<div class="min-w-0 space-y-0.5">
 		{#if level === 3}
 			<h3 class="flex items-center gap-2 font-display text-base font-semibold tracking-tight">
-				{#if Icon}<Icon class="size-4 shrink-0 text-primary" />{/if}
+				{#if Icon}<Icon class="size-4 shrink-0 text-primary-mark" />{/if}
 				{title}
 			</h3>
 		{:else}
 			<h2 class="flex items-center gap-2 font-display text-lg font-semibold tracking-tight">
-				{#if Icon}<Icon class="size-5 shrink-0 text-primary" />{/if}
+				{#if Icon}<Icon class="size-5 shrink-0 text-primary-mark" />{/if}
 				{title}
 			</h2>
 		{/if}

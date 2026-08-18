@@ -338,6 +338,7 @@
 		"@fontsource-variable/inter": "^5.2.8",
 		"@fontsource/atkinson-hyperlegible": "^5.2.8",
 		"@fontsource/opendyslexic": "^5.2.5",
+		"@pendi/engine": "workspace:*",
 		"@storybook/addon-a11y": "^10.5.2",
 		"@storybook/addon-docs": "^10.5.2",
 		"@storybook/addon-svelte-csf": "^5.1.2",

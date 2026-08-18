@@ -37,6 +37,7 @@ import { MediaService } from './media.service';
 import { ReleaseSyncService } from './release-sync.service';
 import { LibraryService } from '../library/library.service';
 import { LedgerService } from '../ledger/ledger.service';
+import { TrackedMediaService } from './tracked-media.service';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (iso: string, n: number) =>
@@ -58,6 +59,20 @@ export class MediaController {
      *  through `syncPursuitFromMedia`, which writes `pursuit.log` directly —
      *  so without this the ledger would show a person LESS than they did. */
     private readonly ledger: LedgerService,
+    /** The two writes that ANNOUNCE where this person stands — an episode
+     *  marked and the copy untracked — go through here rather than through
+     *  `trackedRepo`, because that is where the comparison cue is issued. It is
+     *  the same object a chat turn is handed, so both doors announce alike; see
+     *  {@link TrackedMediaService}.
+     *
+     *  They are not the only writes here a comparison can see. The heal below
+     *  makes two more, both through `trackedRepo` and both silent on purpose:
+     *  `persist` writes `meta.episodes`, which surfaces as
+     *  `MediaComparisonMemberProgress.total`, and `complete:` writes
+     *  `completedAt`, which the same response carries. Their own comments say
+     *  why they stay silent, and docs/MESSAGING.md carries both as an open end
+     *  still to be decided. */
+    private readonly trackedMedia: TrackedMediaService,
   ) {}
 
   /**
@@ -78,6 +93,14 @@ export class MediaController {
       rows,
       (provider, externalId, kind) =>
         this.media.detail(provider, externalId, kind),
+      // The count write, and the FIRST of this heal's two comparison-visible
+      // ones. `meta.episodes` is what `MediaComparisonsService.readProgress`
+      // publishes as `MediaComparisonMemberProgress.total`, so filling it in
+      // takes every companion's view of this person from "6 watched" to "6 of
+      // 12" — a run length their own row may not carry, which `progress`'s doc
+      // and docs/WATCHING-TOGETHER.md both call a real if mild disclosure.
+      // Silent for the same reason `complete:` below is, and recorded with it in
+      // docs/MESSAGING.md.
       (row, meta) => this.trackedRepo.setMeta(userId, row.id, meta),
       {
         // Art rides the probe that already happened: a row missing its cover
@@ -89,6 +112,15 @@ export class MediaController {
         // The run settled while the user was already caught up: the heal
         // resolved the completion (shared watched rule) — persist the stamp
         // and keep any linked pursuit in step, since no watch patch is coming.
+        //
+        // The SECOND comparison-visible write in this heal — `completedAt` is
+        // published by `MediaComparisonMemberProgress` too. Through the
+        // REPOSITORY, so it announces nothing, and that is the standing decision
+        // rather than an oversight: this callback also runs from
+        // `GET /media/tracked`, so routing it through `TrackedMediaService`
+        // would mean a repair discovered on somebody's READ fans out to other
+        // people. docs/MESSAGING.md carries both as an open end to be decided
+        // deliberately, not closed by swapping an object here.
         complete: async (row) => {
           await this.trackedRepo.updateProgress(userId, row.id, {
             watchedEpisodes: row.watchedEpisodes,
@@ -215,7 +247,34 @@ export class MediaController {
     ) {
       await this.trackedRepo.setImage(userId, id, parsed.data.imageUrl);
     }
-    const updated = await this.trackedRepo.updateProgress(
+    // The manual door onto `TrackedMedia.openToCompany` — being findable on this
+    // title by a friend who is watching it too, and the only door there is
+    // (nothing infers it, and no AI tool owns it). Written BEFORE the progress
+    // patch so the re-read below carries it, exactly as the cover adoption
+    // above is.
+    //
+    // It needs its own call and cannot ride the patch: `resolveWatchedPatch` is
+    // the shared watched-state rule three doors go through, and it returns
+    // `{ watchedEpisodes, completedAt }` and nothing else — so a new field on
+    // `UpdateTrackedRequest` is NOT silently applied by passing the body through
+    // it, and would sit in the request being quietly ignored. `false` is stored
+    // rather than unset, so withdrawing consent never depends on a second
+    // statement landing.
+    if (parsed.data.openToCompany !== undefined) {
+      await this.trackedRepo.setOpenToCompany(
+        userId,
+        id,
+        parsed.data.openToCompany,
+      );
+    }
+    // Through the service, which issues the comparison cue: anybody watching
+    // this title alongside them re-reads where everyone is. The other two fields
+    // this route takes move nothing there and simply ride along, for one
+    // redundant refetch each — a comparison snapshots its own `imageUrl` when it
+    // is made, and `openToCompany` is findability on the title, which "has no
+    // bearing on comparisons that already exist" (`UpdateTrackedRequest`), the
+    // only audience this reaches.
+    const updated = await this.trackedMedia.updateProgress(
       userId,
       id,
       resolveWatchedPatch(row, parsed.data, new Date().toISOString()),
@@ -274,7 +333,10 @@ export class MediaController {
   ): Promise<{ ok: true }> {
     // A linked cover is the user's own library item — untracking drops only
     // the row (and with it the link); the image stays in their library.
-    await this.trackedRepo.untrack(userId, id);
+    //
+    // Through the service, which issues the comparison cue after the delete —
+    // the OTHER way a position moves, and the worse direction to leave silent.
+    await this.trackedMedia.untrack(userId, id);
     return { ok: true };
   }
 

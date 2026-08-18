@@ -17,6 +17,7 @@ import { GOAL_HEADROOM_SCALE, median } from '@pendi/types';
 import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 import {
 	boundTrackerCounts,
+	canStepOut,
 	COMPARISON_PALETTE,
 	contributingIds,
 	inCircle,
@@ -181,6 +182,55 @@ describe('isOwnedBy', () => {
 		]);
 		expect(isOwnedBy(c, 'me')).toBe(false);
 		expect(isOwnedBy(c, 'sam')).toBe(false);
+	});
+});
+
+/**
+ * The other question about the same two fields, and the one that has to answer
+ * the OPPOSITE way for the same person.
+ *
+ * The server refuses the exit to the CREATOR alone — the persisted member row's
+ * role, written at create and never reassigned — and tells them to delete
+ * instead. So the page reads `c.owner`, the one place on it where that field is
+ * the right answer, and never `isOwnedBy`, which is stewardship and moves.
+ */
+describe('canStepOut', () => {
+	it('is false for the creator, whom the server refuses and tells to delete', () => {
+		const c = comparison(
+			{ owner: 'me' },
+			[
+				['me', 'accepted', 't1'],
+				['sam', 'accepted', 't2']
+			],
+			'me'
+		);
+		expect(canStepOut(c, 'me')).toBe(false);
+	});
+
+	it('is true for an ordinary member', () => {
+		const c = comparison(
+			{ owner: 'me' },
+			[
+				['me', 'accepted', 't1'],
+				['sam', 'accepted', 't2']
+			],
+			'sam'
+		);
+		expect(canStepOut(c, 'sam')).toBe(true);
+	});
+
+	/**
+	 * **THE HEIR, and the reason this is not `isOwnedBy`.** Sam inherited
+	 * stewardship when the creator went quiet, so the server projects
+	 * `role: 'owner'` onto their row — but the exit is refused by the PERSISTED
+	 * creator's role, which is still ghost's. Gating on stewardship would corner
+	 * the one person who never asked to look after this into "delete it or stay
+	 * forever". The two predicates disagree here, and that is exactly right.
+	 */
+	it('is true for an HEIR steward, whom the server does let leave', () => {
+		const c = comparison({ owner: 'ghost' }, [['sam', 'accepted', 't1']], 'sam');
+		expect(isOwnedBy(c, 'sam')).toBe(true);
+		expect(canStepOut(c, 'sam')).toBe(true);
 	});
 });
 
@@ -1088,14 +1138,22 @@ describe('seriesColors', () => {
 		expect([...COMPARISON_PALETTE]).toEqual([...UI_COMPARISON_PALETTE]);
 	});
 
-	it('is built only from tokens the accent axis cannot touch', () => {
+	it('is built only from mark tokens the accent axis cannot touch', () => {
 		// `@pendi/ui` additionally proves every one of these is defined in EVERY
 		// theme block of app.css; here we only guard the shape, so a token that is
 		// accent-driven (or misspelled into nothing) cannot reach a member's line.
+		//
+		// The `-mark` suffix is load-bearing, not decoration. A series line is a
+		// graphical object drawn on the chart's own surface, so it owes 3:1 there,
+		// and the raw hues do not pay it — bare on Dawn, `--mind` measures 2.49 and
+		// `--leisure` 2.74. The sibling is the same hue and chroma moved in
+		// lightness only, so requiring it here costs the palette none of its
+		// separation and makes a revert to the raw hue fail loudly instead of
+		// silently dimming eight lines back under the floor.
 		expect(COMPARISON_PALETTE).toHaveLength(8);
 		for (const color of COMPARISON_PALETTE) {
 			expect(color).not.toMatch(/--chart-\d|--primary|--ring/);
-			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)\)$/);
+			expect(color).toMatch(/^var\(--(kind-[a-z]+|leisure|mind)-mark\)$/);
 		}
 	});
 

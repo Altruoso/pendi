@@ -135,13 +135,28 @@
 					onclick={() => onSelectDay?.(cell.key)}
 					class={cn(
 						'bg-card hover:bg-accent/60 min-h-24 cursor-pointer p-1.5 text-left transition-colors',
-						isToday(cell.date) && 'ring-primary ring-2 ring-inset'
+						isToday(cell.date) && 'ring-primary-mark ring-2 ring-inset'
 					)}
 				>
+					<!-- 12px, so this is small TEXT and owes 4.5:1 — a floor no member of
+					     the accent family reaches, `--primary-mark` included: the mark is
+					     built to 3:1, the graphical/large-text bar. It is still the right
+					     token of the two and clears its own floor against this cell's
+					     `bg-card` ground (3.26 on the shipped Dawn × Clementine default,
+					     3.08 at worst across all 49 pairings), but the gap to 4.5 is real
+					     and is not a token's to close.
+
+					     Left in the accent deliberately, unlike the timeline's "done"
+					     chip: there the colour was the ONLY thing separating two states,
+					     so it had to become a filled chip. Here the 2px ring above
+					     already says "today" and the numeral is a redundant cue, so the
+					     remaining choice is cosmetic — drop the accent or keep a known
+					     shortfall — and that is a design call, flagged rather than
+					     quietly rounded. -->
 					<span
 						class={cn(
 							'text-xs font-medium',
-							isToday(cell.date) ? 'text-primary' : 'text-muted-foreground'
+							isToday(cell.date) ? 'text-primary-mark' : 'text-muted-foreground'
 						)}
 					>
 						{cell.date.day}

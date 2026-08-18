@@ -25,6 +25,7 @@ import { TodosModule } from './todos/todos.module';
 import { JournalModule } from './journal/journal.module';
 import { TrackerModule } from './tracker/tracker.module';
 import { TrackerComparisonsModule } from './tracker-comparisons/tracker-comparisons.module';
+import { MediaComparisonsModule } from './media-comparisons/media-comparisons.module';
 import { PursuitsModule } from './pursuits/pursuits.module';
 import { ProjectsModule } from './projects/projects.module';
 import { TimeSlicesModule } from './time-slices/time-slices.module';
@@ -42,8 +43,10 @@ import { StoriesModule } from './stories/stories.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AppConfigModule } from './config/config.module';
 import { BillingModule } from './billing/billing.module';
+import { CardsModule } from './cards/cards.module';
 import { CalendarFeedModule } from './calendar/calendar-feed.module';
 import { CalendarSourcesModule } from './calendar-sources/calendar-sources.module';
+import { IntegrationsModule } from './integrations/integrations.module';
 
 @Module({
   imports: [
@@ -83,6 +86,7 @@ import { CalendarSourcesModule } from './calendar-sources/calendar-sources.modul
     JournalModule,
     TrackerModule,
     TrackerComparisonsModule,
+    MediaComparisonsModule,
     PursuitsModule,
     ProjectsModule,
     TimeSlicesModule,
@@ -100,8 +104,10 @@ import { CalendarSourcesModule } from './calendar-sources/calendar-sources.modul
     NotificationsModule,
     AppConfigModule,
     BillingModule,
+    CardsModule,
     CalendarFeedModule,
     CalendarSourcesModule,
+    IntegrationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

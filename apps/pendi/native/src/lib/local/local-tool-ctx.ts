@@ -1,4 +1,4 @@
-import type { ToolCtx } from '@pendi/agent';
+import { PortUnavailableError, type ToolCtx } from '@pendi/agent';
 import type { ClassifyGameResponse, HealthSnapshot, OnboardingProfile } from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
 import {
@@ -180,6 +180,45 @@ export function makeLocalToolCtx(
 			update: (_userId, id, req) => exams.updateExamPlan(id, req),
 			confirm: (_userId, id, req) => exams.confirmExamPlan(id, req),
 			remove: (_userId, id) => exams.deleteExamPlan(id)
+		},
+		trackers: {
+			// Trackers are wholly on-device data, so the tap works standalone —
+			// and works the SAME way, through the repository's one-transaction
+			// delta rather than a read-modify-write that would lose a second tap
+			// from the widget.
+			list: (_userId) => repos.trackers.listByUser(LOCAL_USER),
+			log: async (_userId, id, req) => {
+				const date =
+					req.date ?? new Date(Date.now() - (req.tz ?? 0) * 60_000).toISOString().slice(0, 10);
+				const out = await repos.trackers.logDelta(LOCAL_USER, id, date, req.delta);
+				// The refusals are a VALUE here, not an error channel. The tool has
+				// already checked both (it resolves the tracker and reads its
+				// source), so reaching this is a genuine fault rather than a
+				// branch a user can steer into.
+				if (out === 'not-found') throw new Error('Tracker not found');
+				if (out === 'not-manual') throw new Error('That tracker is derived from your activity');
+				return out;
+			}
+		},
+		focus: {
+			// The live timer is a SERVER row by design — one per person, so a
+			// phone, a laptop and a bot render the same session. A standalone
+			// profile has no such row and no second surface to agree with, so the
+			// port says so and `start_focus`/`stop_focus` answer in words. The
+			// manual timer in the app is unaffected: this is the chat door only,
+			// and "AI is a feature, never a gate" cuts the other way here — the
+			// tool is missing where the capability is, not the capability where
+			// the tool is.
+			get: async () => null,
+			start: () => {
+				throw new PortUnavailableError();
+			},
+			stop: () => {
+				throw new PortUnavailableError();
+			}
 		}
+		// `social` is deliberately ABSENT rather than stubbed: other people's
+		// calendars live on a server, and a stub would answer "no mutual free
+		// time", which is a wrong answer rather than a missing feature.
 	};
 }

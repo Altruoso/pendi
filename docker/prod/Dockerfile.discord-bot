@@ -1,0 +1,45 @@
+# Production image for the Pendi Discord bot (NestJS).
+#
+# Multi-stage: a build stage installs the full workspace and compiles the bot
+# (and its @pendi/* workspace deps, in order, via turbo), then a slim runtime
+# stage runs `node dist/main`. Build from the REPO ROOT:
+#   docker build -f docker/prod/Dockerfile.discord-bot -t pendi-discord-bot .
+# (docker-compose.prod.yml sets context: . for you.)
+#
+# Debian slim (not alpine) so native binaries resolve cleanly, same as the API
+# image this is a copy of.
+
+# ── base ────────────────────────────────────────────────────────────────────
+FROM node:22-slim AS base
+WORKDIR /app
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+RUN corepack enable && corepack prepare pnpm@10.29.3 --activate
+
+# ── build ───────────────────────────────────────────────────────────────────
+FROM base AS build
+# Warm the store from the lockfile alone (cached until deps change).
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
+# Full workspace (node_modules/dist/build excluded via .dockerignore), linked
+# offline from the warm store.
+COPY . .
+RUN pnpm install --frozen-lockfile --offline
+# Build @pendi/discord-bot and its workspace dependencies — turbo resolves the
+# order via each package's `dependsOn: ["^build"]`, which is what pulls
+# @pendi/bot-core, @pendi/client and @pendi/types along.
+RUN pnpm exec turbo build --filter=@pendi/discord-bot
+
+# ── runtime ─────────────────────────────────────────────────────────────────
+FROM base AS runtime
+ENV NODE_ENV=production
+# Bring the built workspace across: the bot's dist, the shared @pendi/* dists,
+# and the linked node_modules that wire them together.
+COPY --from=build /app /app
+WORKDIR /app/apps/discord/bot
+# Only the health route listens. The gateway connection is outbound, and the
+# Pendi API is reached over the compose network — nothing dials in.
+EXPOSE 3002
+# All config comes from the environment (see docker-compose.prod.yml /
+# .env.prod.example); no .env file is baked into the image.
+CMD ["node", "dist/main"]
