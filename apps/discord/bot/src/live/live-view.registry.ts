@@ -33,6 +33,7 @@ import {
   renderFocus,
   type TokenBroker,
 } from '@pendi/bot-core';
+import { withResponseDeadline } from '../api-fetch';
 import { DiscordBotConfig } from '../config/discord-bot.config';
 import { TokenBrokerService } from '../link/token-broker.service';
 import {
@@ -213,6 +214,10 @@ export class LiveViewRegistry implements OnModuleDestroy {
     const api = new PendiClient({
       baseUrl: this.config.apiBaseUrl(),
       token: resolution.token,
+      // The same deadline the command handlers get. A cue that never resolves
+      // would otherwise hold this view's turn forever and stop the card
+      // following the timer at all.
+      fetch: withResponseDeadline(globalThis.fetch),
     });
     const live = await api.getLiveFocus();
 

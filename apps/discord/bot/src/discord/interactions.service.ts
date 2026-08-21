@@ -122,6 +122,22 @@ const NOT_CONFIGURED =
   'Try again in a little while and I should be back.';
 
 /**
+ * What the bot says when a handler threw.
+ *
+ * Distinct from {@link NOT_CONFIGURED}, which is about a deployment missing a
+ * variable and stays true until somebody redeploys. This one is about a single
+ * command that fell over, so it invites the retry that one is worth.
+ *
+ * It exists because the alternative is silence: a slash command is answered by
+ * `deferReply`, which shows "Pendi is thinking…" until something replaces it.
+ * A throw with nothing to catch it leaves that placeholder up until Discord
+ * times it out fifteen minutes later, so the failure a person actually sees is
+ * a bot that stopped mid-sentence rather than one that said it could not.
+ */
+const SOMETHING_BROKE =
+  'That one fell over on my end — nothing you did. Give it another go.';
+
+/**
  * Whether this reply has to be ephemeral, which is everywhere but the bot's own
  * DM.
  *
@@ -163,10 +179,61 @@ export class InteractionsService implements OnApplicationBootstrap {
   }
 
   private async dispatch(interaction: Interaction): Promise<void> {
-    if (interaction.isChatInputCommand()) return this.onCommand(interaction);
-    if (interaction.isButton()) return this.onButton(interaction);
-    if (interaction.isStringSelectMenu()) return this.onSelect(interaction);
-    if (interaction.isModalSubmit()) return this.onModalSubmit(interaction);
+    // `await`, not `return`, on every branch: a returned promise rejects in the
+    // caller, past the catch that owes this interaction an answer.
+    try {
+      if (interaction.isChatInputCommand()) {
+        await this.onCommand(interaction);
+      } else if (interaction.isButton()) {
+        await this.onButton(interaction);
+      } else if (interaction.isStringSelectMenu()) {
+        await this.onSelect(interaction);
+      } else if (interaction.isModalSubmit()) {
+        await this.onModalSubmit(interaction);
+      }
+    } catch (err) {
+      this.log.error(`Interaction failed: ${String(err)}`);
+      await this.confess(interaction);
+    }
+  }
+
+  /**
+   * Tell somebody the thing they asked for fell over.
+   *
+   * The acknowledgement already sent decides how, and the two are not
+   * interchangeable:
+   *
+   *  - A command was acknowledged with `deferReply`, which posted a "thinking"
+   *    placeholder. That placeholder IS this reply, so it is edited. Leaving it
+   *    is the bug this method exists for — Discord shows it for fifteen minutes
+   *    before giving up, so the person sees a bot that stopped mid-sentence.
+   *  - A button was acknowledged with `deferUpdate`, which posted nothing.
+   *    `editReply` there rewrites the card they pressed, so the failure is said
+   *    BESIDE it as an ephemeral follow-up and the card is left alone.
+   *
+   * Its own failure is logged and swallowed: this runs inside the handler for a
+   * throw, and a second throw here would replace a message nobody got with a
+   * crash nobody sees.
+   */
+  private async confess(interaction: Interaction): Promise<void> {
+    if (!interaction.isRepliable()) return;
+    const body = { content: SOMETHING_BROKE, embeds: [], components: [] };
+    try {
+      if (interaction.isChatInputCommand() && interaction.deferred) {
+        await interaction.editReply(body);
+        return;
+      }
+      if (interaction.deferred || interaction.replied) {
+        await interaction.followUp({ ...body, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      await interaction.reply({
+        ...body,
+        ...(isEphemeral(interaction) ? { flags: MessageFlags.Ephemeral } : {}),
+      });
+    } catch (err) {
+      this.log.error(`Could not say that it failed: ${String(err)}`);
+    }
   }
 
   // ── Slash commands ───────────────────────────────────────────────────────

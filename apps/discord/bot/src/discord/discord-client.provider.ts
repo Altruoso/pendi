@@ -1,9 +1,4 @@
-import {
-  Injectable,
-  Logger,
-  type OnApplicationBootstrap,
-  type OnModuleDestroy,
-} from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { Client, Events } from 'discord.js';
 import { DiscordBotConfig } from '../config/discord-bot.config';
 
@@ -25,9 +20,7 @@ import { DiscordBotConfig } from '../config/discord-bot.config';
  * had it.
  */
 @Injectable()
-export class DiscordClientProvider
-  implements OnApplicationBootstrap, OnModuleDestroy
-{
+export class DiscordClientProvider implements OnModuleDestroy {
   private readonly log = new Logger(DiscordClientProvider.name);
   private readonly instance: Client | null;
   private loggedIn = false;
@@ -48,7 +41,28 @@ export class DiscordClientProvider
     return this.instance;
   }
 
-  async onApplicationBootstrap(): Promise<void> {
+  /**
+   * Open the gateway connection. Called from `bootstrap` AFTER the HTTP port is
+   * bound, and deliberately not from a Nest lifecycle hook.
+   *
+   * **A process that cannot own its port must never claim a gateway session.**
+   * As an `onApplicationBootstrap` hook this ran inside `app.init()`, which is
+   * to say before `app.listen()` — so a process that was about to die on
+   * EADDRINUSE logged in first, and Discord then routed live interactions to it.
+   * Whatever it had already deferred was answered by nobody, and "Pendi is
+   * thinking…" stood until Discord expired it a quarter of an hour later. The
+   * window is not hypothetical: `nest start --watch` respawns while the previous
+   * process is still handing back its socket, so every rebuild opened one.
+   *
+   * Ordering this after the bind costs nothing, because nothing that comes up
+   * before it needs the socket: the interaction listener attaches to this
+   * client object (which exists from the constructor) rather than to a
+   * connection, and command registration is a REST call that never touches the
+   * gateway. Both are therefore READY when the first interaction can arrive,
+   * which is the stronger guarantee — the old order had the connection live
+   * while its listener was still being attached.
+   */
+  async connect(): Promise<void> {
     const credentials = this.config.discord();
     if (!this.instance || !credentials) {
       this.log.warn(

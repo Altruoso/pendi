@@ -11,7 +11,9 @@ import {
   realtimeConsumerOptions,
 } from '@pendi/events';
 import { AppModule } from './app.module';
+import { claimPort } from './claim-port';
 import { DiscordBotConfig } from './config/discord-bot.config';
+import { DiscordClientProvider } from './discord/discord-client.provider';
 
 /**
  * How many nudges the broker may hand over before this process acknowledges one.
@@ -118,10 +120,33 @@ async function bootstrap() {
     }
   }
 
+  // ── The port first, THEN Discord ──────────────────────────────────────────
+  //
+  // This order is load-bearing, and the reason is what happens to somebody
+  // mid-command when it is reversed. Logging in used to be an
+  // `onApplicationBootstrap` hook, which Nest runs inside `app.init()` — before
+  // the bind. A process that was seconds from dying on `EADDRINUSE` therefore
+  // opened a gateway session first, Discord routed real interactions to it, and
+  // it deferred one and then exited. Nobody ever answered it, so "Pendi is
+  // thinking…" sat there until Discord expired it fifteen minutes later.
+  //
+  // So the socket is claimed while this process is still incapable of accepting
+  // an interaction, and only a process that owns its port goes on to ask for
+  // work. `claimPort` waits out a predecessor still shutting down (see the file
+  // for why the overlap exists at all); anything else, or a port genuinely held
+  // by somebody else, still throws with the original error on it.
+  //
   // Through the config, not off `process.env`: `app.listen` takes a port OR a
   // named pipe, so a malformed `DISCORD_BOT_PORT` passed raw is not rejected —
   // it is opened as a unix socket called "abc", and the health check then fails
   // against a process that looks like it started fine.
-  await app.listen(app.get(DiscordBotConfig).port());
+  const port = app.get(DiscordBotConfig).port();
+  const log = new Logger('Bootstrap');
+  await claimPort(() => app.listen(port), {
+    onBusy: (left) =>
+      log.warn(`Port ${port} is still held — retrying (${left} left)`),
+  });
+
+  await app.get(DiscordClientProvider).connect();
 }
 void bootstrap();
