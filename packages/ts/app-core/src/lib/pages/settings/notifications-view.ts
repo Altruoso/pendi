@@ -253,7 +253,7 @@ export const DEVICE_COPY = {
 	 *  their device can't do it, and offering an iPhone remedy, is false twice
 	 *  over. */
 	serverOff:
-		"Browser notifications aren't available on this Pendi. Everything else still reaches you in the app."
+		"This Pendi server can't show browser notifications. Everything else still reaches you in the app."
 } as const;
 
 export const UNAVAILABLE_COPY = {
