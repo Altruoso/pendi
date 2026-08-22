@@ -1,12 +1,8 @@
-// The broker for everybody else: no secret, no privileged caller.
-//
-// The service secret is the instance operator's and is never shared — not with
-// a partner, not on request (docs/BOT.md § "Third-party bots"). Somebody
-// building their own bot against hosted Pendi uses the device-authorization
-// flow instead, which is a better fit anyway: the person authorises the bot
-// THEMSELVES, per account, in their own browser, and can revoke it like any
-// other session. Nothing here can act for anyone who did not personally say
-// yes, which is a stronger property than the secret path has.
+// The broker for everybody else: no secret, no privileged caller (docs/BOT.md
+// § "Third-party bots"). The person authorises the bot THEMSELVES, per account,
+// in their own browser, and can revoke it like any other session — so nothing
+// here can act for anyone who did not personally say yes, which is a stronger
+// property than the secret path has.
 //
 // The shape (RFC 8628, via Better Auth):
 //
@@ -17,18 +13,11 @@
 import type { ChatPlatformKind } from "@pendi/types";
 import type { LinkResolution, TokenBroker } from "../ports";
 
-/**
- * The fallback lifetime for a grant whose response did not say.
- *
- * Better Auth's token endpoint DOES return `expires_in`, and it reflects the
- * deployment's configured session length — so it is used whenever present. This
- * constant is only for a server that omits it.
- *
- * Substituting a flat thirty days for the real value was a bug worth naming: on
- * a self-host with seven-day sessions the store kept serving a token that died
- * on day seven for another twenty-three, and every command in that window
- * failed on a session the broker still believed in.
- */
+/** The fallback lifetime for a grant whose response did not say. Better Auth's
+ *  token endpoint DOES return `expires_in`, reflecting the deployment's own
+ *  session length, so it is used whenever present — **substituting a generous
+ *  constant for the real value serves a token that died on day seven for
+ *  another twenty-three.** */
 const FALLBACK_SESSION_MS = 24 * 60 * 60 * 1000;
 
 /** RFC 8628's default, used when the server does not send one. */
@@ -47,31 +36,26 @@ interface PendingFlow {
   verificationUri: string;
   expiresAtMs: number;
   intervalMs: number;
-  /** The running poll, so a second command doesn't start a second one. */
+  /** The running poll, so a second command does not start a second one. */
   poll: Promise<void>;
 }
 
 export interface DeviceAuthTokenBrokerOptions {
-  /** The Pendi API root, e.g. `https://pendi.example/api`. Better Auth lives
-   *  at `${apiBaseUrl}/auth`. */
+  /** The Pendi API root. Better Auth lives at `${apiBaseUrl}/auth`. */
   apiBaseUrl: string;
   fetch?: typeof fetch;
-  /** Identifies your bot in the grant. Any stable string; it appears nowhere a
-   *  user sees, and Pendi does not maintain a client registry. */
+  /** Identifies your bot in the grant. Any stable string: it appears nowhere a
+   *  user sees, and Pendi maintains no client registry. */
   clientId?: string;
-  /** Where granted sessions live. Supply one backed by real storage if your
-   *  bot restarts often — the default forgets every grant on restart, and
-   *  every user has to re-authorise. */
+  /** Where granted sessions live. Supply one backed by real storage if your bot
+   *  restarts often — the default forgets every grant on restart, and every
+   *  user has to re-authorise. */
   store?: DeviceGrantStore;
 }
 
-/**
- * Where a granted session is kept between commands.
- *
- * Deliberately its own tiny interface rather than the pending-action store:
- * these entries are long-lived credentials, not fifteen-minute scratch space,
- * and a bot that persists them wants to think about that separately.
- */
+/** Where a granted session is kept between commands. Deliberately its own tiny
+ *  interface rather than the pending-action store: these are long-lived
+ *  CREDENTIALS, not fifteen-minute scratch space. */
 export interface DeviceGrantStore {
   get(key: string): Promise<{ token: string; expiresAtMs: number } | null>;
   set(
@@ -96,15 +80,11 @@ export class MemoryDeviceGrantStore implements DeviceGrantStore {
   }
 }
 
-/**
- * Build the device-authorization broker.
- *
- * `resolve` never blocks on the person. It answers immediately — with a token
- * if one has been granted, otherwise with the URL and code to go and grant one
- * — while a poll runs in the background and picks the token up when they
- * finish. A bot that awaited the grant inline would hold a slash command open
- * for however long somebody takes to find their password.
- */
+/** Build the device-authorization broker. **`resolve` never blocks on the
+ *  person:** it answers immediately, with a token if one has been granted and
+ *  otherwise with the URL and code, while a poll runs in the background. A bot
+ *  awaiting the grant inline holds a slash command open for however long
+ *  somebody takes to find their password. */
 export function createDeviceAuthTokenBroker(
   opts: DeviceAuthTokenBrokerOptions,
 ): TokenBroker {
@@ -151,8 +131,8 @@ export function createDeviceAuthTokenBroker(
     const flow: PendingFlow = {
       deviceCode: body.device_code,
       userCode: body.user_code,
-      // Prefer the pre-filled URL: it saves the person retyping the code, and
-      // the code is shown alongside anyway for the case where it doesn't work.
+      // Prefer the pre-filled URL: it saves retyping the code, which is shown
+      // alongside anyway for the case where it does not work.
       verificationUri:
         body.verification_uri_complete ??
         body.verification_uri ??
@@ -166,14 +146,9 @@ export function createDeviceAuthTokenBroker(
     return flow;
   }
 
-  /**
-   * Poll the token endpoint until the person approves, denies, or the code
-   * lapses.
-   *
-   * `slow_down` widens the interval permanently for this flow, per RFC 8628 —
-   * the server is telling us we are asking too often, and resetting the
-   * interval on the next tick would ignore it.
-   */
+  /** Poll the token endpoint until the person approves, denies, or the code
+   *  lapses. `slow_down` widens the interval PERMANENTLY for this flow, per
+   *  RFC 8628: resetting it on the next tick ignores what the server said. */
   async function pollFor(k: string, flow: PendingFlow): Promise<void> {
     let intervalMs = flow.intervalMs;
     for (;;) {
@@ -193,8 +168,8 @@ export function createDeviceAuthTokenBroker(
         } | null;
 
         if (body?.access_token) {
-          // Use the lifetime the server actually stated. It knows its own
-          // session length; we do not.
+          // The lifetime the server actually stated: it knows its own session
+          // length and we do not.
           const ttlMs =
             typeof body.expires_in === "number" && body.expires_in > 0
               ? body.expires_in * 1000
@@ -222,13 +197,12 @@ export function createDeviceAuthTokenBroker(
       const k = key(platform, platformUserId);
       const grant = await store.get(k);
       if (grant && grant.expiresAtMs > Date.now()) {
-        // No `pendiUserId`: a device grant is a plain user session with no link
-        // row behind it, so this broker genuinely does not know the Pendi id.
-        // It used to report `"discord:123"` — a synthetic string that reads
-        // like an id and is not one, which is worse than absent because it
-        // would key a cache or a log line under something no other surface
-        // agrees with. Likewise no `timezone`: the pipeline falls through to
-        // `profile.location.timezone`, which is the right source here anyway.
+        // No `pendiUserId`: a device grant is a plain user session with no
+        // link row behind it, so this broker genuinely does not know the Pendi
+        // id — and a synthetic one that READS like an id is worse than absent,
+        // because it keys a cache under something no other surface agrees with.
+        // No `timezone` either: the pipeline falls through to
+        // `profile.location.timezone`, the right source here anyway.
         return {
           linked: true,
           token: grant.token,
@@ -236,8 +210,8 @@ export function createDeviceAuthTokenBroker(
         };
       }
 
-      // Reuse a live flow rather than burning a second code on every command —
-      // otherwise a person who runs /day twice gets two different codes and
+      // Reuse a live flow rather than burning a second code per command:
+      // otherwise somebody who runs `/day` twice gets two different codes and
       // neither of the ones they are looking at still works.
       const live = pending.get(k);
       const flow =
@@ -250,10 +224,10 @@ export function createDeviceAuthTokenBroker(
       };
     },
 
-    /** The grant we were holding is dead — drop it so the next command starts
-     *  a fresh device code instead of re-presenting a token the server has
-     *  already refused. Deliberately NOT a sign-out: the person did not ask to
-     *  disconnect, and their session may have died for reasons of its own. */
+    /** The grant we were holding is dead — drop it so the next command starts a
+     *  fresh device code rather than re-presenting a refused token.
+     *  **Deliberately NOT a sign-out:** the person did not ask to disconnect,
+     *  and their session may have died for reasons of its own. */
     async invalidate(platform, platformUserId): Promise<void> {
       const k = key(platform, platformUserId);
       await store.delete(k);
@@ -266,9 +240,9 @@ export function createDeviceAuthTokenBroker(
       await store.delete(k);
       pending.delete(k);
       // Best effort: end the session server-side too, so "disconnect" means
-      // disconnected rather than "this bot stopped looking". A failure here is
-      // not surfaced — the local grant is already gone, which is what the
-      // person asked for.
+      // disconnected rather than "this bot stopped looking". A failure is not
+      // surfaced — the local grant is already gone, which is what was asked
+      // for.
       if (grant) {
         try {
           await doFetch(`${base}/auth/sign-out`, {

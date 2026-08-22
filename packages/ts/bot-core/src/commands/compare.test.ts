@@ -1,12 +1,8 @@
-// `/compare` — the refusals, said as tests.
-//
-// Two of the three properties here are refusals rather than behaviours, and a
-// refusal is the hardest thing to test honestly: it is easy to write a case that
-// passes because the fixture never gave the code a chance to break the rule. So
-// every fixture below is built to MAKE it break — the progress array arrives
-// pre-sorted by position, the member with the biggest number joined last, the
-// viewer is deliberately three parts in — and the assertion is that the output
-// came out in join order with the number missing anyway.
+// `/compare` — the refusals, said as tests. A refusal is the hardest thing to
+// test honestly, because a case passes easily when the fixture never gave the
+// code a chance to break the rule. So **every fixture here is built to MAKE it
+// break**: the progress array arrives pre-sorted by position, the member with
+// the biggest number joined last, the viewer is deliberately three parts in.
 
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -51,15 +47,10 @@ function member(
   } as MediaComparisonMember;
 }
 
-/**
- * A comparison whose members joined in an order that is the OPPOSITE of their
- * positions, so join order and position order can never be confused for one
- * another by accident.
- *
- * Alex joined first and is on episode 2; Sam joined last and is on 14. Anything
- * sorting by position puts Sam first, and anything honouring the server's order
- * puts Alex first.
- */
+/** Members joined in the OPPOSITE order to their positions, so the two can
+ *  never be confused by accident: Alex joined first on episode 2, Sam last on
+ *  14. Sorting by position puts Sam first; honouring the server's order puts
+ *  Alex first. */
 const TITLE: MediaComparison = {
   id: "mc:1",
   scope: "friend",
@@ -142,7 +133,6 @@ function ctxFor(s: Stubs = {}) {
 const run = (sub: string, args: Record<string, unknown>, s: Stubs = {}) =>
   dispatchCommand(ctxFor(s), "compare", sub, args);
 
-/** The order names appear in a reply's words. */
 function nameOrder(reply: Reply): string[] {
   const out: string[] = [];
   for (const line of reply.text.split("\n")) {
@@ -157,8 +147,6 @@ function specOf(mint: ReturnType<typeof vi.fn>): WatchingCardSpec {
   return mint.mock.calls[0][0].spec as WatchingCardSpec;
 }
 
-/** The whole mint request, for the assertions about what was SENT rather than
- *  about what came back. */
 function sentOf(mint: ReturnType<typeof vi.fn>): CreateCardImageRequest {
   return mint.mock.calls[0][0] as CreateCardImageRequest;
 }
@@ -177,8 +165,6 @@ describe("nobody is ranked", () => {
     await run("card", { what: "Frieren" }, { mint });
     const spec = specOf(mint);
     expect(spec.people.map((p) => p.name)).toEqual(["Alex", "Me", "Sam"]);
-    // And carries `joinedAt` on every one, which is what lets the renderer
-    // re-impose the order itself rather than trusting this caller.
     expect(spec.people.every((p) => p.joinedAt)).toBe(true);
   });
 
@@ -224,8 +210,6 @@ describe("the spoiler rule, through the command", () => {
   });
 
   it("keeps the last-watched day on a covered row", async () => {
-    // Covering a position must not cover the one thing that says whether two
-    // people are both still going.
     const progress = {
       comparison: TITLE,
       progress: [
@@ -251,8 +235,6 @@ describe("the spoiler rule, through the command", () => {
       kind: "compare.reveal",
       comparisonId: "mc:1",
     });
-    // The typed door behind the button, so the ask exists on a surface with no
-    // buttons at all.
     expect(held.actions?.[0].textFallback).toBe(
       "/compare open what:Frieren reveal:true",
     );
@@ -312,25 +294,21 @@ describe("the picture, and the sentence beside it", () => {
     const reply = await run("card", { what: "Frieren" });
     expect(reply.text).toContain(copy.card.publishes());
     expect(reply.card?.image?.url).toBe(REF.url);
-    // The renderer's own words for its own picture — one author for the drawing
-    // and the alternative text.
     expect(reply.card?.image?.alt).toBe(REF.alt);
   });
 
   it("says the picture is drawn to the asker's own spot", async () => {
-    // Ruling: only a member may mint, and it is drawn to the minter's frontier.
     // A reader in the channel is looking at numbers gated to somebody else's
-    // place, and the copy has to say so or the lid looks like a fact about the
+    // place, so the copy has to say so or the lid reads as a fact about the
     // story.
     const reply = await run("card", { what: "Frieren" });
     expect(reply.text).toContain(copy.compare.cardScope());
   });
 
   it("degrades to complete words when the mint does not answer", async () => {
-    // The route is served now, so this is no longer the ordinary case — but it
-    // stays the case this command is built around. An older or self-hosted API
-    // 404s, the renderer can be down, and the mint route refuses a spec it
-    // cannot check; all three arrive here looking exactly like this.
+    // An older or self-hosted API 404s, the renderer can be down, and the mint
+    // route refuses a spec it cannot check — all three arrive looking like
+    // this.
     const mint = vi.fn(async () => {
       throw new PendiApiError(404, "not found");
     });
@@ -342,8 +320,6 @@ describe("the picture, and the sentence beside it", () => {
     // And NOT the warning: there is no picture for a chat to keep a copy of,
     // and a notice about nothing is how people learn to read past them.
     expect(reply.text).not.toContain(copy.card.publishes());
-    // The answer itself survives whole — every member is still named, with the
-    // same lid Sam's row had.
     expect(nameOrder(reply)).toEqual(["Alex", "You", "Sam"]);
     expect(reply.text).toContain("past your spot");
   });
@@ -359,38 +335,26 @@ describe("the picture, and the sentence beside it", () => {
   });
 
   it("draws the edge in the accent the picture was drawn in — one value, twice", async () => {
-    // The property is agreement, not a particular colour: whatever appearance
-    // the mint was given, the reply's edge names that same appearance's accent.
-    // A test pinning "clementine" would pass on a build that read the accent
-    // from somewhere else entirely and happened to agree.
+    // The property is AGREEMENT, not a particular colour: a test pinning
+    // "clementine" passes on a build that read the accent from somewhere else
+    // entirely and happened to agree.
     const mint = vi.fn(async () => REF);
     const reply = await run("card", { what: "Frieren" }, { mint });
     const sent = sentOf(mint);
     expect(reply.accent).toBe(sent.appearance.accent);
-    // And it is the documented fallback for a caller with no appearance in
-    // hand, which is what a bot is until `PendiClient` grows a reader for the
-    // record that already exists. The agreement above is the property; this
-    // line records which value it currently agrees ON, so the day a real
-    // preference arrives, this is the assertion that notices.
+    // The agreement above is the property; this records which value it
+    // currently agrees ON, so the day a real preference arrives this is the
+    // assertion that notices.
     expect(sent.appearance).toEqual(DEFAULT_APPEARANCE);
   });
 });
 
-// ── What the mint route will be asked to check ──────────────────────────────
-//
-// `apps/pendi/api/src/cards/card-mint-policy.ts` refuses a `watching` spec that
-// cannot say which comparison it is of, whose view it was drawn to, or who it
-// names — and `mintCard` swallows that refusal into "no picture", by design.
-// The two together mean a spec missing them is not a loud failure but a command
-// that silently never draws, which is why these are asserted on what is SENT
-// rather than inferred from a reply that would look identical either way.
-//
-// The API's own suite proves the other half — that a spec of exactly this shape
-// mints for an accepted, live member and is refused for a frontier that is not
-// the caller's, a member who has not accepted, a lapsed consent and a named
-// blocker (`cards.service.spec.ts` §"a watching card", which includes the
-// bare `{ title }` shape these assertions exist to prevent). These pin that what
-// the command builds IS that shape; those pin what the server does with it.
+// The mint route refuses a `watching` spec that cannot say which comparison it
+// is of, whose view it was drawn to, or who it names — and `mintCard` swallows
+// that refusal into "no picture", by design. So a spec missing them is not a
+// loud failure but a command that SILENTLY never draws, which is why these are
+// asserted on what is SENT rather than inferred from a reply that would look
+// identical either way. The API's `cards.service.spec.ts` pins the other half.
 describe("the ids the picture is minted against", () => {
   it("takes all three from the comparison it just read", async () => {
     const mint = vi.fn(async () => REF);
@@ -405,19 +369,14 @@ describe("the ids the picture is minted against", () => {
     expect(spec.viewerId).toBe(ME);
     expect(spec.viewerId).not.toBe(ALEX);
     expect(spec.viewerId).not.toBe(SAM);
-    // And it is the person the `you` row belongs to — the same identity said
-    // twice in one spec, which is what the server compares against the caller.
     expect(spec.people.filter((p) => p.you)).toHaveLength(1);
   });
 
   it("declares exactly the people it draws, no more and no fewer", async () => {
-    // The mint route reads the ids off the drawn rows themselves, so the set it
-    // checks and the set it publishes are one set by construction rather than
-    // two kept in step. What is left to assert here is that every drawn row
-    // carries an id at all — a row without one is refused by the route, and
+    // The route reads ids off the drawn rows, so the set it checks and the set
+    // it publishes are one by construction. What is left to assert is that
+    // every drawn row carries an id AT ALL — a row without one is refused, and
     // `mintCard` swallows that into a permanently picture-less command.
-    // Asserted as a set, because the spec's own contract says order is
-    // irrelevant.
     const mint = vi.fn(async () => REF);
     await run("card", { what: "Frieren" }, { mint });
     const spec = specOf(mint);
@@ -462,9 +421,8 @@ describe("the ids the picture is minted against", () => {
 
   it("does not ask for a picture it has no id to claim", async () => {
     // `linked` does not imply a Pendi user id — a device grant is a plain
-    // session with no link row. There is no honest `viewerId` to put in the
-    // spec then, and the route would refuse it, so the round trip is skipped
-    // and the command gives the answer it always had: the words.
+    // session with no link row — so there is no honest `viewerId` and the round
+    // trip is skipped.
     const mint = vi.fn(async () => REF);
     const ctx = fakeCtx({
       link: {
@@ -493,9 +451,7 @@ describe("the ids the picture is minted against", () => {
     expect(reply.accent).toBeUndefined();
     expect(reply.text).toContain(copy.card.noPicture());
     expect(reply.text).not.toContain(copy.card.publishes());
-    // The whole answer still arrives in words: every member keeps their row, in
-    // the server's join order. Nobody is "You" here — with no id to match, no
-    // row is the viewer's — so they are named the way everyone else is.
+    // Nobody is "You" here: with no id to match, no row is the viewer's.
     const rows = reply.text.split("\n").slice(1, 4);
     expect(rows[0]).toContain("Alex");
     expect(rows[1]).toContain("Me");
@@ -551,22 +507,17 @@ describe("both kinds, one command", () => {
       what: "Water",
     });
 
-    // **The header is retrospective, and nothing else in the file said so.**
-    // The window is built backwards from today (`from = to - 13`), so every
-    // number under this heading has already happened. It first borrowed
-    // `window()`, which is the LOOKAHEAD helper `/free` and `/hangout` use, and
-    // printed "Water — the next 14 days:" over a fortnight of medians — beside
-    // a row reading "nothing logged in this stretch". Asserted whole, because
-    // the failure was one word inside an otherwise correct sentence.
+    // **The header is RETROSPECTIVE**: the window is built backwards from
+    // today, so every number under it has already happened. Asserted whole,
+    // because the failure it guards is one word inside an otherwise correct
+    // sentence — the lookahead helper printing "the next 14 days" over a
+    // fortnight of medians.
     expect(reply.text.split("\n")[0]).toBe("Water — the last 14 days:");
 
-    // The same header at its short bounds, which no command reaches: this is
-    // `pastWindow`'s only caller and `WINDOW_DAYS` is fixed at 14, so its one-
-    // and two-day branches are live code nothing exercises. They are where the
-    // mirror is easiest to get backwards — the forward helper reads "today and
-    // tomorrow" at two, and this one has to end today rather than start there.
-    // Called directly, because the window is a constant and no argument reaches
-    // them through the command.
+    // The short bounds, which no command reaches: `WINDOW_DAYS` is fixed at 14,
+    // so `pastWindow`'s one- and two-day branches are live code nothing
+    // exercises — and they are where the mirror is easiest to get backwards,
+    // since the forward helper reads "today and tomorrow" at two.
     expect(copy.compare.metricHeader("Water", 1)).toBe("Water — today:");
     expect(copy.compare.metricHeader("Water", 2)).toBe(
       "Water — today and yesterday:",
@@ -574,11 +525,10 @@ describe("both kinds, one command", () => {
 
     expect(nameOrder(reply)).toEqual(["You", "Sam"]);
     // **Bound to the ROW, never to the message.** The fixture reverses `series`
-    // against `members` and gives the two people different numbers precisely so
-    // an index zip would swap them — but asserting `toContain` over the whole
-    // text passes either way, because both numbers are present whoever they got
-    // attached to. Asserting the line is what makes the fixture mean anything:
-    // swap the join for `series[members.indexOf(m)]` and these two fail.
+    // against `members` so an index zip would swap them — but `toContain` over
+    // the whole text passes either way, both numbers being present whoever they
+    // got attached to. Asserting the LINE is what makes the fixture mean
+    // anything.
     const mine = reply.text.split("\n").find((l) => l.includes("You")) ?? "";
     const sam = reply.text.split("\n").find((l) => l.includes("Sam")) ?? "";
     expect(mine).toContain("typically 6 of 8 cups a day");
@@ -674,15 +624,10 @@ describe("a metric's rows", () => {
 
   it("does not call a pending invitee nobody", async () => {
     // **The one state where "how many are in" and "how many rows are there"
-    // disagree, and both comparison docs name it as the state a comparison is
-    // BORN in**: one accepted creator, one pending invitee.
-    //
-    // Counting ACCEPTANCES calls that alone, and the reply then printed
-    // `• Sam — not in yet` with `Nobody else is in yet.` directly beneath it —
-    // the summary contradicting the row above it and calling a named person
-    // nobody. Counting MEMBERS is the fix, and nothing held it: reverting to
-    // the accepted-count left the whole suite green, because no fixture
-    // anywhere rendered a pending row.
+    // disagree** — one accepted creator, one pending invitee, which is how a
+    // comparison is BORN. Counting acceptances calls that alone and prints
+    // `• Sam — not in yet` with `Nobody else is in yet.` beneath it. Nothing
+    // else in the suite renders a pending row, so this is the only guard.
     const ctx = metricCtx(
       [
         tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z"),
@@ -711,15 +656,10 @@ describe("a metric's rows", () => {
   });
 
   it("names an empty row's stretch the way the header above it names it", async () => {
-    // `typical: 0` with `total: 0` is absence across the window rather than a
-    // logged zero, and the row says so. That row and the header three lines up
-    // describe ONE stretch, and the header is retrospective — so a row pointing
-    // forward would contradict it inside a single reply, which is the same
-    // two-sided disagreement that put "the next 14 days" over a fortnight of
-    // medians in the first place.
-    //
-    // Worth rendering rather than trusting: this line existed in the file only
-    // inside the comment recounting that bug, and nothing ever drew it.
+    // `typical: 0` with `total: 0` is ABSENCE across the window rather than a
+    // logged zero. This row and the header three lines up describe one stretch,
+    // so a row pointing forward would contradict the retrospective header
+    // inside a single reply.
     const ctx = metricCtx(
       [
         tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z"),
@@ -751,13 +691,10 @@ describe("a metric's rows", () => {
     });
     const sam = reply.text.split("\n").find((l) => l.includes("Sam")) ?? "";
     expect(sam).toBe("• Sam — nothing logged in this stretch");
-    // The header it sits beneath, in the same reply, still points back.
     expect(reply.text.split("\n")[0]).toBe("Water — the last 14 days:");
   });
 
   it("still says so when there is genuinely nobody else", async () => {
-    // The other side of the same predicate, so the fix cannot be "delete the
-    // line". A comparison of one is first-class and says so.
     const ctx = metricCtx(
       [tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z")],
       [
@@ -779,22 +716,14 @@ describe("a metric's rows", () => {
   });
 
   it("gives each member their own numbers, in any arrival order", async () => {
-    // **Three members, and a series ordered so that NO index arithmetic can
-    // reproduce the right answer.** The two-member fixture elsewhere in this
-    // file has its series exactly reversed, which kills a forward index zip —
-    // and lets a REVERSE index zip through, because on two rows reversing twice
-    // is the identity.
-    //
-    // Three rows in a ROTATION would not be enough either, and it is worth
-    // naming why, because it looks like it should be: a rotation is defeated by
-    // its own inverse, so a zip of `series[(i - 1 + n) % n]` — an implementation
-    // that never looks at `userId` at all — would pair every row correctly and
-    // pass. So the series below is a TRANSPOSITION of the member order (Sam and
-    // You swapped, Alex fixed), which is neither the identity, nor the reversal,
-    // nor any cyclic shift of it. Nothing but a join on `userId` gets all three.
-    //
-    // The numbers are distinct per person for the same reason: equal values
-    // would make every wrong pairing indistinguishable from the right one.
+    // **A series ordered so NO index arithmetic can reproduce the right
+    // answer.** The two-member fixture's exact reversal kills a forward zip and
+    // lets a reverse one through, since on two rows reversing twice is the
+    // identity. A three-row ROTATION is no better: it is defeated by its own
+    // inverse, so `series[(i - 1 + n) % n]` — which never reads `userId` —
+    // pairs every row correctly. So this is a TRANSPOSITION (Sam and You
+    // swapped, Alex fixed): neither the identity, nor the reversal, nor any
+    // cyclic shift. Numbers are distinct per person for the same reason.
     const ctx = metricCtx(
       [
         tcMember(ME, "Me Myself", "2026-08-01T00:00:00.000Z"),
@@ -839,12 +768,9 @@ describe("an invitation is shown and not answered", () => {
     });
     expect(getMediaComparisonProgress).not.toHaveBeenCalled();
     expect(reply.text).toBe(copy.compare.answerInApp("Frieren"));
-    // **The door, not just the sentence.** The reply names a place to go, and
-    // the whole point of naming it is that there is a way of getting there —
-    // this is a blocked ACTION, not an empty state. Asserting `text` alone left
-    // the entire `actions` array deletable with the suite still green, which is
-    // the same shape of gap as a card title nothing reads: the property lives
-    // somewhere no assertion was looking.
+    // **The door, not just the sentence.** This is a blocked ACTION, not an
+    // empty state, and asserting `text` alone leaves the whole `actions` array
+    // deletable with the suite still green.
     expect(reply.actions).toEqual([
       {
         label: copy.compare.openButton,
@@ -913,7 +839,6 @@ describe("cursors", () => {
   });
 
   it("fits inline, so a shelf row never spills to a store with a TTL", () => {
-    // Measured against the real budget rather than a number copied into prose.
     const longest = cursorFor("mc", "01hqz9x8k7m6n5p4r3s2t1v0w9");
     expect(longest.length).toBeLessThanOrEqual(pageCursorBudget());
   });

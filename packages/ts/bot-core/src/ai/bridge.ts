@@ -1,25 +1,17 @@
-// One conversational turn, folded into one editable message.
+// One conversational turn, folded into one editable message: every stream event
+// updates a running `Reply`, which goes through a throttle into
+// `ctx.reply.update`, and the last one to `finish`.
 //
-// The chat stream is a sequence of events; a chat message is one thing that
-// changes. This file is the fold between them: every event updates a running
-// `Reply`, the running reply goes through a throttle into `ctx.reply.update`,
-// and the last one goes to `finish`.
-//
-// Two things are load-bearing and easy to get wrong:
-//
-// **`lookups: false`.** The server can delegate a media search back over the
-// stream, expecting the CLIENT to run it (keyless, on the user's own IP) and
-// answer via `POST /chat/lookup`. A bot cannot: it has no browser and no user
-// IP. Passing `false` tells the server not to ask — and it is not optional
-// politeness. A caller that consumes the stream without a lookup handler and
-// does NOT pass `false` leaves the turn waiting on an answer that will never
-// arrive, and it stalls instead of degrading.
+// **`lookups: false` is not optional politeness.** The server can delegate a
+// media search back over the stream, expecting the CLIENT to run it (keyless,
+// on the user's own IP) and answer via `POST /chat/lookup`. A bot has no
+// browser and no user IP, and a caller that consumes the stream without a
+// lookup handler and does not pass `false` leaves the turn waiting on an answer
+// that never arrives — it STALLS instead of degrading.
 //
 // **A preview card is an offer, not a change.** Pendi's chat gates mutations
-// behind a per-card confirm, and the bot honours that exactly: a preview
-// becomes Confirm / Not now, and nothing is written until the person presses.
-// The commit payload is too big for a button id, so it goes to the pending
-// store and the button carries a nonce.
+// behind a per-card confirm, so a preview becomes Confirm / Not now and nothing
+// is written until the person presses.
 
 import { PendiAiError, PendiApiError } from "@pendi/client";
 import type { ChatCard } from "@pendi/types";
@@ -32,17 +24,15 @@ import { UpdateThrottle } from "./throttle";
 /**
  * Read the HTTP status out of whatever `chatStream` threw.
  *
- * It does NOT throw a `PendiApiError` for anything but 402/429: every other
- * status becomes a plain `Error` whose message is
- * `Pendi API <status> <statusText> for /chat` (see the client's `chatStream`,
- * which builds that string by hand instead of going through `apiError`). So a
- * branch written as `err instanceof PendiApiError && err.status === 409` never
- * fires, and the "one sec, still mid-thought" reply was dead code.
+ * **It does NOT throw a `PendiApiError` for anything but 402/429**: every other
+ * status becomes a plain `Error` reading `Pendi API <status> <statusText> for
+ * /chat`, because the client's `chatStream` builds that string by hand instead
+ * of going through `apiError`. So `err instanceof PendiApiError && err.status
+ * === 409` never fires.
  *
- * Matching the message is unlovely, and it is what the client actually throws.
- * The `PendiApiError` arm is kept first so this keeps working — and gets
- * better — the day `chatStream` starts using `apiError()` like every other
- * route. That fix is recorded for post-merge; it is not ours to make here.
+ * Matching the message is unlovely and is what the client actually throws. The
+ * `PendiApiError` arm stays first so this gets better the day `chatStream`
+ * starts using `apiError()` like every other route.
  */
 function chatErrorStatus(err: unknown): number | undefined {
   if (err instanceof PendiApiError) return err.status;
@@ -53,19 +43,15 @@ function chatErrorStatus(err: unknown): number | undefined {
   return undefined;
 }
 
-/**
- * Run one turn and stream it into `ctx.reply`.
- *
- * Returns the final reply as well as finishing it, so a caller that wants to
- * log or post-process the answer does not have to intercept the port.
- */
+/** Run one turn and stream it into `ctx.reply`. Returns the final reply as well
+ *  as finishing it, so a caller wanting to log or post-process does not have to
+ *  intercept the port. */
 export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
   const throttle = new UpdateThrottle<Reply>((r) => ctx.reply.update(r));
 
   let text = "";
-  /** The tool currently running, shown as a transient activity line and
-   *  cleared the moment it finishes — a bot that keeps saying "searching…"
-   *  after the search is a bot that is lying. */
+  /** The tool currently running, cleared the moment it finishes — a bot still
+   *  saying "searching…" after the search is a bot that is lying. */
   let activity: string | undefined;
   const previews: { card: Extract<ChatCard, { kind: "preview" }> }[] = [];
   const pickers: Extract<ChatCard, { kind: "media_picker" }>[] = [];
@@ -114,9 +100,9 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
           break;
 
         case "lookup":
-          // We asked for `lookups: false`, so this should not arrive. If it
-          // does, ignoring it is right: answering would need a browser we
-          // don't have, and the server's own timeout will move the turn on.
+          // We asked for `lookups: false`, so this should not arrive —
+          // answering would need a browser we do not have, and the server's own
+          // timeout moves the turn on.
           break;
 
         case "error":
@@ -140,17 +126,13 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
 
   await throttle.settle();
 
-  // Build the final message: the prose, then one button row per preview, with
-  // the overflow (and every picker) as follow-ups.
   const final = frame();
   const followUps: Reply[] = [];
 
-  // A Reply has exactly ONE card slot, so exactly one preview can ride on the
-  // main message and the rest become follow-ups. Two things have to be true to
-  // take it, and the second one is the bug this replaced: a commit-less legacy
-  // card has no actions, so it used to occupy the slot while leaving
-  // `final.actions` undefined — and the next preview, seeing no actions, took
-  // the slot again and overwrote it. Two changes offered, one shown.
+  // One preview rides on the main message and the rest become follow-ups.
+  // `inlineTaken` rather than "does `final.actions` exist": a commit-less
+  // legacy card has NO actions, so it takes the slot while leaving `actions`
+  // undefined, and the next preview then overwrites it.
   let inlineTaken = false;
   for (const p of previews) {
     const row = await previewRow(ctx, p.card);
@@ -173,16 +155,16 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
   return final;
 }
 
-/** A preview's Confirm / Not now pair. The commit payload is stored and
- *  referenced by nonce — it is a `{ tool, input }` object, far past any button
- *  id budget. */
+/** A preview's Confirm / Not now pair. The commit payload is a `{ tool, input }`
+ *  object, far past any button id budget, so it is stored and referenced by
+ *  nonce. */
 async function previewRow(
   ctx: BotCtx,
   card: Extract<ChatCard, { kind: "preview" }>,
 ): Promise<Reply> {
   if (!card.commit) {
-    // A legacy card with no commit payload has nothing to press; show it as a
-    // statement rather than drawing buttons that could not work.
+    // Nothing to press: shown as a statement rather than with buttons that
+    // could not work.
     return { text: card.title, card: previewCard(card) };
   }
   const nonce = await ctx.store.put(card.commit);
@@ -191,9 +173,8 @@ async function previewRow(
       label: copy.ai.confirmButton,
       style: "primary",
       action: { kind: "ai.commit", nonce },
-      // A nonce cannot be typed, so the fallback is the conversational door
-      // rather than a wire id: on a surface with no buttons, you confirm by
-      // saying so, and /pendi is a real command that carries it.
+      // A nonce cannot be TYPED, so the fallback is the conversational door
+      // rather than a wire id: with no buttons, you confirm by saying so.
       textFallback: `/pendi yes — ${card.title}`,
     },
     {
@@ -211,11 +192,8 @@ function previewCard(card: Extract<ChatCard, { kind: "preview" }>): BotCard {
     title: card.title,
     subtitle: `${card.action} · ${card.anchor}`,
     fields: card.fields.map((f) => ({ label: f.label, value: f.value })),
-    // One change, previewed on its own — so its art gets the full width rather
-    // than the inset a row of several would need. The server sends this for
-    // media previews and it used to be dropped on the floor here, which is how
-    // "add Frieren to your playlist" arrived as a wall of words about a show
-    // with a poster nobody saw.
+    // One change previewed on its own, so its art gets the full width rather
+    // than the inset a row of several would need.
     ...(card.imageUrl
       ? {
           image: {
@@ -230,15 +208,12 @@ function previewCard(card: Extract<ChatCard, { kind: "preview" }>): BotCard {
 
 /**
  * A media picker becomes a select — one row per tile, each carrying its own
- * commit payload — with the same tiles drawn as cards above it, so the pictures
- * the server sent are actually visible while you choose.
+ * commit payload — with the same tiles drawn as cards above it.
  *
- * Bounded before the loop the way `/playlist add` is, and by two different
- * numbers. Every option offered costs a pending-store entry, so the OPTIONS are
- * held to what a select will take; the CARDS are held to what the platform will
- * draw, which is smaller. Clamping them together would cost somebody a way to
- * pick a title in order to avoid showing a row without a picture — and a
- * picture is the thing we are allowed to run out of.
+ * Bounded BEFORE the loop, because every option offered costs a pending-store
+ * entry, and by two DIFFERENT numbers: options to what a select takes, cards to
+ * what the platform draws. Clamping them together costs somebody a way to pick
+ * a title in order to avoid showing a row without a picture.
  */
 async function pickerReply(
   ctx: BotCtx,
@@ -261,11 +236,9 @@ async function pickerReply(
       cards.push({
         title: item.title,
         ...(item.subtitle ? { subtitle: item.subtitle } : {}),
-        // A tile is one row of the picker, not the answer to the question —
-        // `text` here is "Which one?", the heading OVER the tiles, and folding
-        // it into one would caption that title with somebody else's question.
-        // Said out loud rather than inferred from the poster, because a picker
-        // whose items happen to have no artwork is still a picker.
+        // Said out loud rather than inferred from the poster: `text` is the
+        // heading OVER the tiles, and a picker whose items happen to have no
+        // artwork is still a picker.
         role: "entry" as const,
         ...(item.imageUrl
           ? {
@@ -292,16 +265,10 @@ async function pickerReply(
   };
 }
 
-/**
- * Map a thrown error to the right warm answer.
- *
- * The 402/429 split is the one that matters most. An entitlement miss gets an
- * upsell that names the doors that still work — because they DO all still work,
- * and a person who thinks the bot is broken will stop using the nine commands
- * that never needed AI. A quota miss gets no upsell at all: they are already
- * paying, and selling to somebody mid-sentence because they used the thing they
- * bought is exactly the pressure PRODUCT.md rules out.
- */
+/** Map a thrown error to the right warm answer. **The 402/429 split matters
+ *  most:** an entitlement miss gets an upsell naming the doors that still work,
+ *  because a person who thinks the bot is broken stops using the commands that
+ *  never needed AI. A quota miss gets NO upsell — they are already paying. */
 async function errorReply(ctx: BotCtx, err: unknown): Promise<Reply> {
   if (err instanceof PendiAiError) {
     if (err.isEntitlement) {
@@ -323,16 +290,9 @@ async function errorReply(ctx: BotCtx, err: unknown): Promise<Reply> {
   return { text: copy.ai.streamError() };
 }
 
-/**
- * Tool names are snake_case identifiers; the person sees a verb.
- *
- * An unmapped tool falls back to a warm generic rather than to its own name
- * with the underscores swapped. `set_understanding_narrative` de-underscored is
- * still `set understanding narrative` — an internal identifier wearing a thin
- * disguise, which is exactly the backend leaking into the UI that DESIGN.md's
- * "show, don't tell" rules out. This line is on screen for under a second; it
- * does not need to be specific, it needs to be human.
- */
+/** Tool names are snake_case identifiers; the person sees a verb. An unmapped
+ *  one falls back to a generic rather than to its own name de-underscored,
+ *  which is an internal identifier wearing a thin disguise. */
 function humanise(tool: string): string | undefined {
   const known: Record<string, string> = {
     get_day_plan: "Reading your day",
@@ -348,17 +308,16 @@ function humanise(tool: string): string | undefined {
 /** Commit one stored payload. Shared by the button and the picker, so both
  *  settle the same way. */
 export async function commitStored(ctx: BotCtx, nonce: string): Promise<Reply> {
-  // Single-use: a double tap finds nothing the second time, which is exactly
-  // the protection we want against committing twice.
+  // Single-use: a double tap finds nothing the second time, which is the
+  // protection against committing twice.
   const payload = await ctx.store.take(nonce);
   if (!payload) return { text: copy.ai.cardGone() };
   const result = await ctx.api.commitToolCard(
     payload as { tool: string; input: Record<string, unknown> },
   );
   const lines = [copy.ai.committed(result.summary)];
-  // `planUpdated` is a bare boolean — it says A plan moved, never WHICH day's.
-  // Naming today here was a guess, and wrong for every commit that shifted
-  // tomorrow. The date-less line says exactly what we know.
+  // `planUpdated` is a bare boolean — A plan moved, never WHICH day's — so the
+  // date-less line says exactly what we know.
   if (result.planUpdated) lines.push(copy.ai.planUpdatedSomewhere());
   return { text: lines.join("\n") };
 }
