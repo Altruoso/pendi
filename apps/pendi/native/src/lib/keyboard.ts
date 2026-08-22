@@ -1,8 +1,9 @@
 /**
  * The webview's viewport truth. It measures the on-screen keyboard and publishes
- * the three bottom insets — the quantities themselves are defined once, in
- * `@pendi/app-core`'s `keyboard.svelte.ts`; this is the native side that
- * produces them.
+ * the three bottom insets (`--safe-area-inset-bottom`, `--kb-inset-bottom`,
+ * `--sysnav-inset-bottom`), which AI.md's Design & Product section defines. The
+ * shared store it writes into is `@pendi/app-core`'s `keyboard.svelte.ts`, and
+ * that is where "is the keyboard up" is answered.
  *
  * **Two Tauri-specific facts shape everything below.**
  * `tauri-plugin-safe-area-insets-css` restores `--safe-area-inset-bottom` on
