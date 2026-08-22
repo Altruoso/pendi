@@ -129,7 +129,7 @@
 		{
 			icon: '🗞',
 			title: 'A calm reader, built in',
-			body: 'RSS with folders and previews. Your feeds stay on your device; the server just fetches. News without five other apps or anyone else’s algorithm.'
+			body: 'RSS with folders and previews. Your feeds stay on your device. News without five other apps or anyone else’s algorithm.'
 		},
 		{
 			icon: '🫶',

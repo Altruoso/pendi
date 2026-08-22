@@ -65,7 +65,9 @@ export class ChatController {
     const parsed = ChatRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     if (this.chat.isBusy(userId)) {
-      throw new ConflictException('A previous message is still streaming.');
+      throw new ConflictException(
+        'Pendi is still answering — give it a moment.',
+      );
     }
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');

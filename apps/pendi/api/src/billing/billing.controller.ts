@@ -82,7 +82,9 @@ export class BillingController {
         // not eat the purchase, so it falls through to the reconcile and the
         // next validate or the provider's webhook converges it.
         if (e instanceof RcReceiptRejectedError)
-          throw new BadRequestException('The store receipt was rejected.');
+          throw new BadRequestException(
+            "The store couldn't confirm that purchase.",
+          );
         this.log.warn(`RC receipt submit failed for ${userId}: ${String(e)}`);
       }
     }

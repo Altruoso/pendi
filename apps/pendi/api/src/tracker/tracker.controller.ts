@@ -70,7 +70,9 @@ export class TrackerController {
     const parsed = MarkActivityRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     if (!MARKABLE_SYSTEMS.includes(parsed.data.system)) {
-      throw new BadRequestException('System is not manually markable');
+      throw new BadRequestException(
+        "That tracker keeps itself up to date, so it can't be marked by hand.",
+      );
     }
     await this.trackers.mark(
       userId,
