@@ -776,14 +776,6 @@ export const copy = {
   // Shared by every command that draws a picture, because what they have to say
   // is a fact about the PLATFORM rather than about any of them.
   card: {
-    /** Said BEFORE anybody can move the picture anywhere — required by
-     *  docs/CARD_IMAGES.md, whose fourth point is the whole reason: a channel
-     *  keeps its own public copy that nothing here can take back, and a
-     *  `watching` card names other people. It is a consequence, not a
-     *  mechanism; the link's lifetime is ours to know. Drawn only where a
-     *  picture actually arrived. */
-    publishes: () =>
-      "Sharing this picture into a channel is permanent — everyone there keeps it, and it can't be unshared.",
     /** The mint didn't answer. Everything the picture would have said is
      *  already in the words above it — said out loud all the same, because a
      *  card that silently stops appearing is a thing people assume they
@@ -954,8 +946,7 @@ export const copy = {
       `There's no picture for tracking together yet — /compare open ${short(name, 40)} shows it in words.`,
     cardHeader: (title: string) => `${short(title, 60)}, side by side:`,
     /** The picture is drawn to the frontier of WHOEVER ASKED, so a lid in it is
-     *  a lid about this reader and nobody else's — see docs/CARD_IMAGES.md,
-     *  beside {@link card.publishes}, which it is always drawn with. */
+     *  a lid about this reader and nobody else's — see docs/CARD_IMAGES.md. */
     cardScope: () =>
       "It's drawn to where you are, so anything past your own spot stays covered in it.",
   },

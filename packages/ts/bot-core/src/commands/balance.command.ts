@@ -112,7 +112,7 @@ export const balanceCommand: CommandSpec = defineCommand({
     // No `note`: the card's contract is that it never invents encouragement it
     // has no basis for, and one read of one cycle is no basis for any.
     const minted = await mintCard(ctx, CARD_KINDS.balance, spec, "hero");
-    lines.push(minted.drawn ? copy.card.publishes() : copy.card.noPicture());
+    if (!minted.drawn) lines.push(copy.card.noPicture());
 
     return {
       text: lines.join("\n"),

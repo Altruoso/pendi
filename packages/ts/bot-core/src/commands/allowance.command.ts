@@ -52,7 +52,7 @@ export const allowanceCommand: CommandSpec = defineCommand({
 
     const lines = [words(spec)];
     const minted = await mintCard(ctx, CARD_KINDS.allowance, spec, "hero");
-    lines.push(minted.drawn ? copy.card.publishes() : copy.card.noPicture());
+    if (!minted.drawn) lines.push(copy.card.noPicture());
 
     // The door, and only where it leads somewhere: an entitled person who has
     // spent their allowance is not sold anything, because what they want is

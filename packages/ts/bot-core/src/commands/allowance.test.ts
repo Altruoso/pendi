@@ -225,6 +225,5 @@ describe("the picture", () => {
     expect(reply.accent).toBeUndefined();
     expect(reply.text).toContain(copy.allowance.left(78, 30));
     expect(reply.text).toContain(copy.card.noPicture());
-    expect(reply.text).not.toContain(copy.card.publishes());
   });
 });

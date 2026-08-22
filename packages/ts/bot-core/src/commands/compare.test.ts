@@ -289,10 +289,9 @@ describe("the spoiler rule, through the command", () => {
   });
 });
 
-describe("the picture, and the sentence beside it", () => {
-  it("says the chat keeps a copy, on the reply that carries one", async () => {
+describe("the picture", () => {
+  it("carries the image, and says nothing about how it got there", async () => {
     const reply = await run("card", { what: "Frieren" });
-    expect(reply.text).toContain(copy.card.publishes());
     expect(reply.card?.image?.url).toBe(REF.url);
     expect(reply.card?.image?.alt).toBe(REF.alt);
   });
@@ -317,9 +316,6 @@ describe("the picture, and the sentence beside it", () => {
     expect(reply.card?.image).toBeUndefined();
     expect(reply.accent).toBeUndefined();
     expect(reply.text).toContain(copy.card.noPicture());
-    // And NOT the warning: there is no picture for a chat to keep a copy of,
-    // and a notice about nothing is how people learn to read past them.
-    expect(reply.text).not.toContain(copy.card.publishes());
     expect(nameOrder(reply)).toEqual(["Alex", "You", "Sam"]);
     expect(reply.text).toContain("past your spot");
   });
@@ -450,7 +446,6 @@ describe("the ids the picture is minted against", () => {
     expect(reply.card?.image).toBeUndefined();
     expect(reply.accent).toBeUndefined();
     expect(reply.text).toContain(copy.card.noPicture());
-    expect(reply.text).not.toContain(copy.card.publishes());
     // Nobody is "You" here: with no id to match, no row is the viewer's.
     const rows = reply.text.split("\n").slice(1, 4);
     expect(rows[0]).toContain("Alex");

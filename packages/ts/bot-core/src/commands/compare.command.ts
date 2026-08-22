@@ -609,11 +609,7 @@ async function renderWatchingCard(ctx: BotCtx, id: string): Promise<Reply> {
       )
     : { drawn: false };
 
-  // The warning goes with the PICTURE and only with it: beside a reply that
-  // degraded to words there is nothing for a chat to keep a copy of, and a
-  // notice about nothing is how people learn to read past them.
-  if (minted.drawn) lines.push(copy.card.publishes());
-  else lines.push(copy.card.noPicture());
+  if (!minted.drawn) lines.push(copy.card.noPicture());
 
   return {
     text: lines.join("\n"),

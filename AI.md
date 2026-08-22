@@ -137,15 +137,21 @@ concretely:
 - **Never surface an internal identifier**, a table or collection name, a wire
   enum value, or a vendor the user never chose. A billing or storage provider is
   an implementation detail of a thing the user bought from _Pendi_.
-- **Where the mechanism IS the message, say it — but say the consequence.** Some
-  facts are the user's to know precisely because they change what a reasonable
-  person would do: what a delete erases and from where; what leaves the device
-  in hosted, self-hosted, BYOK and on-device modes; that a picture shared into a
-  channel is **published to that channel, permanently, and cannot be taken
-  back** (`docs/CARD_IMAGES.md`, which is why that sentence exists at all). Each
-  of those is a consequence with an action attached, not a description of the
-  machinery. State the consequence and stop; the reason it is true is ours.
-  Privacy, legal and safety disclosure is never what this rule is trimming.
+- **First ask whether the thing can even happen.** A disclosure about something
+  the product does not do is worse than silence: it puts a scary sentence in
+  front of somebody who did nothing to earn it, and it teaches people to read
+  past notices, so the one that matters gets skipped too. The bot's card notice
+  was exactly this — it warned that a shared picture could not be unshared, on
+  replies that are ephemeral to everyone but the person who ran the command. A
+  warning nobody can act on is not caution, it is noise.
+- **Where a consequence really is the user's, say the consequence — never the
+  machinery.** Some facts change what a reasonable person would do, and those
+  stay: what a delete erases and from where; what leaves the device in hosted,
+  self-hosted, BYOK and on-device modes; what a shared link exposes and to whom.
+  State the consequence and stop — the reason it is true is ours to know.
+  **Privacy, legal and safety disclosure is never what this rule trims**, so
+  when one is in question, check what the product actually does before cutting
+  OR keeping: the answer decides which of these two bullets applies.
 
 When in doubt, ask: "would this sentence still be true, and still worth saying,
 if we rebuilt the whole thing behind it tomorrow?" If it would not survive the
