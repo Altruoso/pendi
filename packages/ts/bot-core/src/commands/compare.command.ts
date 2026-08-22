@@ -180,9 +180,7 @@ const cardArgs = z.object({
 const card = defineSubcommand({
   name: "card",
   // Says what lands and what it costs BEFORE it is run — a slash command's
-  // argument hint is the one place that is genuinely before, in a way a line in
-  // the answer can never be.
-  description: "Draw where everyone's got to — this chat keeps its own copy",
+  description: "Draw where everyone's got to",
   args: cardArgs,
   async handler(ctx, a): Promise<Reply> {
     const found = await resolve(ctx, a.what);

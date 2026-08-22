@@ -60,10 +60,7 @@ const args = z.object({
 
 export const balanceCommand: CommandSpec = defineCommand({
   name: "balance",
-  // Names what lands, and what a picture in a chat costs, in the place a person
-  // reads BEFORE they run it — an argument hint is genuinely before, in a way a
-  // line inside the answer can never be.
-  description: "See how your hours landed — as a picture this chat keeps",
+  description: "See how your hours landed, as a picture",
   args,
   async handler(ctx, a): Promise<Reply> {
     const profile = await ctx.api.getProfile();

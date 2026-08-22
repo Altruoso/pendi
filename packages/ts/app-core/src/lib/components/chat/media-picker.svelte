@@ -337,8 +337,8 @@
 					)}
 				{:else if loadedOnce && !clips.available}
 					{@render teach(
-						`This server can’t load ${kindLabel} yet.`,
-						'It needs a Klipy key (KLIPY_WEB) configured server-side. Text messaging works without it.'
+						`${kindLabel} aren’t set up on this Pendi yet.`,
+						'Sending messages works as usual.'
 					)}
 				{:else if loading && entries.length === 0}
 					<div class="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">

@@ -556,12 +556,8 @@
 			{:else if mediaQuery.trim().length >= 2 && mediaProviders && !mediaResults.length}
 				<p class="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
 					{#if mediaProviders.length === 0}
-						This server can't search {KINDS.find((k) => k.v === mediaKind)?.l.toLowerCase()}s yet.
-						It needs a provider key ({mediaKind === 'movie' || mediaKind === 'tv'
-							? 'TMDB_API_KEY'
-							: mediaKind === 'game'
-								? 'TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET'
-								: 'see .env.example'}).
+						Searching {KINDS.find((k) => k.v === mediaKind)?.l.toLowerCase()}s isn't set up on this
+						Pendi yet. You can still add one by name.
 					{:else}
 						No matches for “{mediaQuery.trim()}”. Try another spelling or kind.
 					{/if}

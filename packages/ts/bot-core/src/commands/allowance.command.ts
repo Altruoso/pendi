@@ -37,9 +37,7 @@ const args = z.object({});
 
 export const allowanceCommand: CommandSpec = defineCommand({
   name: "allowance",
-  // Says what lands and what a picture in a chat costs, in the place a person
-  // reads BEFORE they run it.
-  description: "See your Pendi AI allowance — as a picture this chat keeps",
+  description: "See your Pendi AI allowance, as a picture",
   args,
   async handler(ctx): Promise<Reply> {
     const ent = await ctx.api.getEntitlement();

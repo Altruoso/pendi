@@ -996,7 +996,7 @@ export const copy = {
     uncapped: () => "No limit on your use.",
     /** Nothing is metered on this deployment at all — NOT the same statement as
      *  {@link uncapped}, and must not be drawn as one. */
-    unmetered: () => "Nothing is metered here.",
+    unmetered: () => "Nothing here is counted.",
     /** No Pendi AI on this account. */
     off: () => "All of Pendi's planning, no AI.",
     upgradeButton: "See plans",

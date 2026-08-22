@@ -344,7 +344,9 @@ function putWithProgress(
 		xhr.onload = () =>
 			xhr.status >= 200 && xhr.status < 300
 				? resolve()
-				: reject(new Error(`Upload failed (${xhr.status})`));
+				: // The status rides on the error, not in its message: the picker renders
+					// `err.message` straight to the user, and a number is not an answer.
+					reject(Object.assign(new Error('Upload failed'), { status: xhr.status }));
 		xhr.onerror = () => reject(new Error('Upload failed'));
 		xhr.send(body);
 	});

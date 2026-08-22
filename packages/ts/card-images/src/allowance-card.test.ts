@@ -181,7 +181,7 @@ describe("the allowance card", () => {
       "Pendi AI — No limit on your use.",
     );
     expect(allowanceCard.alt(UNMETERED)).toBe(
-      "Pendi AI — Nothing is metered here.",
+      "Pendi AI — Nothing here is counted.",
     );
     expect(allowanceCard.alt(UNCAPPED)).not.toBe(allowanceCard.alt(UNMETERED));
   });

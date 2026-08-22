@@ -190,7 +190,7 @@ export function plainLine(kind: Exclude<Reading["kind"], "metered">): string {
     case "unmetered":
       // True of a self-hosted deployment and of a client on its own key or
       // device alike — nobody is counting, which is not the same as no limit.
-      return "Nothing is metered here.";
+      return "Nothing here is counted.";
     default:
       // Leads with what a person HAS, the way the free plan's own copy does.
       return "All of Pendi's planning, no AI.";
